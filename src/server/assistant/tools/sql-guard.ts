@@ -468,9 +468,16 @@ function isPunct(t: Token | undefined, value: string): boolean {
   return t?.kind === "punct" && t.value === value;
 }
 
-/** CTE-namnen: ord som följs av [ (kolumner) ] as [ not ] [ materialized ] ( efter with/,. */
-function cteNames(tokens: readonly Token[]): Set<string> {
-  const names = new Set<string>();
+/**
+ * CTE-namnen: ord som följs av [ (kolumner) ] as [ not ] [ materialized ] ( efter with/,.
+ * `defs` är tokenindex för själva definitionerna: bara där får namnet följas av en parentes
+ * (kolumnlistan). Ett CTE-namn gör aldrig ett funktionsanrop tillåtet: annars öppnar
+ * "with set_config as (select 1) select set_config(…)" valfri funktion i pg_catalog.
+ */
+function cteNames(tokens: readonly Token[]): Set<string> & { defs?: Set<number> } {
+  const names: Set<string> & { defs?: Set<number> } = new Set<string>();
+  const defs = new Set<number>();
+  names.defs = defs;
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i]!;
     if (t.kind !== "word") continue;
@@ -494,7 +501,10 @@ function cteNames(tokens: readonly Token[]): Set<string> {
     j++;
     if (isWord(tokens[j], "not")) j++;
     if (isWord(tokens[j], "materialized")) j++;
-    if (isPunct(tokens[j], "(")) names.add(t.value);
+    if (isPunct(tokens[j], "(")) {
+      names.add(t.value);
+      defs.add(i);
+    }
   }
   return names;
 }
@@ -536,7 +546,22 @@ export function guardSql(raw: string): string {
       if (t.value === "(") {
         depth++;
         parens.push(isWord(prev) ? prev.value : "");
+        // En parentes där en relation väntas (FROM (a cross join b), JOIN ((…))): första
+        // ordet i den är också en relation, om det inte är en underfråga.
+        const relationParen = expectRelation;
         expectRelation = false;
+        if (relationParen) {
+          if (isPunct(next, "(")) expectRelation = true;
+          else if (
+            next?.kind === "word" &&
+            !(
+              !next.quoted &&
+              (next.value === "select" || next.value === "with" || next.value === "values")
+            )
+          ) {
+            expectRelation = true;
+          }
+        }
       } else if (t.value === ")") {
         parens.pop();
         while (fromDepths.length > 0 && fromDepths[fromDepths.length - 1]! >= depth) {
@@ -566,14 +591,18 @@ export function guardSql(raw: string): string {
       if (isPunct(tokens[i + 3], "(")) fail(`Funktionen ${w}.… är inte tillåten.`);
     }
 
+    // Kvalificerat funktionsanrop (assistant.f(, "x".f(): aldrig tillåtet.
+    if (isPunct(next, "(") && isPunct(prev, ".")) fail(`Funktionen ….${w}() är inte tillåten.`);
+
     // Funktionsanrop: ord följt av (.
     if (isPunct(next, "(") && !isPunct(prev, ".")) {
       const castType = isPunct(prev, "::");
+      const cteDefinition = ctes.defs?.has(i) === true;
       if (
         !castType &&
         !ALLOWED_FUNCTIONS.has(w) &&
-        !PAREN_KEYWORDS.has(w) &&
-        !ctes.has(w) &&
+        !(!t.quoted && PAREN_KEYWORDS.has(w)) &&
+        !cteDefinition &&
         !expectRelation
       ) {
         fail(`Funktionen ${w}() är inte tillåten.`);
@@ -618,7 +647,7 @@ export function guardSql(raw: string): string {
       continue;
     }
     if (!t.quoted && (w === "from" || w === "join")) {
-      expectRelation = !isPunct(next, "(");
+      expectRelation = true;
       if (w === "from" && fromDepths[fromDepths.length - 1] !== depth) fromDepths.push(depth);
       if (w === "from" && isWord(prev, "distinct")) expectRelation = false;
       continue;

@@ -25,6 +25,11 @@ import { ASSISTANT_VIEWS, guardSql, SQL_MAX_LENGTH, SqlGuardError } from "./sql-
 export const SQL_MAX_ROWS = 200;
 export const SQL_MAX_JSON_CHARS = 40_000;
 export const SQL_TIMEOUT_MS = 5_000;
+/** Största svaret (JSON-tecken) som lämnar databasen. Större svar stoppas där. */
+export const SQL_MAX_RESPONSE_CHARS = 1_000_000;
+
+/** Fel som kastas när svaret är för stort (modellen kan rätta frågan). */
+const TOO_LARGE = "Svaret är för stort. Välj färre kolumner, korta texterna eller summera i SQL.";
 
 /** Är SQL-verktyget påslaget (ASSISTANT_SQL=off stänger av det)? */
 export function sqlEnabled(
@@ -82,13 +87,39 @@ export async function executeReadOnly(
                                   set_config('lock_timeout', '1s', true),
                                   set_config('search_path', 'assistant', true),
                                   set_config('timezone', ${options.timeZone}, true)`);
+      // Svaret räknas som text i databasen: ett för stort svar (lpad, string_agg över
+      // generate_series …) skickas aldrig till servern.
       const result = await tx.execute(
         sql.raw(
-          `select coalesce(json_agg(q), '[]'::json) as rows from (select * from (${statement}\n) q limit ${maxRows + 1}) q`,
+          `select case when length(s.j) <= ${SQL_MAX_RESPONSE_CHARS} then s.j end as rows, length(s.j) as chars from (select coalesce(json_agg(q), '[]'::json)::text as j from (select * from (${statement}\n) q limit ${maxRows + 1}) q) s`,
         ),
       );
-      const first = Array.from(result)[0] as { rows?: unknown } | undefined;
-      const value = typeof first?.rows === "string" ? JSON.parse(first.rows) : first?.rows;
+      const first = Array.from(result)[0] as { rows?: unknown; chars?: unknown } | undefined;
+      if (first?.rows === null || first?.rows === undefined) throw new ToolInputError(TOO_LARGE);
+      // Ingen sats får byta roll, identitet eller läsläge (set_config förbi spärren): då
+      // kastas svaret och transaktionen rullas tillbaka, även en set_config(…, false).
+      const guard = await tx.execute(
+        sql`select current_user::text as u,
+                   current_setting('request.jwt.claims', true) as c,
+                   current_setting('transaction_read_only') as ro,
+                   current_setting('search_path') as sp`,
+      );
+      const g = Array.from(guard)[0] as { u?: unknown; c?: unknown; ro?: unknown; sp?: unknown };
+      let sub: unknown = null;
+      try {
+        sub = (JSON.parse(String(g?.c ?? "null")) as { sub?: unknown } | null)?.sub;
+      } catch {
+        sub = null;
+      }
+      if (
+        g?.u !== "authenticated" ||
+        sub !== user.userId ||
+        g?.ro !== "on" ||
+        g?.sp !== "assistant"
+      ) {
+        throw new ToolInputError("Frågan försökte ändra inställningar. Bara läsning är tillåten.");
+      }
+      const value = typeof first.rows === "string" ? JSON.parse(first.rows) : first.rows;
       return Array.isArray(value) ? (value as Record<string, unknown>[]) : [];
     });
     let rader = rows.slice(0, maxRows);
@@ -105,6 +136,7 @@ export async function executeReadOnly(
       ms: Date.now() - started,
     };
   } catch (error) {
+    if (error instanceof ToolInputError) throw error;
     const message = pgMessage(error);
     if (message) throw new ToolInputError(message);
     throw error;

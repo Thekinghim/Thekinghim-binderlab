@@ -27,6 +27,11 @@ describe("guardSql godtar vanliga läsfrågor", () => {
     "select * from (select titel, count(*) n from orders group by titel) x where x.n > 3",
     "select 'it''s -- not a comment' as t from titlar",
     "select titel from titlar where titel in (select titel from automat_innehall)",
+    "with x(a, b) as (select 1, 2) select a, b from x",
+    "select * from (orders o cross join titlar t) limit 1",
+    "select * from ((select 1 a) x cross join titlar t)",
+    "select * from orders o join (select 1 a) x on true",
+    "select * from orders where belopp_kr is distinct from (select 1)",
   ])("%s", (sql) => ok(sql));
 
   it("tar bort kommentarer och avslutande semikolon", () => {
@@ -70,6 +75,22 @@ describe("guardSql nekar", () => {
     ["copy orders to stdout", /SELECT eller WITH/],
     ["select * from orders tablesample system (10)", /TABLESAMPLE/],
     ["explain select * from orders", /SELECT eller WITH/],
+    // Granskning v2: ett CTE-namn, ett citerat nyckelord eller ett schema gör inte ett
+    // funktionsanrop tillåtet, och första relationen i en parentes i FROM kontrolleras.
+    ["with set_config as (select 1) select set_config('role', 'postgres', true)", /set_config/],
+    [
+      "with query_to_xml as (select 1) select query_to_xml('select 1', true, true, '')",
+      /query_to_xml/,
+    ],
+    ["with x(a) as (select 1) select x(1) from x", /x\(\)/],
+    ["select \"like\"('a', 'a') from orders", /like/],
+    ['select "filter"(1) from orders', /filter/],
+    ["select assistant.hemlig(1)", /hemlig/],
+    ['select "assistant"."hemlig"(1)', /hemlig/],
+    ["select * from (hemlig cross join orders) x", /hemlig/],
+    ["select * from ((hemlig cross join orders) cross join titlar)", /hemlig/],
+    ["select * from orders o, (hemlig h cross join titlar t)", /hemlig/],
+    ["select * from orders o join (hemlig h cross join titlar t) on true", /hemlig/],
     ["", /tom/],
     [`select ${"1,".repeat(2500)}1`, /lång/],
   ])("%s", (sql, pattern) => denied(sql, pattern));
