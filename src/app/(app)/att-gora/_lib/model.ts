@@ -363,6 +363,7 @@ const KIND_NOUN: Record<TodoKind, [string, string]> = {
   "duplicate-title": ["möjlig dubblett", "möjliga dubbletter"],
   team: ["delägare att bjuda in", "delägare att bjuda in"],
   "stock-count": ["lager att inventera", "lager att inventera"],
+  reminder: ["påminnelse", "påminnelser"],
 };
 
 const KIND_LABEL: Record<TodoKind, string> = {
@@ -383,9 +384,11 @@ const KIND_LABEL: Record<TodoKind, string> = {
   "duplicate-title": "Datakvalitet",
   team: "Delägare",
   "stock-count": "Inventering",
+  reminder: "Påminnelse",
 };
 
 const KIND_ORDER: readonly TodoKind[] = [
+  "reminder",
   "refill",
   "stale-machine",
   "silent-title",
@@ -1033,6 +1036,7 @@ const KIND_BY_PREFIX: Record<string, TodoKind> = {
   "duplicate-title": "duplicate-title",
   team: "team",
   "stock-count": "stock-count",
+  reminder: "reminder",
 };
 
 /** Avbockade punkter inom filtret, med samma etikett som i listan. */

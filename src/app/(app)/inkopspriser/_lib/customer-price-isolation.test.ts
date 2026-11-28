@@ -38,7 +38,6 @@ const ALLOWED = new Set([
   "src/app/(app)/inkopspriser/_components/title-table.tsx",
   // Hyllvyn på samma sida (visuellt): visar samma pris mot kund som tabellen.
   "src/app/(app)/inkopspriser/_components/price-shelf.tsx",
-  "src/app/(app)/inkopspriser/_lib/price-economics.ts",
   // Utvecklingsseeden (ett exempel att titta på).
   "src/seed/catalog.ts",
   "src/seed/run-seed.ts",
@@ -58,6 +57,14 @@ function LAYER_ALLOWED_SOURCES(): string[] {
     "src/domain/prices.ts",
     "src/domain/profit-split.ts",
     "src/server/data/core/queries.ts",
+    // Prissimuleringen (flyttad från inkopspriser/_lib/price-economics.ts): samma räkning som
+    // sidans förhandsvisning, med periodens pris mot kund för butikens andel.
+    "src/domain/price-simulation.ts",
+    // Assistenten v2 (ägaren och admin): prissimuleringen behåller pris mot kund när ett
+    // tänkt inköpspris prövas, och åtgärden "pris mot kund" sparar det via Inköpspriser
+    // (setCustomerPriceFor). Ingen av dem räknar något eget med priset.
+    "src/server/assistant/tools/helpers.ts",
+    "src/server/assistant/actions-service.ts",
   ];
 }
 
@@ -68,6 +75,11 @@ const LAYER_ALLOWED_TESTS = ["src/domain/customer-price-share.test.ts"];
 const MIGRATION = "supabase/migrations/20261216000000_kundpris.sql";
 /** Migreringen där spärren för stängda månader bevakar priset (jämför bara värdena). */
 const GUARD_MIGRATION = "supabase/migrations/20261226000000_kundpris_andel.sql";
+/**
+ * Assistentens läsvyer (bara ägare och admin): priset visas som kronor i vyerna orders och
+ * priser, utan någon beräkning, funktion eller policy.
+ */
+const VIEWS_MIGRATION = "supabase/migrations/20270102000000_assistent_vyer.sql";
 
 function files(dir: string, keep: (file: string) => boolean): string[] {
   const out: string[] = [];
@@ -126,7 +138,19 @@ describe("pris mot kund läses bara av Inköpspriser", () => {
       .filter((f) => MENTION.test(readFileSync(f, "utf8")))
       .map(rel)
       .sort();
-    expect(hits).toEqual([MIGRATION, GUARD_MIGRATION].sort());
+    expect(hits).toEqual([MIGRATION, GUARD_MIGRATION, VIEWS_MIGRATION].sort());
+    // Vyerna visar bara kolumnen i kronor (ingen beräkning med den) och har inga funktioner
+    // eller policyer.
+    const views = readFileSync(path.join(ROOT, VIEWS_MIGRATION), "utf8")
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("--"))
+      .join("\n");
+    for (const use of views.match(/[^\n]*customer_price_ore[^\n]*/g) ?? []) {
+      expect(use).toMatch(
+        /(round\(\w+\.customer_price_ore \/ 100\.0, 2\) as kundpris_kr|select x\.unit_cost_ore, x\.customer_price_ore)/,
+      );
+    }
+    expect(views).not.toMatch(/create\s+(or\s+replace\s+)?(function|policy|trigger)/i);
     // Spärren jämför bara gammalt och nytt värde: ingen beräkning, inget val av kolumnen.
     const guard = readFileSync(path.join(ROOT, GUARD_MIGRATION), "utf8")
       .split("\n")

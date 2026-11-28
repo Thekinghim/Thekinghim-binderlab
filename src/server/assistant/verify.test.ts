@@ -157,3 +157,20 @@ describe("verifyNumbers: de nya verktygens fält", () => {
     expect(verifyNumbers(`Vinsten var 7${NB}964 kr.`, [page]).unverified).toEqual([]);
   });
 });
+
+describe("verifyNumbers, assistenten v2", () => {
+  it("godtar avrundade decimaler från SQL och _kr/_pct-kolumner", () => {
+    const sources = [{ rader: [{ intakt_kr: 1234.5, andel_pct: 37.46 }] }];
+    expect(verifyNumbers("Intäkten blev 1 235 kr, andel 37,5 %.", sources).unverified).toEqual([]);
+    expect(verifyNumbers("Andel 37 %.", sources).unverified).toEqual([]);
+    expect(verifyNumbers("Intäkten blev 1 240 kr.", sources).unverified).toEqual(["1 240"]);
+  });
+
+  it("räknar inte klockslag efter kl.", () => {
+    expect(verifyNumbers("Mest sålt kl. 14–16 och kl. 9.", []).checked).toBe(0);
+  });
+
+  it("godtar avrundade tal i texter", () => {
+    expect(verifyNumbers("2,7 pack per vecka", [{ packPerVecka: "2,67" }]).unverified).toEqual([]);
+  });
+});

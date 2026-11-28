@@ -185,7 +185,11 @@ describe("tabeller", () => {
         "ai_briefs",
         "ai_runs",
         "ai_suggestions",
+        // Assistenten v2: åtgärder, samtal och minne (20270102000100_assistent_v2.sql).
+        "assistant_actions",
+        "assistant_conversations",
         "assistant_logs",
+        "assistant_memories",
         "assortment_changes",
         "audit_log",
         // Awish styrning: API-läge och granskningslogg (20261231000000_awish_styrning.sql).
@@ -272,6 +276,8 @@ describe("tabeller", () => {
         "product_swaps",
         "push_subscriptions",
         "recipient_payments",
+        // Påminnelser (20270102000100_assistent_v2.sql).
+        "reminders",
         "release_allocations",
         "releases",
         "report_approvals",
@@ -618,6 +624,8 @@ describe("policyer", () => {
       "alert_deliveries",
       "alert_subscriptions",
       "alerts",
+      // Assistenten v2: påfyllarens egna samtal (bara lagerdata, samma regel som loggen).
+      "assistant_conversations",
       // Fas 6b: påfyllarens egna frågor till assistenten (bara lagerdata).
       "assistant_logs",
       "field_submissions",

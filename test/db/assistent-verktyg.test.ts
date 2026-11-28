@@ -57,6 +57,8 @@ describe("urval per roll", () => {
       "besoksplan",
       "automat_status",
       "foresla_knapp",
+      // Räknaren (ren uträkning, inga data).
+      "rakna",
     ]);
   });
 

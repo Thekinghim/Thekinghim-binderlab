@@ -11,9 +11,14 @@
 
 import "server-only";
 
-import { and, count, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
 
-import { assistantLogs, type MemberRole, type MembershipRole } from "@/db/schema";
+import {
+  assistantConversations,
+  assistantLogs,
+  type MemberRole,
+  type MembershipRole,
+} from "@/db/schema";
 import { isUuid, withUserDbFor, type SessionUser } from "@/server/access";
 
 import type { HistoryEntry } from "./loop";
@@ -21,7 +26,11 @@ import type { AssistantStatus, AssistantUsage, ToolCallRecord, Verification } fr
 
 /** Största storlek på ett verktygsresultat i loggen (resten kortas). */
 const MAX_RESULT_CHARS = 60_000;
-/** Antal tidigare frågor i samtalet som skickas med som historik. */
+/**
+ * Antal tidigare frågor i samtalet som skickas med som historik i textläget (äldre samtal,
+ * eller när roll eller verktyg bytts). I ordagrant läge skickas hela transkriptet och långa
+ * samtal komprimeras av API:t.
+ */
 export const HISTORY_LIMIT = 6;
 
 export interface NewLogEntry {
@@ -38,7 +47,17 @@ export interface NewLogEntry {
   readonly usage: AssistantUsage;
   readonly error: string | null;
   readonly durationMs: number;
+  /** Meddelandena som frågan lade till, oförändrade (ordagrann historik). */
+  readonly transcript?: readonly unknown[];
+  /** Extra fält i usage (historikläge, refusal-kategori). */
+  readonly meta?: Readonly<Record<string, unknown>>;
 }
+
+/**
+ * Största transkript som sparas (tecken JSON). Ett större sparas inte: nästa fråga i samtalet
+ * får då tidigare frågor som text (textläget), i stället för att klippa i historiken.
+ */
+export const MAX_TRANSCRIPT_CHARS = 1_500_000;
 
 /** Ett verktygsanrop i loggen: resultatet kortas om det är mycket stort. */
 function compactCall(call: ToolCallRecord): ToolCallRecord {
@@ -65,7 +84,9 @@ export function visibleRowRoles(role: MembershipRole): MemberRole[] {
 export async function insertLogFor(user: SessionUser, entry: NewLogEntry): Promise<string> {
   const toolCalls = JSON.stringify(entry.toolCalls.map(compactCall));
   const verification = JSON.stringify({ ...entry.verification });
-  const usage = JSON.stringify({ ...entry.usage });
+  const usage = JSON.stringify({ ...entry.usage, ...(entry.meta ?? {}) });
+  const rawTranscript = JSON.stringify(entry.transcript ?? []);
+  const transcript = rawTranscript.length <= MAX_TRANSCRIPT_CHARS ? rawTranscript : "[]";
   return withUserDbFor(user, async (tx) => {
     const [row] = await tx.execute<{ id: string }>(sql`
       select private.insert_assistant_log(
@@ -81,7 +102,8 @@ export async function insertLogFor(user: SessionUser, entry: NewLogEntry): Promi
         ${verification}::jsonb,
         ${usage}::jsonb,
         ${entry.error ? entry.error.slice(0, 2000) : null},
-        ${Math.max(0, Math.round(entry.durationMs))}::integer
+        ${Math.max(0, Math.round(entry.durationMs))}::integer,
+        ${transcript}::jsonb
       ) as id`);
     if (!row?.id) throw new Error("assistant_logs: raden sparades inte.");
     return row.id;
@@ -239,4 +261,143 @@ export async function getLogFor(
       .limit(1),
   );
   return row ? toRecord(row) : null;
+}
+
+// ---------------------------------------------------------------------------
+// Assistenten v2: samtal och ordagrann historik
+// ---------------------------------------------------------------------------
+
+/** Samtalets frysta sammanhang (assistant_conversations). */
+export interface ConversationRecord {
+  readonly id: string;
+  readonly role: MembershipRole;
+  readonly model: string;
+  readonly toolsHash: string;
+  readonly systemContext: string;
+  readonly questions: number;
+}
+
+/** Användarens eget samtal, eller null. */
+export async function getConversationFor(
+  user: SessionUser,
+  organizationId: string,
+  conversationId: string,
+): Promise<ConversationRecord | null> {
+  if (!isUuid(conversationId)) return null;
+  const [row] = await withUserDbFor(user, (tx) =>
+    tx
+      .select()
+      .from(assistantConversations)
+      .where(
+        and(
+          eq(assistantConversations.organizationId, organizationId),
+          eq(assistantConversations.id, conversationId),
+          eq(assistantConversations.userId, user.userId),
+        ),
+      )
+      .limit(1),
+  );
+  return row
+    ? {
+        id: row.id,
+        role: row.role,
+        model: row.model,
+        toolsHash: row.toolsHash,
+        systemContext: row.systemContext,
+        questions: row.questions,
+      }
+    : null;
+}
+
+/**
+ * Startar ett samtal med fryst sammanhang (private.start_assistant_conversation). false om
+ * id:t redan används (av någon annan, eller ett samtidigt anrop).
+ */
+export async function startConversationFor(
+  user: SessionUser,
+  entry: {
+    organizationId: string;
+    conversationId: string;
+    role: MemberRole;
+    model: string;
+    toolsHash: string;
+    systemContext: string;
+    title: string;
+  },
+): Promise<boolean> {
+  if (!isUuid(entry.conversationId)) return false;
+  return withUserDbFor(user, async (tx) => {
+    const [row] = await tx.execute<{ ok: boolean }>(sql`
+      select private.start_assistant_conversation(
+        ${entry.conversationId}::uuid, ${entry.organizationId}::uuid,
+        ${entry.role}::public.member_role, ${entry.model}, ${entry.toolsHash},
+        ${entry.systemContext}, ${entry.title.slice(0, 200)}
+      ) as ok`);
+    return row?.ok === true;
+  });
+}
+
+/** Tidigare frågor i samtalet, ordagrant (transkripten i ordning). */
+export interface TranscriptHistory {
+  /** Alla tidigare frågor har ett transkript: ordagrant läge går att använda. */
+  readonly complete: boolean;
+  readonly messages: unknown[];
+  /** Verktygsresultaten bakom tidigare svar (underlag i kontrollen). */
+  readonly sources: unknown[];
+  /** När den senaste frågan sparades (för åtgärder som avgjorts sedan dess). */
+  readonly lastAt: Date | null;
+  readonly count: number;
+}
+
+/**
+ * Transkripten från användarens tidigare frågor i samtalet, äldst först. Bara rader som
+ * rollen får se nu. `complete` är false om någon fråga saknar transkript (äldre loggar, ett
+ * fel eller ett för stort transkript): då används textläget.
+ */
+export async function loadTranscriptFor(
+  user: SessionUser,
+  organizationId: string,
+  conversationId: string,
+  options: RoleFilter = {},
+): Promise<TranscriptHistory> {
+  if (!isUuid(conversationId)) {
+    return { complete: true, messages: [], sources: [], lastAt: null, count: 0 };
+  }
+  const rows = await withUserDbFor(user, (tx) =>
+    tx
+      .select()
+      .from(assistantLogs)
+      .where(
+        and(
+          eq(assistantLogs.organizationId, organizationId),
+          eq(assistantLogs.conversationId, conversationId),
+          eq(assistantLogs.userId, user.userId),
+          roleCondition(options),
+        ),
+      )
+      .orderBy(asc(assistantLogs.createdAt))
+      .limit(200),
+  );
+  const messages: unknown[] = [];
+  const sources: unknown[] = [];
+  let complete = true;
+  for (const row of rows) {
+    const t = Array.isArray(row.transcript) ? row.transcript : [];
+    // Frågor som avbröts, felade eller avböjdes har inget transkript och hoppas över; en
+    // besvarad fråga utan transkript gör att textläget används.
+    if (t.length === 0) {
+      if (row.status === "answered" || row.status === "unverified") complete = false;
+      continue;
+    }
+    messages.push(...t);
+    const calls = (Array.isArray(row.toolCalls) ? row.toolCalls : []) as ToolCallRecord[];
+    sources.push(row.question, ...calls.filter((c) => c.ok).map((c) => c.result));
+  }
+  return {
+    complete,
+    messages,
+    sources,
+    lastAt: rows.length > 0 ? rows[rows.length - 1]!.createdAt : null,
+    count: rows.length,
+  };
 }

@@ -75,6 +75,11 @@ const OWN_ROW_ONLY = ["profiles", "memberships"];
  */
 const VIEWER_OWN_ROWS_ONLY = [
   "alert_deliveries",
+  // Assistenten v2: samtal, åtgärder och påminnelser är egna rader; minnet bara ägare/admin.
+  "assistant_actions",
+  "assistant_conversations",
+  "assistant_memories",
+  "reminders",
   "alert_subscriptions",
   // AI-rådgivaren: körningar och förslag syns bara för ägare och admin.
   "ai_runs",

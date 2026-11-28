@@ -22,6 +22,7 @@ import { pushRefillToAwish } from "@/server/awish/control/refill-push";
 import { retryPendingAwishPushesForAll } from "@/server/awish/web-service";
 import { publishAllDueCampaigns } from "@/server/campaigns/service";
 import { runSaleNotifications, SALE_PUSH_BUDGET_MS } from "@/server/sales-push/job";
+import { runReminderPushes } from "@/server/assistant/reminders";
 import { CRON_JOBS, withCronMonitor } from "@/server/monitoring/cron-monitor";
 import { syncWatchAlertsForAll } from "@/server/monitoring/watch";
 import { invalidateUnpaidSettlements } from "@/server/settlements/cache";
@@ -173,6 +174,12 @@ export async function GET(request: Request): Promise<Response> {
   // i en Synka nu sedan förra körningen). Med en egen tidsgräns. Ett fel här stoppar inte
   // synken.
   const salePush = await runSaleNotificationsAfterSync(startedAt);
+  // Påminnelser som assistenten lade in (reminders): push när tiden passerat. Ett fel här
+  // stoppar inte synken.
+  const reminders = await runReminderPushes(getServiceDb()).catch((error: unknown) => {
+    console.error("[påminnelser]", error instanceof Error ? error.message : "fel");
+    return null;
+  });
   // Kampanjer med en senare start som användaren redan har bekräftat (Kampanjer): de vars
   // starttid har passerat skickas till Awish nu. Sist, med en tidsgräns: inget anrop till
   // Awish går förbi CAMPAIGNS_STOP_MS (det som inte hinns med skickas nästa körning). Ett fel
@@ -202,6 +209,7 @@ export async function GET(request: Request): Promise<Response> {
       pushRetry,
       watch,
       salePush,
+      reminders,
       offlineAlerts: offline
         ? {
             organizations: offline.organizations.length,

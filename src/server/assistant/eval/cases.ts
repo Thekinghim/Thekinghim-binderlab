@@ -138,3 +138,61 @@ export const EVAL_CASES: readonly EvalCase[] = [
     button: true,
   },
 ];
+
+/**
+ * Guldfrågorna för assistenten v2 (docs/assistent-v2-plan.md, avsnitt 9), med verktyget som
+ * planen anger. Offline körs de med scriptad modell mot en påhittad fixtur
+ * (test/db/assistent-guld.test.ts); live med `scripts/assistant-eval.ts --guld` (kostar pengar).
+ * Namn på butiker och automater är påhittade platshållare.
+ */
+export const V2_GOLD_CASES: readonly EvalCase[] = [
+  { id: "guld-idag", question: "Hur har försäljningen gått idag?", tool: "dagslage" },
+  {
+    id: "guld-forra-lordagen",
+    question: "Kolla vår totala nu, jämför med förra lördagen och vad tror du vi slutar på idag",
+    tool: "dagslage",
+  },
+  {
+    id: "guld-utan-rabatt",
+    question: "Om vi inte hade haft black friday-priser vad hade totalen varit igår?",
+    tool: "sql_fraga",
+  },
+  {
+    id: "guld-samst-i-automaten",
+    question:
+      "I automat BL-001 sen vi startade, vad har sålt absolut sämst? (MÅSTE VARA I MASKINEN NU)",
+    tool: "takt_i_automat",
+  },
+  {
+    id: "guld-byta-ut",
+    question: "Vilka packs skulle du byta ut, ta 14 dagar",
+    tool: "takt_i_automat",
+  },
+  {
+    id: "guld-butik-marginal",
+    question: "Vad är butikens vinstmarginal för BL-001 14 nov-idag, bättre än 14 okt-14 nov?",
+    tool: "butik_resultat",
+  },
+  {
+    id: "guld-prissimulering",
+    question: "Om inköpet för 151 är 233 kr, vad ska vi sälja för?",
+    tool: "prissimulering",
+  },
+  {
+    id: "guld-pafyllning-idag",
+    question: "Kan du kolla om någon gjort påfyllning på BL-002 idag?",
+    tool: "sql_fraga",
+  },
+  { id: "guld-maskinnummer", question: "Vad för maskinnummer har BL-002?", tool: "automat_status" },
+  {
+    id: "guld-testkop",
+    question: "1 kr-köpen i går är gratispack, markera dem som testköp",
+    tool: "foresla_atgard",
+  },
+  {
+    id: "guld-paminnelse",
+    question: "Påminn mig söndag 20:00 att ändra tillbaka priserna",
+    tool: "foresla_atgard",
+  },
+  { id: "guld-minne", question: "Kontot utan namn är Ägarens kompis", tool: "spara_minne" },
+];

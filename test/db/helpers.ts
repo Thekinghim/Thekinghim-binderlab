@@ -849,6 +849,32 @@ export async function seedTenantFixture(ownerArg?: TestUser): Promise<TenantFixt
         'Vilken automat tjänade mest i mars?', 'Automat 1 (BL-001).', 'answered',
         'local', 'lokal-testmodell', '[]'::jsonb, '{}'::jsonb, '{}'::jsonb, null, 0
       )`);
+    // Assistenten v2 (20270102000100_assistent_v2.sql): ett samtal och ett åtgärdsförslag
+    // (bara via servern), ett minne och en påminnelse.
+    const conversationId = randomUUID();
+    await tx.execute(sql`
+      select private.start_assistant_conversation(
+        ${conversationId}::uuid, ${orgId}::uuid, 'owner'::public.member_role,
+        'lokal-testmodell', 'test', 'Organisation: test.', 'Fråga'
+      )`);
+    await tx.execute(sql`
+      select private.propose_assistant_action(
+        ${orgId}::uuid, ${conversationId}::uuid, 'paminnelse',
+        '{"text":"Ändra tillbaka priserna"}'::jsonb, 'Påminnelse: ändra tillbaka priserna',
+        '[]'::jsonb, 30
+      )`);
+    await tx.insert(s.assistantMemories).values({
+      ...org,
+      text: "Vi kör alltid 50/50 med nya butiker",
+      kind: "preferens",
+    });
+    await tx.insert(s.reminders).values({
+      ...org,
+      userId: owner.id,
+      text: "Ändra tillbaka priserna",
+      dueAt: new Date("2025-03-16T19:00:00Z"),
+      source: "assistant",
+    });
     // Marknad (20261102122500_marknad_market_intelligence.sql): ett släpp med fastställd
     // fördelning, ett leverantörspris, fackfördelning, en genomförd sortimentsändring och
     // ett pristest.

@@ -55,6 +55,7 @@ import {
 import { todayIn, toIsoDate } from "@/components/shell/period-state";
 import { costLinesFrom, type CostLines } from "@/lib/cost-lines";
 import { loadCoverage } from "@/server/alerts/inputs";
+import { queryDueReminders, reminderTodos } from "@/server/assistant/reminders";
 import { isDemoOrganization } from "@/server/demo/guard";
 import { queryPeriodRefunds } from "@/server/data/core/queries";
 import { weekShapesInRequest } from "@/server/data/week-shapes";
@@ -944,8 +945,12 @@ export async function loadTodoStateFor(
     }
 
     const computed = computeTodos(input, now, { weekShares: await shapesP });
+    // Påminnelser som assistenten lade in (egna, tiden har passerat): överst.
+    const reminders = economy
+      ? reminderTodos(await queryDueReminders(tx, orgId, viewer.user.userId, now), timeZone)
+      : [];
     const visible = economy
-      ? computed
+      ? [...reminders, ...computed]
       : computed.filter((t) => REFILLER_TODO_KINDS.has(t.kind)).map(withoutEconomy);
     const items = applyDismissals(visible, dismissals);
     const shown = new Set(items.map((t) => t.key));

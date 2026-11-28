@@ -54,6 +54,71 @@ export const assistantLogs = pgTable("assistant_logs", {
   durationMs: integer("duration_ms").notNull().default(0),
   createdAt: ts("created_at").notNull().defaultNow(),
   createdBy: uuid("created_by"),
+  /**
+   * Meddelandena som lades till under frågan, oförändrade (20270102000100_assistent_v2.sql).
+   * Skickas tillbaka i nästa fråga i samtalet.
+   */
+  transcript: jsonb("transcript").$type<unknown[]>().notNull().default([]),
+});
+
+// ---------------------------------------------------------------------------
+// Assistenten v2 (20270102000100_assistent_v2.sql): samtal, minne och åtgärder. Samtal och
+// åtgärder skrivs bara av servern via security definer-funktioner i private.
+// ---------------------------------------------------------------------------
+
+/** Ett samtal: systemsammanhanget fryst när samtalet började. */
+export const assistantConversations = pgTable("assistant_conversations", {
+  id: uuid("id").primaryKey(),
+  organizationId: uuid("organization_id").notNull(),
+  userId: uuid("user_id"),
+  role: memberRoleRef("role").notNull(),
+  model: text("model").notNull(),
+  toolsHash: text("tools_hash").notNull(),
+  systemContext: text("system_context").notNull(),
+  title: text("title").notNull().default(""),
+  questions: integer("questions").notNull().default(0),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  createdBy: uuid("created_by"),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+export type AssistantMemoryKind = "namn" | "kostnad" | "preferens" | "fakta";
+
+/** Organisationens minne (ägare och admin). */
+export const assistantMemories = pgTable("assistant_memories", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").notNull(),
+  text: text("text").notNull(),
+  kind: text("kind").$type<AssistantMemoryKind>().notNull(),
+  sourceLogId: uuid("source_log_id"),
+  archivedAt: ts("archived_at"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  createdBy: uuid("created_by"),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+export type AssistantActionKind =
+  "testkop_markera" | "testkop_avmarkera" | "inkopspris" | "kundpris" | "paminnelse";
+export type AssistantActionStatus = "proposed" | "running" | "done" | "failed" | "cancelled";
+
+/** En åtgärd som assistenten föreslog och användaren bekräftar eller avbryter. */
+export const assistantActions = pgTable("assistant_actions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").notNull(),
+  userId: uuid("user_id"),
+  conversationId: uuid("conversation_id"),
+  kind: text("kind").$type<AssistantActionKind>().notNull(),
+  params: jsonb("params").$type<Record<string, unknown>>().notNull(),
+  summary: text("summary").notNull(),
+  preview: jsonb("preview").$type<unknown[]>().notNull().default([]),
+  status: text("status").$type<AssistantActionStatus>().notNull().default("proposed"),
+  expiresAt: ts("expires_at").notNull(),
+  decidedAt: ts("decided_at"),
+  result: jsonb("result"),
+  error: text("error"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  createdBy: uuid("created_by"),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
 });
 
 // ---------------------------------------------------------------------------

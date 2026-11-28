@@ -82,6 +82,24 @@ beforeAll(async () => {
   refiller = await viewerFor(await createMember(fx.orgId, "refiller"), fx.orgId);
 });
 
+/** Systemprompten och frågans sammanhang (första användarmeddelandet) som text. */
+function promptText(request: {
+  system: readonly { text: string }[];
+  messages: readonly { role: string; content?: unknown }[];
+}): string {
+  const first = request.messages.find((m) => m.role === "user");
+  const content = first?.content;
+  const user =
+    typeof content === "string"
+      ? content
+      : Array.isArray(content)
+        ? content
+            .map((b) => (b && typeof b === "object" && "text" in b ? String(b.text) : ""))
+            .join("\n")
+        : "";
+  return [...request.system.map((b) => b.text), user].join("\n");
+}
+
 describe("askAssistant med mockad klient", () => {
   it("svaret skrivet före foresla_knapp blir svaret när slutvarvet är tomt", async () => {
     const client = mockClient((request, turn) => {
@@ -160,8 +178,8 @@ describe("askAssistant med mockad klient", () => {
 
     // Systemprompten har dagens datum och rollen; verktygen är rollens.
     const first = client.requests[0]!;
-    expect(first.system.map((b) => b.text).join("\n")).toContain("2025-03-12");
-    expect(first.tools.map((t) => t.name)).toContain("lonsamhet");
+    expect(promptText(first)).toContain("2025-03-12");
+    expect(first.tools.map((t) => ("name" in t ? t.name : ""))).toContain("lonsamhet");
     // Andra varvet skickar tillbaka assistentens innehåll oförändrat och verktygsresultatet.
     const second = client.requests[1]!;
     expect(second.messages).toHaveLength(3);
@@ -224,7 +242,7 @@ describe("askAssistant med mockad klient", () => {
       config: READY,
       client,
     });
-    expect(client.requests[0]!.tools.map((t) => t.name).sort()).toEqual(
+    expect(client.requests[0]!.tools.map((t) => ("name" in t ? t.name : "")).sort()).toEqual(
       [
         "att_gora",
         "automat_status",
@@ -233,6 +251,7 @@ describe("askAssistant med mockad klient", () => {
         "hitta",
         "lager",
         "rackvidd",
+        "rakna",
         "salda_pack",
         "vart_lager",
       ].sort(),
@@ -280,17 +299,18 @@ describe("askAssistant med mockad klient", () => {
     expect(results[0]!.call.summary).toBe("Ogiltiga parametrar.");
   });
 
-  it("följdfrågan får tidigare fråga och svar i samtalet som historik", async () => {
+  it("följdfrågan får tidigare fråga och svar i samtalet ordagrant", async () => {
     const conversationId = randomUUID();
     const answerOnce = (text: string) =>
       mockClient(() => scriptedMessage("claude-opus-5-5", [textBlock(text)]));
+    const firstClient = answerOnce("Hej! Fråga om er data.");
     await collect({
       viewer: owner,
       question: "Hej",
       conversationId,
       now: NOW,
       config: READY,
-      client: answerOnce("Hej! Fråga om er data."),
+      client: firstClient,
     });
     const second = answerOnce("Ja.");
     await collect({
@@ -301,11 +321,18 @@ describe("askAssistant med mockad klient", () => {
       config: READY,
       client: second,
     });
-    expect(second.requests[0]!.messages).toEqual([
-      { role: "user", content: "Hej" },
-      { role: "assistant", content: "Hej! Fråga om er data." },
-      { role: "user", content: "Och sedan?" },
-    ]);
+    const messages = second.requests[0]!.messages;
+    expect(messages).toHaveLength(3);
+    // Första frågan skickas exakt som den skickades (sammanhanget + frågan), och svaret
+    // som det kom tillbaka (innehållsblocken, inte bara texten).
+    expect(messages[0]).toEqual(firstClient.requests[0]!.messages[0]);
+    expect(messages[1]).toEqual({
+      role: "assistant",
+      content: [{ type: "text", text: "Hej! Fråga om er data.", citations: null }],
+    });
+    expect(JSON.stringify(messages[2])).toContain("Och sedan?");
+    // Systemprompten är byte för byte densamma i båda frågorna.
+    expect(second.requests[0]!.system).toEqual(firstClient.requests[0]!.system);
   });
 
   it("stannar efter högst MAX_TURNS varv", async () => {
@@ -467,7 +494,7 @@ describe("askAssistant med mockad klient", () => {
     expect(done.answer).toBe("Klart.");
   });
 
-  it("perioden som är vald i panelen följer med i systemprompten", async () => {
+  it("perioden som är vald i panelen följer med i frågans sammanhang", async () => {
     const client = mockClient(() => scriptedMessage("claude-opus-5-5", [textBlock("Ok.")]));
     await collect({
       viewer: owner,
@@ -478,7 +505,7 @@ describe("askAssistant med mockad klient", () => {
       client,
       shellParams: { period: "7d" },
     });
-    const system = client.requests[0]!.system.map((b) => b.text).join("\n");
+    const system = promptText(client.requests[0]!);
     expect(system).toMatch(/Vald period i panelen: 7 dagar, 2025-03-\d{2} till 2025-03-1\d\./);
 
     const without = mockClient(() => scriptedMessage("claude-opus-5-5", [textBlock("Ok.")]));
@@ -490,9 +517,7 @@ describe("askAssistant med mockad klient", () => {
       config: READY,
       client: without,
     });
-    expect(without.requests[0]!.system.map((b) => b.text).join("\n")).not.toContain(
-      "Vald period i panelen",
-    );
+    expect(promptText(without.requests[0]!)).not.toContain("Vald period i panelen");
   });
 
   it("vyknappen Visa butikernas andel: AI:n räknar som sidan, ?andel i adressen före kakan", async () => {
@@ -514,7 +539,7 @@ describe("askAssistant med mockad klient", () => {
         { type: "tool_result" }
       >;
       const profit = call.call.figures.find((f) => f.label === "Vinst")?.value;
-      const system = client.requests[0]!.system.map((b) => b.text).join("\n");
+      const system = promptText(client.requests[0]!);
       return { profit, shown: system.includes("Butikernas andel visas") };
     }
     const off = await ask("", false);

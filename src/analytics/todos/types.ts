@@ -261,7 +261,9 @@ export type TodoKind =
   | "mystery-cost"
   | "price-advice"
   | "team"
-  | "stock-count";
+  | "stock-count"
+  // Påminnelser (tabellen reminders, assistenten v2). Läggs till av laddaren, inte av reglerna.
+  | "reminder";
 
 /** Brådskenivå: 'now' (gör i dag), 'soon' (de närmaste dagarna), 'later' (när tid finns). */
 export type TodoLevel = "now" | "soon" | "later";

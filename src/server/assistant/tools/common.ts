@@ -39,6 +39,13 @@ export interface ToolContext {
    * butik drar alltid sin andel (loadDomainInputFor med storeId).
    */
   readonly storeShare?: boolean;
+  /**
+   * Organisationen är en demo (organizations.is_demo). Då finns inga verktyg för fri analys,
+   * åtgärder, minne eller webben: demokunden ser bara de fasta verktygen.
+   */
+  readonly demo?: boolean;
+  /** Samtalet frågan hör till (åtgärdsförslag knyts till det). */
+  readonly conversationId?: string;
   /** Stamdata (titlar, automater, butiker, placeringar), läst en gång per fråga. */
   master(): Promise<MasterData>;
 }
@@ -56,6 +63,30 @@ export interface ToolOutput {
    * knapp skriver data, användaren klickar själv.
    */
   readonly actions?: readonly ToolLink[];
+  /** Ett åtgärdsförslag som visas som ett kort med Bekräfta/Avbryt (foresla_atgard). */
+  readonly proposal?: ActionProposal;
+  /** Ett minne som sparades (spara_minne), visas som "Sparat i minnet · Ångra". */
+  readonly memory?: SavedMemory;
+  /** Följdfrågor som visas som chips under svaret (foresla_knapp). */
+  readonly followups?: readonly string[];
+}
+
+/** Ett ord om vad som föreslås, som det visas i kortet. */
+export interface ActionProposal {
+  readonly id: string;
+  readonly kind: string;
+  readonly summary: string;
+  /** Raderna som berörs (t.ex. order), byggda ur databasen. */
+  readonly preview: readonly string[];
+  readonly expiresAt: string;
+  /** En varning som kräver ett extra tryck (t.ex. ett ovanligt inköpspris). */
+  readonly warning?: string | null;
+}
+
+export interface SavedMemory {
+  readonly id: string;
+  readonly text: string;
+  readonly kind: string;
 }
 
 /** Ett fel som modellen ska få tillbaka som verktygsfel (fel parameter, okänt namn …). */
@@ -82,6 +113,11 @@ export interface AssistantTool<I = Record<string, unknown>> {
   /** Rollerna som får verktyget. Påfyllare får bara lagerverktyg. */
   readonly roles: readonly MemberRole[];
   readonly input: z.ZodType<I>;
+  /**
+   * Finns verktyget i det här sammanhanget (utöver rollen)? T.ex. aldrig i en demo, eller
+   * avstängt med en miljövariabel. Utelämnad = alltid.
+   */
+  readonly available?: (ctx: Pick<ToolContext, "demo" | "role">) => boolean;
   run(ctx: ToolContext, input: I): Promise<ToolOutput>;
 }
 

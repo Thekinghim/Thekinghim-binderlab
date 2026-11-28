@@ -45,11 +45,34 @@ function fold(text: string): string {
 }
 
 /** "I dag är det måndag 2026-11-02" i systemprompten. */
+/**
+ * Systemprompten och sammanhanget i den senaste frågan (datum, sida och period ligger i
+ * användarmeddelandet i v2, i systemprompten i v1).
+ */
+function contextText(request: ModelTurnRequest): string {
+  const parts = request.system.map((b) => b.text);
+  for (let i = request.messages.length - 1; i >= 0; i--) {
+    const m = request.messages[i]!;
+    if (!isQuestion(m)) continue;
+    if (typeof m.content !== "string") {
+      for (const b of m.content ?? []) if (b.type === "text") parts.push(b.text);
+    }
+    break;
+  }
+  return parts.join("\n");
+}
+
 function todayFrom(request: ModelTurnRequest): IsoDate {
-  const text = request.system.map((b) => b.text).join("\n");
+  const text = contextText(request);
   return (
-    /I dag är det \S+ (\d{4}-\d{2}-\d{2})/.exec(text)?.[1] ?? new Date().toISOString().slice(0, 10)
+    /(?:I dag är det|Nu:) \S+ (\d{4}-\d{2}-\d{2})/.exec(text)?.[1] ??
+    new Date().toISOString().slice(0, 10)
   );
+}
+
+/** Namnet på ett verktyg i förfrågan (serververktyg har också namn). */
+function toolNameOf(t: ModelTurnRequest["tools"][number]): string {
+  return "name" in t && typeof t.name === "string" ? t.name : "";
 }
 
 /** Perioden i frågan: en månad, förra veckan, i år eller de senaste 30 dagarna. */
@@ -263,7 +286,7 @@ export function createLocalModelClient(): ModelClient {
           button &&
           !asked &&
           !first.isError &&
-          request.tools.some((t) => t.name === "foresla_knapp")
+          request.tools.some((t) => toolNameOf(t) === "foresla_knapp")
         ) {
           return scriptedMessage(LOCAL_MODEL_NAME, [
             toolUseBlock("foresla_knapp", { knappar: [button] }),
@@ -278,11 +301,11 @@ export function createLocalModelClient(): ModelClient {
         return scriptedMessage(LOCAL_MODEL_NAME, [textBlock(answer)]);
       }
       const question = lastQuestion(request.messages);
-      const system = request.system.map((b) => b.text).join("\n");
+      const system = contextText(request);
       const choice = chooseTool(
         question,
         todayFrom(request),
-        new Set(request.tools.map((t) => t.name)),
+        new Set(request.tools.map(toolNameOf)),
         pagePeriodFrom(system),
       );
       if (!choice) {
