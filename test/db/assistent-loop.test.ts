@@ -134,6 +134,37 @@ describe("askAssistant med mockad klient", () => {
     expect(done.answer).not.toBe("");
   });
 
+  it("en serverstyrd reserv mitt i svaret: avböjda verktygsanrop körs inte och skickas inte tillbaka", async () => {
+    const client = mockClient((_request, turn) => {
+      if (turn === 1) {
+        return scriptedMessage("claude-opus-5", [
+          { type: "thinking", thinking: "", signature: "sig-avbojd" } as never,
+          toolUseBlock("lager", {}, "toolu_avbojd"),
+          {
+            type: "fallback",
+            from: { model: "claude-opus-5-5" },
+            to: { model: "claude-opus-5" },
+            trigger: { type: "refusal" },
+          } as never,
+          textBlock("Jag kan inte svara på det, men fråga gärna något annat."),
+        ]);
+      }
+      return scriptedMessage("claude-opus-5", [textBlock("Inget mer.")]);
+    });
+    const { events } = await collect({
+      viewer: owner,
+      question: "Vad finns i lagret?",
+      conversationId: randomUUID(),
+      now: NOW,
+      config: READY,
+      client,
+    });
+    expect(events.some((e) => e.type === "tool_call")).toBe(false);
+    expect(client.requests).toHaveLength(1);
+    const done = events.at(-1) as Extract<AssistantEvent, { type: "done" }>;
+    expect(done.answer).toMatch(/fråga gärna något annat/);
+  });
+
   it("frågar, kör verktyget, strömmar svaret, kontrollerar talen och loggar", async () => {
     const client = mockClient((request, turn) => {
       if (turn === 1) {

@@ -21,6 +21,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { DomainError } from "@/domain";
 import { AuthorizationError } from "@/server/access";
 
+import { echoContent } from "./echo";
 import { withToolHrefs } from "./links";
 import type {
   ModelClient,
@@ -347,7 +348,10 @@ export async function runAssistant(args: RunArgs): Promise<RunResult> {
       }
     }
 
-    const toolUses = message.content.filter(
+    // Innehållet som det skickas tillbaka (echo.ts): ordagrant, utom det avböjda partiella
+    // svaret före en serverstyrd reserv. Verktygsanrop före reserven körs aldrig.
+    const content = echoContent(message.content);
+    const toolUses = content.filter(
       (b): b is Anthropic.Beta.BetaToolUseBlock => b.type === "tool_use",
     );
 
@@ -362,13 +366,13 @@ export async function runAssistant(args: RunArgs): Promise<RunResult> {
       break;
     }
     if (message.stop_reason === "pause_turn") {
-      messages.push({ role: "assistant", content: message.content });
+      messages.push({ role: "assistant", content });
       continue;
     }
     if (toolUses.length === 0) {
       answer = textOf(message) || earlierText;
       status = message.stop_reason === "max_tokens" ? "limit" : "answered";
-      messages.push({ role: "assistant", content: message.content });
+      messages.push({ role: "assistant", content });
       break;
     }
     if (message.stop_reason === "max_tokens") {
@@ -388,7 +392,7 @@ export async function runAssistant(args: RunArgs): Promise<RunResult> {
 
     const turnText = textOf(message);
     if (turnText.trim() !== "") earlierText = turnText;
-    messages.push({ role: "assistant", content: message.content });
+    messages.push({ role: "assistant", content });
     for (const block of toolUses) {
       args.emit({
         type: "tool_call",
