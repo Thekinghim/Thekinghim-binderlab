@@ -16,6 +16,10 @@
  *   antal rader i listor och belopp i öre (…Ore) omräknade till kronor, baspunkter
  *   (…Bp) till procent, tusendelar (…Milli) och tiondelar (…Tiondelar, t.ex. takt per dag)
  *   till hela enheter.
+ * - Tal med decimaler i underlaget godtas också avrundade till 0 och 1 decimal (SQL ger
+ *   1234.5, svaret skriver "1 235 kr"). Kolumner som slutar på _kr och _pct (sql_fraga) är
+ *   redan kronor och procent.
+ * - "kl. 14", "kl. 14–16" och "kl. 14.30" är klockslag, inga tal.
  * - 0 och 1 godtas alltid ("1 automat").
  *
  * Ren modul utan databas och utan "server-only" (testas i verify.test.ts).
@@ -57,6 +61,8 @@ const NOT_NUMBERS: RegExp[] = [
   /\b\d{4}-\d{2}(?:-\d{2})?\b/g,
   // Klockslag: 09:05
   /\b\d{1,2}:\d{2}\b/g,
+  // Klockslag efter "kl.": kl. 14, kl. 14–16, kl 14.30
+  /\bkl\.?\s?\d{1,2}(?:[.:]\d{2})?(?:\s?[–-]\s?\d{1,2}(?:[.:]\d{2})?)?(?!\d)/giu,
   // Dagar och intervall före en månad: "1 okt.", "1–30 nov.", "3 okt. – 1 nov."
   new RegExp(
     `\\b\\d{1,2}(?:${SPACE}?[–-]${SPACE}?\\d{1,2})?${SPACE}?${MONTH}(?!\\p{L})\\.?`,
@@ -126,9 +132,18 @@ function round(value: number): number {
   return Math.sign(value) * Math.round(Math.abs(value));
 }
 
+/** Talet och, om det har decimaler, avrundat till 0 och 1 decimal. */
+function addRounded(set: Set<string>, value: number): void {
+  add(set, value);
+  if (!Number.isInteger(value)) {
+    add(set, round(value));
+    add(set, round(value * 10) / 10);
+  }
+}
+
 /** Lägger till varianter som ett belopp/en andel kan skrivas som i svaret (med tecken). */
 function addDerived(set: Set<string>, key: string, value: number): void {
-  add(set, value);
+  addRounded(set, value);
   if (/ore$/i.test(key)) {
     add(set, value / 100);
     add(set, round(value / 100));
@@ -157,7 +172,7 @@ export function collectNumbers(sources: readonly unknown[]): Set<string> {
     } else if (typeof value === "string") {
       for (const token of extractNumbers(value, { skipDates: false })) {
         const n = parseSwedishNumber(token);
-        if (n !== null) add(set, n);
+        if (n !== null) addRounded(set, n);
       }
       // Datumdelar, så att "13 okt." i svaret inte behövs men ändå godtas om de räknas.
       for (const m of value.matchAll(/\b(\d{4})-(\d{2})(?:-(\d{2}))?\b/g)) {

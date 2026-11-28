@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import { assistantConfigFrom } from "./config";
-import { contextBlock, systemBlocks, SYSTEM_INSTRUCTIONS } from "./prompt";
+import {
+  contextBlock,
+  conversationContext,
+  questionContext,
+  systemBlocks,
+  SYSTEM_INSTRUCTIONS,
+} from "./prompt";
 
 describe("assistantConfigFrom", () => {
   it("utan nyckel: inte konfigurerad, med vad som saknas", () => {
@@ -81,9 +87,38 @@ describe("assistantConfigFrom", () => {
 });
 
 describe("systemprompten", () => {
-  it("kräver att alla tal kommer från verktygen", () => {
-    expect(SYSTEM_INSTRUCTIONS).toContain("Varje tal i ditt svar ska stå i ett verktygsresultat");
-    expect(SYSTEM_INSTRUCTIONS).toContain("Räkna inte själv");
+  it("kräver att alla tal kommer från underlaget och att härledda tal räknas med verktyg", () => {
+    expect(SYSTEM_INSTRUCTIONS).toContain(
+      "Varje tal i ditt svar ska komma från ett verktygsresultat",
+    );
+    expect(SYSTEM_INSTRUCTIONS).toContain("aldrig i huvudet");
+  });
+
+  it("v2: svaret först, tabell eller punkter, rekommendation, rättelser och åtgärder", () => {
+    expect(SYSTEM_INSTRUCTIONS).toContain("Första meningen är svaret");
+    expect(SYSTEM_INSTRUCTIONS).toContain("Du har rätt");
+    expect(SYSTEM_INSTRUCTIONS).toContain("foresla_atgard");
+    expect(SYSTEM_INSTRUCTIONS).toContain("Testköp räknas aldrig");
+    expect(SYSTEM_INSTRUCTIONS).not.toContain("Inga tabeller");
+  });
+
+  it("samtalets sammanhang har inget datum (det ligger i frågan) och minnet som data", () => {
+    const text = conversationContext({
+      organizationName: "Org",
+      role: "owner",
+      timeZone: "Europe/Stockholm",
+      dataStart: "2026-10-14",
+      memory: "- [namn] Kontot utan namn är X",
+      fullTools: true,
+    });
+    expect(text).not.toMatch(/\d{4}-\d{2}-\d{2}.*I dag/);
+    expect(text).toContain("<minne>");
+    const q = questionContext({
+      now: new Date("2026-11-28T13:32:00Z"),
+      today: "2026-11-28",
+      timeZone: "Europe/Stockholm",
+    });
+    expect(q).toContain("Nu: lördag 2026-11-28 kl. 14:32");
   });
 
   it("sammanhanget har organisation, roll, veckodag och datum", () => {

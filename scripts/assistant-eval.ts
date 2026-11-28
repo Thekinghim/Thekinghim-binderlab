@@ -51,7 +51,13 @@ async function main(): Promise<void> {
   const { sql } = await import("drizzle-orm");
   const { getServiceDb, closeServiceDb } = await import("../src/db/client");
   const { listOrganizationsFor } = await import("../src/server/access");
-  const { EVAL_CASES, EVAL_NOW } = await import("../src/server/assistant/eval/cases");
+  const {
+    EVAL_CASES: BASE_CASES,
+    EVAL_NOW,
+    V2_GOLD_CASES,
+  } = await import("../src/server/assistant/eval/cases");
+  // --guld: guldfrågorna för assistenten v2 i stället för grundfrågorna.
+  const EVAL_CASES = process.argv.includes("--guld") ? V2_GOLD_CASES : BASE_CASES;
   const { pageContextFromUrl } = await import("../src/server/assistant/page-context");
   const { askAssistant } = await import("../src/server/assistant/service");
   const { costOre, budgetFrom } = await import("../src/server/assistant/advisor/pricing");

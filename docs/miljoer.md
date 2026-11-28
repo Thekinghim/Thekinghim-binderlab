@@ -177,6 +177,8 @@ läser via serverladdarna som användaren (RLS) och räknar med `@/domain` och `
 | `ANTHROPIC_API_KEY`     | Nyckeln till Claude API. HEMLIG, bara på servern.                                                                    |
 | `ANTHROPIC_MODEL_CHAT`  | `claude-opus-5-5` (standard) eller `claude-sonnet-5-5`. Inget annat godtas. `ANTHROPIC_MODEL` gäller som äldre namn. |
 | `ANTHROPIC_EFFORT_CHAT` | `high` (standard), `medium` eller `low`.                                                                             |
+| `ASSISTANT_SQL`         | `off` stänger av assistentens läs-SQL (`sql_fraga`). Standard på för ägare och admin, aldrig i demon.                |
+| `ASSISTANT_WEB`         | `off` stänger av assistentens webbsökning. Standard på för ägare och admin, aldrig i demon.                          |
 
 - **Utan nyckel** visar sidan "Assistenten kräver ANTHROPIC_API_KEY", frågefältet är
   avstängt och inget skickas någonstans.

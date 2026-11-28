@@ -9,6 +9,8 @@
 
 import "server-only";
 
+import { createHash } from "node:crypto";
+
 import Anthropic from "@anthropic-ai/sdk";
 
 import { periodChoices } from "@/components/shell/period-state";
@@ -25,22 +27,37 @@ import {
 import { resolveAppPeriod } from "@/server/data/core/period";
 import { ALL_ROLES, type MasterData } from "@/server/data/core/types";
 
+import { isDemoFor } from "@/server/demo/guard";
+
+import { decidedActionsFor } from "./actions-service";
 import { budgetState, isDemoBlocked } from "./advisor/service";
 import { getAssistantConfig, type AssistantConfig } from "./config";
 import { createLocalModelClient } from "./local-model";
-import { insertLogFor, loadConversationFor } from "./log";
+import {
+  getConversationFor,
+  insertLogFor,
+  loadConversationFor,
+  loadTranscriptFor,
+  startConversationFor,
+} from "./log";
 import { emptyUsage, runAssistant, runToolDirect, type RunResult } from "./loop";
-import { createAnthropicClient, type ModelClient } from "./model-client";
+import { createAnthropicClient, type ModelClient, type ModelMessageParam } from "./model-client";
 import {
   pagePromptText,
-  pageSummaryNote,
   pageWithStoreShare,
   summaryCallFor,
   type PageContext,
 } from "./page-context";
-import { systemBlocks } from "./prompt";
+import { conversationContext, questionContext, systemBlocksFrom } from "./prompt";
 import { QUESTION_MAX_LENGTH, type AssistantEvent, type ToolCallRecord } from "./protocol";
-import { toModelTool, toolsForRole, type AssistantTool, type ToolContext } from "./tools";
+import {
+  modelToolsFor,
+  toolsForRole,
+  webSearchFor,
+  type AssistantTool,
+  type ToolContext,
+} from "./tools";
+import { loadMemoriesFor, memoryPromptText } from "./tools/memory";
 import { periodText } from "./tools/common";
 
 export interface AskArgs {
@@ -212,24 +229,79 @@ export async function askAssistant(args: AskArgs): Promise<AskResult> {
 
   // "Visa butikernas andel" som sidan räknade det: ?andel i sidans adress går före kakan.
   const page = args.page ? pageWithStoreShare(args.page, args.storeShare === true) : null;
-  const ctx = toolContextFor(
-    viewer,
-    role,
-    now,
-    page?.vmb === true,
-    page ? page.storeShare === true : args.storeShare === true,
-  );
+  const demo = await isDemoFor(viewer.user, viewer.organization.id).catch(() => true);
+  const ctx = {
+    ...toolContextFor(
+      viewer,
+      role,
+      now,
+      page?.vmb === true,
+      page ? page.storeShare === true : args.storeShare === true,
+    ),
+    demo,
+    conversationId: args.conversationId,
+  };
   const today = ctx.today;
-  const tools = toolsForRole(role);
+  const tools = toolsForRole(role, { demo });
+  const webSearch = webSearchFor(role, { demo });
+  const modelTools = modelToolsFor(tools, { webSearch });
   const client = args.client ?? clientFor(config);
+  const toolsHash = hashTools(client.model, modelTools);
+  const fullTools = tools.some((t) => t.name === "sql_fraga" || t.name === "foresla_atgard");
+  const operator = role === "owner" || role === "admin";
   const shellParams = page ? page.shell : args.shellParams;
-  const [history, dataStart, costLines] = await Promise.all([
-    // Bara rader som rollen får se nu: en nedgraderad användare får ingen ekonomihistorik.
-    loadConversationFor(viewer.user, viewer.organization.id, args.conversationId, { role }),
-    loadDataStartFor(viewer),
-    // Hyra och fasta kostnader: utan dem pratar assistenten inte om dem (bara ekonomiroller).
-    role === "refiller" ? null : loadCostLinesFor(viewer).catch(() => null),
-  ]);
+  const [history, transcriptHistory, conversation, dataStart, costLines, memories] =
+    await Promise.all([
+      // Bara rader som rollen får se nu: en nedgraderad användare får ingen ekonomihistorik.
+      loadConversationFor(viewer.user, viewer.organization.id, args.conversationId, { role }),
+      loadTranscriptFor(viewer.user, viewer.organization.id, args.conversationId, { role }),
+      getConversationFor(viewer.user, viewer.organization.id, args.conversationId),
+      loadDataStartFor(viewer),
+      // Hyra och fasta kostnader: utan dem pratar assistenten inte om dem (bara ekonomiroller).
+      role === "refiller" ? null : loadCostLinesFor(viewer).catch(() => null),
+      operator && !demo ? loadMemoriesFor(viewer).catch(() => []) : Promise.resolve([]),
+    ]);
+
+  // Samtalets frysta sammanhang: byggs när samtalet börjar och skickas sedan byte för byte
+  // likadant. Byter användaren roll, modell eller verktyg mitt i samtalet (eller har samtalet
+  // äldre frågor utan transkript) skickas tidigare frågor som text med ett nytt sammanhang.
+  const freshContext = conversationContext({
+    organizationName: viewer.organization.name,
+    role,
+    timeZone: viewer.organization.timezone,
+    dataStart,
+    costLines,
+    memory: memoryPromptText(memories),
+    fullTools,
+    demo,
+  });
+  let systemContext = freshContext;
+  let historyMode: "verbatim" | "text" = "text";
+  if (conversation) {
+    if (
+      conversation.role === role &&
+      conversation.model === client.model &&
+      conversation.toolsHash === toolsHash &&
+      transcriptHistory.complete
+    ) {
+      systemContext = conversation.systemContext;
+      historyMode = "verbatim";
+    }
+  } else if (transcriptHistory.count === 0) {
+    const started = await startConversationFor(viewer.user, {
+      organizationId: viewer.organization.id,
+      conversationId: args.conversationId,
+      role,
+      model: client.model,
+      toolsHash,
+      systemContext: freshContext,
+      title: args.question.slice(0, 120),
+    }).catch((error) => {
+      console.error("[assistent] samtalet kunde inte sparas:", error);
+      return false;
+    });
+    historyMode = started ? "verbatim" : "text";
+  }
 
   emit({
     type: "start",
@@ -246,37 +318,64 @@ export async function askAssistant(args: AskArgs): Promise<AskResult> {
   });
   const pageContext = page ? await pageContextFor(page, { ctx, tools, period: shellPeriod }) : null;
   for (const record of pageContext?.records ?? []) emit({ type: "tool_result", call: record });
+  const decided = operator
+    ? await decidedActionsFor(viewer, args.conversationId, transcriptHistory.lastAt).catch(() => [])
+    : [];
+  const note = questionContext({
+    now,
+    today,
+    timeZone: viewer.organization.timezone,
+    shellPeriod,
+    page: pageContext?.text ?? null,
+    pageSummary: pageContext?.summary ?? null,
+    actions: decided,
+  });
 
   let result: RunResult;
   let failure: string | null = null;
   const executed: ToolCallRecord[] = [];
   // Räknas upp under loopen: även en avbruten fråga loggas med det den kostade.
   const usage = emptyUsage();
-  try {
-    result = await runAssistant({
+  const run = (mode: "verbatim" | "text", context: string) =>
+    runAssistant({
       client,
       tools,
-      modelTools: tools.map(toModelTool),
+      modelTools,
       ctx,
-      system: systemBlocks({
-        organizationName: viewer.organization.name,
-        role,
-        today,
-        timeZone: viewer.organization.timezone,
-        dataStart,
-        shellPeriod,
-        page: pageContext?.text ?? null,
-        costLines,
-      }),
+      system: systemBlocksFrom(context),
       prefetched: pageContext?.records ?? [],
-      questionNote: pageContext?.summary ? pageSummaryNote(pageContext.summary) : null,
-      history,
+      questionNote: note,
+      history: mode === "text" ? history : [],
+      transcript:
+        mode === "verbatim" ? (transcriptHistory.messages as ModelMessageParam[]) : undefined,
+      priorSources: mode === "verbatim" ? transcriptHistory.sources : [],
+      extraSources: memories.map((m) => m.text),
       question: args.question,
       emit,
       signal: args.signal,
       onToolCall: (record) => executed.push(record),
       usage,
     });
+  try {
+    try {
+      result = await run(historyMode, systemContext);
+    } catch (error) {
+      // Tänkande som inte hör till samma prefix (preserved thinking): ett nytt försök med
+      // historiken som text och nytt sammanhang, loggat (aldrig tyst).
+      if (
+        historyMode === "verbatim" &&
+        transcriptHistory.messages.length > 0 &&
+        error instanceof Anthropic.BadRequestError &&
+        /thinking|signature/i.test(error.message)
+      ) {
+        console.warn("[assistent] ordagrann historik nekades (400), nytt försök som text.");
+        historyMode = "text";
+        emit({ type: "turn", turn: 1 });
+        result = await run("text", freshContext);
+      } else {
+        throw error;
+      }
+    }
   } catch (error) {
     if (!(error instanceof Anthropic.APIError)) {
       console.error("[assistent] frågan avbröts:", error);
@@ -290,6 +389,10 @@ export async function askAssistant(args: AskArgs): Promise<AskResult> {
       usage: { ...usage },
       actions: [],
       model: null,
+      transcript: [],
+      proposals: [],
+      memories: [],
+      followups: [],
     };
   }
 
@@ -311,6 +414,12 @@ export async function askAssistant(args: AskArgs): Promise<AskResult> {
       usage: result.usage,
       error: failure,
       durationMs,
+      // Textläget sparar inget transkript: nästa fråga fortsätter då som text.
+      transcript: historyMode === "verbatim" ? result.transcript : [],
+      meta: {
+        historyMode,
+        ...(result.refusalCategory ? { refusalCategory: result.refusalCategory } : {}),
+      },
     });
   } catch (error) {
     console.error("[assistent] loggen kunde inte sparas:", error);
@@ -329,9 +438,20 @@ export async function askAssistant(args: AskArgs): Promise<AskResult> {
       durationMs,
       actions: result.actions,
       budgetLeft,
+      proposals: result.proposals,
+      memories: result.memories,
+      followups: result.followups,
     });
   }
   return { logId, status: result.status };
+}
+
+/** Hash av modellen och verktygslistan: ändras den mitt i ett samtal används textläget. */
+export function hashTools(model: string, tools: readonly unknown[]): string {
+  return createHash("sha256")
+    .update(JSON.stringify([model, tools]))
+    .digest("hex")
+    .slice(0, 32);
 }
 
 /** Andel av budgeten kvar (0–1), bara när mindre än 20 % är kvar; annars null. */

@@ -1,0 +1,933 @@
+/*
+ * Assistentens chatt: helskärm på telefonen (/assistent), samma samtal i panelen på datorn.
+ * V2-tokens (src/styles/v2.css). Rörelse bara där den säger något: frågan och svaret glider
+ * in en gång, "Tänker …" skimrar medan inget annat händer, knappar trycks ner (0,97).
+ * Bottenraden och --v2-vp-shift ändras inte här; fältet står ovanför bottenraden med samma
+ * mått som Rutt (.v2-rutt .rgo).
+ */
+
+@layer components {
+  /* ---------------------------------------------------------------- sidan */
+  .ai-page .ai-wrap {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 320px;
+    gap: 24px;
+    align-items: start;
+  }
+  .ai-page .ai-side {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    position: sticky;
+    top: 16px;
+  }
+  .ai-chat {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    max-width: 760px;
+    width: 100%;
+    margin: 0 auto;
+    /* Fältet nederst även när samtalet är tomt eller kort. */
+    min-height: calc(100dvh - 140px);
+  }
+  .ai-chat > .ai-turns {
+    padding-top: 4px;
+  }
+  @media (max-width: 900px) {
+    .ai-page .ai-wrap {
+      display: block;
+    }
+    .ai-page .ai-side {
+      display: none;
+    }
+    /* Telefonen: bara samtalet. Raden under rubriken (modell, kontroll) står i Samtal-arket. */
+    .ai-page .v2-sub {
+      display: none;
+    }
+    .ai-chat {
+      min-height: calc(
+        100dvh - 132px - max(0px, env(safe-area-inset-bottom, 0px) - 12px) -
+          env(safe-area-inset-top, 0px)
+      );
+    }
+  }
+
+  /* -------------------------------------------------------------- samtalet */
+  .ai-chat > .ai-turns {
+    margin-bottom: 20px;
+  }
+  .ai-turns {
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .ai-turn {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+  }
+  .ai-q {
+    display: flex;
+    justify-content: flex-end;
+    animation: ai-rise 0.24s var(--v2-ease) both;
+  }
+  .ai-q p {
+    max-width: min(85%, 560px);
+    margin: 0;
+    padding: 9px 14px;
+    border-radius: 18px 18px 6px 18px;
+    background: var(--v2-primary);
+    color: var(--v2-on-primary);
+    font-size: var(--v2-t-lg);
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  .ai-a {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  /* "Tänker …" / "Lönsamhet per automat …" */
+  .ai-working {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    min-height: 24px;
+    font-size: var(--v2-t-md);
+    color: var(--v2-mute);
+    animation: ai-fade 0.3s ease both;
+  }
+  .ai-spark-spin {
+    flex: none;
+    animation: ai-spin 1.6s linear infinite;
+  }
+  .ai-shimmer {
+    background: linear-gradient(
+      90deg,
+      var(--v2-mute) 0%,
+      var(--v2-mute) 35%,
+      var(--v2-off) 50%,
+      var(--v2-mute) 65%,
+      var(--v2-mute) 100%
+    );
+    background-size: 200% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: ai-shimmer 1.8s linear infinite;
+  }
+
+  /* --------------------------------------------------------- svaret (markdown) */
+  .ai-md {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+    font-size: 15px;
+    line-height: 1.55;
+    color: var(--v2-ink);
+    overflow-wrap: anywhere;
+  }
+  @media (max-width: 900px) {
+    .ai-md {
+      font-size: var(--v2-t-lg);
+    }
+  }
+  .ai-md > * {
+    margin: 0;
+  }
+  .ai-md strong {
+    font-weight: 600;
+  }
+  .ai-md .ai-h {
+    font-weight: 600;
+    margin-top: 6px;
+  }
+  .ai-md ul,
+  .ai-md ol {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-left: 1.25em;
+  }
+  .ai-md ul {
+    list-style: disc;
+  }
+  .ai-md ol {
+    list-style: decimal;
+  }
+  .ai-md li::marker {
+    color: var(--v2-faint);
+  }
+  .ai-md code {
+    font-family: var(--v2-code);
+    font-size: 0.88em;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--v2-sel);
+  }
+  .ai-md pre {
+    overflow-x: auto;
+    padding: 10px 12px;
+    border: 1px solid var(--v2-line);
+    border-radius: var(--v2-r-md);
+    background: var(--v2-hover);
+    font-size: var(--v2-t-sm);
+    line-height: 1.5;
+  }
+  .ai-md pre code {
+    padding: 0;
+    background: none;
+  }
+  .ai-md blockquote {
+    padding-left: 12px;
+    border-left: 2px solid var(--v2-line3);
+    color: var(--v2-body2);
+  }
+  .ai-md hr {
+    border: 0;
+    border-top: 1px solid var(--v2-line);
+  }
+  .ai-md a {
+    color: inherit;
+    text-decoration: underline;
+    text-decoration-color: var(--v2-line3);
+    text-underline-offset: 3px;
+  }
+  .ai-unv {
+    text-decoration: underline dashed var(--v2-warn-icon);
+    text-underline-offset: 4px;
+  }
+  /* Markören medan svaret strömmar. */
+  .ai-md-caret > :last-child::after {
+    content: "";
+    display: inline-block;
+    width: 7px;
+    height: 1em;
+    margin-left: 2px;
+    vertical-align: -0.15em;
+    border-radius: 2px;
+    background: var(--v2-ink);
+    animation: ai-blink 1s steps(2) infinite;
+  }
+  .ai-md-caret > .ai-table:last-child::after {
+    display: none;
+  }
+
+  /* Tabeller: egen ruta som rullar i sidled, första kolumnen står kvar. */
+  .ai-table {
+    overflow-x: auto;
+    overflow-wrap: normal;
+    overscroll-behavior-x: contain;
+    border: 1px solid var(--v2-line);
+    border-radius: var(--v2-r-md);
+    background: var(--v2-panel);
+    -webkit-overflow-scrolling: touch;
+  }
+  .ai-table:focus-visible {
+    outline: 2px solid var(--v2-info-icon);
+    outline-offset: 2px;
+  }
+  .ai-table table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: var(--v2-t-md);
+    line-height: 1.35;
+    font-variant-numeric: tabular-nums;
+  }
+  .ai-table th,
+  .ai-table td {
+    padding: 8px 12px;
+    text-align: left;
+    vertical-align: top;
+  }
+  .ai-table th {
+    font-size: var(--v2-t-xs);
+    font-weight: 550;
+    color: var(--v2-mute);
+    background: var(--v2-hover);
+    border-bottom: 1px solid var(--v2-line);
+    white-space: nowrap;
+  }
+  .ai-table td {
+    min-width: 72px;
+    max-width: 240px;
+    border-top: 1px solid var(--v2-line2);
+  }
+  .ai-table tbody tr:first-child td {
+    border-top: 0;
+  }
+  .ai-table [data-align="right"] {
+    text-align: right;
+    white-space: nowrap;
+  }
+  .ai-table th:first-child,
+  .ai-table td:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--v2-panel);
+    min-width: 96px;
+    max-width: 180px;
+  }
+  .ai-table th:first-child {
+    background: var(--v2-hover);
+  }
+
+  /* ------------------------------------------------------------- små rader */
+  .ai-note {
+    margin: 0;
+    font-size: var(--v2-t-sm);
+    color: var(--v2-mute);
+  }
+  .ai-err {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 8px 8px 12px;
+    border-radius: var(--v2-r-md);
+    background: var(--v2-crit-soft);
+    color: var(--v2-crit-text);
+    font-size: var(--v2-t-md);
+  }
+  .ai-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  /* "Sparat i minnet · Ångra" */
+  .ai-mem {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+    width: fit-content;
+    max-width: 100%;
+    margin: 0;
+    padding: 6px 6px 6px 10px;
+    border-radius: var(--v2-r-md);
+    background: var(--v2-info-soft);
+    color: var(--v2-info-text);
+    font-size: var(--v2-t-sm);
+    animation: ai-rise 0.24s var(--v2-ease) both;
+  }
+  .ai-mem-ico {
+    display: inline-flex;
+    flex: none;
+  }
+  .ai-mem-t {
+    min-width: 0;
+  }
+  .ai-mem-t > span {
+    font-weight: 550;
+  }
+  .ai-mem button {
+    min-height: 28px;
+    padding: 0 8px;
+    border-radius: var(--v2-r-sm);
+    font-weight: 550;
+    color: var(--v2-info-text);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    touch-action: manipulation;
+    transition: transform 0.16s var(--v2-ease);
+  }
+  .ai-mem button:active {
+    transform: scale(0.97);
+  }
+  .ai-mem.undone {
+    background: var(--v2-sel);
+    color: var(--v2-mute);
+  }
+  .ai-mem.undone .ai-mem-t > span {
+    text-decoration: line-through;
+    font-weight: 450;
+  }
+  .ai-mem-err {
+    width: 100%;
+    color: var(--v2-crit-text);
+  }
+
+  /* ------------------------------------------------------- åtgärdsförslag */
+  .ai-act {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 14px 16px;
+    border: 1px solid var(--v2-line);
+    border-radius: var(--v2-r-lg);
+    background: var(--v2-panel);
+    box-shadow:
+      0 1px 0 rgb(0 0 0 / 0.04),
+      0 6px 18px rgb(0 0 0 / 0.05);
+    animation: ai-rise 0.26s var(--v2-ease) both;
+    transition:
+      border-color 0.2s ease,
+      background-color 0.2s ease;
+  }
+  .ai-act-eye {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 4px 12px;
+    margin: 0;
+    font-size: var(--v2-t-xs);
+    font-weight: 550;
+    color: var(--v2-mute);
+  }
+  .ai-act-eye > span:first-child {
+    color: var(--v2-ink);
+  }
+  .ai-act-eye > span + span {
+    font-weight: 450;
+    font-variant-numeric: tabular-nums;
+  }
+  .ai-act-sum {
+    margin: 0;
+    font-size: var(--v2-t-lg);
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--v2-ink);
+  }
+  .ai-act-prev {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    padding: 8px 10px;
+    border-radius: var(--v2-r-md);
+    background: var(--v2-hover);
+    list-style: none;
+    font-size: var(--v2-t-sm);
+    line-height: 1.45;
+    color: var(--v2-body2);
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+  .ai-act-prev .more {
+    color: var(--v2-mute);
+  }
+  .ai-act-warn {
+    margin: 0;
+    padding: 8px 10px;
+    border: 1px solid transparent;
+    border-radius: var(--v2-r-md);
+    background: var(--v2-warn-soft);
+    color: var(--v2-warn-text);
+    font-size: var(--v2-t-sm);
+    transition: border-color 0.2s ease;
+  }
+  .ai-act-warn.on {
+    border-color: var(--v2-warn-line);
+    font-weight: 550;
+  }
+  .ai-act-err {
+    margin: 0;
+    font-size: var(--v2-t-sm);
+    color: var(--v2-crit-text);
+  }
+  .ai-act-btns {
+    display: grid;
+    grid-template-columns: 1fr 1.4fr;
+    gap: 8px;
+    margin-top: 4px;
+  }
+  .ai-act-btns .v2-btn {
+    height: 40px;
+    font-size: var(--v2-t-md);
+  }
+  .ai-act-btns .v2-btn.quiet {
+    border-color: var(--v2-line);
+    color: var(--v2-ink);
+  }
+  .ai-act-done {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    font-size: var(--v2-t-md);
+    color: var(--v2-mute);
+    animation: ai-fade 0.2s ease both;
+  }
+  .ai-act[data-state="done"] {
+    border-color: color-mix(in srgb, var(--v2-profit) 35%, var(--v2-line));
+  }
+  .ai-act[data-state="done"] .ai-act-done {
+    color: var(--v2-profit-text);
+    font-weight: 550;
+  }
+  .ai-act[data-state="failed"] .ai-act-done {
+    color: var(--v2-crit-text);
+  }
+  .ai-act:is([data-state="cancelled"], [data-state="expired"]) {
+    box-shadow: none;
+    background: var(--v2-hover);
+  }
+  .ai-act:is([data-state="cancelled"], [data-state="expired"]) .ai-act-sum {
+    color: var(--v2-mute);
+  }
+
+  /* ------------------------------------------------------ underlaget */
+  .ai-meta {
+    font-size: var(--v2-t-sm);
+    color: var(--v2-mute);
+  }
+  .ai-meta > summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+    list-style: none;
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: manipulation;
+  }
+  .ai-meta > summary::-webkit-details-marker {
+    display: none;
+  }
+  .ai-meta .chev {
+    display: inline-block;
+    color: var(--v2-faint);
+    transition: transform 0.2s var(--v2-ease);
+  }
+  .ai-meta[open] .chev {
+    transform: rotate(90deg);
+  }
+  .ai-meta-body {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-top: 4px;
+  }
+  .ai-verify {
+    margin: 0;
+    font-size: var(--v2-t-sm);
+    color: var(--v2-body2);
+  }
+  .ai-tag {
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: 999px;
+    font-size: var(--v2-t-xs);
+    font-weight: 550;
+  }
+  .ai-tag.ok {
+    background: var(--v2-profit-soft);
+    color: var(--v2-profit-text);
+  }
+  .ai-tag.warn {
+    background: var(--v2-warn-soft);
+    color: var(--v2-warn-text);
+  }
+  .ai-sql pre {
+    margin: 6px 0 4px;
+    padding: 10px 12px;
+    overflow-x: auto;
+    border: 1px solid var(--v2-line);
+    border-radius: var(--v2-r-md);
+    background: var(--v2-hover);
+    font-family: var(--v2-code);
+    font-size: var(--v2-t-xs);
+    line-height: 1.5;
+    white-space: pre;
+    color: var(--v2-body2);
+  }
+  @media (pointer: coarse) {
+    .ai-meta > summary {
+      min-height: 44px;
+    }
+  }
+
+  /* --------------------------------------------- följdfrågor och exempel */
+  .ai-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 2px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .ai-chips li {
+    animation: ai-rise 0.24s var(--v2-ease) both;
+  }
+  .ai-chips button {
+    min-height: 36px;
+    padding: 7px 14px;
+    border: 1px solid var(--v2-line);
+    border-radius: 999px;
+    background: var(--v2-panel);
+    color: var(--v2-ink);
+    font-size: var(--v2-t-md);
+    line-height: 1.3;
+    text-align: left;
+    cursor: pointer;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+    transition:
+      transform 0.16s var(--v2-ease),
+      background-color 0.15s ease,
+      border-color 0.15s ease;
+  }
+  .ai-chips button:active {
+    transform: scale(0.97);
+    background: var(--v2-sel);
+  }
+  .ai-chips button:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .ai-chips button:hover:not(:disabled) {
+      border-color: var(--v2-line3);
+      background: var(--v2-hover);
+    }
+  }
+  @media (pointer: coarse) {
+    .ai-chips button {
+      min-height: 44px;
+    }
+  }
+
+  /* Tomt samtal: hälsning och exempel. */
+  .ai-empty {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    margin: auto 0;
+    padding: 24px 0 16px;
+    animation: ai-fade 0.3s ease both;
+  }
+  .ai-empty h2 {
+    margin: 0;
+    font-size: var(--v2-t-xl);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--v2-ink);
+  }
+  .ai-empty p {
+    margin: 4px 0 0;
+    font-size: var(--v2-t-md);
+    color: var(--v2-mute);
+    line-height: 1.45;
+  }
+  .ai-ex {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .ai-ex li {
+    animation: ai-rise 0.26s var(--v2-ease) both;
+  }
+  .ai-ex button {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    min-height: 48px;
+    padding: 10px 14px;
+    border: 1px solid var(--v2-line);
+    border-radius: var(--v2-r-lg);
+    background: var(--v2-panel);
+    color: var(--v2-ink);
+    font-size: var(--v2-t-md);
+    text-align: left;
+    cursor: pointer;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+    transition:
+      transform 0.16s var(--v2-ease),
+      background-color 0.15s ease;
+  }
+  .ai-ex button:active {
+    transform: scale(0.98);
+    background: var(--v2-hover);
+  }
+  .ai-ex button:disabled {
+    opacity: 0.5;
+  }
+  .ai-ex .arr {
+    flex: none;
+    color: var(--v2-faint);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .ai-ex button:hover:not(:disabled) {
+      background: var(--v2-hover);
+    }
+  }
+
+  /* ------------------------------------------------------------ fältet */
+  .ai-compose {
+    position: sticky;
+    bottom: 16px;
+    z-index: 6;
+    /* Fältet står nederst även när samtalet är kort (.ai-chat har skärmens höjd). */
+    margin-top: auto;
+    padding-top: 20px;
+    background: linear-gradient(rgb(241 241 241 / 0), var(--v2-bg) 18px);
+  }
+  @media (max-width: 900px) {
+    .ai-compose {
+      /* Samma mått som Rutt: ovanför bottenraden, följer ViewportPin. */
+      bottom: calc(
+        68px + max(0px, env(safe-area-inset-bottom, 0px) - 12px) - var(--v2-vp-shift, 0px)
+      );
+      margin: auto -4px 0;
+      padding: 18px 4px 8px;
+    }
+  }
+  .ai-origin {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    width: fit-content;
+    margin: 0 0 8px 4px;
+    padding: 0 4px 0 10px;
+    min-height: 28px;
+    border-radius: 999px;
+    background: var(--v2-panel);
+    border: 1px solid var(--v2-line);
+    font-size: var(--v2-t-xs);
+    color: var(--v2-mute);
+  }
+  .ai-origin b {
+    font-weight: 550;
+    color: var(--v2-ink);
+  }
+  .ai-origin button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 999px;
+    color: var(--v2-faint);
+    touch-action: manipulation;
+  }
+  .ai-box {
+    display: flex;
+    align-items: flex-end;
+    gap: 6px;
+    padding: 5px 5px 5px 4px;
+    border: 1px solid var(--v2-line3);
+    border-radius: 22px;
+    background: var(--v2-panel);
+    box-shadow:
+      0 1px 2px rgb(0 0 0 / 0.04),
+      0 8px 24px rgb(0 0 0 / 0.06);
+    transition: border-color 0.15s ease;
+  }
+  .ai-box:focus-within {
+    border-color: var(--v2-ink);
+  }
+  .ai-box textarea {
+    flex: 1;
+    min-width: 0;
+    min-height: 36px;
+    max-height: 168px;
+    padding: 7px 10px;
+    border: 0;
+    outline: none;
+    resize: none;
+    background: none;
+    /* 16 px: iOS zoomar annars in på fältet. */
+    font-size: 16px;
+    line-height: 22px;
+    color: var(--v2-ink);
+    font-family: inherit;
+  }
+  /* Ramen runt rutan visar fokus (.ai-box:focus-within), inte en ring runt fältet i den. */
+  .ai-box textarea:focus,
+  .ai-chat .ai-box textarea:focus-visible {
+    outline: none;
+    box-shadow: none;
+  }
+  .ai-box textarea::placeholder {
+    color: var(--v2-faint);
+  }
+  .ai-box textarea:disabled {
+    cursor: not-allowed;
+  }
+  .ai-send {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 999px;
+    background: var(--v2-primary);
+    color: var(--v2-on-primary);
+    cursor: pointer;
+    touch-action: manipulation;
+    transition:
+      transform 0.16s var(--v2-ease),
+      opacity 0.15s ease,
+      background-color 0.15s ease;
+  }
+  .ai-send:active {
+    transform: scale(0.92);
+  }
+  .ai-send:disabled {
+    opacity: 0.25;
+    cursor: default;
+    transform: none;
+  }
+  .ai-send.stop {
+    background: var(--v2-ink);
+  }
+  @media (pointer: coarse) {
+    .ai-send {
+      position: relative;
+    }
+    .ai-send::after {
+      content: "";
+      position: absolute;
+      inset: -4px;
+    }
+  }
+  .ai-hint {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 6px 12px 0;
+    font-size: var(--v2-t-xs);
+    color: var(--v2-faint);
+  }
+  .ai-hint .bad {
+    color: var(--v2-crit-text);
+  }
+  @media (max-width: 900px) {
+    .ai-hint {
+      display: none;
+    }
+    .ai-hint:has(.bad) {
+      display: flex;
+    }
+  }
+  .ai-off {
+    margin: 0 0 8px;
+    padding: 10px 12px;
+    border-radius: var(--v2-r-md);
+    background: var(--v2-info-soft);
+    color: var(--v2-info-text);
+    font-size: var(--v2-t-md);
+  }
+
+  /* --------------------------------------------------- Samtal-arket */
+  .ai-convs {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .ai-convs a,
+  .ai-convs button {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    padding: 11px 0;
+    border-top: 1px solid var(--v2-line2);
+    text-align: left;
+    color: var(--v2-ink);
+    touch-action: manipulation;
+  }
+  .ai-convs li:first-child :is(a, button) {
+    border-top: 0;
+  }
+  .ai-convs b {
+    font-size: var(--v2-t-md);
+    font-weight: 550;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  .ai-convs small {
+    font-size: var(--v2-t-xs);
+    color: var(--v2-mute);
+    font-variant-numeric: tabular-nums;
+  }
+  .ai-convs [aria-current="true"] b::before {
+    content: "";
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin: 0 6px 2px 0;
+    border-radius: 999px;
+    background: var(--v2-profit);
+  }
+}
+
+@keyframes ai-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes ai-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes ai-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes ai-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+@keyframes ai-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-q,
+  .ai-mem,
+  .ai-act,
+  .ai-chips li,
+  .ai-ex li {
+    animation: ai-fade 0.2s ease both;
+  }
+  .ai-spark-spin,
+  .ai-shimmer,
+  .ai-md-caret > :last-child::after {
+    animation: none;
+  }
+  .ai-shimmer {
+    color: var(--v2-mute);
+    background: none;
+  }
+}

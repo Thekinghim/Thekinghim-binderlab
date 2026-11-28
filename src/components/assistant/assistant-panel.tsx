@@ -11,7 +11,7 @@
  * tipsraden (panel-context.tsx) öppnar den via useAssistantPanel.
  */
 
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { assistantPanelState, type PanelState } from "@/app/(app)/assistent/panel-actions";
@@ -28,6 +28,14 @@ import {
 import type { PageTip, TipRoute } from "@/server/assistant/page-tips";
 import { QUESTION_MAX_LENGTH } from "@/server/assistant/protocol";
 
+import { PHONE_QUERY } from "@/components/v2/use-media";
+
+import {
+  AssistantChatContext,
+  FOCUS_EVENT,
+  type AssistantChatApi,
+  type ChatOrigin,
+} from "./chat-context";
 import { PanelContext, Sparkle, type PanelApi } from "./panel-context";
 import { fetchPageTips, whenIdleAfterInteraction } from "./page-tips-client";
 import { useAssistantConversation } from "./use-assistant-conversation";
@@ -75,6 +83,7 @@ export function AssistantPanelProvider({
 }) {
   const allowed = canUseAssistant(role);
   const pathname = usePathname();
+  const router = useRouter();
   const searchParams = useSearchParams();
   const search = searchParams.toString();
   const page = useMemo(
@@ -94,6 +103,15 @@ export function AssistantPanelProvider({
   // En fråga som ska skickas direkt (tips), även när panelen redan är öppen.
   const pendingSend = useRef<string | null>(null);
   const [sendTick, setSendTick] = useState(0);
+  // Helskärmschatten (/assistent): sidan man kom från och en fråga som väntar på att skickas.
+  const [origin, setOrigin] = useState<ChatOrigin | null>(null);
+  const [pending, setPending] = useState<string | null>(null);
+  const pendingRef = useRef<string | null>(null);
+  const queueSend = useCallback((q: string | null) => {
+    pendingRef.current = q;
+    setPending(q);
+  }, []);
+  const onChatPage = pathname === "/assistent";
 
   // Rådgivarens förslag (ägare och admin) en gång per inloggning i skalet. Hämtas med GET
   // (/assistent/tips) först efter första trycket och när webbläsaren har tid över: en server
@@ -165,6 +183,20 @@ export function AssistantPanelProvider({
     () => ({
       isOpen,
       open(prefill, options) {
+        // Telefonen (och sidan Assistent själv): helskärmschatten på /assistent i stället för
+        // panelen. Samtalet ligger i skalet, så det är detsamma; frågan får sidans sammanhang.
+        const phone = typeof window !== "undefined" && window.matchMedia(PHONE_QUERY).matches;
+        if (phone || onChatPage) {
+          if (!onChatPage) setOrigin({ page, name: info.name });
+          if (prefill) {
+            if (options?.send) queueSend(prefill.slice(0, QUESTION_MAX_LENGTH));
+            else setInput(prefill.slice(0, QUESTION_MAX_LENGTH));
+          }
+          setIsOpen(false);
+          if (onChatPage) window.dispatchEvent(new Event(FOCUS_EVENT));
+          else router.push("/assistent");
+          return;
+        }
         if (prefill) {
           if (options?.send) {
             pendingSend.current = prefill;
@@ -187,7 +219,24 @@ export function AssistantPanelProvider({
         });
       },
     }),
-    [isOpen, tips, dismissed],
+    [isOpen, tips, dismissed, onChatPage, page, info.name, router, queueSend],
+  );
+
+  const chatApi = useMemo<AssistantChatApi>(
+    () => ({
+      conversation,
+      input,
+      setInput,
+      origin,
+      clearOrigin: () => setOrigin(null),
+      pending,
+      takePending() {
+        const q = pendingRef.current;
+        queueSend(null);
+        return q;
+      },
+    }),
+    [conversation, input, origin, pending, queueSend],
   );
 
   // ⌘J / Ctrl J öppnar och stänger panelen.
@@ -199,6 +248,10 @@ export function AssistantPanelProvider({
       const primary = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
       if (primary && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "j") {
         e.preventDefault();
+        if (window.location.pathname === "/assistent") {
+          window.dispatchEvent(new Event(FOCUS_EVENT));
+          return;
+        }
         setIsOpen((o) => !o);
       }
     };
@@ -210,37 +263,39 @@ export function AssistantPanelProvider({
 
   return (
     <PanelContext.Provider value={api}>
-      {children}
-      <FloatingAskButton
-        role={role}
-        pathname={pathname}
-        hidden={isOpen}
-        onOpen={() => api.open()}
-      />
-      {/* Mobil: mörk bakgrund bakom arket; ett tryck stänger. */}
-      <div
-        aria-hidden
-        onClick={() => setIsOpen(false)}
-        className={cn(
-          "fixed inset-0 bottom-[calc(0px-var(--v2-vp-shift,0px))] z-40 bg-[var(--bl-overlay)] transition-opacity duration-300 sm:hidden",
-          isOpen ? "opacity-100" : "pointer-events-none opacity-0",
-        )}
-      />
-      {used ? (
-        <AssistantPanelBody
-          open={isOpen}
-          onClose={() => setIsOpen(false)}
-          page={page}
-          pageName={info.name}
-          chips={suggestionsFor(page, role, detailName)}
-          state={state}
-          input={input}
-          setInput={setInput}
-          inputRef={inputRef}
-          send={send}
-          conversation={conversation}
+      <AssistantChatContext.Provider value={chatApi}>
+        {children}
+        <FloatingAskButton
+          role={role}
+          pathname={pathname}
+          hidden={isOpen || onChatPage}
+          onOpen={() => api.open()}
         />
-      ) : null}
+        {/* Mobil: mörk bakgrund bakom arket; ett tryck stänger. */}
+        <div
+          aria-hidden
+          onClick={() => setIsOpen(false)}
+          className={cn(
+            "fixed inset-0 bottom-[calc(0px-var(--v2-vp-shift,0px))] z-40 bg-[var(--bl-overlay)] transition-opacity duration-300 sm:hidden",
+            isOpen ? "opacity-100" : "pointer-events-none opacity-0",
+          )}
+        />
+        {used ? (
+          <AssistantPanelBody
+            open={isOpen}
+            onClose={() => setIsOpen(false)}
+            page={page}
+            pageName={info.name}
+            chips={suggestionsFor(page, role, detailName)}
+            state={state}
+            input={input}
+            setInput={setInput}
+            inputRef={inputRef}
+            send={send}
+            conversation={conversation}
+          />
+        ) : null}
+      </AssistantChatContext.Provider>
     </PanelContext.Provider>
   );
 }

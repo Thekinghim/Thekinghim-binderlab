@@ -46,3 +46,21 @@ export const todoAssignments = pgTable("todo_assignments", {
   createdBy: uuid("created_by"),
   updatedAt: ts("updated_at").notNull().defaultNow(),
 });
+
+/**
+ * En påminnelse (20270102000100_assistent_v2.sql): visas i Att göra från due_at och skickas
+ * som push när tiden passerats. Egna rader; ägare och admin ser organisationens.
+ */
+export const reminders = pgTable("reminders", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").notNull(),
+  userId: uuid("user_id").notNull(),
+  text: text("text").notNull(),
+  dueAt: ts("due_at").notNull(),
+  doneAt: ts("done_at"),
+  notifiedAt: ts("notified_at"),
+  source: text("source").$type<"manual" | "assistant">().notNull().default("manual"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  createdBy: uuid("created_by"),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});

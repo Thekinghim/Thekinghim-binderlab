@@ -2,8 +2,66 @@
 
 ## Assistenten (/assistent)
 
-Frågor på svenska som besvaras med verktyg mot er data (RLS, inga fria SQL-frågor). Varje tal i svaret
-kontrolleras mot verktygsresultaten. Kod: `src/server/assistant/`.
+Frågor på svenska som besvaras med verktyg mot er data (RLS). Varje tal i svaret kontrolleras mot
+underlaget (mjukt: okontrollerade tal märks, inget stoppas). Kod: `src/server/assistant/`. Planen för v2:
+`docs/assistent-v2-plan.md`.
+
+### Assistenten v2 (steg 1, server)
+
+- **Fri analys** (`tools/sql.ts`, `tools/sql-guard.ts`): `sql_fraga` för ägare och admin, aldrig i en demo,
+  av med `ASSISTANT_SQL=off`. Bara SELECT/WITH mot vyerna i schemat `assistant`
+  (`20270102000000_assistent_vyer.sql`), som den inloggade under RLS, i en READ ONLY-transaktion med 5 s
+  tidsgräns, `search_path = assistant` och högst 200 rader. Vyerna filtrerar själva på ägare och admin. Ingen
+  vinstkolumn: vinst, butikens andel och marginal räknas av hjälpverktygen.
+- **Hjälpverktyg** (`tools/helpers.ts`): `dagslage` (i dag mot samma veckodag vid samma klockslag, prognos med
+  intervall, `src/domain/intraday.ts`), `prognos_datum`, `butik_resultat` (avtalet, regeln om pris mot kund
+  från 1 nov. 2026), `prissimulering` (`src/domain/price-simulation.ts`), `takt_i_automat` (per vecka i
+  automaten, `src/domain/machine-pace.ts`) och `rakna` (räknare utan eval). `automat_status` visar också
+  Awish-enhetsnumret.
+- **Åtgärder** (`actions-service.ts`, `tools/actions.ts`): `foresla_atgard` sparar ett förslag med det exakta
+  urvalet (`assistant_actions`, 30 min). Användaren bekräftar (`confirmAssistantAction` i
+  `app/(app)/assistent/actions.ts`); servern kontrollerar rollen igen och kör en gång via befintliga tjänster
+  (testköp, inköpspris, pris mot kund, påminnelse). Awish ändras aldrig härifrån (`awish_pris` ger en knapp
+  till Inköpspriser).
+- **Påminnelser** (`reminders`, `reminders.ts`): visas i Att göra när tiden passerat och pushas en gång i
+  5-minuterstickets jobb (`/api/cron/awish`).
+- **Minne** (`assistant_memories`, `tools/memory.ts`): `spara_minne` / `glom_minne`, ägare och admin. Läggs i
+  systemprompten när ett samtal börjar.
+- **Webbsökning**: `web_search_20260209` (`max_uses: 5`, Sverige) för ägare och admin, aldrig i demo, av med
+  `ASSISTANT_WEB=off`.
+- **Samtal** (`assistant_conversations`, `assistant_logs.transcript`): systemprompten och verktygslistan fryses
+  när samtalet börjar; det som ändras per fråga (datum och klockslag, sidan, perioden, utförda åtgärder) ligger
+  i `<sammanhang>` först i användarmeddelandet. Tidigare frågor skickas tillbaka ordagrant (thinking med
+  signatur, verktygsanrop och resultat). Byter användaren roll, modell eller verktyg, eller har samtalet äldre
+  frågor utan transkript, skickas historiken som text (`historyMode: "text"` i loggen). Ett 400-svar om
+  tänkande som inte hör till samma prefix ger ett nytt försök som text. Långa samtal komprimeras av API:t
+  (`compact-2026-01-12`). Högst 20 varv och 120 000 utdatatokens per fråga.
+- **Strömmen** har nya händelser: `action_proposed`, `memory_saved`, `followups`.
+
+### Assistenten v2 (steg 2, gränssnitt)
+
+- **Helskärmschatt på telefonen** (`app/(app)/assistent/_components/chat-screen.tsx`, `chat.css`): samtalet
+  fyller skärmen, fältet sitter fast nederst ovanför bottenraden (samma mått som Rutt, följer
+  `--v2-vp-shift`; bottenraden och ViewportPin ändras inte), Stopp under strömningen, "Nytt samtal" och arket
+  Samtal (tidigare samtal, förslag, läget) i sidhuvudet. På datorn står samma lista i en sidokolumn.
+- **Samma samtal överallt**: samtalet ligger i skalet (`components/assistant/chat-context.tsx`,
+  `AssistantPanelProvider`). Gnistan i sidhuvudet, "Förklara …", tipsraden och Hem öppnar helskärmschatten på
+  telefonen (≤ 900 px) och panelen på datorn; frågan skickas med sidan man kom från ("Från Hem").
+- **Svaren** renderas som säker markdown (`components/assistant/markdown.ts`, `markdown-view.tsx`): stycken,
+  listor, tabeller (rullar i sidled i egen ruta, första kolumnen står kvar, talkolumner högerställs), fetstil,
+  kod och interna länkar. Ingen HTML; externa länkar blir text. Tal som saknas i underlaget streckas under.
+- **Kort** (`components/assistant/chat-turn.tsx`): åtgärdsförslag med Bekräfta / Avbryt (varning kräver ett
+  andra tryck, kortet visar resultatet och går ut efter 30 min), "Sparat i minnet · Ångra", knappar till rätt
+  sida, följdfrågor som chips under det senaste svaret, och underlaget hopfällt med kontrollen av talen (SQL
+  bakom "Visa fråga").
+- **Ingångar**: Hem har raden "Fråga assistenten …" med tre förslag (`_hem/v2/ask-row.tsx`), Mer har
+  Assistent överst på telefonen. Inställningar → **Assistentens minne** (ägare och admin): ändra och ta bort.
+  Påminnelser syns i Att göra.
+- **Tidigare samtal**: `listConversationsFor` och `loadConversationTurnsFor` (`log.ts`, under RLS, bara rader
+  rollen får se nu) med förslagens läge ur `assistant_actions`. `/assistent?samtal=<id>` öppnar ett samtal.
+- **Den lokala testmodellen** (`ASSISTANT_PROVIDER=local`, bara utveckling) föreslår nu följdfrågor, ritar en
+  tabell ur verktygets rader, lägger fram en påminnelse ("Påminn mig …"), testköp ("… testköp") och sparar
+  minnen ("Kom ihåg …"), så att gränssnittet kan provas utan nyckel.
 
 ## Förslag (AI-rådgivaren)
 

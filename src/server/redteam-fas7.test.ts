@@ -385,8 +385,14 @@ describe("råa SQL-fragment", () => {
       .filter((l) => l && !l.includes(".test.") && !l.startsWith("src/db/migrator.ts"))
       .map((l) => l.replace(/:\d+:/, ": "));
     // Orderexportens satsstorlek: ett heltal som räknas fram i koden (Math.trunc).
-    expect(hits).toEqual([
-      "src/app/(app)/order/_lib/queries.ts:   const size = sql.raw(String(Math.max(1, Math.trunc(batch))));",
-    ]);
+    // Assistentens läs-SQL (sql_fraga): modellens SELECT, med avsikt, efter kodspärren
+    // (sql-guard.ts) och i en READ ONLY-transaktion som användaren under RLS med tidsgräns,
+    // search_path = assistant och radtak (sql.ts; test/db/assistent-sql.test.ts).
+    expect(hits.sort()).toEqual(
+      [
+        "src/app/(app)/order/_lib/queries.ts:   const size = sql.raw(String(Math.max(1, Math.trunc(batch))));",
+        "src/server/assistant/tools/sql.ts:         sql.raw(",
+      ].sort(),
+    );
   });
 });

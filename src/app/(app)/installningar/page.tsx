@@ -20,6 +20,9 @@ import { listDataExportsFor } from "@/server/export/service";
 import { loadPayoutSettingsFor } from "@/server/payouts/service";
 import { requireUser } from "@/server/session";
 
+import { loadMemoriesFor } from "@/server/assistant/tools/memory";
+
+import { AssistantMemoryList } from "./_components/assistant-memory";
 import { CompanyForm } from "./_components/company-form";
 import { CustomerDemos, type CustomerDemoRow } from "./_components/customer-demos";
 import { ExportDataButton } from "./_components/export-data";
@@ -67,7 +70,7 @@ export default async function SettingsPage() {
   const user = await requireUser();
   const isOwnerRole = ctx.role === "owner";
   const payoutViewer = { user, organization: { ...ctx.organization, role: ctx.role } };
-  const [data, issues, exports, payoutSettings] = await Promise.all([
+  const [data, issues, exports, payoutSettings, memories] = await Promise.all([
     loadSettingsPageFor(user, ctx.organization.id),
     // Varningarna får aldrig stoppa sidan: utan dem visas inställningarna som förut.
     loadSettingsIssuesFor(user, ctx.organization.id, ctx.today).catch(() => null),
@@ -78,6 +81,8 @@ export default async function SettingsPage() {
       : Promise.resolve([]),
     // Partneravtalet (Pengar → Utbetalningar). Fel stoppar inte sidan.
     loadPayoutSettingsFor(payoutViewer).catch(() => null),
+    // Assistentens minne (ägare och admin under RLS). Fel stoppar inte sidan.
+    loadMemoriesFor(payoutViewer, 200).catch(() => []),
   ]);
 
   const tz = ctx.timeZone;
@@ -437,6 +442,27 @@ export default async function SettingsPage() {
             </Card>
           </div>
         </div>
+
+        <FoldCard
+          id="minne"
+          title="Assistentens minne"
+          aside={memories.length === 1 ? "1 sak" : `${formatInt(memories.length)} saker`}
+        >
+          <CardBody className="!pb-0">
+            <p className="st-p">
+              Det assistenten kommer ihåg om er mellan samtalen. Ändra eller ta bort det som inte
+              stämmer; det gäller från nästa samtal.
+            </p>
+          </CardBody>
+          <AssistantMemoryList
+            rows={memories.map((m) => ({
+              id: m.id,
+              text: m.text,
+              kind: m.kind,
+              when: when(m.createdAt),
+            }))}
+          />
+        </FoldCard>
 
         <FoldCard id="konton" title="Konton" aside={`${formatInt(data.accounts.length)} st`}>
           <Table

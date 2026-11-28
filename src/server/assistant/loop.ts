@@ -3,9 +3,14 @@
  * verktygen körs med validerade parametrar och bara om rollen har dem. Svaret kontrolleras
  * till sist mot verktygsresultaten (verify.ts).
  *
- * Historiken skickas tillbaka oförändrad inom en fråga (assistentens innehåll, även
- * tänkandeblock, läggs till som det kom), så att modellens tänkande gäller i nästa varv.
- * Tidigare frågor i samtalet skickas bara som text (frågan och det slutliga svaret).
+ * Historiken skickas tillbaka oförändrad (assistentens innehåll, även tänkandeblock med
+ * signatur, serververktyg, fallback- och compaction-block, läggs till som det kom), både inom
+ * en fråga och mellan frågorna i ett samtal: transkriptet från tidigare frågor (`transcript`)
+ * läggs först, i ordning, och loopen returnerar det den här frågan lade till, så att det kan
+ * sparas och skickas tillbaka ordagrant nästa gång. Inget klipps eller skrivs om (preserved
+ * thinking på Opus 5.5 kontrollerar att tidigare tänkande hör till exakt samma prefix).
+ * Utan transkript (äldre samtal, eller när roll eller verktyg bytts) skickas tidigare frågor
+ * som text (`history`).
  *
  * Ingen databas här: verktygen får sitt sammanhang (ToolContext) och klienten är utbytbar,
  * så att hela loopen kan testas med en mockad klient.
@@ -16,17 +21,21 @@ import Anthropic from "@anthropic-ai/sdk";
 import { DomainError } from "@/domain";
 import { AuthorizationError } from "@/server/access";
 
+import { echoContent } from "./echo";
 import { withToolHrefs } from "./links";
 import type {
   ModelClient,
   ModelMessage,
   ModelMessageParam,
   ModelSystemBlock,
+  ModelTool,
 } from "./model-client";
 import type {
   AssistantEvent,
   AssistantStatus,
   AssistantUsage,
+  ProposedAction,
+  SavedMemoryEvent,
   ToolCallRecord,
   ToolLink,
   Verification,
@@ -39,12 +48,12 @@ import { verifyNumbers } from "./verify";
  * ("varför gick vinsten ner, och vad ska jag göra?": förändring → lönsamhet → räckvidd →
  * knappar) men är ett hårt tak mot kostnad och loopar.
  */
-export const MAX_TURNS = 12;
+export const MAX_TURNS = 20;
 /**
  * Högst så många utdatatokens (tänkande + text) per fråga, över alla varv. Månadstaket
  * kontrolleras före frågan; det här taket hindrar att en enda fråga drar iväg.
  */
-export const MAX_OUTPUT_TOKENS_PER_QUESTION = 80_000;
+export const MAX_OUTPUT_TOKENS_PER_QUESTION = 120_000;
 /** Högst så många försök med ett varv vars verktygsparametrar inte gick att tolka. */
 const MAX_JSON_RETRIES = 2;
 
@@ -58,10 +67,20 @@ export interface HistoryEntry {
 export interface RunArgs {
   readonly client: ModelClient;
   readonly tools: readonly AssistantTool<never>[];
-  readonly modelTools: readonly Anthropic.Beta.BetaTool[];
+  readonly modelTools: readonly ModelTool[];
   readonly ctx: ToolContext;
   readonly system: readonly ModelSystemBlock[];
+  /** Tidigare frågor som text (textläget). Används bara när `transcript` saknas. */
   readonly history: readonly HistoryEntry[];
+  /**
+   * Meddelandena från tidigare frågor i samtalet, ordagrant och i ordning (ordagrant läge).
+   * Läggs först, före den nya frågan.
+   */
+  readonly transcript?: readonly ModelMessageParam[];
+  /** Underlag från tidigare frågor (verktygsresultat) som kontrollen godtar. */
+  readonly priorSources?: readonly unknown[];
+  /** Annat underlag som kontrollen godtar (t.ex. minnet). */
+  readonly extraSources?: readonly unknown[];
   readonly question: string;
   readonly emit: (event: AssistantEvent) => void;
   readonly signal?: AbortSignal;
@@ -88,14 +107,35 @@ export interface MutableUsage {
   cacheReadTokens: number;
   cacheWriteTokens: number;
   turns: number;
+  webSearches: number;
 }
 
 export function emptyUsage(): MutableUsage {
-  return { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, turns: 0 };
+  return {
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    turns: 0,
+    webSearches: 0,
+  };
 }
 
 export interface RunResult {
   readonly status: AssistantStatus;
+  /**
+   * Meddelandena som den här frågan lade till (användarmeddelandet, varje assistentinnehåll
+   * oförändrat, verktygsresultaten), att spara och skicka tillbaka i nästa fråga.
+   */
+  readonly transcript: ModelMessageParam[];
+  /** Åtgärdsförslag i svaret. */
+  readonly proposals: ProposedAction[];
+  /** Minnen som sparades. */
+  readonly memories: SavedMemoryEvent[];
+  /** Följdfrågor (chips), högst 3. */
+  readonly followups: string[];
+  /** stop_details.category vid refusal (loggas). */
+  readonly refusalCategory?: string | null;
   readonly answer: string;
   readonly toolCalls: ToolCallRecord[];
   readonly verification: Verification;
@@ -163,7 +203,11 @@ async function runTool(
 
   // Rollen kontrolleras här igen: modellen kan bara ha fått rollens verktyg, men ett
   // namn utanför listan körs aldrig.
-  if (!tool || !tool.roles.includes(args.ctx.role)) {
+  if (
+    !tool ||
+    !tool.roles.includes(args.ctx.role) ||
+    (tool.available && !tool.available(args.ctx))
+  ) {
     return fail(`Verktyget ${block.name} finns inte för din roll.`);
   }
   const parsed = tool.input.safeParse(rawInput);
@@ -191,6 +235,11 @@ async function runTool(
         figures: output.figures,
         links,
         ...(output.actions ? { actions: withToolHrefs(output.actions) } : {}),
+        ...(output.proposal ? { proposal: output.proposal } : {}),
+        ...(output.memory ? { memory: output.memory } : {}),
+        ...(output.followups && output.followups.length > 0
+          ? { followups: output.followups.slice(0, 3) }
+          : {}),
         result,
         durationMs: Date.now() - started,
       },
@@ -226,10 +275,16 @@ export async function runToolDirect(
 export async function runAssistant(args: RunArgs): Promise<RunResult> {
   const maxTurns = args.maxTurns ?? MAX_TURNS;
   const messages: ModelMessageParam[] = [];
-  for (const h of args.history) {
-    messages.push({ role: "user", content: h.question });
-    messages.push({ role: "assistant", content: h.answer });
+  if (args.transcript && args.transcript.length > 0) {
+    // Ordagrant: exakt de meddelanden som skickades och kom tillbaka i tidigare frågor.
+    messages.push(...args.transcript);
+  } else {
+    for (const h of args.history) {
+      messages.push({ role: "user", content: h.question });
+      messages.push({ role: "assistant", content: h.answer });
+    }
   }
+  const prefixLength = messages.length;
   messages.push(
     args.questionNote
       ? {
@@ -251,6 +306,11 @@ export async function runAssistant(args: RunArgs): Promise<RunResult> {
   let earlierText = "";
   let jsonRetries = 0;
   let model: string | null = null;
+  let refusalCategory: string | null = null;
+  const proposals: ProposedAction[] = [];
+  const memories: SavedMemoryEvent[] = [];
+  const followups: string[] = [];
+  const citations: string[] = [];
 
   for (let turn = 1; turn <= maxTurns && status === null; turn++) {
     if (turn > 1) args.emit({ type: "turn", turn });
@@ -278,23 +338,41 @@ export async function runAssistant(args: RunArgs): Promise<RunResult> {
     usage.outputTokens += message.usage.output_tokens;
     usage.cacheReadTokens += message.usage.cache_read_input_tokens ?? 0;
     usage.cacheWriteTokens += message.usage.cache_creation_input_tokens ?? 0;
+    usage.webSearches += message.usage.server_tool_use?.web_search_requests ?? 0;
+    // Citerad text från webbsökningen räknas som underlag i kontrollen.
+    for (const b of message.content) {
+      if (b.type === "text" && Array.isArray(b.citations)) {
+        for (const c of b.citations) {
+          if ("cited_text" in c && typeof c.cited_text === "string") citations.push(c.cited_text);
+        }
+      }
+    }
 
-    const toolUses = message.content.filter(
+    // Innehållet som det skickas tillbaka (echo.ts): ordagrant, utom det avböjda partiella
+    // svaret före en serverstyrd reserv. Verktygsanrop före reserven körs aldrig.
+    const content = echoContent(message.content);
+    const toolUses = content.filter(
       (b): b is Anthropic.Beta.BetaToolUseBlock => b.type === "tool_use",
     );
 
+    // stop_reason kontrolleras innan innehållet läses: ett avböjande kan klippa ett
+    // verktygsanrop mitt i, och då körs inga verktyg.
     if (message.stop_reason === "refusal") {
       status = "refused";
-      answer = textOf(message) || "Modellen avböjde att svara på frågan.";
+      refusalCategory = message.stop_details?.category ?? null;
+      answer = "Modellen avböjde att svara på frågan.";
+      // Innehållet sparas inte i transkriptet: nästa fråga börjar efter den förra besvarade.
+      messages.length = prefixLength;
       break;
     }
     if (message.stop_reason === "pause_turn") {
-      messages.push({ role: "assistant", content: message.content });
+      messages.push({ role: "assistant", content });
       continue;
     }
     if (toolUses.length === 0) {
       answer = textOf(message) || earlierText;
       status = message.stop_reason === "max_tokens" ? "limit" : "answered";
+      messages.push({ role: "assistant", content });
       break;
     }
     if (message.stop_reason === "max_tokens") {
@@ -314,7 +392,7 @@ export async function runAssistant(args: RunArgs): Promise<RunResult> {
 
     const turnText = textOf(message);
     if (turnText.trim() !== "") earlierText = turnText;
-    messages.push({ role: "assistant", content: message.content });
+    messages.push({ role: "assistant", content });
     for (const block of toolUses) {
       args.emit({
         type: "tool_call",
@@ -330,6 +408,20 @@ export async function runAssistant(args: RunArgs): Promise<RunResult> {
         const outcome = await runTool(block, args);
         args.onToolCall?.(outcome.record);
         args.emit({ type: "tool_result", call: outcome.record });
+        const r = outcome.record;
+        if (r.ok && r.proposal) {
+          proposals.push(r.proposal);
+          args.emit({ type: "action_proposed", action: r.proposal });
+        }
+        if (r.ok && r.memory) {
+          memories.push(r.memory);
+          args.emit({ type: "memory_saved", memory: r.memory });
+        }
+        if (r.ok && r.followups) {
+          for (const q of r.followups)
+            if (followups.length < 3 && !followups.includes(q)) followups.push(q);
+          args.emit({ type: "followups", questions: [...followups] });
+        }
         return outcome;
       }),
     );
@@ -356,9 +448,13 @@ export async function runAssistant(args: RunArgs): Promise<RunResult> {
   const prefetched = args.prefetched ?? [];
   const sources: unknown[] = [
     args.question,
+    ...(args.questionNote ? [args.questionNote] : []),
     ...prefetched.filter((c) => c.ok).map((c) => c.result),
     ...toolCalls.filter((c) => c.ok).map((c) => c.result),
     ...args.history.flatMap((h) => [h.question, ...h.sources]),
+    ...(args.priorSources ?? []),
+    ...(args.extraSources ?? []),
+    ...citations,
   ];
   const verification =
     status === "answered" || status === "limit"
@@ -372,10 +468,19 @@ export async function runAssistant(args: RunArgs): Promise<RunResult> {
       if (actions.length < 3 && !actions.some((x) => x.href === a.href)) actions.push(a);
     }
   }
-  if (status === "refused") actions.length = 0;
+  if (status === "refused") {
+    actions.length = 0;
+    proposals.length = 0;
+    followups.length = 0;
+  }
 
   return {
     status,
+    transcript: messages.slice(prefixLength),
+    proposals,
+    memories,
+    followups,
+    refusalCategory,
     answer,
     toolCalls: [...prefetched, ...toolCalls],
     verification,

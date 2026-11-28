@@ -50,6 +50,9 @@ vi.mock("@/server/sales-push/job", () => ({
   runSaleNotifications: salePush,
   SALE_PUSH_BUDGET_MS: 12_000,
 }));
+vi.mock("@/server/assistant/reminders", () => ({
+  runReminderPushes: vi.fn(async () => ({ sent: 0, reminders: 0 })),
+}));
 
 const { GET } = await import("./route");
 
@@ -109,6 +112,7 @@ describe("/api/cron/awish", () => {
       pushRetry: { organizations: 1, tried: 1, cleared: 1 },
       watch: { raised: 0, resolved: 0 },
       salePush: { orders: 2, sent: 1 },
+      reminders: { sent: 0, reminders: 0 },
       offlineAlerts: { organizations: 1, sent: 1 },
     });
     // Vakten körs i varje tick: den larmar om jobben som bara går en gång per dygn.

@@ -33,7 +33,14 @@ import {
 import { assistantConfigFrom } from "../config";
 import { checkSuggestions, revenueSek, type Rejection } from "./grounding";
 import { createAnthropicAdvisor, type AdvisorModel } from "./model";
-import { budgetFrom, costOre, dayStart, monthStart, type TokenUsage } from "./pricing";
+import {
+  budgetFrom,
+  costOre,
+  dayStart,
+  monthStart,
+  webSearchCostOre,
+  type TokenUsage,
+} from "./pricing";
 import { ADVISOR_INSTRUCTIONS, advisorUserMessage } from "./prompt";
 import { buildSnapshot, snapshotText, type Snapshot } from "./snapshot";
 
@@ -90,7 +97,8 @@ export async function monthCostOre(db: Db, now: Date, usdSek: number): Promise<n
                  coalesce(sum((usage ->> 'inputTokens')::bigint), 0)::bigint as input,
                  coalesce(sum((usage ->> 'outputTokens')::bigint), 0)::bigint as output,
                  coalesce(sum((usage ->> 'cacheReadTokens')::bigint), 0)::bigint as cache_read,
-                 coalesce(sum((usage ->> 'cacheWriteTokens')::bigint), 0)::bigint as cache_write
+                 coalesce(sum((usage ->> 'cacheWriteTokens')::bigint), 0)::bigint as cache_write,
+                 coalesce(sum((usage ->> 'webSearches')::bigint), 0)::bigint as web_searches
           from public.assistant_logs
           where created_at >= ${since.toISOString()}::timestamptz and provider = 'anthropic'
           group by model`,
@@ -101,6 +109,7 @@ export async function monthCostOre(db: Db, now: Date, usdSek: number): Promise<n
     output: string;
     cache_read: string;
     cache_write: string;
+    web_searches: string;
   }>;
   let total = Number(runs[0]?.ore ?? 0);
   // Morgonbriefen på Hem (20261104180000_morgonbrief.sql) räknas in i samma tak.
@@ -121,6 +130,8 @@ export async function monthCostOre(db: Db, now: Date, usdSek: number): Promise<n
       },
       usdSek,
     );
+    // Assistentens webbsökningar (v2) kostar per sökning utöver tokens.
+    total += webSearchCostOre(Number(l.web_searches ?? 0), usdSek);
   }
   return total;
 }

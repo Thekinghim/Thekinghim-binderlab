@@ -16,7 +16,8 @@ import { DEFAULT_ASSISTANT_EFFORT, type AssistantEffort, type AssistantModel } f
 
 export type ModelMessage = Anthropic.Beta.BetaMessage;
 export type ModelMessageParam = Anthropic.Beta.BetaMessageParam;
-export type ModelTool = Anthropic.Beta.BetaTool;
+/** Egna verktyg (BetaTool) och serververktyg som webbsökningen (BetaWebSearchTool20260209). */
+export type ModelTool = Anthropic.Beta.BetaToolUnion;
 export type ModelSystemBlock = Anthropic.Beta.BetaTextBlockParam;
 
 export interface ModelTurnRequest {
@@ -40,6 +41,12 @@ export interface ModelClient {
 const MAX_TOKENS = 32_000;
 /** Serverstyrd reserv om modellen avböjer av policyskäl (samma anrop, annan modell). */
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";
+/**
+ * Serverkomprimering av långa samtal (compact_20260112): när indata närmar sig gränsen
+ * sammanfattar API:t tidigare innehåll i ett compaction-block, som skickas tillbaka oförändrat
+ * i transkriptet (docs/assistent-v2-plan.md, avsnitt 7.3).
+ */
+const COMPACT_BETA = "compact-2026-01-12";
 
 /**
  * Claude API via @anthropic-ai/sdk. Adaptivt tänkande (det enda läget på Opus 5.5),
@@ -54,9 +61,12 @@ export function createAnthropicClient(options: {
    * medel som standard och Sonnet 5.5 hög.
    */
   effort?: AssistantEffort;
+  /** Serverkomprimering av långa samtal (standard på). */
+  compaction?: boolean;
   /** För tester: egen klient. */
   client?: Anthropic;
 }): ModelClient {
+  const compaction = options.compaction !== false;
   const client = options.client ?? new Anthropic({ apiKey: options.apiKey, maxRetries: 2 });
   return {
     provider: "anthropic",
@@ -69,11 +79,14 @@ export function createAnthropicClient(options: {
           // Adaptivt tänkande är det enda läget på Opus 5.5 (disabled och budget_tokens ger 400).
           thinking: { type: "adaptive" },
           output_config: { effort: options.effort ?? DEFAULT_ASSISTANT_EFFORT },
-          betas: [FALLBACK_BETA],
+          betas: compaction ? [FALLBACK_BETA, COMPACT_BETA] : [FALLBACK_BETA],
           fallbacks: "default",
-          // Automatisk brytpunkt sist i samtalet (verktygsvarven läses ur cachen). Verktygen och
-          // första systemblocket har en egen brytpunkt (prompt.ts), så att de läses ur cachen
-          // även när sidans sammanhang i andra blocket byts.
+          ...(compaction
+            ? { context_management: { edits: [{ type: "compact_20260112" as const }] } }
+            : {}),
+          // Automatisk brytpunkt sist i samtalet (verktygsvarven och tidigare frågor läses ur
+          // cachen). Systemprompten och verktygen är frysta per samtal (service.ts), och det som
+          // ändras per fråga ligger i användarmeddelandet.
           cache_control: { type: "ephemeral" },
           system: [...request.system],
           tools: [...request.tools],

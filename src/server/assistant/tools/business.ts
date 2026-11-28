@@ -14,6 +14,7 @@ import "server-only";
 
 import { queryRoutePlanSettings } from "@/server/data/route-settings";
 
+import { sql } from "drizzle-orm";
 import { z } from "zod";
 
 import {
@@ -939,7 +940,7 @@ export const machineStatusTool = defineTool({
   title: "Automaternas status",
   label: () => "Automaternas status",
   description:
-    "Status per automat just nu (som på Drift): i drift, misstänkt fel, fel, ur drift, tom, okänd; sedan när, och förklaringen (t.ex. tyst längre än normalt för veckodagen). Sämst först. Använd för 'är någon automat tyst', 'fungerar BL-002'.",
+    "Status per automat just nu (som på Drift): i drift, misstänkt fel, fel, ur drift, tom, okänd; sedan när, och förklaringen (t.ex. tyst längre än normalt för veckodagen), plus vår kod (BL-00x) och Awish-enhetsnumret. Sämst först. Använd för 'är någon automat tyst', 'fungerar BL-002', 'vad har automaten för maskinnummer'.",
   roles: ALL_ROLES,
   input: statusInput,
   async run(ctx: ToolContext, input) {
@@ -947,6 +948,23 @@ export const machineStatusTool = defineTool({
     const machine = input.automat ? resolveOne(master.machines, input.automat, "automat") : null;
     const names = nameMaps(master);
     const { health } = await driftData(ctx);
+    // Awish-enhetsnumret (source_machines, bara ekonomiroller under RLS): "vad har automat X
+    // för maskinnummer?" = vår kod (BL-00x) och Awish-numret.
+    const deviceNo = new Map<string, string>();
+    if (ctx.role !== "refiller") {
+      const devices = await withUserDbFor(ctx.viewer.user, async (tx) =>
+        Array.from(
+          await tx.execute(sql`
+            select machine_id::text as machine_id, external_device_no
+            from public.source_machines
+            where organization_id = ${ctx.viewer.organization.id}::uuid
+              and machine_id is not null and external_device_no is not null`),
+        ),
+      ).catch(() => []);
+      for (const d of devices as Array<{ machine_id: string; external_device_no: string }>) {
+        deviceNo.set(d.machine_id, d.external_device_no);
+      }
+    }
     const rows = health
       .filter((h) => !machine || h.machineId === machine.id)
       .sort((a, b) => STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status))
@@ -954,6 +972,8 @@ export const machineStatusTool = defineTool({
         const m = names.machine.get(h.machineId);
         return {
           automat: m ? `${m.name} (${m.code})` : h.machineId,
+          ...(m ? { kod: m.code } : {}),
+          ...(deviceNo.has(h.machineId) ? { awishEnhetsnummer: deviceNo.get(h.machineId) } : {}),
           // Strömmen av enligt butikens tider: väntat, inget fel (som på Drift).
           status:
             h.powerOff && (h.status === "ok" || h.status === "unknown") ? "Strömmen av" : h.label,

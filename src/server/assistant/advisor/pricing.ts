@@ -57,6 +57,14 @@ export function costOre(model: string, usage: TokenUsage, usdSek: number): numbe
   return Math.ceil(usd * usdSek * 100);
 }
 
+/** Listpris för webbsökningen: 10 USD per 1 000 sökningar. */
+export const WEB_SEARCH_USD = 0.01;
+
+/** Kostnaden i öre för `searches` webbsökningar, avrundad uppåt. */
+export function webSearchCostOre(searches: number, usdSek: number): number {
+  return searches > 0 ? Math.ceil(searches * WEB_SEARCH_USD * usdSek * 100) : 0;
+}
+
 /** Första ögonblicket i kalendermånaden (svensk tid) som `now` ligger i, som Date. */
 export function monthStart(now: Date, timeZone = "Europe/Stockholm"): Date {
   const parts = new Intl.DateTimeFormat("en-CA", {
