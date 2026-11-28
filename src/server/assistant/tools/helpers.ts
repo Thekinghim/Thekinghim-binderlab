@@ -18,6 +18,7 @@ import {
   CUSTOMER_PRICE_SHARE_FROM,
   daysBetween,
   profitability,
+  storeCompensation,
   type IsoDate,
   type Period,
 } from "@/domain";
@@ -376,6 +377,12 @@ function storeRow(
   const days = daysBetween(period.start, period.end) + 1;
   if (!row) return null;
   const profit = row.profitAfterShareOre;
+  // Det butiken faktiskt får (provision på alla order, även utan inköpspris, + hyra): samma
+  // tal som "Till butiken" på butikssidan och i avräkningen.
+  const toStoreOre =
+    storeCompensation(data).stores.find((c) => c.storeId === storeId)?.totalOre ?? 0;
+  // Intäkten som på butikssidan (revenueOf): alla order, även de utan inköpspris.
+  const allRevenueOre = row.revenueOre + row.unpricedRevenueOre;
   return {
     row,
     days,
@@ -384,8 +391,9 @@ function storeRow(
       period: `${period.start}–${period.end}`,
       dagar: days,
       order: row.orders,
-      intakt: kr(row.revenueOre),
-      intaktOre: row.revenueOre,
+      intakt: kr(allRevenueOre),
+      intaktOre: allRevenueOre,
+      intaktMedInkopspris: kr(row.revenueOre),
       betaltInklMoms: kr(row.grossOre),
       inkop: kr(row.costOre),
       inkopOre: row.costOre,
@@ -396,6 +404,8 @@ function storeRow(
       butikensAndel: kr(row.compensationOre),
       butikensAndelOre: row.compensationOre,
       varavHyra: kr(row.rentOre),
+      tillButiken: kr(toStoreOre),
+      tillButikenOre: toStoreOre,
       varDel: kr(profit),
       varDelOre: profit,
       marginalVarDel: pct(row.marginAfterShareBp),
@@ -480,7 +490,7 @@ export const storeResultTool = defineTool({
           ? `Från ${CUSTOMER_PRICE_SHARE_FROM} räknas butikens andel vid vinstdelning med pris mot kund som inköp (vår del räknas fortfarande på vårt pris). Perioderna ligger delvis före datumet, så andelen räknas olika i dem.`
           : `Butikens andel vid vinstdelning räknas med pris mot kund som inköp (från ${CUSTOMER_PRICE_SHARE_FROM}).`,
         anmarkning:
-          "Vår del = vinst före andel − butikens andel (inklusive hyra). Testköp räknas inte. Order utan inköpspris räknas i intäkten men inte i vinsten.",
+          "Vår del = vinst före andel − butikens andel (inklusive hyra). Testköp räknas inte. Order utan inköpspris räknas i intäkten men inte i vinsten, marginalen eller butikens andel; tillButiken är vad butiken faktiskt får (provision på alla order + hyra, som avräkningen).",
       },
       figures: [
         ...(now
