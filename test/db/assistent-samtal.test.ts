@@ -14,6 +14,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import type { ModelClient, ModelTurnRequest } from "@/server/assistant/model-client";
 import type { AssistantEvent } from "@/server/assistant/protocol";
 import { scriptedMessage, textBlock, toolUseBlock } from "@/server/assistant/scripted";
+import { listConversationsFor, loadConversationTurnsFor } from "@/server/assistant/log";
 import { askAssistant } from "@/server/assistant/service";
 
 import { asPostgres, rows } from "./helpers";
@@ -231,5 +232,66 @@ describe("samtal", () => {
       client: next,
     });
     expect(next.requests[0]!.messages).toHaveLength(1);
+  });
+});
+
+describe("samtalen i chatten (lista och ett samtal)", () => {
+  it("listan visar bara egna samtal, och ett samtal läses in med förslagets läge", async () => {
+    const owner = await fx.viewerOf(fx.owner);
+    const conversationId = randomUUID();
+    const client = recordingClient((_req, turn) =>
+      turn === 1
+        ? scriptedMessage("claude-opus-5-5", [
+            toolUseBlock(
+              "foresla_atgard",
+              {
+                typ: "paminnelse",
+                text: "ändra tillbaka priserna",
+                datum: "2026-11-29",
+                klockslag: "20:00",
+              },
+              "toolu_lista_1",
+            ),
+          ])
+        : scriptedMessage("claude-opus-5-5", [textBlock("Jag har lagt fram förslaget.")]),
+    );
+    await ask({
+      viewer: owner,
+      question: "Påminn mig i morgon 20:00 att ändra tillbaka priserna",
+      conversationId,
+      now: V2_NOW,
+      config: READY,
+      client,
+    });
+
+    const mine = await listConversationsFor(owner.user, owner.organization.id, 50, {
+      role: "owner",
+    });
+    const item = mine.find((c) => c.id === conversationId);
+    expect(item).toMatchObject({ questions: 1 });
+    expect(item?.title).toContain("Påminn mig");
+
+    // Någon annan i organisationen (läsaren) ser inte ägarens samtal i sin lista.
+    const viewer = await fx.viewerOf(fx.viewer);
+    const theirs = await listConversationsFor(viewer.user, viewer.organization.id, 50, {
+      role: "viewer",
+    });
+    expect(theirs.some((c) => c.id === conversationId)).toBe(false);
+    expect(
+      await loadConversationTurnsFor(viewer.user, viewer.organization.id, conversationId, {
+        role: "viewer",
+      }),
+    ).toEqual([]);
+
+    const turns = await loadConversationTurnsFor(
+      owner.user,
+      owner.organization.id,
+      conversationId,
+      { role: "owner" },
+    );
+    expect(turns).toHaveLength(1);
+    const proposal = turns[0]!.toolCalls.find((c) => c.proposal)?.proposal;
+    expect(proposal).toBeDefined();
+    expect(turns[0]!.proposals[proposal!.id]).toEqual({ state: "proposed", message: null });
   });
 });

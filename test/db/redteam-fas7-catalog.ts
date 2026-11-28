@@ -179,6 +179,31 @@ export const ACTIONS: ActionSpec[] = [
     allowed: OP,
     args: () => [],
   },
+  // Assistent v2: åtgärdsförslag (Bekräfta / Avbryt) och minnet (ägare och admin)
+  {
+    module: "@/app/(app)/assistent/actions",
+    name: "confirmAssistantAction",
+    allowed: OP,
+    args: () => [{ id: "00000000-0000-4000-8000-000000000000", acknowledged: true }],
+  },
+  {
+    module: "@/app/(app)/assistent/actions",
+    name: "cancelAssistantAction",
+    allowed: OP,
+    args: () => [{ id: "00000000-0000-4000-8000-000000000000" }],
+  },
+  {
+    module: "@/app/(app)/assistent/actions",
+    name: "forgetAssistantMemory",
+    allowed: OP,
+    args: () => [{ id: "00000000-0000-4000-8000-000000000000" }],
+  },
+  {
+    module: "@/app/(app)/assistent/actions",
+    name: "updateAssistantMemory",
+    allowed: OP,
+    args: () => [{ id: "00000000-0000-4000-8000-000000000000", text: "Rödteam" }],
+  },
   // Automater
   {
     module: "@/app/(app)/automater/actions",

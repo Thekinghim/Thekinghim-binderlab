@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 
 import { routesForRole, v2NavForRole, type RouteId } from "@/components/shell/nav";
 import { PERIOD_COOKIE, periodFromCookie, withPeriodHref } from "@/components/shell/period-state";
+import { Sparkle } from "@/components/assistant/panel-context";
 import { Card } from "@/components/v2/card";
 import { ListRow } from "@/components/v2/list-row";
 import { NavIcon } from "@/components/v2/shell/nav-icon";
@@ -109,6 +110,9 @@ export default async function MorePage() {
   // Sidorna som redan står på Mer får ingen rad till: Inställningar under Driften, Datakällor
   // under Kopplingar (Awish-raden).
   const shown = new Set<RouteId>([...IN_MENU, "pengar", "butiker"]);
+  // Assistenten överst på telefonen (helskärmschatten); på datorn finns den i sidhuvudet.
+  const assistant = allowed.has("assistent");
+  if (assistant) shown.add("assistent");
   if (ctx.canEdit) shown.add("installningar");
   if (ctx.canSeeEconomy && allowed.has("datakallor")) shown.add("datakallor");
   const groups = moreGroups(ctx.role, shown);
@@ -137,8 +141,20 @@ export default async function MorePage() {
     <V2Page title="Mer" date={headerDate(new Date(ctx.now), ctx.timeZone)}>
       <div className="g4 g4-mer" data-testid="mer-v2">
         <div className="flex min-w-0 flex-col gap-3.5">
-          {top.length > 0 ? (
+          {top.length > 0 || assistant ? (
             <Card className="pages-m">
+              {assistant ? (
+                <Row
+                  href="/assistent"
+                  icon={
+                    <span className="mi" aria-hidden="true">
+                      <Sparkle size={18} />
+                    </span>
+                  }
+                  title="Assistent"
+                  sub="Fråga om försäljning, lager och butiker"
+                />
+              ) : null}
               {top.map((i) => (
                 <Row
                   key={i.id}

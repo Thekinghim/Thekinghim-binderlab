@@ -36,8 +36,32 @@ underlaget (mjukt: okontrollerade tal märks, inget stoppas). Kod: `src/server/a
   frågor utan transkript, skickas historiken som text (`historyMode: "text"` i loggen). Ett 400-svar om
   tänkande som inte hör till samma prefix ger ett nytt försök som text. Långa samtal komprimeras av API:t
   (`compact-2026-01-12`). Högst 20 varv och 120 000 utdatatokens per fråga.
-- **Strömmen** har nya händelser: `action_proposed`, `memory_saved`, `followups`. UI:t (kort, chips,
-  helskärm) är steg 2.
+- **Strömmen** har nya händelser: `action_proposed`, `memory_saved`, `followups`.
+
+### Assistenten v2 (steg 2, gränssnitt)
+
+- **Helskärmschatt på telefonen** (`app/(app)/assistent/_components/chat-screen.tsx`, `chat.css`): samtalet
+  fyller skärmen, fältet sitter fast nederst ovanför bottenraden (samma mått som Rutt, följer
+  `--v2-vp-shift`; bottenraden och ViewportPin ändras inte), Stopp under strömningen, "Nytt samtal" och arket
+  Samtal (tidigare samtal, förslag, läget) i sidhuvudet. På datorn står samma lista i en sidokolumn.
+- **Samma samtal överallt**: samtalet ligger i skalet (`components/assistant/chat-context.tsx`,
+  `AssistantPanelProvider`). Gnistan i sidhuvudet, "Förklara …", tipsraden och Hem öppnar helskärmschatten på
+  telefonen (≤ 900 px) och panelen på datorn; frågan skickas med sidan man kom från ("Från Hem").
+- **Svaren** renderas som säker markdown (`components/assistant/markdown.ts`, `markdown-view.tsx`): stycken,
+  listor, tabeller (rullar i sidled i egen ruta, första kolumnen står kvar, talkolumner högerställs), fetstil,
+  kod och interna länkar. Ingen HTML; externa länkar blir text. Tal som saknas i underlaget streckas under.
+- **Kort** (`components/assistant/chat-turn.tsx`): åtgärdsförslag med Bekräfta / Avbryt (varning kräver ett
+  andra tryck, kortet visar resultatet och går ut efter 30 min), "Sparat i minnet · Ångra", knappar till rätt
+  sida, följdfrågor som chips under det senaste svaret, och underlaget hopfällt med kontrollen av talen (SQL
+  bakom "Visa fråga").
+- **Ingångar**: Hem har raden "Fråga assistenten …" med tre förslag (`_hem/v2/ask-row.tsx`), Mer har
+  Assistent överst på telefonen. Inställningar → **Assistentens minne** (ägare och admin): ändra och ta bort.
+  Påminnelser syns i Att göra.
+- **Tidigare samtal**: `listConversationsFor` och `loadConversationTurnsFor` (`log.ts`, under RLS, bara rader
+  rollen får se nu) med förslagens läge ur `assistant_actions`. `/assistent?samtal=<id>` öppnar ett samtal.
+- **Den lokala testmodellen** (`ASSISTANT_PROVIDER=local`, bara utveckling) föreslår nu följdfrågor, ritar en
+  tabell ur verktygets rader, lägger fram en påminnelse ("Påminn mig …"), testköp ("… testköp") och sparar
+  minnen ("Kom ihåg …"), så att gränssnittet kan provas utan nyckel.
 
 ## Förslag (AI-rådgivaren)
 

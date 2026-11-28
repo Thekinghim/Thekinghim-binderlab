@@ -9,7 +9,7 @@
 import Link from "next/link";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 
-import { AnswerText, Evidence, VerificationLine } from "@/app/(app)/assistent/_components/evidence";
+import "@/app/(app)/assistent/_components/chat.css";
 import type { PanelState } from "@/app/(app)/assistent/panel-actions";
 import { Button, IconButton } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
@@ -17,8 +17,9 @@ import { formatInt } from "@/lib/format";
 import type { PageContext } from "@/server/assistant/page-context";
 import { QUESTION_MAX_LENGTH } from "@/server/assistant/protocol";
 
+import { ChatTurn } from "./chat-turn";
 import { Sparkle } from "./panel-context";
-import type { PanelTurn, useAssistantConversation } from "./use-assistant-conversation";
+import type { useAssistantConversation } from "./use-assistant-conversation";
 
 export function AssistantPanelBody({
   open,
@@ -151,14 +152,18 @@ export function AssistantPanelBody({
             <p className="text-sm text-muted">Jag ser samma siffror som sidan.</p>
           </div>
         ) : (
-          <ol className="flex flex-col gap-6" aria-label="Samtalet">
-            {turns.map((t) => (
-              <TurnView
+          <ol className="ai-turns" aria-label="Samtalet">
+            {turns.map((t, i) => (
+              <ChatTurn
                 key={t.key}
                 turn={t}
-                onRetry={() => send(t.question)}
-                canRetry={ready && !busy}
-                onNavigate={onClose}
+                last={i === turns.length - 1}
+                canAsk={ready && !busy}
+                conversation={conversation}
+                onAsk={send}
+                onNavigate={() => {
+                  if (window.matchMedia("(max-width: 639px)").matches) onClose();
+                }}
               />
             ))}
           </ol>
@@ -174,7 +179,7 @@ export function AssistantPanelBody({
         className="flex flex-col gap-2 border-t border-line px-4 pt-3 pb-[calc(12px+env(safe-area-inset-bottom))]"
       >
         {/* Avstängd AI: inga förslag att trycka på (meddelandet står överst i panelen). */}
-        {!busy && chips.length > 0 && state?.status !== "off" ? (
+        {!busy && chips.length > 0 && turns.length === 0 && state?.status !== "off" ? (
           <ul className="flex flex-wrap gap-1.5" aria-label="Förslag">
             {chips.map((c, i) => (
               <li
@@ -232,98 +237,5 @@ export function AssistantPanelBody({
         </div>
       </form>
     </aside>
-  );
-}
-
-function TurnView({
-  turn: t,
-  onRetry,
-  canRetry,
-  onNavigate,
-}: {
-  turn: PanelTurn;
-  onRetry: () => void;
-  canRetry: boolean;
-  onNavigate: () => void;
-}) {
-  const running = t.calls.find((c) => !c.done);
-  const modelCalls = t.calls.filter((c) => !c.done?.prefetched);
-  return (
-    <li className="flex min-w-0 animate-[bl-rise_0.3s_ease-out] flex-col gap-3">
-      <p className="ml-8 self-end rounded-md bg-hover px-3 py-2 text-base break-words text-fg">
-        {t.question}
-      </p>
-      <div
-        className="flex min-w-0 flex-col gap-2"
-        aria-busy={t.state === "streaming"}
-        aria-live="polite"
-      >
-        {t.answer !== null ? (
-          <div className="animate-[bl-fade_0.4s_ease-out]">
-            <AnswerText text={t.answer} unverified={t.verification?.unverified ?? []} />
-          </div>
-        ) : t.draft ? (
-          <p className="text-base break-words whitespace-pre-wrap text-fg">
-            {t.draft}
-            <span
-              aria-hidden
-              className="ml-0.5 inline-block h-4 w-1.5 translate-y-0.5 animate-[bl-shimmer_0.9s_steps(2)_infinite] bg-fg"
-            />
-          </p>
-        ) : t.state === "streaming" ? (
-          <p className="meta flex items-center gap-2 text-subtle">
-            <Sparkle className="animate-spin [animation-duration:1.6s]" />
-            {running ? `Räknar: ${running.label.toLowerCase()}…` : "Tänker…"}
-          </p>
-        ) : null}
-
-        {t.error ? (
-          <div className="flex flex-wrap items-center gap-2 text-sm text-signal-fg">
-            <span>{t.error}</span>
-            {canRetry && t.errorCode !== "budget" && t.errorCode !== "not-configured" ? (
-              <Button variant="ghost" size="sm" onClick={onRetry}>
-                Fråga igen
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
-
-        {t.actions.length > 0 ? (
-          <div
-            className="flex animate-[bl-rise_0.35s_ease-out] flex-wrap gap-2"
-            data-testid="ai-actions"
-          >
-            {t.actions.map((a) => (
-              <Link
-                key={a.href}
-                href={a.href}
-                onClick={() => {
-                  if (window.matchMedia("(max-width: 639px)").matches) onNavigate();
-                }}
-                className="inline-flex h-8 items-center gap-1.5 rounded-sm border border-line-strong bg-surface px-3 text-sm text-fg transition-[background-color,border-color] duration-fast hover:border-line-control hover:bg-hover max-md:min-h-11"
-              >
-                {a.label} <span aria-hidden>→</span>
-              </Link>
-            ))}
-          </div>
-        ) : null}
-
-        {t.state === "done" && t.verification ? (
-          <div className="flex flex-col gap-1 [&_p]:text-xs">
-            <VerificationLine verification={t.verification} />
-            {t.calls.length > 0 ? (
-              <details className="text-sm">
-                <summary className="meta w-fit cursor-pointer text-subtle hover:text-fg max-md:min-h-11">
-                  Underlag · {formatInt(modelCalls.length)}{" "}
-                  {modelCalls.length === 1 ? "verktyg" : "verktyg"}
-                  {t.pageName ? ` · från ${t.pageName}` : ""}
-                </summary>
-                <Evidence calls={t.calls} />
-              </details>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-    </li>
   );
 }

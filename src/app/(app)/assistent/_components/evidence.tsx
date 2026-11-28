@@ -26,6 +26,34 @@ function paramsText(input: Record<string, unknown>): string {
     : entries.map(([k, v]) => `${k} ${typeof v === "string" ? v : JSON.stringify(v)}`).join(" · ");
 }
 
+/**
+ * Parametrarna under anropet. SQL-frågan (sql_fraga, bara ägare och admin) står bakom
+ * "Visa fråga" i ett kodblock i stället för på en rad.
+ */
+function CallParams({ name, input }: { name: string; input: Record<string, unknown> }) {
+  const sqlText = typeof input.sql === "string" ? input.sql : null;
+  if (!sqlText) {
+    return (
+      <p className="meta break-words text-subtle">
+        <span className="sr-only">Parametrar: </span>
+        {name}({paramsText(input)})
+      </p>
+    );
+  }
+  const rest = Object.fromEntries(Object.entries(input).filter(([k]) => k !== "sql"));
+  return (
+    <details className="ai-sql">
+      <summary className="meta w-fit cursor-pointer text-subtle hover:text-fg">Visa fråga</summary>
+      <pre>
+        <code>{sqlText}</code>
+      </pre>
+      {Object.keys(rest).length > 0 ? (
+        <p className="meta break-words text-subtle">{paramsText(rest)}</p>
+      ) : null}
+    </details>
+  );
+}
+
 /** Markerar tal som inte fanns i underlaget: streckad understrykning och text för skärmläsare. */
 function withMarks(text: string, unverified: readonly string[]): ReactNode {
   if (unverified.length === 0) return text;
@@ -175,10 +203,7 @@ export function Evidence({
                 )}
               </span>
             </div>
-            <p className="meta break-words text-subtle">
-              <span className="sr-only">Parametrar: </span>
-              {c.name}({paramsText(r?.input ?? c.input)})
-            </p>
+            <CallParams name={c.name} input={r?.input ?? c.input} />
             {r ? (
               <>
                 <p className="max-w-3xl text-sm break-words text-fg">{r.summary}</p>

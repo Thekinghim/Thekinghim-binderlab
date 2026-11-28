@@ -132,7 +132,34 @@ export function chooseTool(
   const has = (re: RegExp) => re.test(q);
   const per = has(/butik/) ? "butik" : has(/titel|titlar|serie/) ? "titel" : "automat";
   const store = storeIn(question);
+  const yesterday = addDays(today, -1);
   const candidates: Array<{ name: string; input: Record<string, unknown> } | false> = [
+    // Åtgärder och minnet (bara ägare och admin har verktygen).
+    has(/testkop/) && {
+      name: "foresla_atgard",
+      input: {
+        typ: has(/avmarkera|ta bort/) ? "testkop_avmarkera" : "testkop_markera",
+        belopp_kr: 1,
+        ...(has(/igar|gardag/) ? { fran: yesterday, till: yesterday } : period),
+      },
+    },
+    has(/^paminn/) && {
+      name: "foresla_atgard",
+      input: {
+        typ: "paminnelse",
+        text:
+          question.replace(/^\s*påminn mig( om)?( att)?[:,]?\s*/i, "").slice(0, 300) || question,
+        datum: addDays(today, 1),
+        klockslag: "20:00",
+      },
+    },
+    has(/^kom ihag|kom ihag att/) && {
+      name: "spara_minne",
+      input: {
+        text: question.replace(/^\s*kom ihåg( att)?[:,]?\s*/i, "").slice(0, 300) || question,
+        typ: "fakta",
+      },
+    },
     has(/synk|awish/) && { name: "synk", input: {} },
     has(/bokfor|bokslut|sie|revisor/) && { name: "bokforing", input: {} },
     has(/avtal|uppsag|villkor/) && { name: "avtal", input: {} },
@@ -210,6 +237,77 @@ export function followUpButton(
   }
 }
 
+/** Följdfrågor (chips) efter ett verktyg: sådant som testmodellen själv kan svara på. */
+export function followUpQuestions(tool: string): string[] {
+  switch (tool) {
+    case "lonsamhet":
+      return ["Och per titel?", "Varför ändrades vinsten?", "Vad ska jag beställa?"];
+    case "nyckeltal":
+    case "forandring":
+      return ["Vilken automat tjänar mest?", "Vad ska jag göra i dag?"];
+    case "rackvidd":
+    case "lager":
+      return ["Vad ska jag ta med?", "Vad tar slut först?"];
+    case "inkopsforslag":
+      return ["Vad tar slut först?", "Hur gick förra veckan?"];
+    default:
+      return [];
+  }
+}
+
+/** Värdet i en tabellcell: text eller heltal, annars null (tabellen tar bara sådana kolumner). */
+function cellText(v: unknown): string | null {
+  if (typeof v === "string") return v.replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
+  if (typeof v === "number" && Number.isInteger(v)) return String(v);
+  return null;
+}
+
+/**
+ * En markdown-tabell ur det första listan med rader i resultatet (högst 8 rader, 4 kolumner),
+ * så att gränssnittet kan visas med en tabell utan modellen. Bara text och heltal, ordagrant
+ * ur resultatet (kontrollen av talen hittar dem i underlaget). null om det inte finns någon.
+ */
+export function tableFromResult(content: string): string | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    return null;
+  }
+  const queue: Array<{ v: unknown; depth: number }> = [{ v: parsed, depth: 0 }];
+  while (queue.length > 0) {
+    const { v, depth } = queue.shift()!;
+    if (Array.isArray(v)) {
+      const rows = v.filter((r): r is Record<string, unknown> => !!r && typeof r === "object");
+      if (rows.length >= 2) {
+        // Inga id:n eller öretal (testmodellens tabell ska se ut som modellens).
+        const keys = Object.keys(rows[0]!)
+          .filter((k) => !/(^id$|_id$|Id$|_ore$|Ore$)/.test(k))
+          .filter((k) => rows.every((r) => cellText(r[k]) !== null))
+          .filter((k) => !rows.some((r) => /^([0-9a-f]{8}-[0-9a-f]{4}-|\/)/i.test(String(r[k]))))
+          .slice(0, 4);
+        if (keys.length >= 2) {
+          const head = keys.map((k) => {
+            const t = k.replace(/_/g, " ");
+            return t.charAt(0).toUpperCase() + t.slice(1);
+          });
+          const lines = [
+            `| ${head.join(" | ")} |`,
+            `|${keys.map(() => "---").join("|")}|`,
+            ...rows.slice(0, 8).map((r) => `| ${keys.map((k) => cellText(r[k])).join(" | ")} |`),
+          ];
+          return lines.join("\n");
+        }
+      }
+      continue;
+    }
+    if (v && typeof v === "object" && depth < 3) {
+      for (const child of Object.values(v)) queue.push({ v: child, depth: depth + 1 });
+    }
+  }
+  return null;
+}
+
 /** Sammanfattningen ur ett verktygsresultat (JSON från loopen). */
 function summaryOf(content: string, isError: boolean): string {
   try {
@@ -281,22 +379,28 @@ export function createLocalModelClient(): ModelClient {
         // Ett förslag på knapp efter första verktyget, om verktyget har ett nästa steg.
         const first = calls[0]!;
         const button = followUpButton(first.name, first.input);
+        const followups = followUpQuestions(first.name);
         const asked = calls.some((c) => c.name === "foresla_knapp");
         if (
-          button &&
+          (button || followups.length > 0) &&
           !asked &&
           !first.isError &&
           request.tools.some((t) => toolNameOf(t) === "foresla_knapp")
         ) {
           return scriptedMessage(LOCAL_MODEL_NAME, [
-            toolUseBlock("foresla_knapp", { knappar: [button] }),
+            toolUseBlock("foresla_knapp", {
+              ...(button ? { knappar: [button] } : {}),
+              ...(followups.length > 0 ? { foljdfragor: followups } : {}),
+            }),
           ]);
         }
-        const lines = calls
-          .filter((c) => c.name !== "foresla_knapp")
-          .map((c) => summaryOf(c.content, c.isError))
-          .filter(Boolean);
-        const answer = lines.join("\n");
+        const used = calls.filter((c) => c.name !== "foresla_knapp");
+        const lines = used.map((c) => summaryOf(c.content, c.isError)).filter(Boolean);
+        if (first.name === "foresla_atgard" && !first.isError) {
+          lines.push("Jag har lagt fram förslaget. Tryck Bekräfta om det stämmer.");
+        }
+        const table = used[0] && !used[0].isError ? tableFromResult(used[0].content) : null;
+        const answer = table ? `${lines.join("\n")}\n\n${table}` : lines.join("\n");
         await streamText(answer, onText, request.signal);
         return scriptedMessage(LOCAL_MODEL_NAME, [textBlock(answer)]);
       }

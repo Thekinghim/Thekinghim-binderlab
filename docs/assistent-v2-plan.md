@@ -411,7 +411,7 @@ Månadstaket: en fråga med fler varv, SQL och ibland webben kostar ungefär 2�
 Med daglig användning räcker 300 kr inte; ägaren bestämmer `AI_MONTHLY_BUDGET_SEK` (förslag 1 500 kr) innan
 lansering. Kostnaden per svar loggas som i dag.
 
-### Steg 2: UI (ungefär 2 arbetsdagar)
+### Steg 2: UI (ungefär 2 arbetsdagar) — byggt 28 nov 2026, se docs/assistent.md
 
 1. `/assistent` blir en helskärmschatt för telefon: samtalet fyller skärmen, frågefältet sitter fast nederst
    ovanför bottenraden (`100dvh`, `env(safe-area-inset-bottom)`), Stopp-knapp under strömning, lista över

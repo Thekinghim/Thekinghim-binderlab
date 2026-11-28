@@ -47,6 +47,7 @@ import {
   WhenCardView,
   WorstCardView,
 } from "../_hem/v2/analytics";
+import { HemAskRow } from "../_hem/v2/ask-row";
 import { HemHero } from "../_hem/v2/hero-card";
 import { HemHeroSkeleton } from "../_hem/v2/hero-skeleton";
 import { ActionsCard, LiveCard, RouteCard, TodayLine, TodoCard } from "../_hem/v2/today";
@@ -159,6 +160,9 @@ export default async function HemPage({ searchParams }: { searchParams: Promise<
           <Sold sp={sp} economy={economy} />
         </PeriodCard>
       ) : null}
+
+      {/* "Fråga assistenten …" och tre förslag (telefonen: efter Kräver åtgärd, hem.css). */}
+      <HemAskRow role={ctx.role} />
 
       <div className="work">
         <div className="col">

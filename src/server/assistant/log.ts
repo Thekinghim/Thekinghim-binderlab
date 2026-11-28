@@ -14,6 +14,7 @@ import "server-only";
 import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
 
 import {
+  assistantActions,
   assistantConversations,
   assistantLogs,
   type MemberRole,
@@ -400,4 +401,141 @@ export async function loadTranscriptFor(
     lastAt: rows.length > 0 ? rows[rows.length - 1]!.createdAt : null,
     count: rows.length,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Samtalslistan och ett samtal i chatten (UI)
+// ---------------------------------------------------------------------------
+
+/** Ett tidigare samtal i listan ("Samtal"). */
+export interface ConversationListItem {
+  readonly id: string;
+  readonly title: string;
+  readonly questions: number;
+  readonly updatedAt: string;
+}
+
+/**
+ * Användarens egna samtal, senast använda först. Bara samtal som rollen får se nu (samma
+ * regel som raderna i loggen) och som har minst en fråga.
+ */
+export async function listConversationsFor(
+  user: SessionUser,
+  organizationId: string,
+  limit = 20,
+  options: RoleFilter = {},
+): Promise<ConversationListItem[]> {
+  const roles = options.role ? visibleRowRoles(options.role) : null;
+  if (roles && roles.length === 0) return [];
+  const rows = await withUserDbFor(user, (tx) =>
+    tx
+      .select({
+        id: assistantConversations.id,
+        title: assistantConversations.title,
+        questions: assistantConversations.questions,
+        updatedAt: assistantConversations.updatedAt,
+      })
+      .from(assistantConversations)
+      .where(
+        and(
+          eq(assistantConversations.organizationId, organizationId),
+          eq(assistantConversations.userId, user.userId),
+          roles ? inArray(assistantConversations.role, roles) : undefined,
+          sql`${assistantConversations.questions} > 0`,
+        ),
+      )
+      .orderBy(desc(assistantConversations.updatedAt))
+      .limit(limit),
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    title: r.title,
+    questions: r.questions,
+    updatedAt: r.updatedAt.toISOString(),
+  }));
+}
+
+/** Läget för ett åtgärdsförslag, som kortet visar det när ett samtal öppnas igen. */
+export type ProposalState = "proposed" | "running" | "done" | "failed" | "cancelled" | "expired";
+
+export interface ProposalStatus {
+  readonly state: ProposalState;
+  readonly message: string | null;
+}
+
+/** En fråga i samtalet som den visas i chatten (äldst först). */
+export interface ConversationTurnRecord extends LogRecord {
+  /** Läget för förslagen i svaret (id → läge), ur assistant_actions. */
+  readonly proposals: Readonly<Record<string, ProposalStatus>>;
+}
+
+/**
+ * Hela samtalet för chatten: användarens egna frågor, äldst först (högst 100), med läget för
+ * åtgärdsförslagen. Bara rader som rollen får se nu.
+ */
+export async function loadConversationTurnsFor(
+  user: SessionUser,
+  organizationId: string,
+  conversationId: string,
+  options: RoleFilter = {},
+): Promise<ConversationTurnRecord[]> {
+  if (!isUuid(conversationId)) return [];
+  return withUserDbFor(user, async (tx) => {
+    const rows = await tx
+      .select()
+      .from(assistantLogs)
+      .where(
+        and(
+          eq(assistantLogs.organizationId, organizationId),
+          eq(assistantLogs.conversationId, conversationId),
+          eq(assistantLogs.userId, user.userId),
+          roleCondition(options),
+        ),
+      )
+      .orderBy(asc(assistantLogs.createdAt))
+      .limit(100);
+    const records = rows.map(toRecord);
+    const ids = records.flatMap((r) =>
+      r.toolCalls.flatMap((c) => (c.proposal && isUuid(c.proposal.id) ? [c.proposal.id] : [])),
+    );
+    // Förslagen läses under RLS (bara ägare och admin): andra får inga rader och ser kortet
+    // som utgånget.
+    const actions =
+      ids.length === 0
+        ? []
+        : await tx
+            .select({
+              id: assistantActions.id,
+              status: assistantActions.status,
+              expiresAt: assistantActions.expiresAt,
+              result: assistantActions.result,
+              error: assistantActions.error,
+            })
+            .from(assistantActions)
+            .where(
+              and(
+                eq(assistantActions.organizationId, organizationId),
+                inArray(assistantActions.id, ids),
+              ),
+            );
+    const now = Date.now();
+    const byId = new Map<string, ProposalStatus>();
+    for (const a of actions) {
+      const result = a.result as { message?: unknown } | null;
+      const message = typeof result?.message === "string" ? result.message : (a.error ?? null);
+      const state: ProposalState =
+        a.status === "proposed" && a.expiresAt.getTime() <= now
+          ? "expired"
+          : (a.status as ProposalState);
+      byId.set(a.id, { state, message });
+    }
+    return records.map((r) => {
+      const proposals: Record<string, ProposalStatus> = {};
+      for (const c of r.toolCalls) {
+        if (!c.proposal) continue;
+        proposals[c.proposal.id] = byId.get(c.proposal.id) ?? { state: "expired", message: null };
+      }
+      return { ...r, proposals };
+    });
+  });
 }

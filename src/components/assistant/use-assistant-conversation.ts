@@ -2,8 +2,9 @@
 
 /**
  * Samtalet med assistenten i webbläsaren: frågor till POST /assistent/fraga och svaren som
- * strömmas tillbaka (NDJSON, src/server/assistant/protocol.ts). Används av AI-panelen i
- * skalet, som ligger kvar mellan sidbyten, så att samtalet finns kvar när man navigerar.
+ * strömmas tillbaka (NDJSON, src/server/assistant/protocol.ts). Ligger i skalet
+ * (AssistantPanelProvider), så att samtalet finns kvar när man byter sida och är detsamma i
+ * panelen på datorn och i helskärmschatten på /assistent.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -12,6 +13,8 @@ import type { PageContext } from "@/server/assistant/page-context";
 import type {
   AssistantEvent,
   AssistantStatus,
+  ProposedAction,
+  SavedMemoryEvent,
   ToolCallRecord,
   ToolLink,
   Verification,
@@ -20,6 +23,22 @@ import type {
 export type PanelCall = Pick<ToolCallRecord, "id" | "name" | "label" | "input"> & {
   readonly done?: ToolCallRecord;
 };
+
+/** Läget för ett åtgärdsförslag i kortet. */
+export type ProposalState = "proposed" | "running" | "done" | "failed" | "cancelled" | "expired";
+
+export interface TurnProposal {
+  readonly action: ProposedAction;
+  readonly state: ProposalState;
+  /** Svaret från servern efter Bekräfta / Avbryt. */
+  readonly message: string | null;
+}
+
+export interface TurnMemory {
+  readonly memory: SavedMemoryEvent;
+  /** Ångrat (borttaget ur minnet). */
+  readonly undone: boolean;
+}
 
 export interface PanelTurn {
   readonly key: string;
@@ -33,12 +52,99 @@ export interface PanelTurn {
   readonly status: AssistantStatus | null;
   readonly verification: Verification | null;
   readonly actions: readonly ToolLink[];
+  readonly proposals: readonly TurnProposal[];
+  readonly memories: readonly TurnMemory[];
+  readonly followups: readonly string[];
   readonly error: string | null;
   readonly errorCode: string | null;
   readonly budgetLeft: number | null;
+  readonly durationMs: number | null;
+}
+
+/** En sparad fråga i ett tidigare samtal, som den läses in i chatten. */
+export interface LoadedTurn {
+  readonly question: string;
+  readonly answer: string;
+  readonly status: AssistantStatus;
+  readonly verification: Verification;
+  readonly toolCalls: readonly ToolCallRecord[];
+  readonly durationMs: number;
+  readonly proposals: Readonly<Record<string, { state: ProposalState; message: string | null }>>;
 }
 
 let counter = 0;
+
+function emptyTurn(question: string, pageName: string | null): PanelTurn {
+  return {
+    key: `p${++counter}`,
+    question,
+    pageName,
+    draft: "",
+    answer: null,
+    calls: [],
+    state: "streaming",
+    status: null,
+    verification: null,
+    actions: [],
+    proposals: [],
+    memories: [],
+    followups: [],
+    error: null,
+    errorCode: null,
+    budgetLeft: null,
+    durationMs: null,
+  };
+}
+
+/** Lägger till ett förslag (en gång per id). */
+function withProposal(list: readonly TurnProposal[], action: ProposedAction): TurnProposal[] {
+  return list.some((p) => p.action.id === action.id)
+    ? [...list]
+    : [...list, { action, state: "proposed", message: null }];
+}
+
+function withMemory(list: readonly TurnMemory[], memory: SavedMemoryEvent): TurnMemory[] {
+  return list.some((m) => m.memory.id === memory.id)
+    ? [...list]
+    : [...list, { memory, undone: false }];
+}
+
+/** En sparad fråga som en klar rad i chatten (förslag, minnen, knappar och följdfrågor ur anropen). */
+export function turnFromLog(t: LoadedTurn): PanelTurn {
+  const calls = t.toolCalls.map((c) => ({ ...c, done: c }));
+  const proposals: TurnProposal[] = [];
+  const memories: TurnMemory[] = [];
+  const actions: ToolLink[] = [];
+  const followups: string[] = [];
+  for (const c of t.toolCalls) {
+    if (c.proposal) {
+      const s = t.proposals[c.proposal.id];
+      proposals.push({
+        action: c.proposal,
+        state: s?.state ?? "expired",
+        message: s?.message ?? null,
+      });
+    }
+    if (c.memory) memories.push({ memory: c.memory, undone: false });
+    for (const a of c.actions ?? []) actions.push(a);
+    for (const q of c.followups ?? []) followups.push(q);
+  }
+  const failed = t.status === "error" || t.status === "limit" || t.status === "refused";
+  return {
+    ...emptyTurn(t.question, null),
+    state: failed && !t.answer ? "error" : "done",
+    answer: t.answer || null,
+    calls,
+    status: t.status,
+    verification: t.verification,
+    actions,
+    proposals,
+    memories,
+    followups: followups.slice(0, 3),
+    error: failed && !t.answer ? "Frågan fick inget svar." : null,
+    durationMs: t.durationMs,
+  };
+}
 
 export function useAssistantConversation() {
   const [turns, setTurns] = useState<PanelTurn[]>([]);
@@ -84,17 +190,36 @@ export function useAssistantConversation() {
               : [...t.calls, { ...event.call, done: event.call }],
           }));
           break;
+        case "action_proposed":
+          update(key, (t) => ({ ...t, proposals: withProposal(t.proposals, event.action) }));
+          break;
+        case "memory_saved":
+          update(key, (t) => ({ ...t, memories: withMemory(t.memories, event.memory) }));
+          break;
+        case "followups":
+          update(key, (t) => ({ ...t, followups: event.questions.slice(0, 3) }));
+          break;
         case "done":
-          update(key, (t) => ({
-            ...t,
-            state: "done",
-            draft: "",
-            answer: event.answer,
-            status: event.status,
-            verification: event.verification,
-            actions: event.actions ?? [],
-            budgetLeft: event.budgetLeft ?? null,
-          }));
+          update(key, (t) => {
+            let proposals: TurnProposal[] = [...t.proposals];
+            for (const p of event.proposals ?? []) proposals = withProposal(proposals, p);
+            let memories: TurnMemory[] = [...t.memories];
+            for (const m of event.memories ?? []) memories = withMemory(memories, m);
+            return {
+              ...t,
+              state: "done",
+              draft: "",
+              answer: event.answer,
+              status: event.status,
+              verification: event.verification,
+              actions: event.actions ?? [],
+              proposals,
+              memories,
+              followups: (event.followups ?? t.followups).slice(0, 3),
+              budgetLeft: event.budgetLeft ?? null,
+              durationMs: event.durationMs,
+            };
+          });
           break;
         case "error":
           update(key, (t) => ({
@@ -113,25 +238,9 @@ export function useAssistantConversation() {
     async (text: string, page: PageContext | null, pageName: string | null) => {
       const q = text.replace(/\s+/g, " ").trim();
       if (!q || abortRef.current) return;
-      const key = `p${++counter}`;
-      setTurns((all) => [
-        ...all,
-        {
-          key,
-          question: q,
-          pageName,
-          draft: "",
-          answer: null,
-          calls: [],
-          state: "streaming",
-          status: null,
-          verification: null,
-          actions: [],
-          error: null,
-          errorCode: null,
-          budgetLeft: null,
-        },
-      ]);
+      const turn = emptyTurn(q, pageName);
+      const key = turn.key;
+      setTurns((all) => [...all, turn]);
       setBusy(true);
       const controller = new AbortController();
       abortRef.current = controller;
@@ -175,7 +284,7 @@ export function useAssistantConversation() {
         handle(key, {
           type: "error",
           code: "internal",
-          message: aborted ? "Du avbröt frågan." : "Kunde inte nå AI. Försök igen.",
+          message: aborted ? "Du stoppade svaret." : "Kunde inte nå AI. Försök igen.",
         });
       } finally {
         abortRef.current = null;
@@ -193,5 +302,57 @@ export function useAssistantConversation() {
     setConversationId(null);
   }, []);
 
-  return { turns, conversationId, busy, ask, stop, reset };
+  /** Öppnar ett tidigare samtal (listan "Samtal"): frågorna visas som klara. */
+  const load = useCallback((id: string, loaded: readonly LoadedTurn[]) => {
+    abortRef.current?.abort();
+    setTurns(loaded.map(turnFromLog));
+    setConversationId(id);
+  }, []);
+
+  /** Nytt läge för ett förslag efter Bekräfta / Avbryt. */
+  const setProposal = useCallback(
+    (id: string, state: ProposalState, message: string | null = null) => {
+      setTurns((all) =>
+        all.map((t) =>
+          t.proposals.some((p) => p.action.id === id)
+            ? {
+                ...t,
+                proposals: t.proposals.map((p) =>
+                  p.action.id === id ? { ...p, state, message } : p,
+                ),
+              }
+            : t,
+        ),
+      );
+    },
+    [],
+  );
+
+  /** Ett minne ångrades (eller kom tillbaka när ångra inte gick). */
+  const setMemoryUndone = useCallback((id: string, undone: boolean) => {
+    setTurns((all) =>
+      all.map((t) =>
+        t.memories.some((m) => m.memory.id === id)
+          ? {
+              ...t,
+              memories: t.memories.map((m) => (m.memory.id === id ? { ...m, undone } : m)),
+            }
+          : t,
+      ),
+    );
+  }, []);
+
+  return {
+    turns,
+    conversationId,
+    busy,
+    ask,
+    stop,
+    reset,
+    load,
+    setProposal,
+    setMemoryUndone,
+  };
 }
+
+export type AssistantConversation = ReturnType<typeof useAssistantConversation>;

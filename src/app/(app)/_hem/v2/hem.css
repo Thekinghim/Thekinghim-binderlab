@@ -2614,3 +2614,105 @@
     contain-intrinsic-size: auto 280px;
   }
 }
+
+/* ==========================================================================
+   "Fråga assistenten …" (ask-row.tsx): en rad som öppnar chatten och tre förslag. På
+   telefonen (ekonomiroller) efter Kräver åtgärd, före Dagens rutt.
+   ========================================================================== */
+.hem2 .o-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+}
+.hem2 .o-ask button {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  transition:
+    transform 0.16s var(--v2-ease),
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+.hem2 .o-ask button:active {
+  transform: scale(0.97);
+}
+.hem2 .o-ask .ask-open {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 260px;
+  min-height: 44px;
+  padding: 0 14px 0 6px;
+  border: 1px solid var(--v2-line);
+  border-radius: 999px;
+  background: var(--v2-panel);
+  color: var(--v2-faint);
+  font-size: var(--v2-t-md);
+  text-align: left;
+  cursor: text;
+}
+.hem2 .o-ask .ask-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  background: var(--v2-primary);
+  color: var(--v2-on-primary);
+}
+.hem2 .o-ask .ask-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.hem2 .o-ask .ask-chips button {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--v2-line);
+  border-radius: 999px;
+  background: var(--v2-panel);
+  color: var(--v2-ink);
+  font-size: var(--v2-t-sm);
+  cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) {
+  .hem2 .o-ask .ask-open:hover {
+    border-color: var(--v2-line3);
+  }
+  .hem2 .o-ask .ask-chips button:hover {
+    background: var(--v2-hover);
+  }
+}
+@media (max-width: 900px) {
+  .hem2 .o-ask {
+    margin: 0;
+  }
+  .hem2.hem-eco .o-ask {
+    order: 4;
+  }
+  /* Förslagen rullar i sidled på en rad i stället för att ta tre rader. */
+  .hem2 .o-ask .ask-chips {
+    flex-wrap: nowrap;
+    width: calc(100% + 24px);
+    margin: 0 -12px;
+    padding: 0 12px 2px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+  }
+  .hem2 .o-ask .ask-chips::-webkit-scrollbar {
+    display: none;
+  }
+  .hem2 .o-ask .ask-chips li {
+    flex: none;
+  }
+  .hem2 .o-ask .ask-chips button {
+    min-height: 40px;
+  }
+}
