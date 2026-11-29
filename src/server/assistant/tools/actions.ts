@@ -124,7 +124,7 @@ export const actionsTool = defineTool({
   title: "Föreslå knappar",
   label: () => "Förslag på knappar",
   description:
-    "Visar 1–3 knappar under svaret som tar användaren till rätt ställe för nästa steg, t.ex. 'Öppna påfyllning för butik A', 'Skapa inköpslista' (inköpsförslaget), 'Gå till Inköpspriser för en titel', och/eller högst 3 följdfrågor som chips. Knapparna öppnar bara sidor; ingenting ändras förrän användaren själv gör det på sidan (ändringar föreslås med foresla_atgard). Anropa högst en gång per svar, innan det slutliga svaret.",
+    "Visar 1–3 knappar under svaret som tar användaren till rätt ställe för nästa steg, t.ex. 'Öppna påfyllning för butik A', 'Skapa inköpslista' (inköpsförslaget), 'Gå till Inköpspriser för en titel', och/eller högst 3 följdfrågor som chips. Knapparna öppnar bara sidor; ingenting ändras förrän användaren själv gör det på sidan (ändringar föreslås med foresla_atgard). Valfri: använd den bara när en knapp verkligen hjälper. Anropa högst en gång per svar, tillsammans med andra verktyg; skriv alltid hela svaret i texten.",
   roles: ["owner", "admin", "viewer", "refiller"],
   input: actionsInput,
   async run(ctx: ToolContext, input) {

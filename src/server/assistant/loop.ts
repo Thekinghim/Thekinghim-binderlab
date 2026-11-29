@@ -22,6 +22,9 @@ import { DomainError } from "@/domain";
 import { AuthorizationError } from "@/server/access";
 
 import { echoContent } from "./echo";
+
+/** Verktyg som bara visar något under svaret; text i samma varv är en del av svaret. */
+const PRESENTATION_TOOLS = new Set(["foresla_knapp", "spara_minne", "foresla_atgard"]);
 import { withToolHrefs } from "./links";
 import type {
   ModelClient,
@@ -304,6 +307,9 @@ export async function runAssistant(args: RunArgs): Promise<RunResult> {
   // Text som modellen skrev i ett varv som också anropade verktyg (t.ex. svaret följt av
   // foresla_knapp). Används om slutvarvet saknar text, så att svaret aldrig blir tomt.
   let earlierText = "";
+  // Text från ett varv där modellen bara anropade visningsverktyg (knappar, minne, förslag):
+  // det är en del av svaret och ska stå kvar även om slutvarvet lägger till en rad.
+  let answerPrefix = "";
   let jsonRetries = 0;
   let model: string | null = null;
   let refusalCategory: string | null = null;
@@ -370,7 +376,8 @@ export async function runAssistant(args: RunArgs): Promise<RunResult> {
       continue;
     }
     if (toolUses.length === 0) {
-      answer = textOf(message) || earlierText;
+      const finalText = textOf(message);
+      answer = [answerPrefix, finalText].filter((t) => t.trim() !== "").join("\n\n") || earlierText;
       status = message.stop_reason === "max_tokens" ? "limit" : "answered";
       messages.push({ role: "assistant", content });
       break;
@@ -392,6 +399,10 @@ export async function runAssistant(args: RunArgs): Promise<RunResult> {
 
     const turnText = textOf(message);
     if (turnText.trim() !== "") earlierText = turnText;
+    answerPrefix =
+      turnText.trim() !== "" && toolUses.every((b) => PRESENTATION_TOOLS.has(b.name))
+        ? turnText
+        : "";
     messages.push({ role: "assistant", content });
     for (const block of toolUses) {
       args.emit({

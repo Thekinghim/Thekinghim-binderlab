@@ -94,7 +94,7 @@ describe("systemprompten", () => {
     expect(SYSTEM_INSTRUCTIONS).toContain("aldrig i huvudet");
   });
 
-  it("v2: svaret först, tabell eller punkter, rekommendation, rättelser och åtgärder", () => {
+  it("v2: svaret först, rättelser, åtgärder och testköp", () => {
     expect(SYSTEM_INSTRUCTIONS).toContain("Första meningen är svaret");
     expect(SYSTEM_INSTRUCTIONS).toContain("Du har rätt");
     expect(SYSTEM_INSTRUCTIONS).toContain("foresla_atgard");
