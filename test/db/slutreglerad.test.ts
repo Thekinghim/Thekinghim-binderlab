@@ -35,6 +35,7 @@ import { loadPayOverviewTx } from "@/server/payouts/balances";
 import { queryStoreBasis } from "@/server/reports/sources";
 import { queryAdvanceParts } from "@/server/settlements/advances-db";
 import {
+  deletePaymentFor,
   loadPaymentListFor,
   previewPaymentFor,
   registerPaymentFor,
@@ -417,5 +418,62 @@ describe("registrera som slutbetalning direkt", () => {
     const p = (await loadPaymentListFor(f.owner as never)).find((x) => x.id === res.id)!;
     expect(p.settledInFull).toBe(true);
     expect(p.agreedText).not.toBeNull();
+  });
+});
+
+describe("en slutreglerad del på 0 kr", () => {
+  it("tas betalningen bort blir månaden den täckte obetald igen", async () => {
+    vi.setSystemTime(NOV);
+    const g = await seed();
+    await ensureSettlementsFor(g.owner as never, NOV);
+    vi.setSystemTime(DEC);
+    await createMonthlySettlements(db(), DEC, { organizationIds: [g.orgId] });
+    const octB = await settlementId(g.orgId, g.storeB, "2026-10");
+    // Oktober hos B (3 000 öre) betalas med en vanlig betalning.
+    const p1 = await registerPaymentFor(
+      g.owner as never,
+      {
+        storeId: g.storeB,
+        paidOn: "2026-12-02",
+        amountOre: 3_000,
+        periodStart: "2026-10-01",
+        periodEnd: "2026-10-31",
+      },
+      null,
+      DEC,
+    );
+    // En slutreglerad betalning för okt.–nov.: oktober är redan betald, så dess del blir
+    // 0 kr men räknas som det den täcker.
+    const p2 = await registerPaymentFor(
+      g.owner as never,
+      {
+        storeId: g.storeB,
+        paidOn: "2026-12-02",
+        amountOre: 100,
+        periodStart: "2026-10-01",
+        periodEnd: "2026-11-30",
+        settledInFull: true,
+      },
+      null,
+      DEC,
+    );
+    expect(p2.parts.map((p) => [p.month, p.amountOre])).toEqual([
+      ["2026-10", 0],
+      ["2026-11", 100],
+    ]);
+    const paidOn = async () =>
+      (
+        await one<{ paid_on: string | null }>(
+          db(),
+          sql`select paid_on::text from public.store_settlements where id = ${octB}`,
+        )
+      ).paid_on;
+    // Den vanliga tas bort: oktober täcks fortfarande av den slutreglerade.
+    await deletePaymentFor(g.owner as never, p1.id, DEC);
+    expect(await paidOn()).not.toBeNull();
+    // Den slutreglerade tas bort: inget täcker oktober längre.
+    const res = await deletePaymentFor(g.owner as never, p2.id, DEC);
+    expect(await paidOn()).toBeNull();
+    expect(res.reopened).toContain("2026-10");
   });
 });

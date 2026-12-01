@@ -459,6 +459,7 @@ export async function deletePaymentTx(
       storeId: s.storePayments.storeId,
       amountOre: s.storePayments.amountOre,
       parts: s.storePayments.parts,
+      settledInFull: s.storePayments.settledInFull,
     })
     .from(s.storePayments)
     .where(and(eq(s.storePayments.organizationId, orgId), eq(s.storePayments.id, paymentId)));
@@ -475,9 +476,10 @@ export async function deletePaymentTx(
   if (still.length === 0) throw new SettlementError("Betalningen finns inte.");
   const name = await storeName(tx, orgId, payment.storeId);
   const settlements = await settlementsOfStore(tx, orgId, payment.storeId, true);
+  // En del i en slutreglerad betalning räknas som det den täcker, också när den är 0 kr.
   const months = new Set(
     parseParts(payment.parts)
-      .filter((p) => p.amountOre > 0)
+      .filter((p) => p.amountOre > 0 || payment.settledInFull)
       .map((p) => p.month),
   );
   const affected = settlements.filter((x) => months.has(x.month) && x.fromPayments);
@@ -582,7 +584,7 @@ export async function queryPaymentList(
       const own = settlements.filter((x) => x.storeId === p.storeId);
       const blockedMonth = p.parts.find(
         (part) =>
-          part.amountOre > 0 &&
+          (part.amountOre > 0 || p.settledInFull) &&
           closedSet.has(part.month) &&
           own.some((x) => x.month === part.month && x.fromPayments),
       );
