@@ -14,6 +14,8 @@ describe("packKey", () => {
     ["151C Surprise (kinesisk)", "151c-surprise-cn"],
     ["151C Surprise (Chinese)", "151c-surprise-cn"],
     ["151C Gathering (Chinese)", "151c-gathering-cn"],
+    ["SV Terastal Grand Gathering (CH)", "terastal-festival"],
+    ["Terastal Festival ex", "terastal-festival"],
     ["Mystery Pack", "mystery-pack"],
     ["Mystery Pack Premium", "mystery-pack-premium"],
     ["OP13 JP", "op13-jp"],

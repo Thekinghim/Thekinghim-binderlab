@@ -39,6 +39,7 @@ export const PACK_IMAGES = {
   "prismatic-evolutions": [131, 240],
   "scarlet-violet-151": [131, 240],
   "surging-sparks": [131, 240],
+  "terastal-festival": [128, 240],
   "temporal-forces": [133, 240],
   "twilight-masquerade": [132, 240],
   "white-flare": [131, 240],
@@ -83,7 +84,8 @@ export function packKey(title: string | null | undefined): PackKey | null {
   if (!t.trim()) return null;
   const jp = /jap|jp\b/.test(t);
   if (/mystery/.test(t)) return /premium/.test(t) ? "mystery-pack-premium" : "mystery-pack";
-  if (/gathering|聚/.test(t)) return "151c-gathering-cn";
+  if (/terastal|festival/.test(t)) return "terastal-festival";
+  if (/151c?\s*gathering|聚/.test(t)) return "151c-gathering-cn";
   if (/151c|surprise|kines|\bcn\b/.test(t)) return "151c-surprise-cn";
   if (/151/.test(t)) return "scarlet-violet-151";
   if (/op[\s-]?13/.test(t)) return jp ? "op13-jp" : "op13-en";
