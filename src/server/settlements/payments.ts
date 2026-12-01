@@ -29,8 +29,11 @@ import { closeMonthIfDoneTx, queryClosedMonthKeys } from "@/server/periods/servi
 
 import {
   advancesFor,
+  advancePaidTotal,
   advanceTotal,
   advancePartsOf,
+  agreedDifference,
+  agreedDifferenceText,
   isWholeMonth,
   monthSlices,
   parseParts,
@@ -40,7 +43,12 @@ import {
   type PaymentPart,
   type StorePaymentRecord,
 } from "./advance";
-import { queryStorePayments, settleCoveredTx } from "./advances-db";
+import {
+  queryStorePayments,
+  refreshSettledCoverTx,
+  settleCoveredTx,
+  settledCoversTx,
+} from "./advances-db";
 import { computeSettlementsTx, liveFor } from "./live";
 import { SettlementError } from "./service";
 
@@ -56,6 +64,8 @@ export interface PaymentInput {
   readonly periodStart: string;
   readonly periodEnd: string;
   readonly note?: string | null;
+  /** "Slutbetalning för perioden": slutreglerad (./advance.ts). */
+  readonly settledInFull?: boolean;
 }
 
 export interface CleanInput {
@@ -65,6 +75,7 @@ export interface CleanInput {
   readonly periodStart: IsoDate;
   readonly periodEnd: IsoDate;
   readonly note: string | null;
+  readonly settledInFull: boolean;
 }
 
 function validDate(v: string): v is IsoDate {
@@ -104,6 +115,7 @@ export function cleanPaymentInput(input: PaymentInput, today: IsoDate): CleanInp
     periodStart: input.periodStart,
     periodEnd: input.periodEnd,
     note: note.length > 0 ? note : null,
+    settledInFull: input.settledInFull === true,
   };
 }
 
@@ -140,7 +152,9 @@ async function settlementsOfStore(tx: Tx, orgId: string, storeId: string, lock: 
     .from(s.storeSettlements)
     .where(
       and(eq(s.storeSettlements.organizationId, orgId), eq(s.storeSettlements.storeId, storeId)),
-    );
+    )
+    // Äldst först, så att t.ex. "öppnades igen" alltid kommer i månadsordning.
+    .orderBy(s.storeSettlements.month);
   const rows = lock ? await q.for("update") : await q;
   return rows.map((r): SettlementState => ({
     id: r.id,
@@ -164,17 +178,25 @@ async function monthInfos(
   others: readonly StorePaymentRecord[],
 ): Promise<MonthInfo[]> {
   const slices = monthSlices({ start: input.periodStart, end: input.periodEnd });
-  const otherParts = advancePartsOf(others);
+  // Andra slutreglerade betalningar räknas som det de täcker (./advance.ts).
+  const otherParts = advancePartsOf(
+    others,
+    others.some((p) => p.settledInFull) ? await settledCoversTx(tx, orgId, others, now) : new Map(),
+  );
   const out: MonthInfo[] = [];
   for (let i = 0; i < slices.length; i += 1) {
     const slice = slices[i]!;
     const last = i === slices.length - 1;
     const st = settlements.find((x) => x.month === slice.month) ?? null;
-    const otherOre = advanceTotal(advancesFor(otherParts, input.storeId, slice.month));
+    const monthParts = advancesFor(otherParts, input.storeId, slice.month);
+    const otherOre = advanceTotal(monthParts);
     let settlement: MonthInfo["settlement"] = null;
     let why: string | undefined;
-    if (st && st.paidOn) settlement = { paid: true, openOre: st.paidOre - otherOre };
-    else if (st) {
+    // Betald: det sparade betalda är kontanter, så det jämförs med det som faktiskt betalades
+    // i delarna (inte det en slutreglerad del täcker). Obetald: mot det delarna täcker.
+    if (st && st.paidOn) {
+      settlement = { paid: true, openOre: st.paidOre - advancePaidTotal(monthParts) };
+    } else if (st) {
       const live = (await liveFor(tx, orgId, [st], now)).get(st.id);
       if (live?.ok) settlement = { paid: false, openOre: live.computed.amountOre - otherOre };
       else why = live && !live.ok ? live.message : undefined;
@@ -368,11 +390,17 @@ export async function registerPaymentTx(
       note: input.note,
       parts: parts as unknown as unknown[],
       payoutAllocationLineId: options.payoutLineId ?? null,
+      settledInFull: input.settledInFull,
     })
     .returning({ id: s.storePayments.id });
+  if (input.settledInFull) await refreshSettledCoverTx(tx, orgId, now, input.storeId);
   const settlements = await settlementsOfStore(tx, orgId, input.storeId, false);
   const touched = settlements
-    .filter((x) => x.paidOn === null && parts.some((p) => p.month === x.month && p.amountOre > 0))
+    .filter(
+      (x) =>
+        x.paidOn === null &&
+        parts.some((p) => p.month === x.month && (p.amountOre > 0 || input.settledInFull)),
+    )
     .map((x) => x.id);
   const settled = await settleCoveredTx(tx, orgId, touched, now);
   const closedMonths: IsoMonth[] = [];
@@ -433,6 +461,7 @@ export async function deletePaymentTx(
       storeId: s.storePayments.storeId,
       amountOre: s.storePayments.amountOre,
       parts: s.storePayments.parts,
+      settledInFull: s.storePayments.settledInFull,
     })
     .from(s.storePayments)
     .where(and(eq(s.storePayments.organizationId, orgId), eq(s.storePayments.id, paymentId)));
@@ -449,9 +478,10 @@ export async function deletePaymentTx(
   if (still.length === 0) throw new SettlementError("Betalningen finns inte.");
   const name = await storeName(tx, orgId, payment.storeId);
   const settlements = await settlementsOfStore(tx, orgId, payment.storeId, true);
+  // En del i en slutreglerad betalning räknas som det den täcker, också när den är 0 kr.
   const months = new Set(
     parseParts(payment.parts)
-      .filter((p) => p.amountOre > 0)
+      .filter((p) => p.amountOre > 0 || payment.settledInFull)
       .map((p) => p.month),
   );
   const affected = settlements.filter((x) => months.has(x.month) && x.fromPayments);
@@ -500,10 +530,23 @@ export interface PaymentListItem {
   readonly parts: readonly PaymentPartView[];
   /** Varför betalningen inte kan tas bort nu (stängd månad), annars null. */
   readonly deleteBlocked: string | null;
+  /** Slutreglerad: slutbeloppet för hela perioden (./advance.ts). */
+  readonly settledInFull: boolean;
+  /**
+   * Slutreglerad: appens uträkning för perioden − det som betalades (null = går inte att
+   * räkna). Bara för ägaren; visas aldrig för butiken.
+   */
+  readonly agreedDifferenceOre: number | null;
+  /** "Uppgjort enligt överenskommelse: 2 781 kr lägre än appens uträkning." eller null. */
+  readonly agreedText: string | null;
 }
 
 /** Betalningarna för listan "Betalningar" på Utbetalning, senaste först. */
-export async function queryPaymentList(tx: Tx, orgId: string): Promise<PaymentListItem[]> {
+export async function queryPaymentList(
+  tx: Tx,
+  orgId: string,
+  now: Date = new Date(),
+): Promise<PaymentListItem[]> {
   const [payments, names, settlementRows, closed] = await Promise.all([
     queryStorePayments(tx, orgId),
     tx
@@ -526,6 +569,9 @@ export async function queryPaymentList(tx: Tx, orgId: string): Promise<PaymentLi
   ]);
   const name = new Map(names.map((n) => [n.id, n.name]));
   const closedSet = new Set(closed);
+  const covers = payments.some((p) => p.settledInFull)
+    ? await settledCoversTx(tx, orgId, payments, now)
+    : new Map<string, number | null>();
   const settlements: SettlementState[] = settlementRows.map((r) => ({
     id: r.id,
     storeId: r.storeId,
@@ -540,7 +586,7 @@ export async function queryPaymentList(tx: Tx, orgId: string): Promise<PaymentLi
       const own = settlements.filter((x) => x.storeId === p.storeId);
       const blockedMonth = p.parts.find(
         (part) =>
-          part.amountOre > 0 &&
+          (part.amountOre > 0 || p.settledInFull) &&
           closedSet.has(part.month) &&
           own.some((x) => x.month === part.month && x.fromPayments),
       );
@@ -557,6 +603,7 @@ export async function queryPaymentList(tx: Tx, orgId: string): Promise<PaymentLi
         deleteBlocked: blockedMonth
           ? `${capitalize(monthLong(blockedMonth.month))} är stängd. Öppna månaden först.`
           : null,
+        ...settledView(p, covers),
       };
     })
     .sort((a, b) =>
@@ -568,6 +615,154 @@ export async function queryPaymentList(tx: Tx, orgId: string): Promise<PaymentLi
           ? 1
           : -1,
     );
+}
+
+function settledView(
+  p: StorePaymentRecord,
+  covers: ReadonlyMap<string, number | null>,
+): Pick<PaymentListItem, "settledInFull" | "agreedDifferenceOre" | "agreedText"> {
+  if (!p.settledInFull)
+    return { settledInFull: false, agreedDifferenceOre: null, agreedText: null };
+  const agreed = agreedDifference(p, covers);
+  return {
+    settledInFull: true,
+    agreedDifferenceOre: agreed?.differenceOre ?? null,
+    agreedText: agreedDifferenceText(agreed?.differenceOre ?? null),
+  };
+}
+
+/**
+ * "Slutreglerad" på eller av för en betalning (ägare och admin). På: butiken och ägaren är
+ * överens om att betalningen är slutbeloppet för hela perioden (./advance.ts). Avräkningar
+ * som då täcks blir betalda med betalningarna, och en månad stängs när dess sista avräkning
+ * blir betald (som när en betalning registreras). Av: det som betalades räknas som vanligt
+ * igen; betalda avräkningar förblir betalda och en skillnad syns som förut.
+ *
+ * Har skillnaden för en månad i perioden redan lagts som rättelse på en senare avräkning går
+ * det inte: rättelsen skulle då räknas en gång till. Ta bort rättelsen först.
+ */
+export async function setPaymentSettledFor(
+  viewer: Viewer,
+  id: string,
+  settled: boolean,
+  now: Date = new Date(),
+): Promise<{
+  storeName: string;
+  settledInFull: boolean;
+  agreedText: string | null;
+  settledMonths: IsoMonth[];
+  closedMonths: IsoMonth[];
+}> {
+  const orgId = viewer.organization.id;
+  await requireRoleFor(viewer.user, orgId, OPERATOR_ROLES);
+  if (!UUID.test(id)) throw new SettlementError("Betalningen finns inte.");
+  const today = businessToday(now, viewer.organization.timezone);
+  try {
+    return await withUserDbFor(viewer.user, (tx) =>
+      setPaymentSettledTx(tx, orgId, id.toLowerCase(), settled, { today, now }),
+    );
+  } catch (error) {
+    if (error instanceof SettlementError) throw error;
+    paymentDbError(error);
+  }
+}
+
+/** Samma som setPaymentSettledFor i en given transaktion (som användaren, RLS). */
+export async function setPaymentSettledTx(
+  tx: Tx,
+  orgId: string,
+  paymentId: string,
+  settled: boolean,
+  options: { readonly today: IsoDate; readonly now: Date },
+): Promise<{
+  storeName: string;
+  settledInFull: boolean;
+  agreedText: string | null;
+  settledMonths: IsoMonth[];
+  closedMonths: IsoMonth[];
+}> {
+  const { today, now } = options;
+  const [head] = await tx
+    .select({ storeId: s.storePayments.storeId })
+    .from(s.storePayments)
+    .where(and(eq(s.storePayments.organizationId, orgId), eq(s.storePayments.id, paymentId)));
+  if (!head) throw new SettlementError("Betalningen finns inte.");
+  // Samma lås som registreringen och borttagningen.
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtext(${`store-payment:${orgId}:${head.storeId}`}))`,
+  );
+  const payment = (await queryStorePayments(tx, orgId, head.storeId)).find(
+    (p) => p.id === paymentId,
+  );
+  if (!payment) throw new SettlementError("Betalningen finns inte.");
+  const name = await storeName(tx, orgId, payment.storeId);
+  if (payment.settledInFull !== settled) {
+    const months = new Set(payment.parts.map((p) => p.month));
+    const carried = (await settlementsOfStoreFull(tx, orgId, payment.storeId)).find(
+      (x) => months.has(x.month) && x.correctedOre !== 0,
+    );
+    if (carried) {
+      const m = monthLong(carried.month);
+      throw new SettlementError(
+        `Skillnaden för ${m} ligger redan som rättelse på en senare avräkning. Ta bort rättelsen först.`,
+      );
+    }
+    await tx
+      .update(s.storePayments)
+      .set({ settledInFull: settled, settledCover: null })
+      .where(and(eq(s.storePayments.organizationId, orgId), eq(s.storePayments.id, paymentId)));
+  }
+  let settledMonths: IsoMonth[] = [];
+  const closedMonths: IsoMonth[] = [];
+  if (settled) {
+    await refreshSettledCoverTx(tx, orgId, now, payment.storeId);
+    const months = new Set(payment.parts.map((p) => p.month));
+    const touched = (await settlementsOfStore(tx, orgId, payment.storeId, false))
+      .filter((x) => x.paidOn === null && months.has(x.month))
+      .map((x) => x.id);
+    const done = await settleCoveredTx(tx, orgId, touched, now);
+    settledMonths = done.map((x) => x.month);
+    for (const m of [...new Set(settledMonths)].sort()) {
+      if (
+        await closeMonthIfDoneTx(tx, {
+          organizationId: orgId,
+          month: m,
+          trigger: "settlement_paid",
+          today,
+        })
+      ) {
+        closedMonths.push(m);
+      }
+    }
+  }
+  const after = { ...payment, settledInFull: settled };
+  const view = settledView(
+    after,
+    settled ? await settledCoversTx(tx, orgId, [after], now) : new Map(),
+  );
+  return {
+    storeName: name,
+    settledInFull: settled,
+    agreedText: view.agreedText,
+    settledMonths,
+    closedMonths,
+  };
+}
+
+async function settlementsOfStoreFull(tx: Tx, orgId: string, storeId: string) {
+  const rows = await tx
+    .select({
+      month: s.storeSettlements.month,
+      correctedOre: s.storeSettlements.correctedOre,
+    })
+    .from(s.storeSettlements)
+    .where(
+      and(eq(s.storeSettlements.organizationId, orgId), eq(s.storeSettlements.storeId, storeId)),
+    );
+  return rows.map((r) => ({
+    month: r.month.slice(0, 7) as IsoMonth,
+    correctedOre: r.correctedOre,
+  }));
 }
 
 /** Betalningarna (läsaren läser också). */

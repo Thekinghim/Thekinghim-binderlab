@@ -49,6 +49,8 @@ export interface FakeProduct {
   category_id?: string;
   /** Product.status (standard true). */
   status?: boolean;
+  /** Varans pris i kronor som Awish skriver det (standard "170.00"). */
+  price?: string;
 }
 
 /** En kampanjbild i låtsas-Awish (Banners). */
@@ -366,7 +368,7 @@ export async function startFakeAwish(
                 good: {
                   id: p.good_id ?? String(100 + i),
                   name: p.good,
-                  price: "170.00",
+                  price: p.price ?? "170.00",
                   content: "",
                 },
               }),

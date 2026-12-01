@@ -172,6 +172,8 @@ export interface AwishProduct {
   goodName: string | null;
   currentInventory: number;
   capacity: number;
+  /** Varans pris i Awish (öre, med moms), när Awish skickar det. Underlag för målandelen. */
+  goodPriceOre?: number | null;
 }
 
 export interface AwishPage<T> {
@@ -378,6 +380,14 @@ function count(value: unknown): number {
   return Number.isSafeInteger(n) && n > 0 ? n : 0;
 }
 
+/** Awishs pris ("179.00") → öre, eller null när det saknas eller inte är ett pris över 0. */
+function priceOre(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Number(String(value).trim());
+  if (!Number.isFinite(n) || n <= 0 || n > 1_000_000) return null;
+  return Math.round(n * 100);
+}
+
 export function toProduct(raw: unknown): AwishProduct {
   const p = obj(raw);
   const channel = obj(p.channel);
@@ -391,6 +401,8 @@ export function toProduct(raw: unknown): AwishProduct {
     goodName,
     currentInventory: count(p.current_inventory),
     capacity: count(p.inventory),
+    // Bara när Awish skickar ett pris (äldre svar och tester har inget).
+    ...(good && priceOre(good.price) !== null ? { goodPriceOre: priceOre(good.price) } : {}),
   };
 }
 

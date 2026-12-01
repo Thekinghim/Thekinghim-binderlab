@@ -756,6 +756,14 @@ export const organizationSettings = pgTable("organization_settings", {
     .$type<"nayax" | "outside">()
     .notNull()
     .default("outside"),
+  /**
+   * Målandel för butikerna (20270103000100_malandel.sql): pris mot kund räknas så att
+   * butikerna får den här andelen av den verkliga vinsten. null = av (aldrig satt).
+   * Bara ägare, admin och läsare läser raden; butiker aldrig.
+   */
+  storeTargetEnabled: boolean("store_target_enabled"),
+  /** Målandelen i bp; 3333 betyder exakt en tredjedel (src/domain/customer-price-target.ts). */
+  storeTargetBp: integer("store_target_bp"),
   ...stamps(),
 });
 

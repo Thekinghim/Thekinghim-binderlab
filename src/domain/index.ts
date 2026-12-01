@@ -257,3 +257,4 @@ export * from "./payout-split";
 export * from "./payout-coverage";
 export * from "./payout-anomalies";
 export * from "./vat-reserve";
+export * from "./customer-price-target";

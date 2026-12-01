@@ -127,6 +127,20 @@ export const machineSlotCapacity = pgTable("machine_slot_capacity", {
   ...stamps(),
 });
 
+/**
+ * Priset en titel säljs för i en automat enligt Awish (20270103000100_malandel.sql). Skrivs
+ * av synken och av "Ändra vara"; underlag för målandelen (pris mot kund räknas automatiskt).
+ */
+export const machineSalePrices = pgTable("machine_sale_prices", {
+  id: id(),
+  organizationId: orgId(),
+  machineId: uuid("machine_id").notNull(),
+  titleId: uuid("title_id").notNull(),
+  priceOre: ore("price_ore").notNull(),
+  seenAt: ts("seen_at").notNull(),
+  ...stamps(),
+});
+
 /** En genomförd sortimentsrekommendation (uppföljningen räknas fram). */
 export const assortmentChanges = pgTable("assortment_changes", {
   id: id(),

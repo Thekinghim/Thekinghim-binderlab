@@ -26,6 +26,7 @@ import {
   salePriceEffect,
 } from "@/app/(app)/inkopspriser/_lib/price-economics";
 import { withUserDbFor } from "@/server/access";
+import { salePriceChangedFor } from "@/server/purchasing/customer-target";
 import {
   businessToday,
   loadDomainInputFor,
@@ -814,6 +815,15 @@ export async function saveEditGoodFor(
       priceOre: summaryOf(saved).priceOre,
       image: awishImageSrc(orgId, goodImage(saved)),
     };
+    // Målandelen: nytt pris i automaten → pris mot kund räknas om direkt (om den är på).
+    if (
+      plan.changes.price &&
+      plan.binderlab.titleId &&
+      confirmed.priceOre !== null &&
+      confirmed.priceOre === plan.to.priceOre
+    ) {
+      await salePriceChangedFor(viewer.user, orgId, plan.binderlab.titleId, confirmed.priceOre);
+    }
     if (!check.all) {
       return {
         status: "partial",

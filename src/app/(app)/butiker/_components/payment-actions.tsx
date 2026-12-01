@@ -14,6 +14,7 @@ import {
   deleteStorePayment,
   previewStorePayment,
   registerStorePayment,
+  setStorePaymentSettled,
 } from "../settlement-actions";
 
 interface PreviewPart {
@@ -47,6 +48,7 @@ export function RegisterPaymentButton({
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [note, setNote] = useState("");
+  const [final, setFinal] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<PreviewPart[] | null>(null);
   const [pending, start] = useTransition();
@@ -63,6 +65,7 @@ export function RegisterPaymentButton({
         periodStart: from,
         periodEnd: to,
         note: note.trim() ? note.trim() : null,
+        settledInFull: final,
       },
     };
   };
@@ -232,6 +235,20 @@ export function RegisterPaymentButton({
               error={error ?? undefined}
               wrapperClassName="w-full"
             />
+            <label className="flex min-h-11 items-start gap-3 text-base text-fg md:min-h-0">
+              <input
+                type="checkbox"
+                className="mt-1 size-4 shrink-0"
+                checked={final}
+                onChange={(e) => setFinal(e.target.checked)}
+              />
+              <span className="flex flex-col">
+                <span>Slutbetalning för perioden</span>
+                <span className="text-sm text-muted">
+                  Ni är överens om att beloppet gäller hela perioden.
+                </span>
+              </span>
+            </label>
           </div>
         )}
       </Modal>
@@ -315,6 +332,92 @@ export function DeletePaymentButton({
         {blocked || error ? (
           <p role="alert" className="text-sm text-signal-fg">
             {error ?? blocked}
+          </p>
+        ) : null}
+      </Modal>
+    </>
+  );
+}
+
+/**
+ * "Slutreglerad" på en betalning: butiken och du är överens om att beloppet gäller hela
+ * perioden. Frågar först. Ägare och admin.
+ */
+export function SettledPaymentButton({
+  id,
+  storeName,
+  periodLabel,
+  settled,
+}: {
+  id: string;
+  storeName: string;
+  /** "14 okt.–14 nov." */
+  periodLabel: string;
+  settled: boolean;
+}) {
+  const router = useRouter();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  const confirm = () =>
+    start(async () => {
+      const res = await setStorePaymentSettled(id, !settled);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      setOpen(false);
+      router.refresh();
+      toast({
+        title: settled
+          ? "Inte slutreglerad längre."
+          : `Slutreglerad: ${storeName}, ${periodLabel}.`,
+        description:
+          [settled ? null : res.data.agreedText, res.data.settledText].filter(Boolean).join(" ") ||
+          undefined,
+        tone: "ok",
+      });
+    });
+  return (
+    <>
+      <Button
+        variant={settled ? "ghost" : "secondary"}
+        size="sm"
+        aria-label={`${settled ? "Ångra slutreglerad" : "Slutreglerad"}: ${storeName}, ${periodLabel}`}
+        onClick={() => {
+          setError(null);
+          setOpen(true);
+        }}
+      >
+        {settled ? "Ångra slutreglerad" : "Slutreglerad"}
+      </Button>
+      <Modal
+        open={open}
+        onClose={() => (pending ? undefined : setOpen(false))}
+        dismissible={!pending}
+        eyebrow="Betalning till butik"
+        title={settled ? "Ångra slutreglerad?" : `Är ${periodLabel} klart med ${storeName}?`}
+        description={
+          settled
+            ? "Det som betalades räknas som vanligt igen. En skillnad mot appens uträkning syns då som förut."
+            : "Beloppet gäller hela perioden. Ingen skillnad räknas för de dagarna, vad appen än räknar senare."
+        }
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setOpen(false)} disabled={pending}>
+              Avbryt
+            </Button>
+            <Button variant="primary" loading={pending} onClick={confirm}>
+              {settled ? "Ja, ångra" : "Ja, slutreglerad"}
+            </Button>
+          </>
+        }
+      >
+        {error ? (
+          <p role="alert" className="text-sm text-signal-fg">
+            {error}
           </p>
         ) : null}
       </Modal>

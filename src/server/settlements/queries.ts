@@ -18,7 +18,7 @@ import { monthPeriod, PlacementIndex, type IsoDate, type IsoMonth } from "@/doma
 import { queryEffectivePlacements } from "@/server/data/core/queries";
 import { storesPlacedIn } from "@/server/reports/sources";
 
-import { advancesFor, advanceTotal } from "./advance";
+import { advancesFor, advanceTotal, settledAdjustment } from "./advance";
 import { queryAdvanceParts } from "./advances-db";
 import { liveFor } from "./live";
 
@@ -40,7 +40,7 @@ export async function queryUnpaidSettlements(
   if (rows.length === 0) return [];
   const [live, advances] = await Promise.all([
     liveFor(tx, orgId, rows, now),
-    queryAdvanceParts(tx, orgId),
+    queryAdvanceParts(tx, orgId, null, now),
   ]);
   const out: SettlementRef[] = [];
   for (const r of rows) {
@@ -147,16 +147,26 @@ export async function queryOlderMissingSettlements(
  * skiljer sig från det som betalades och skillnaden inte är lagd som rättelse. För punkten
  * "Betald avräkning skiljer sig från dagens uträkning" i Att göra.
  */
-export async function queryPaidDrift(tx: Tx, orgId: string): Promise<PaidDriftRef[]> {
+export async function queryPaidDrift(
+  tx: Tx,
+  orgId: string,
+  now: Date = new Date(),
+): Promise<PaidDriftRef[]> {
   const rows = Array.from(
     await tx.execute(sql`
       select id, store_id, to_char(month, 'YYYY-MM-DD') as month,
              coalesce(paid_amount_ore, amount_ore) as paid_ore, live_amount_ore as live_ore,
              corrected_ore
-      from public.store_settlements
+      from public.store_settlements ss
       where organization_id = ${orgId}::uuid and paid_on is not null
         and live_amount_ore is not null
-        and live_amount_ore - coalesce(paid_amount_ore, amount_ore) - corrected_ore <> 0
+        and (live_amount_ore - coalesce(paid_amount_ore, amount_ore) - corrected_ore <> 0
+             -- Slutreglerat: skillnaden räknas nedan, med det täckta som betalt.
+             or exists (
+               select 1 from public.store_payments p
+               cross join lateral jsonb_array_elements(p.parts) part
+               where p.organization_id = ss.organization_id and p.store_id = ss.store_id
+                 and p.settled_in_full and part ->> 'month' = to_char(ss.month, 'YYYY-MM')))
       order by month, id`),
   ) as {
     id: string;
@@ -166,12 +176,27 @@ export async function queryPaidDrift(tx: Tx, orgId: string): Promise<PaidDriftRe
     live_ore: number | string;
     corrected_ore: number | string;
   }[];
-  return rows.map((r) => ({
-    id: String(r.id),
-    storeId: String(r.store_id),
-    month: r.month as IsoDate,
-    paidOre: Number(r.paid_ore),
-    liveOre: Number(r.live_ore),
-    differenceOre: Number(r.live_ore) - Number(r.paid_ore) - Number(r.corrected_ore),
-  }));
+  if (rows.length === 0) return [];
+  // Slutreglerat (./advance.ts): det betalda räknas som det täckta för dagarna i perioden.
+  const settled = Array.from(
+    await tx.execute(sql`
+      select 1 from public.store_payments
+      where organization_id = ${orgId}::uuid and settled_in_full limit 1`),
+  );
+  const parts = settled.length > 0 ? await queryAdvanceParts(tx, orgId, null, now) : [];
+  return rows
+    .map((r) => {
+      const paidOre =
+        Number(r.paid_ore) +
+        settledAdjustment(parts, String(r.store_id), r.month.slice(0, 7) as IsoMonth);
+      return {
+        id: String(r.id),
+        storeId: String(r.store_id),
+        month: r.month as IsoDate,
+        paidOre,
+        liveOre: Number(r.live_ore),
+        differenceOre: Number(r.live_ore) - paidOre - Number(r.corrected_ore),
+      };
+    })
+    .filter((r) => r.differenceOre !== 0);
 }

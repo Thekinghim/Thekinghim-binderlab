@@ -56,6 +56,7 @@ import {
 import { sha256Hex } from "@/import/hash";
 import { classify, commitClassification, type ImportSummary } from "@/import/pipeline";
 import { awishSalesElsewhere, IMPORT_PIPELINE_VERSION } from "@/import/run-import";
+import { runCustomerTargetsAsSystem } from "@/server/purchasing/customer-target";
 
 import {
   AWISH_MIN_CALL_MS,
@@ -920,6 +921,11 @@ export async function syncAwishSource(
       } catch (error) {
         console.error("[awish] saldot kunde inte läsas", error);
         steps.stock = { ok: false, via: "senast_kanda", errorKind: kindOf(error) };
+      }
+      // Målandelen: pris mot kund följer priset i automaterna (gör inget när den är av eller
+      // för demo; ett fel loggas och stoppar inte synken).
+      if (stock && stock.read > 0) {
+        await runCustomerTargetsAsSystem(deps.db, source.organization_id, { now: now() });
       }
     }
     // Jämförs efter både orderna och facken: Awish är facit, så en order som drog saldot

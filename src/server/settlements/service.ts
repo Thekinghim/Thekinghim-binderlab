@@ -38,8 +38,20 @@ import { pgErrorOf } from "@/server/errors";
 import { krText } from "@/reports";
 import { storesPlacedIn } from "@/server/reports/sources";
 import { queryOlderMissingSettlements } from "./queries";
-import { queryAdvanceParts, settleCoveredTx, unpaidWithAdvancesTx } from "./advances-db";
-import { advanceLine, advancesFor, advanceTotal, coverage, type AdvancePart } from "./advance";
+import {
+  queryAdvanceParts,
+  refreshSettledCoverTx,
+  settleCoveredTx,
+  unpaidWithAdvancesTx,
+} from "./advances-db";
+import {
+  advancesFor,
+  ownerAdvanceLine,
+  advanceTotal,
+  coverage,
+  settledAdjustment,
+  type AdvancePart,
+} from "./advance";
 import { closeMonthIfDoneTx, reopenAfterUndoTx, type UndoOutcome } from "@/server/periods/service";
 
 import {
@@ -327,6 +339,8 @@ async function refreshUnpaidTx(tx: Tx, orgId: string, now: Date): Promise<number
   }
   // Förskott som nu täcker hela avräkningen (beloppet kan ha sjunkit): betald med betalningarna.
   await settleCoveredTx(tx, orgId, await unpaidWithAdvancesTx(tx, orgId), now);
+  // Slutreglerade betalningar: det täckta för butiksportalen (./advances-db.ts).
+  await refreshSettledCoverTx(tx, orgId, now);
   return updated;
 }
 
@@ -513,6 +527,11 @@ export interface SettlementRow {
   readonly leftOre: number;
   /** Betald för att betalningarna täcker den (inte "Markera som betald"). */
   readonly paidFromPayments: boolean;
+  /**
+   * Slutreglerat för dagar i månaden (./advance.ts): det täckta − det som betalades. Räknas
+   * in i `differenceOre` på en betald. 0 utan slutreglerad betalning.
+   */
+  readonly settledAdjustOre: number;
 }
 
 function rowOf(r: {
@@ -553,6 +572,7 @@ function rowOf(r: {
     advanceText: null,
     leftOre: r.paidOn ? 0 : r.amountOre,
     paidFromPayments: r.paidFromPayments ?? false,
+    settledAdjustOre: 0,
   };
 }
 
@@ -591,12 +611,17 @@ function withAdvances(row: SettlementRow, parts: readonly AdvancePart[]): Settle
   const advances = advancesFor(parts, row.storeId, row.month);
   if (advances.length === 0) return row;
   const advanceOre = advanceTotal(advances);
+  // Slutreglerat (./advance.ts): det betalda räknas som det täckta för dagarna i perioden.
+  const adjustment = settledAdjustment(parts, row.storeId, row.month);
   return {
     ...row,
+    differenceOre:
+      row.paidOn && row.liveOre !== null ? row.differenceOre - adjustment : row.differenceOre,
+    settledAdjustOre: adjustment,
     advances,
     advanceOre,
     // På en avräkning betald för hand ingår förskottet i det betalda: ingen egen rad.
-    advanceText: row.paidOn && !row.paidFromPayments ? null : advanceLine(advances),
+    advanceText: row.paidOn && !row.paidFromPayments ? null : ownerAdvanceLine(advances),
     leftOre: row.paidOn ? 0 : row.amountOre - advanceOre,
   };
 }
@@ -675,7 +700,7 @@ export async function querySettlements(
   const [live, reports, advances] = await Promise.all([
     liveFor(tx, orgId, out, now),
     approvedReportAmounts(tx, orgId),
-    queryAdvanceParts(tx, orgId),
+    queryAdvanceParts(tx, orgId, null, now),
   ]);
   const withAmounts = out.map((r) => ({
     ...withAdvances(withLive(r, live.get(r.id)), advances),
@@ -922,9 +947,12 @@ export async function markSettlementPaidFor(
       // Täcker förskotten för månaden hela avräkningen (beloppet kan ha sjunkit sedan
       // betalningen registrerades) är den betald med betalningarna, som när de registrerades:
       // betalt belopp = förskotten, och för mycket står kvar som skillnad (./advance.ts).
-      const advanceOre = advanceTotal(
-        advancesFor(await queryAdvanceParts(tx, orgId, row.storeId), row.storeId, month),
+      const monthParts = advancesFor(
+        await queryAdvanceParts(tx, orgId, row.storeId, now),
+        row.storeId,
+        month,
       );
+      const advanceOre = advanceTotal(monthParts);
       if (coverage(c.amountOre, advanceOre).covered) {
         const settled = await settleCoveredTx(tx, orgId, [settlementId], now);
         if (settled.length === 0) {
@@ -959,7 +987,12 @@ export async function markSettlementPaidFor(
       if (reportDiffers && paidChoice === null) {
         throw new PaidAmountQuestion(reportPayOre!, c.amountOre);
       }
-      const paidAmountOre = reportDiffers && paidChoice === "report" ? reportPayOre! : null;
+      // Slutreglerat: det som betalas nu är resten efter det täckta, men det som sparas som
+      // betalt är det som faktiskt betalats (förskottet som det betalades), så att
+      // jämförelsen med dagens uträkning alltid räknar slutregleringen på nytt.
+      const adjustment = settledAdjustment(monthParts, row.storeId, month);
+      const chosenOre = reportDiffers && paidChoice === "report" ? reportPayOre! : null;
+      const paidAmountOre = adjustment !== 0 ? (chosenOre ?? c.amountOre) - adjustment : chosenOre;
       const where = and(
         eq(s.storeSettlements.organizationId, orgId),
         eq(s.storeSettlements.id, settlementId),
@@ -992,7 +1025,8 @@ export async function markSettlementPaidFor(
         trigger: "settlement_paid",
         today,
       });
-      const paidOre = paidAmountOre ?? paid.amountOre;
+      // Det som räknas som betalt (slutregleringen inräknad).
+      const paidOre = (paidAmountOre ?? paid.amountOre) + adjustment;
       return {
         storeName: await storeNameOf(paid.storeId),
         amountOre: paid.amountOre,
@@ -1142,7 +1176,14 @@ export async function carryDifferenceFor(
       }
       const live = (await liveFor(tx, orgId, [source], now)).get(sourceId)!;
       if (!live.ok) throw new SettlementError(`Kan inte räknas nu. ${live.message}`);
-      const paidOre = source.paidAmountOre ?? source.amountOre;
+      // Slutreglerat räknas som betalt för dagarna i perioden (./advance.ts).
+      const paidOre =
+        (source.paidAmountOre ?? source.amountOre) +
+        settledAdjustment(
+          await queryAdvanceParts(tx, orgId, source.storeId, now),
+          source.storeId,
+          source.month.slice(0, 7) as IsoMonth,
+        );
       const liveOre = live.computed.amountOre;
       const difference = paidDifference({ paidOre, liveOre, correctedOre: source.correctedOre });
       if (difference === 0) throw new SettlementError("Det finns ingen skillnad att lägga till.");
@@ -1309,13 +1350,18 @@ export async function refreshPaidLiveTx(
         sql`${s.storeSettlements.paidOn} is not null`,
       ),
     );
-  const live = await liveFor(tx, orgId, paid, now);
+  const [live, parts] = await Promise.all([
+    liveFor(tx, orgId, paid, now),
+    queryAdvanceParts(tx, orgId, null, now),
+  ]);
   let differing = 0;
   for (const r of paid) {
     const l = live.get(r.id);
     if (!l || !l.ok) continue;
     const liveOre = l.computed.amountOre;
-    const paidOre = r.paidAmountOre ?? r.amountOre;
+    const paidOre =
+      (r.paidAmountOre ?? r.amountOre) +
+      settledAdjustment(parts, r.storeId, r.month.slice(0, 7) as IsoMonth);
     if (paidDifference({ paidOre, liveOre, correctedOre: r.correctedOre }) !== 0) differing += 1;
     if (r.liveAmountOre === liveOre) continue;
     await tx
@@ -1414,7 +1460,7 @@ export async function settlementDocumentFor(
       ? undefined
       : (await liveFor(tx, orgId, [{ id: settlementId, ...row }], now)).get(settlementId);
     const advances = advancesFor(
-      await queryAdvanceParts(tx, orgId, row.storeId),
+      await queryAdvanceParts(tx, orgId, row.storeId, now),
       row.storeId,
       row.month.slice(0, 7) as IsoMonth,
     );

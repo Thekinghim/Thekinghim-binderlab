@@ -63,6 +63,8 @@ export interface AwishWebProduct {
   /** Fackets kapacitet (channel.total), eller null när panelen inte uppger den. */
   readonly capacity: number | null;
   readonly channelName: string | null;
+  /** Varans pris (öre, med moms), när panelen skickar det. */
+  readonly goodPriceOre?: number | null;
 }
 
 /** En automat enligt panelen (Machines/MachinesLite). */
@@ -442,8 +444,9 @@ export function createAwishWebClient(options: AwishWebClientOptions = {}): Awish
         input,
       });
       return (data.products ?? []).map((p) => {
-        const good = (p.good ?? null) as { id?: unknown; name?: unknown } | null;
+        const good = (p.good ?? null) as { id?: unknown; name?: unknown; price?: unknown } | null;
         const channel = (p.channel ?? null) as { name?: unknown; total?: unknown } | null;
+        const price = good ? awishPriceToOre(good.price) : null;
         return {
           id: Number(p.id),
           goodId: good?.id == null ? null : Number(good.id),
@@ -452,6 +455,7 @@ export function createAwishWebClient(options: AwishWebClientOptions = {}): Awish
           currentInventory: Number(p.current_inventory ?? 0),
           capacity: channel?.total == null ? null : Number(channel.total),
           channelName: channel?.name == null ? null : String(channel.name),
+          goodPriceOre: price !== null && price > 0 ? price : null,
         };
       });
     },
