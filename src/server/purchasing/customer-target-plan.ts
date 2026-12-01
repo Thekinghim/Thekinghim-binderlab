@@ -153,6 +153,13 @@ export function targetLine(
     };
   }
   if (t.kind === "loss") return { tone: "warning", text: "Säljs med förlust: butiken får 0 kr" };
+  // Olika andel i avtalen: butiker med en annan andel får inte målet.
+  if (t.mixedCommissions && t.commissionBp !== null) {
+    return {
+      tone: "warning",
+      text: `Olika andel i butikerna, räknat på ${targetText(t.commissionBp)}`,
+    };
+  }
   const extra = t.mixedPrices ? " (olika pris i automaterna)" : "";
   return { tone: "ok", text: `Butiken får ${targetText(targetBp)}${extra}` };
 }

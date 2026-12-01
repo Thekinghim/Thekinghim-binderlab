@@ -75,6 +75,33 @@ describe("planTargets", () => {
     expect(t).toMatchObject({ salePriceOre: 17_900, mixedPrices: true, targetOre: 11_700 });
   });
 
+  it("olika andel i butikerna: räknat på den vanligaste, och det sägs som en varning", () => {
+    const [t] = planTargets(
+      [
+        title({
+          current: {
+            id: "p-1",
+            validFrom: "2026-11-01",
+            unitCostOre: 9_000,
+            customerPriceOre: 11_700,
+          },
+          machines: [
+            { machineId: "m-1", priceOre: 17_900, commissionBp: 5000 },
+            { machineId: "m-2", priceOre: 17_900, commissionBp: 5000 },
+            { machineId: "m-3", priceOre: 17_900, commissionBp: 4000 },
+          ],
+        }),
+      ],
+      settings,
+      TODAY,
+    );
+    expect(t).toMatchObject({ commissionBp: 5000, mixedCommissions: true, action: "none" });
+    expect(targetLine(t!, 3333, true)).toEqual({
+      tone: "warning",
+      text: "Olika andel i butikerna, räknat på 50 %",
+    });
+  });
+
   it("automater utan vinstdelning räknas inte", () => {
     const [t] = planTargets(
       [
