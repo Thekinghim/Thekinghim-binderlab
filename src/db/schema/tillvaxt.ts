@@ -199,5 +199,9 @@ export const storePayments = pgTable("store_payments", {
   parts: jsonb("parts").$type<unknown[]>().notNull(),
   /** Raden i en Nayax-utbetalning betalningen gjordes från (20261230000200). */
   payoutAllocationLineId: uuid("payout_allocation_line_id"),
+  /** Slutreglerad: slutbeloppet för hela perioden (20270103000000_slutreglerad.sql). */
+  settledInFull: boolean("settled_in_full").notNull().default(false),
+  /** Det delarna räknas som per månad, sparat för butiksportalen. */
+  settledCover: jsonb("settled_cover").$type<Record<string, number>>(),
   ...stamps(),
 });

@@ -36,7 +36,8 @@ import {
   type VatComponents,
 } from "@/domain";
 import { storeNameLabel } from "@/lib/format";
-import { parseParts } from "@/server/settlements/advance";
+import { parseParts, settledAdjustment } from "@/server/settlements/advance";
+import { queryAdvanceParts } from "@/server/settlements/advances-db";
 
 import { smKey } from "./inputs";
 
@@ -199,6 +200,7 @@ export async function loadPayOverviewTx(
           paidOn: s.storePayments.paidOn,
           amountOre: s.storePayments.amountOre,
           parts: s.storePayments.parts,
+          settledInFull: s.storePayments.settledInFull,
         })
         .from(s.storePayments)
         .where(eq(s.storePayments.organizationId, orgId)),
@@ -262,10 +264,23 @@ export async function loadPayOverviewTx(
   const settlementOf = new Map(settlements.map((x) => [smKey(x.storeId, x.month), x]));
   const paidByMonth = new Map<string, number>();
   const storePaysByLine = new Map<string, typeof storePays>();
-  for (const p of storePays) {
-    for (const part of parseParts(p.parts)) {
-      const k = smKey(p.storeId, part.month);
+  // Det som räknas som betalt per butik och månad: delarna, och för en slutreglerad betalning
+  // det delen täcker (settlements/advance.ts), räknat nu. Samma regel som Utbetalning.
+  const effectiveParts = storePays.some((p) => p.settledInFull)
+    ? await queryAdvanceParts(tx, orgId)
+    : null;
+  if (effectiveParts) {
+    for (const part of effectiveParts) {
+      const k = smKey(part.storeId, part.month);
       paidByMonth.set(k, (paidByMonth.get(k) ?? 0) + part.amountOre);
+    }
+  }
+  for (const p of storePays) {
+    if (!effectiveParts) {
+      for (const part of parseParts(p.parts)) {
+        const k = smKey(p.storeId, part.month);
+        paidByMonth.set(k, (paidByMonth.get(k) ?? 0) + part.amountOre);
+      }
     }
     if (!p.lineId) continue;
     const list = storePaysByLine.get(p.lineId) ?? [];
@@ -317,7 +332,10 @@ export async function loadPayOverviewTx(
     let left: number;
     if (st?.paidOn) {
       left = 0;
-      const paid = st.paidAmountOre ?? st.amountOre;
+      const [sid, sm] = k.split("|") as [string, IsoMonth];
+      const paid =
+        (st.paidAmountOre ?? st.amountOre) +
+        (effectiveParts ? settledAdjustment(effectiveParts, sid, sm) : 0);
       const over = paid - st.amountOre + st.correctedOre;
       if (over > 0 && comps.some((c) => c.share < 0)) {
         const [storeId, month] = k.split("|") as [string, string];

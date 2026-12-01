@@ -33,6 +33,7 @@ import {
 import {
   deletePaymentFor,
   previewPaymentFor,
+  setPaymentSettledFor,
   registerPaymentFor,
   type PaymentPartView,
 } from "@/server/settlements/payments";
@@ -238,6 +239,7 @@ const paymentSchema = z.object({
   periodStart: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Välj perioden betalningen gäller."),
   periodEnd: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Välj perioden betalningen gäller."),
   note: z.string().max(500, "Anteckningen kan vara högst 500 tecken.").nullable().optional(),
+  settledInFull: z.boolean().optional(),
 });
 
 /** Hur en betalning för en period delas upp per månad, innan den sparas. */
@@ -308,6 +310,37 @@ export async function deleteStorePayment(
         reopenedText:
           res.reopened.length > 0
             ? `Avräkningen för ${res.reopened.map(monthLong).join(" och ")} är obetald igen.`
+            : null,
+      },
+    };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/**
+ * "Slutreglerad" på eller av för en betalning (frågar först i sidan): butiken och ägaren är
+ * överens om att betalningen är slutbeloppet för hela perioden.
+ */
+export async function setStorePaymentSettled(
+  id: unknown,
+  settled: unknown,
+): Promise<SettlementActionResult<{ agreedText: string | null; settledText: string | null }>> {
+  try {
+    const viewer = await operator();
+    const res = await setPaymentSettledFor(
+      viewer,
+      z.string().uuid("Betalningen finns inte.").parse(id),
+      z.boolean().parse(settled),
+    );
+    await revalidateSettlementData();
+    return {
+      ok: true,
+      data: {
+        agreedText: res.agreedText,
+        settledText:
+          res.settledMonths.length > 0
+            ? `Avräkningen för ${res.settledMonths.map(monthLong).join(" och ")} är betald.`
             : null,
       },
     };

@@ -391,11 +391,19 @@ export async function queryStoreBasis(
   }>;
   // Betalningar för en egen period (store_payments): delarna för rapportens månader, med
   // sina dagar. För en betald avräkning ingår de i det som betalades (paymentsFromSettlements).
+  // En slutreglerad betalning räknas som det den täcker (settlements/advance.ts), samma belopp
+  // som butiksportalen visar (settled_cover); butiken ser aldrig att den är slutreglerad.
   const advanceRows = Array.from(
     await tx.execute(
       sql`select p.paid_on::text as paid_on, part ->> 'month' as month,
                  part ->> 'start' as part_start, part ->> 'end' as part_end,
-                 (part ->> 'amountOre')::bigint as amount_ore
+                 case
+                   when coalesce((to_jsonb(p) ->> 'settled_in_full')::boolean, false)
+                        and (to_jsonb(p) -> 'settled_cover') ? (part ->> 'month')
+                     then ((to_jsonb(p) -> 'settled_cover') ->> (part ->> 'month'))::bigint
+                   else (part ->> 'amountOre')::bigint
+                 end as amount_ore,
+                 (part ->> 'amountOre')::bigint as paid_part_ore
             from public.store_payments p
             cross join lateral jsonb_array_elements(p.parts) part
            where p.organization_id = ${orgId}::uuid
@@ -409,13 +417,20 @@ export async function queryStoreBasis(
     part_start: string;
     part_end: string;
     amount_ore: string | number;
+    paid_part_ore: string | number;
   }>;
+  // Slutreglerat: en betald avräkning räknas som betald med det delarna täcker.
+  const settledAdjust = new Map<string, number>();
+  for (const r of advanceRows) {
+    const d = Number(r.amount_ore) - Number(r.paid_part_ore);
+    if (d !== 0) settledAdjust.set(r.month, (settledAdjust.get(r.month) ?? 0) + d);
+  }
   // Avräkningens månad: rapporten räknar bara av det som gäller dess dagar (store-basis).
   const payments = paymentsFromSettlements(
     paidRows.map((r) => ({
       paidOn: r.paid_on as IsoDate,
       month: r.month.slice(0, 7) as IsoMonth,
-      paidOre: Number(r.amount_ore),
+      paidOre: Number(r.amount_ore) + (settledAdjust.get(r.month.slice(0, 7)) ?? 0),
       corrections: parseCorrections(r.corrections),
     })),
     firstMonth,

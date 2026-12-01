@@ -27,7 +27,11 @@ import {
   RemoveCorrectionButton,
   UndoPaidButton,
 } from "./settlement-actions";
-import { DeletePaymentButton, RegisterPaymentButton } from "./payment-actions";
+import {
+  DeletePaymentButton,
+  RegisterPaymentButton,
+  SettledPaymentButton,
+} from "./payment-actions";
 import { CloseMonthButton, ReopenMonthButton } from "../../_manad/period-controls";
 import { MoneyCount } from "./money-count";
 import { StoreFace } from "@/components/v2/store-face";
@@ -438,6 +442,10 @@ function NoAgreementLines({
  */
 function PaidCompare({ row, canEdit }: { row: SettlementRow; canEdit: boolean }) {
   if (!row.paidOn) return null;
+  // Slutreglerat och inget kvar: skillnaden mot appens uträkning står en gång, på betalningen.
+  if (row.settledAdjustOre !== 0 && row.differenceOre === 0 && row.correctedOre === 0) {
+    return null;
+  }
   const line = paidCompareLine({
     paidOre: row.paidOre,
     reportOre: row.reportOre,
@@ -534,6 +542,11 @@ function PaymentsSection({
                       Betald {dayLabel(p.paidOn)}
                       {p.note ? ` · ${p.note}` : ""}
                     </span>
+                    {p.agreedText ? (
+                      <span className="text-sm text-fg" data-agreed={p.id}>
+                        {p.agreedText}
+                      </span>
+                    ) : null}
                     <ul className="mt-1 flex flex-col gap-0.5 text-sm">
                       {p.parts.map((part) => (
                         <li key={part.month} className="flex flex-wrap gap-x-2">
@@ -548,6 +561,14 @@ function PaymentsSection({
                 </div>
                 <div className="flex items-center gap-3">
                   <span className="tnum text-lg text-fg">{exactKr(p.amountOre)}</span>
+                  {canEdit ? (
+                    <SettledPaymentButton
+                      id={p.id}
+                      storeName={p.storeName}
+                      periodLabel={period}
+                      settled={p.settledInFull}
+                    />
+                  ) : null}
                   {canEdit ? (
                     <DeletePaymentButton
                       id={p.id}

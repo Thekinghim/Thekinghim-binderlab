@@ -36,6 +36,20 @@
  * mycket blir skillnaden en vanlig "betald mot dagens uträkning"-skillnad som kan läggas på
  * nästa avräkning (robusthet runda 1). En betald avräkning drar aldrig av något: det som
  * betalats i förskott ingår i det som betalades för den.
+ *
+ * ## Slutreglerad betalning (store_payments.settled_in_full)
+ *
+ * Butiken och ägaren har kommit överens om att betalningen är slutbeloppet för hela sin
+ * period. Varje del räknas då som att den täcker det appen räknar att butiken ska ha för just
+ * de dagarna (`coveredOre`, räknat med dagens underlag varje gång, aldrig fryst):
+ *  - Förskottet för månaden (`amountOre` på AdvancePart) är det täckta beloppet, inte det
+ *    som betalades (`paidOre`). En obetald avräkning: kvar = avräkningen − det täckta. En
+ *    månad som ligger helt inom perioden blir alltså helt betald.
+ *  - En betald avräkning jämförs med dagens uträkning som om det betalda vore det täckta
+ *    (settledAdjustment): ingen "Butiken ska ha X till" för dagarna i perioden.
+ *  - Skillnaden (täckt − betalt) är det som avtalades bort. Den visas bara för ägaren, en gång,
+ *    på betalningen ("Uppgjort enligt överenskommelse: …"), aldrig som en skuld.
+ * Går dagarna inte att räkna (saknat inköpspris) räknas delen som det som betalades.
  */
 
 import { addDays, monthEnd, monthStart, type IsoDate, type IsoMonth, type Period } from "@/domain";
@@ -59,13 +73,28 @@ export interface StorePaymentRecord {
   readonly periodEnd: IsoDate;
   readonly note: string | null;
   readonly parts: readonly PaymentPart[];
+  /** Slutreglerad: slutbeloppet för hela perioden (se filhuvudet). */
+  readonly settledInFull?: boolean;
 }
 
-/** Ett förskott på en månad: en del av en betalning med betalningens dag. */
+/**
+ * Ett förskott på en månad: en del av en betalning med betalningens dag. `amountOre` är det
+ * som räknas av (för en slutreglerad betalning det täckta beloppet), `paidOre` det som
+ * faktiskt betalades för dagarna.
+ */
 export interface AdvancePart extends PaymentPart {
   readonly paymentId: string;
   readonly storeId: string;
   readonly paidOn: IsoDate;
+  /** Det som betalades för dagarna (delen i store_payments.parts). Saknas = `amountOre`. */
+  readonly paidOre?: number;
+  /** Delen hör till en slutreglerad betalning (och det täckta gick att räkna). */
+  readonly settled?: boolean;
+}
+
+/** Nyckeln för det täckta beloppet för en del: "betalnings-id|ÅÅÅÅ-MM". */
+export function coverKey(paymentId: string, month: IsoMonth): string {
+  return `${paymentId}|${month}`;
 }
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -101,13 +130,31 @@ export function parseParts(value: unknown): PaymentPart[] {
   return out;
 }
 
-/** Betalningarnas delar som förskott (delar på 0 kr tas inte med). */
-export function advancePartsOf(payments: readonly StorePaymentRecord[]): AdvancePart[] {
+/**
+ * Betalningarnas delar som förskott (delar på 0 kr tas inte med). En del av en slutreglerad
+ * betalning räknas som det täckta beloppet i `covers` (coverKey → öre, null = går inte att
+ * räkna: då det som betalades), också när det som betalades var 0 kr.
+ */
+export function advancePartsOf(
+  payments: readonly StorePaymentRecord[],
+  covers: ReadonlyMap<string, number | null> = new Map(),
+): AdvancePart[] {
   const out: AdvancePart[] = [];
   for (const p of payments) {
+    const settled = p.settledInFull === true;
     for (const part of p.parts) {
-      if (part.amountOre <= 0) continue;
-      out.push({ ...part, paymentId: p.id, storeId: p.storeId, paidOn: p.paidOn });
+      const cover = settled ? (covers.get(coverKey(p.id, part.month)) ?? null) : null;
+      const amountOre = cover !== null ? Math.max(0, cover) : part.amountOre;
+      if (amountOre <= 0 && part.amountOre <= 0) continue;
+      out.push({
+        ...part,
+        amountOre,
+        paidOre: part.amountOre,
+        settled: settled && cover !== null,
+        paymentId: p.id,
+        storeId: p.storeId,
+        paidOn: p.paidOn,
+      });
     }
   }
   return out.sort((a, b) =>
@@ -253,6 +300,58 @@ export function advanceTotal(parts: readonly { amountOre: number }[]): number {
   return parts.reduce((n, p) => n + p.amountOre, 0);
 }
 
+/** Det som faktiskt betalades i förskotten (utan slutregleringens täckning). */
+export function advancePaidTotal(parts: readonly AdvancePart[]): number {
+  return parts.reduce((n, p) => n + (p.paidOre ?? p.amountOre), 0);
+}
+
+/**
+ * Slutregleringen för en butik och månad: täckt − betalt för de slutreglerade delarna. Läggs
+ * till det som betalades för en betald avräkning när den jämförs med dagens uträkning (då
+ * syns ingen skillnad för dagarna i en slutreglerad period). 0 utan slutreglerade delar.
+ */
+export function settledAdjustment(
+  parts: readonly AdvancePart[],
+  storeId: string,
+  month: IsoMonth,
+): number {
+  return advancesFor(parts, storeId, month)
+    .filter((p) => p.settled === true)
+    .reduce((n, p) => n + (p.amountOre - (p.paidOre ?? p.amountOre)), 0);
+}
+
+/**
+ * Det som avtalades bort på en slutreglerad betalning: appens uträkning för dagarna (täckt)
+ * − det som betalades. null när någon del inte går att räkna.
+ */
+export function agreedDifference(
+  payment: StorePaymentRecord,
+  covers: ReadonlyMap<string, number | null>,
+): { computedOre: number; differenceOre: number } | null {
+  let computed = 0;
+  for (const part of payment.parts) {
+    const c = covers.get(coverKey(payment.id, part.month));
+    if (c === null || c === undefined) return null;
+    computed += Math.max(0, c);
+  }
+  return { computedOre: computed, differenceOre: computed - payment.amountOre };
+}
+
+/**
+ * Ägarens rad på en slutreglerad betalning: "Uppgjort enligt överenskommelse: 2 781 kr lägre
+ * än appens uträkning." Hela kronor. Visas aldrig för butiken.
+ */
+export function agreedDifferenceText(differenceOre: number | null): string {
+  if (differenceOre === null) {
+    return "Slutreglerad. Appens uträkning för perioden går inte att räkna just nu.";
+  }
+  const kr = Math.round(Math.abs(differenceOre) / 100);
+  if (kr === 0) return "Slutreglerad. Samma som appens uträkning.";
+  return `Uppgjort enligt överenskommelse: ${krText(kr * 100, "never")} ${
+    differenceOre > 0 ? "lägre" : "högre"
+  } än appens uträkning.`;
+}
+
 /**
  * Kvar att betala på en obetald avräkning: beloppet − förskotten. Negativt = butiken har
  * fått mer i förskott än avräkningen (`overOre`). `covered`: förskotten täcker avräkningen,
@@ -309,6 +408,25 @@ export function advanceLine(parts: readonly AdvancePart[]): string | null {
     .map((p) => `${dayRangeText(p)}, betalt ${shortDateText(p.paidOn)}`)
     .join("; ");
   return `Redan betalt i förskott ${krText(advanceTotal(counted), "always")} (${what})`;
+}
+
+/**
+ * Ägarens rad på avräkningen (aldrig i butikens dokument): som advanceLine, men en del av en
+ * slutreglerad betalning sägs som det den är: "Slutreglerat för 1–14 nov. (betalt 16 nov.),
+ * räknas som 3 423,60 kr". Butikens PDF och portal använder advanceLine.
+ */
+export function ownerAdvanceLine(parts: readonly AdvancePart[]): string | null {
+  const plain = parts.filter((p) => p.settled !== true);
+  const settled = parts.filter((p) => p.settled === true);
+  const lines: string[] = [];
+  const normal = advanceLine(plain);
+  if (normal) lines.push(normal);
+  for (const p of settled) {
+    lines.push(
+      `Slutreglerat för ${dayRangeText(p)} (betalt ${shortDateText(p.paidOn)}), räknas som ${krText(p.amountOre, "always")}`,
+    );
+  }
+  return lines.length > 0 ? lines.join(". ") : null;
 }
 
 /** "Kvar att betala 3 298,76 kr." / "Butiken har fått 12,00 kr för mycket." / "Allt är betalt." */

@@ -37,6 +37,8 @@ import { withUserDbFor, type OrganizationMembership } from "@/server/access";
 import { businessToday, type Viewer } from "@/server/data/core/loaders";
 import { recordJobOutcome } from "@/server/monitoring/failures";
 import { errorText } from "@/server/monitoring/system-alerts";
+import { settledAdjustment } from "@/server/settlements/advance";
+import { queryAdvanceParts } from "@/server/settlements/advances-db";
 import { liveFor } from "@/server/settlements/live";
 
 import { syncSelfCheckAlerts, type AlertOutcome } from "./alerts";
@@ -229,15 +231,20 @@ export async function runChecks(
         queryPaidSince(db, orgId, `${addMonths(thisMonthStart.slice(0, 7) as IsoMonth, -12)}-01`),
       ]);
       if (unpaid.length === 0 && paid.length === 0) return settlementCheck([]);
-      const live = await withUserDbFor(viewer.user, (tx) =>
-        liveFor(tx, orgId, [...unpaid, ...paid], now),
+      const [live, advanceParts] = await withUserDbFor(viewer.user, (tx) =>
+        Promise.all([
+          liveFor(tx, orgId, [...unpaid, ...paid], now),
+          // Slutreglerade betalningar räknas som det de täcker (settlements/advance.ts).
+          queryAdvanceParts(tx, orgId, null, now),
+        ]),
       );
       const paidRows: PaidSettlementRow[] = paid.map((p) => {
         const l = live.get(p.id);
         return {
           storeName: p.storeName,
           monthLabel: monthLabel(p.month),
-          paidOre: p.paidOre,
+          paidOre:
+            p.paidOre + settledAdjustment(advanceParts, p.storeId, p.month.slice(0, 7) as IsoMonth),
           liveOre: l?.ok ? l.computed.amountOre : null,
           correctedOre: p.correctedOre,
         };

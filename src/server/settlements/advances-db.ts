@@ -11,19 +11,22 @@ import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 
 import type { Tx } from "@/db/client";
 import * as s from "@/db/schema";
-import type { IsoDate, IsoMonth } from "@/domain";
+import type { IsoDate, IsoMonth, Period } from "@/domain";
 
 import {
+  advancePaidTotal,
   advancePartsOf,
   advancesFor,
   advanceTotal,
   coverage,
   coveredPaidOn,
+  coverKey,
+  isWholeMonth,
   parseParts,
   type AdvancePart,
   type StorePaymentRecord,
 } from "./advance";
-import { liveFor, sameComputed } from "./live";
+import { computeSettlementsTx, liveFor, sameComputed } from "./live";
 
 /** Organisationens betalningar (en butik, eller alla), äldst först. */
 export async function queryStorePayments(
@@ -41,6 +44,7 @@ export async function queryStorePayments(
       periodEnd: s.storePayments.periodEnd,
       note: s.storePayments.note,
       parts: s.storePayments.parts,
+      settledInFull: s.storePayments.settledInFull,
     })
     .from(s.storePayments)
     .where(
@@ -58,16 +62,116 @@ export async function queryStorePayments(
     periodEnd: r.periodEnd as IsoDate,
     note: r.note,
     parts: parseParts(r.parts),
+    settledInFull: r.settledInFull,
   }));
 }
 
-/** Alla förskott (delar av betalningar) i organisationen. */
+/**
+ * Det som delarna i de slutreglerade betalningarna täcker: butikens andel för delens dagar,
+ * räknad NU med samma uträkning som avräkningen (computeSettlementsTx med eget datum). En
+ * del för en hel kalendermånad räknas som hela månadens andel. null = går inte att räkna
+ * (saknat inköpspris, eller dagarna har inte varit än). Nyckel: coverKey(betalning, månad).
+ */
+export async function settledCoversTx(
+  tx: Tx,
+  orgId: string,
+  payments: readonly StorePaymentRecord[],
+  now: Date,
+): Promise<Map<string, number | null>> {
+  const out = new Map<string, number | null>();
+  // En laddning per månad och dagar (oftast en eller två per slutreglerad betalning).
+  const groups = new Map<string, { month: IsoMonth; period: Period; keys: [string, string][] }>();
+  for (const p of payments) {
+    if (!p.settledInFull) continue;
+    for (const part of p.parts) {
+      const g = `${part.month}|${part.start}|${part.end}`;
+      const cur = groups.get(g) ?? {
+        month: part.month,
+        period: { start: part.start, end: part.end },
+        keys: [],
+      };
+      cur.keys.push([coverKey(p.id, part.month), p.storeId]);
+      groups.set(g, cur);
+    }
+  }
+  for (const g of groups.values()) {
+    const whole = isWholeMonth({ month: g.month, ...g.period });
+    const live = await computeSettlementsTx(tx, {
+      organizationId: orgId,
+      month: g.month,
+      storeIds: [...new Set(g.keys.map(([, storeId]) => storeId))],
+      now,
+      ...(whole ? {} : { period: g.period }),
+    });
+    for (const [key, storeId] of g.keys) {
+      const l = live.get(storeId);
+      out.set(key, l?.ok ? Math.max(0, l.computed.amountOre) : null);
+    }
+  }
+  return out;
+}
+
+/**
+ * Alla förskott (delar av betalningar) i organisationen. Delar av slutreglerade betalningar
+ * räknas som det de täcker (./advance.ts, settledCoversTx), räknat nu.
+ */
 export async function queryAdvanceParts(
   tx: Tx,
   orgId: string,
   storeId: string | null = null,
+  now: Date = new Date(),
 ): Promise<AdvancePart[]> {
-  return advancePartsOf(await queryStorePayments(tx, orgId, storeId));
+  const payments = await queryStorePayments(tx, orgId, storeId);
+  const covers = payments.some((p) => p.settledInFull)
+    ? await settledCoversTx(tx, orgId, payments, now)
+    : new Map<string, number | null>();
+  return advancePartsOf(payments, covers);
+}
+
+/**
+ * Sparar det de slutreglerade betalningarna täcker (store_payments.settled_cover) för
+ * butiksportalen, som inte kan räkna själv. Bara rader som ändrats skrivs. Körs när en
+ * betalning markeras och när obetalda avräkningar räknas om (nattliga jobbet).
+ */
+export async function refreshSettledCoverTx(
+  tx: Tx,
+  orgId: string,
+  now: Date,
+  storeId: string | null = null,
+): Promise<number> {
+  const rows = await tx
+    .select({ id: s.storePayments.id, cover: s.storePayments.settledCover })
+    .from(s.storePayments)
+    .where(
+      and(
+        eq(s.storePayments.organizationId, orgId),
+        eq(s.storePayments.settledInFull, true),
+        ...(storeId ? [eq(s.storePayments.storeId, storeId)] : []),
+      ),
+    );
+  if (rows.length === 0) return 0;
+  const payments = (await queryStorePayments(tx, orgId, storeId)).filter((p) => p.settledInFull);
+  const covers = await settledCoversTx(tx, orgId, payments, now);
+  let n = 0;
+  for (const p of payments) {
+    const next: Record<string, number> = {};
+    for (const part of p.parts) {
+      const c = covers.get(coverKey(p.id, part.month));
+      if (c !== null && c !== undefined) next[part.month] = c;
+    }
+    const before = rows.find((r) => r.id === p.id)?.cover ?? null;
+    if (JSON.stringify(sortKeys(before)) === JSON.stringify(sortKeys(next))) continue;
+    await tx
+      .update(s.storePayments)
+      .set({ settledCover: next })
+      .where(and(eq(s.storePayments.organizationId, orgId), eq(s.storePayments.id, p.id)));
+    n += 1;
+  }
+  return n;
+}
+
+function sortKeys(o: Record<string, number> | null): [string, number][] {
+  return o ? Object.entries(o).sort(([a], [b]) => a.localeCompare(b)) : [];
 }
 
 /**
@@ -86,7 +190,7 @@ export async function settleCoveredTx(
   now: Date,
 ): Promise<{ id: string; storeId: string; month: IsoMonth }[]> {
   if (ids.length === 0) return [];
-  const parts = await queryAdvanceParts(tx, orgId);
+  const parts = await queryAdvanceParts(tx, orgId, null, now);
   if (parts.length === 0) return [];
   const rows = (
     await tx
@@ -115,7 +219,10 @@ export async function settleCoveredTx(
     if (!l || !l.ok) continue;
     const month = r.month.slice(0, 7) as IsoMonth;
     const adv = advancesFor(parts, r.storeId, month);
+    // Täckningen räknas på det som räknas av (slutreglerat: det täckta); det betalda
+    // beloppet som sparas är det som faktiskt betalades.
     const total = advanceTotal(adv);
+    const paid = advancePaidTotal(adv);
     const c = l.computed;
     if (!coverage(c.amountOre, total).covered) continue;
     const where = and(
@@ -139,7 +246,7 @@ export async function settleCoveredTx(
       .update(s.storeSettlements)
       .set({
         paidOn: coveredPaidOn(adv, month),
-        paidAmountOre: total === c.amountOre ? null : total,
+        paidAmountOre: paid === c.amountOre ? null : paid,
         paidFromPayments: true,
         liveAmountOre: c.amountOre,
         liveCheckedAt: now,
@@ -162,7 +269,7 @@ export async function unpaidWithAdvancesTx(tx: Tx, orgId: string): Promise<strin
       cross join lateral jsonb_array_elements(p.parts) part
       where ss.organization_id = ${orgId}::uuid and ss.paid_on is null
         and part ->> 'month' = to_char(ss.month, 'YYYY-MM')
-        and (part ->> 'amountOre')::bigint > 0`),
+        and ((part ->> 'amountOre')::bigint > 0 or p.settled_in_full)`),
   ) as { id: string }[];
   return rows.map((r) => String(r.id));
 }
