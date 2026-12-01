@@ -36,6 +36,7 @@ import { queryStoreBasis } from "@/server/reports/sources";
 import { queryAdvanceParts } from "@/server/settlements/advances-db";
 import {
   loadPaymentListFor,
+  previewPaymentFor,
   registerPaymentFor,
   setPaymentSettledFor,
 } from "@/server/settlements/payments";
@@ -281,6 +282,23 @@ describe("slutreglerad", () => {
     // Sparat: det som faktiskt betalats (1 701,24 + 2 747,68).
     expect(Number(stored.paid)).toBe(444_892);
     expect((await rowOf(nov, DEC)).differenceOre).toBe(0);
+  });
+
+  it("resten för november registreras efteråt som betalning: 2 747,68 kr får plats", async () => {
+    // Det som betalades för hand utöver betalningarna är 4 448,92 − 1 701,24 = 2 747,68 kr
+    // (kontant mot kontant), inte 4 448,92 − det täckta 3 423,60.
+    const preview = await previewPaymentFor(
+      f.owner as never,
+      {
+        storeId: f.storeA,
+        paidOn: "2026-12-02",
+        amountOre: 274_768,
+        periodStart: "2026-11-15",
+        periodEnd: "2026-11-30",
+      },
+      DEC,
+    );
+    expect(preview.parts.map((p) => p.amountOre)).toEqual([274_768]);
   });
 
   it("ångras: det betalda räknas som vanligt igen och skillnaderna syns", async () => {

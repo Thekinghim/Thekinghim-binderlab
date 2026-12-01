@@ -29,6 +29,7 @@ import { closeMonthIfDoneTx, queryClosedMonthKeys } from "@/server/periods/servi
 
 import {
   advancesFor,
+  advancePaidTotal,
   advanceTotal,
   advancePartsOf,
   agreedDifference,
@@ -185,11 +186,15 @@ async function monthInfos(
     const slice = slices[i]!;
     const last = i === slices.length - 1;
     const st = settlements.find((x) => x.month === slice.month) ?? null;
-    const otherOre = advanceTotal(advancesFor(otherParts, input.storeId, slice.month));
+    const monthParts = advancesFor(otherParts, input.storeId, slice.month);
+    const otherOre = advanceTotal(monthParts);
     let settlement: MonthInfo["settlement"] = null;
     let why: string | undefined;
-    if (st && st.paidOn) settlement = { paid: true, openOre: st.paidOre - otherOre };
-    else if (st) {
+    // Betald: det sparade betalda är kontanter, så det jämförs med det som faktiskt betalades
+    // i delarna (inte det en slutreglerad del täcker). Obetald: mot det delarna täcker.
+    if (st && st.paidOn) {
+      settlement = { paid: true, openOre: st.paidOre - advancePaidTotal(monthParts) };
+    } else if (st) {
       const live = (await liveFor(tx, orgId, [st], now)).get(st.id);
       if (live?.ok) settlement = { paid: false, openOre: live.computed.amountOre - otherOre };
       else why = live && !live.ok ? live.message : undefined;
