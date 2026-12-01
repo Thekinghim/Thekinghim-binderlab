@@ -157,10 +157,16 @@ export async function queryPaidDrift(
       select id, store_id, to_char(month, 'YYYY-MM-DD') as month,
              coalesce(paid_amount_ore, amount_ore) as paid_ore, live_amount_ore as live_ore,
              corrected_ore
-      from public.store_settlements
+      from public.store_settlements ss
       where organization_id = ${orgId}::uuid and paid_on is not null
         and live_amount_ore is not null
-        and live_amount_ore - coalesce(paid_amount_ore, amount_ore) - corrected_ore <> 0
+        and (live_amount_ore - coalesce(paid_amount_ore, amount_ore) - corrected_ore <> 0
+             -- Slutreglerat: skillnaden räknas nedan, med det täckta som betalt.
+             or exists (
+               select 1 from public.store_payments p
+               cross join lateral jsonb_array_elements(p.parts) part
+               where p.organization_id = ss.organization_id and p.store_id = ss.store_id
+                 and p.settled_in_full and part ->> 'month' = to_char(ss.month, 'YYYY-MM')))
       order by month, id`),
   ) as {
     id: string;

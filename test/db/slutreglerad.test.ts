@@ -301,6 +301,21 @@ describe("slutreglerad", () => {
     expect(preview.parts.map((p) => p.amountOre)).toEqual([274_768]);
   });
 
+  it("Att göra: skillnaden syns också när dagens uträkning är samma som det kontant betalda", async () => {
+    // Det nattliga jobbet har sparat en uträkning som råkar vara samma som kontanterna
+    // (4 448,92). Med slutregleringen räknas 6 171,28 som betalt: skillnad −1 722,36.
+    await asPostgres((tx) =>
+      tx.execute(sql`update public.store_settlements set live_amount_ore = 444892
+                     where id = ${nov}`),
+    );
+    const drift = await withUserDbFor(f.owner.user, (tx) => queryPaidDrift(tx, f.orgId, DEC));
+    expect(drift.find((d) => d.id === nov)?.differenceOre).toBe(-172_236);
+    await asPostgres((tx) =>
+      tx.execute(sql`update public.store_settlements set live_amount_ore = 617128
+                     where id = ${nov}`),
+    );
+  });
+
   it("ångras: det betalda räknas som vanligt igen och skillnaderna syns", async () => {
     await setPaymentSettledFor(f.owner as never, paymentId, false, DEC);
     expect((await rowOf(oct, DEC)).differenceOre).toBe(105_846);
