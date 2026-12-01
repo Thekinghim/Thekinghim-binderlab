@@ -152,7 +152,9 @@ async function settlementsOfStore(tx: Tx, orgId: string, storeId: string, lock: 
     .from(s.storeSettlements)
     .where(
       and(eq(s.storeSettlements.organizationId, orgId), eq(s.storeSettlements.storeId, storeId)),
-    );
+    )
+    // Äldst först, så att t.ex. "öppnades igen" alltid kommer i månadsordning.
+    .orderBy(s.storeSettlements.month);
   const rows = lock ? await q.for("update") : await q;
   return rows.map((r): SettlementState => ({
     id: r.id,
