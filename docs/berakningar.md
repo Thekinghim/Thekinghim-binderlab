@@ -1116,6 +1116,17 @@ Ingen fördelning efter antal dagar. Förhandsvisningen visar delarna innan någ
 - Butiksportalen ser delarna för sin egen butik (`portal_store_payments`, utan anteckningen) och "på väg till er" är det som är kvar.
 - Bokföringen ändras inte: butikens andel bokförs som förut ur försäljningen. "Exportera all data" har `butiksbetalningar.csv`.
 
+### Slutreglerad (`store_payments.settled_in_full`)
+
+Butiken och ägaren kan komma överens om att en betalning är **slutbeloppet för hela sin period** ("Slutreglerad" på betalningen, eller "Slutbetalning för perioden" när den registreras; ägare och admin, med en fråga först). Då räknas varje del som att den täcker det appen räknar att butiken ska ha för just de dagarna, räknat med dagens underlag **varje gång** (aldrig fryst, så det stämmer också om inköpspriser ändras senare):
+
+- En månad som ligger helt inom perioden har ingen "Butiken ska ha X till".
+- En månad som bara delvis ligger inom perioden: kvar = månadens avräkning − appens andel för de täckta dagarna (inte − det som betalades för dem).
+- Skillnaden mot appens uträkning (täckt − betalt för hela perioden) visas en gång, på betalningen och bara för ägaren: "Uppgjort enligt överenskommelse: 2 781 kr lägre än appens uträkning". Den är aldrig en skuld.
+- Det som sparas som betalt på en avräkning är alltid det som faktiskt betalades; slutregleringen läggs till när det jämförs (`settledAdjustment`). Samma regel i Utbetalning, Hem och Att göra, utbetalningarnas saldon, kontrollen och butiksrapporten.
+- Har skillnaden för en månad redan lagts som rättelse på en senare avräkning går det inte att slutreglera förrän rättelsen är borttagen.
+- Butiken ser aldrig att en betalning är slutreglerad. Portalen och butiksrapporten visar delen som "Redan betalt" med det belopp den räknas som (sparat i `settled_cover` när betalningen markeras och när obetalda avräkningar räknas om), så att "Kvar" är det ägaren betalar.
+
 ## 33. V2: automatens läge och förlorad vinst per dag (`src/analytics/fleet-status`, `src/server/data/v2/fleet.ts`)
 
 Hem, Automater, Rutt och menyns räknare i V2 läser samma flottläge (en rad per aktiv automat), så att alla visar samma status och samma tal.
@@ -1182,3 +1193,19 @@ Sidorna läser samma laddare, så att samma tal syns överallt: Lönsamhets mode
 - **Senaste händelser** (Vårt lager): en påfyllning, inventering, inleverans, flytt, packning eller ett produktbyte som skrivit flera rader visas som en rad.
 - **Produktbyte i Awish** (`src/server/awish/product-swap.ts`): när ett fack byter titel mellan två läsningar flyttas det som försvann av den gamla titeln tillbaka till automatens "Fylls på från", och den nya titeln tas därifrån, innan räkningen. Inget byte vid första läsningen eller när en sändning till Awish väntar. Svinn: ägare och admin kan i efterhand märka en rad med saknade pack som "Det var ett produktbyte" (packen tillbaka till lagret en sekund före räkningen, en gång per räkning).
 - **Automatens historik** (Automater → Historik): påfyllningar per person, inventeringar, produktbyten, offline-larm och installation. Inga belopp, alla roller.
+
+## 36. Målandel för butikerna: pris mot kund räknas automatiskt (`src/domain/customer-price-target.ts`, Inköpspriser)
+
+Från 1 nov. 2026 räknas butikens andel vid vinstdelning på **pris mot kund** (§ om pris mot kund). Ägaren kan låta appen räkna pris mot kund så att butikerna får en bestämd andel s av den **verkliga** vinsten (försäljning − kortavgift − vårt inköpspris): "Butikerna får [33] % av vinsten" på Inköpspriser (ägare och admin; av tills ägaren slår på det, aldrig i demon).
+
+    Pn       = P × (1 − kortavgift)                 P = priset i automaten med moms
+    kundpris = Pn − (s / c) × (Pn − inköp)          c = avtalets andel, s = målandelen
+
+avrundat till hela kronor (halva uppåt). 33 % (3 333 bp) betyder exakt en tredjedel. Exempel med kortavgift 4 %, avtal 50 %, en tredjedel: 179 kr och inköp 90 kr ger 117 kr; 299 kr och 145,36 kr ger 193 kr; 59 kr och 25 kr ger 36 kr.
+
+- **Priset i automaten** läses ur Awish när facken läses (synken var femte minut) och sparas per automat och titel (`machine_sale_prices`). Har automaterna olika pris för samma titel används det pris flest automater har (vid lika många det högsta). "Ändra vara" i appen sparar det nya priset direkt.
+- **Avtalet**: bara automater i butiker med vinstdelning (andel över 0, utan VMB före delningen). Har butikerna olika andel används den vanligaste. Målandelen måste vara lägre än avtalets andel, annars hoppas titeln över (kundpriset vore vårt eget inköpspris).
+- **Förlust** (Pn ≤ inköp): kundpriset blir Pn uppåt till hela kronor, så att butikens del blir 0 kr utan att vårt inköpspris syns. Titeln visas som en varning.
+- **Saknas** pris i automaten (titeln står bara i lagret) eller inköpspris hoppas titeln över och visas på Inköpspriser.
+- **När**: efter varje läsning av facken, när ett inköpspris läggs till eller rättas, när priset ändras i "Ändra vara", när inställningen slås på och med "Räkna om nu". Skiljer det avrundade kundpriset sig från det som gäller skrivs det: på dagens prisperiod om den är daterad i dag, annars som en ny prisperiod i dag (affärsdag i organisationens tidszon) med samma inköpspris och anteckningen "Pris mot kund räknat automatiskt". Äldre perioder och stängda månader ändras aldrig (databasens spärr stoppar en titel utan att stoppa de andra). En körning i taget per organisation; samma körning två gånger ändrar inget. Ändringarna loggas i ändringsloggen som andra prisändringar.
+- **Butikerna** ser inget av detta: inställningen och priserna i automaterna läses bara av ägare, admin och läsare, och butiken ser som förut "50 % av vinsten" räknat på pris mot kund.

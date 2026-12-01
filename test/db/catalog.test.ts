@@ -239,6 +239,8 @@ describe("tabeller", () => {
         "machine_placements",
         // Awish styrning: strömschema per automat (20261231000000_awish_styrning.sql).
         "machine_power_schedules",
+        // Målandel: priset per automat och titel enligt Awish (20270103000100_malandel.sql).
+        "machine_sale_prices",
         // Fyllnadsgrad: kapacitet per automat och titel från Awish (20261104163000_fack_kapacitet.sql).
         "machine_slot_capacity",
         "machine_slots",

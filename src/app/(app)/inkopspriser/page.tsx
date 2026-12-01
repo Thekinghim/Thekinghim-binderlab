@@ -8,6 +8,7 @@ import Link from "next/link";
 import { describePeriod, toURLSearchParams, wallClockIn } from "@/components/shell/period-state";
 import { StoreShareToggle } from "@/components/shell/store-share-toggle";
 import { StateMessage } from "@/components/ui/state-message";
+import { Badge } from "@/components/v2/badge";
 import { ButtonLink } from "@/components/v2/button";
 import { PackImage } from "@/components/v2/pack-image";
 import { formatAmountOre } from "@/components/v2/format";
@@ -24,6 +25,8 @@ import {
   loadPeriod,
   requireRoute,
 } from "@/server/data/core";
+import { loadTargetOverviewFor } from "@/server/purchasing/customer-target";
+import { targetLine } from "@/server/purchasing/customer-target-plan";
 import { requireUser } from "@/server/session";
 
 import { ClosedMonthsNote } from "../_manad/closed-note";
@@ -42,6 +45,7 @@ import { PriceLog } from "./_components/price-log";
 import { PriceShelf } from "./_components/price-shelf";
 import { PriceViews } from "./_components/price-views";
 import { ScrollIntoView } from "./_components/scroll-into-view";
+import { StoreTargetCard } from "./_components/store-target-card";
 import { TitleTable, type StoreShareColumns } from "./_components/title-table";
 import { loadPricePageFor, loadTitleDetailFor } from "./_lib/data";
 import { currentPriceEconomics } from "./_lib/price-economics";
@@ -118,12 +122,23 @@ export default async function PurchasePricesPage({
   if (ctx.viewMode === "simple") return <SimplePricesScreen ctx={ctx} />;
   const sp = await searchParams;
   const [period, user] = await Promise.all([loadPeriod(sp), requireUser()]);
-  const [input, data, mysteryDrifts] = await Promise.all([
+  const [input, data, mysteryDrifts, target] = await Promise.all([
     loadDomainInput({ period: period.period, ...period.scope }),
     loadPricePageFor(user, ctx.organization.id),
     // Mystery packs vars inköpspris inte stämmer med kalkylen ("kostar nu X kr, inte Y kr").
     currentViewer().then((viewer) => loadMysteryCostDriftsFor(viewer, new Date(ctx.now))),
+    // Målandelen: inställningen och läget per titel (aldrig i demon).
+    loadTargetOverviewFor(user, ctx.organization.id, new Date(ctx.now)).catch(() => null),
   ]);
+  const targetLines =
+    target && !target.demo
+      ? new Map(
+          target.plan.map((t) => [
+            t.titleId,
+            targetLine(t, target.setting.targetBp, target.setting.enabled),
+          ]),
+        )
+      : null;
 
   const today = ctx.today;
   // Ny produkt i Awish: ägare och admin.
@@ -314,6 +329,24 @@ export default async function PurchasePricesPage({
           />
         ))}
 
+        {target && !target.demo && targetLines ? (
+          <StoreTargetCard
+            enabled={target.setting.enabled}
+            targetBp={target.setting.targetBp}
+            canEdit={ctx.role === "owner" || ctx.role === "admin"}
+            okCount={[...targetLines.values()].filter((l) => l.tone === "ok").length}
+            issues={target.plan
+              .map((t) => ({ t, line: targetLines.get(t.titleId)! }))
+              .filter(({ line }) => line.tone !== "ok")
+              .map(({ t, line }) => ({
+                titleId: t.titleId,
+                name: t.name,
+                text: line.text,
+                tone: line.tone === "warning" ? ("warning" as const) : ("muted" as const),
+              }))}
+          />
+        ) : null}
+
         <PriceViews
           initial={initialView}
           before={<TodoList items={todos} done="Alla titlar har pris." moreHref={undefined} />}
@@ -445,6 +478,14 @@ export default async function PurchasePricesPage({
                   ))}
                 </dl>
                 <p className="text-v2-xs text-v2-mute">{CUSTOMER_PRICE_TEXT.helper}</p>
+                {target?.setting.enabled && targetLines?.get(selectedTitle.id) ? (
+                  <Badge
+                    tone={targetLines.get(selectedTitle.id)!.tone === "ok" ? "success" : "warning"}
+                    className="w-fit"
+                  >
+                    {targetLines.get(selectedTitle.id)!.text}
+                  </Badge>
+                ) : null}
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-12">

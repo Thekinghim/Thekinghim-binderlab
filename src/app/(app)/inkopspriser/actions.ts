@@ -16,6 +16,12 @@ import {
   loadPeriod,
   revalidateSettlementData,
 } from "@/server/data/core";
+import {
+  recomputeTargetsFor,
+  runCustomerTargetsAfterChange,
+  saveTargetSettingFor,
+  TargetError,
+} from "@/server/purchasing/customer-target";
 import { getActiveOrganization, getSessionUser } from "@/server/session";
 
 import {
@@ -43,7 +49,8 @@ export async function addPurchasePrice(input: {
 }): Promise<ActionResult<AddPriceOutcome> | PriceDoubtResult> {
   const organization = await getActiveOrganization();
   if (!organization) return { ok: false, error: PRICE_MESSAGES.forbidden };
-  const result = await addPurchasePriceFor(await getSessionUser(), {
+  const user = await getSessionUser();
+  const result = await addPurchasePriceFor(user, {
     organizationId: organization.id,
     titleId: String(input?.titleId ?? ""),
     unitCostOre: Number(input?.unitCostOre),
@@ -53,7 +60,13 @@ export async function addPurchasePrice(input: {
     // Formulären går alltid genom rimlighetskollen (price-check.ts).
     confirmed: input?.confirmed === true,
   });
-  if (result.ok) await revalidateSettlementData();
+  if (result.ok) {
+    // Målandelen: nytt inköpspris → pris mot kund räknas om (gör inget när den är av).
+    if (user) {
+      await runCustomerTargetsAfterChange(user, organization.id, [String(input?.titleId ?? "")]);
+    }
+    await revalidateSettlementData();
+  }
   return result;
 }
 
@@ -72,7 +85,8 @@ export async function correctPurchasePrice(input: {
 }): Promise<ActionResult<CorrectPriceOutcome> | PriceDoubtResult> {
   const ctx = await loadOptionalContext();
   if (!ctx) return { ok: false, error: PRICE_MESSAGES.forbidden };
-  const result = await correctPurchasePriceFor(await getSessionUser(), {
+  const user = await getSessionUser();
+  const result = await correctPurchasePriceFor(user, {
     organizationId: ctx.organization.id,
     titleId: String(input?.titleId ?? ""),
     unitCostOre: Number(input?.unitCostOre),
@@ -81,7 +95,14 @@ export async function correctPurchasePrice(input: {
     today: ctx.today,
     confirmed: input?.confirmed === true,
   });
-  if (result.ok) await revalidateSettlementData();
+  if (result.ok) {
+    if (user) {
+      await runCustomerTargetsAfterChange(user, ctx.organization.id, [
+        String(input?.titleId ?? ""),
+      ]);
+    }
+    await revalidateSettlementData();
+  }
   return result;
 }
 
@@ -177,5 +198,50 @@ export async function previewPriceSplit(input: {
     };
   } catch {
     return { ok: false, error: PRICE_MESSAGES.invalid };
+  }
+}
+
+/** Svaret efter "Räkna om nu" och inställningen: hur många titlar som fick nytt pris mot kund. */
+export interface TargetActionResult {
+  readonly changed: number;
+  readonly failed: number;
+}
+
+/** Målandelen på eller av, och andelen (bp). Ägare och admin. Räknar om direkt när den är på. */
+export async function saveStoreTarget(input: {
+  enabled: boolean;
+  targetBp: number;
+}): Promise<ActionResult<TargetActionResult>> {
+  const organization = await getActiveOrganization();
+  if (!organization) return { ok: false, error: PRICE_MESSAGES.forbidden };
+  try {
+    const user = await getSessionUser();
+    if (!user) return { ok: false, error: PRICE_MESSAGES.forbidden };
+    const run = await saveTargetSettingFor(user, organization.id, {
+      enabled: input?.enabled === true,
+      targetBp: Number(input?.targetBp),
+    });
+    revalidatePath("/inkopspriser");
+    await revalidateSettlementData();
+    return { ok: true, data: { changed: run.changed.length, failed: run.failed.length } };
+  } catch (error) {
+    if (error instanceof TargetError) return { ok: false, error: error.message };
+    return { ok: false, error: PRICE_MESSAGES.forbidden };
+  }
+}
+
+/** "Räkna om nu": pris mot kund för alla titlar enligt målandelen. Ägare och admin. */
+export async function recomputeStoreTarget(): Promise<ActionResult<TargetActionResult>> {
+  const organization = await getActiveOrganization();
+  if (!organization) return { ok: false, error: PRICE_MESSAGES.forbidden };
+  try {
+    const user = await getSessionUser();
+    if (!user) return { ok: false, error: PRICE_MESSAGES.forbidden };
+    const run = await recomputeTargetsFor(user, organization.id);
+    revalidatePath("/inkopspriser");
+    await revalidateSettlementData();
+    return { ok: true, data: { changed: run.changed.length, failed: run.failed.length } };
+  } catch {
+    return { ok: false, error: PRICE_MESSAGES.forbidden };
   }
 }

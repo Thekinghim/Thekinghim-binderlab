@@ -946,6 +946,19 @@ export const ACTIONS: ActionSpec[] = [
     allowed: OP,
     args: (c) => [{ titleId: c.A.titleId, customerPriceOre: 14500 }],
   },
+  // Målandel för butikerna (20270103000100_malandel.sql): ägare och admin
+  {
+    module: "@/app/(app)/inkopspriser/actions",
+    name: "saveStoreTarget",
+    allowed: OP,
+    args: () => [{ enabled: true, targetBp: 3333 }],
+  },
+  {
+    module: "@/app/(app)/inkopspriser/actions",
+    name: "recomputeStoreTarget",
+    allowed: OP,
+    args: () => [],
+  },
   // Inkorg
   {
     module: "@/app/(app)/inkorg/actions",
@@ -1595,6 +1608,13 @@ export const ACTIONS: ActionSpec[] = [
     name: "deleteStorePayment",
     allowed: OP,
     args: (c) => [c.idsA.store_payments],
+  },
+  // Slutreglerad betalning (20270103000000_slutreglerad.sql)
+  {
+    module: "@/app/(app)/butiker/settlement-actions",
+    name: "setStorePaymentSettled",
+    allowed: OP,
+    args: (c) => [c.idsA.store_payments, true],
   },
   // Stängda månader: bara ägaren öppnar, ägare och admin stänger
   {

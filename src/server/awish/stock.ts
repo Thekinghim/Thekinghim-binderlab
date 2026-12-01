@@ -49,7 +49,9 @@ import { sql } from "drizzle-orm";
 
 import type { Db, Tx } from "@/db/client";
 import { comparableText } from "@/import/adapter";
+import { commonSalePrice } from "@/domain";
 import { writeSlotCapacities } from "@/server/awish/slot-capacity";
+import { writeMachineSalePrices } from "@/server/purchasing/customer-target";
 
 import { AWISH_MIN_CALL_MS, AwishApiError, type AwishApi, type AwishProduct } from "./grpc-client";
 import {
@@ -191,6 +193,8 @@ export interface MachineStockResult {
   readonly heldBack?: number;
   /** Produktbyten som registrerades (./product-swap). */
   readonly swaps?: number;
+  /** Titlar vars pris i automaten ändrades (machine_sale_prices, målandelen). */
+  readonly pricesChanged?: number;
 }
 
 /**
@@ -556,6 +560,30 @@ export async function applyMachineStock(
       });
     }
 
+    // Målandelen: priset per titel i automaten (varans pris i Awish). En titel utan känt pris
+    // behåller det sparade; en titel som inte längre står i automaten tas bort.
+    const pricesByTitle = new Map<string, number[]>();
+    for (const p of input.products) {
+      if (!p.goodName || !p.goodPriceOre) continue;
+      const titleId = byKey.get(goodKey(p.goodName));
+      if (!titleId) continue;
+      const list = pricesByTitle.get(titleId) ?? [];
+      list.push(p.goodPriceOre);
+      pricesByTitle.set(titleId, list);
+    }
+    const salePrices = new Map<string, number>();
+    for (const [titleId, list] of pricesByTitle) {
+      const common = commonSalePrice(list);
+      if (common) salePrices.set(titleId, common.priceOre);
+    }
+    const pricesChanged = await writeMachineSalePrices(tx, {
+      organizationId: org,
+      machineId: input.machineId,
+      prices: salePrices,
+      titleIds: new Set(byKey.values()),
+      at: input.at,
+    });
+
     // Kanal → titel för nästa läsnings produktbyten, även fack med kapacitet 0 (som inte får
     // någon rad i machine_slot_capacity). Väntar ett bytt fack på en sändning behålls förra.
     const channelMap =
@@ -576,6 +604,7 @@ export async function applyMachineStock(
       slotsChanged,
       skipped: null,
       ...(heldBack > 0 ? { heldBack } : {}),
+      ...(pricesChanged.length > 0 ? { pricesChanged: pricesChanged.length } : {}),
       ...(swaps.length > 0 ? { swaps: swaps.length } : {}),
       ...(classified.renamed.length > 0 ? { renamed: classified.renamed.length } : {}),
       ...(classified.deferred.length > 0 ? { swapsDeferred: classified.deferred.length } : {}),

@@ -65,11 +65,21 @@ function LAYER_ALLOWED_SOURCES(): string[] {
     // (setCustomerPriceFor). Ingen av dem räknar något eget med priset.
     "src/server/assistant/tools/helpers.ts",
     "src/server/assistant/actions-service.ts",
+    // Målandelen (ägarens beslut): räknar pris mot kund ur priset i automaten, vårt
+    // inköpspris, kortavgiften och avtalets andel, och skriver det på inköpspriset. Läser och
+    // skriver bara kolumnen; ingen annan beräkning läser den härifrån.
+    "src/domain/customer-price-target.ts",
+    "src/server/purchasing/customer-target.ts",
+    "src/server/purchasing/customer-target-plan.ts",
   ];
 }
 
 /** Testerna i beräkningslagren som får nämna priset (regelns egna tester). */
-const LAYER_ALLOWED_TESTS = ["src/domain/customer-price-share.test.ts"];
+const LAYER_ALLOWED_TESTS = [
+  "src/domain/customer-price-share.test.ts",
+  "src/domain/customer-price-target.test.ts",
+  "src/server/purchasing/customer-target-plan.test.ts",
+];
 
 /** Migreringen som lägger till kolumnen. */
 const MIGRATION = "supabase/migrations/20261216000000_kundpris.sql";

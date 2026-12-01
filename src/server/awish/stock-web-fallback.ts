@@ -52,6 +52,7 @@ export function webProductToAwish(machineId: string, p: AwishWebProduct): AwishP
     goodName: p.goodName?.trim() || null,
     currentInventory: Math.max(0, Math.trunc(p.currentInventory) || 0),
     capacity: Math.max(0, Math.trunc(p.capacity ?? 0) || 0),
+    ...(p.goodPriceOre ? { goodPriceOre: p.goodPriceOre } : {}),
   };
 }
 

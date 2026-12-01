@@ -1328,6 +1328,11 @@ export async function seedTenantFixture(ownerArg?: TestUser): Promise<TenantFixt
           values (${orgId}, ${machine!.id}, '1111111', '10:00', '21:00', 'store', 'sent', now(),
                   ${awishAction!.id})`,
     );
+    // Målandel: priset i automaten enligt Awish (20270103000100_malandel.sql).
+    await tx.execute(
+      sql`insert into public.machine_sale_prices (organization_id, machine_id, title_id, price_ore, seen_at)
+          values (${orgId}, ${machine!.id}, ${title!.id}, 17900, now())`,
+    );
     await tx.execute(sql`set local role authenticated`);
 
     return {
