@@ -12,6 +12,8 @@ describe("packKey", () => {
     ["Pokémon 151", "scarlet-violet-151"],
     ["Scarlet & Violet 151 Booster", "scarlet-violet-151"],
     ["151C Surprise (kinesisk)", "151c-surprise-cn"],
+    ["151C Surprise (Chinese)", "151c-surprise-cn"],
+    ["151C Gathering (Chinese)", "151c-gathering-cn"],
     ["Mystery Pack", "mystery-pack"],
     ["Mystery Pack Premium", "mystery-pack-premium"],
     ["OP13 JP", "op13-jp"],
