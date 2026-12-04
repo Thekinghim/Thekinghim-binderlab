@@ -252,26 +252,40 @@ async function saveSession(
   );
 }
 
-async function clearSession(db: Db, sourceId: string) {
-  await db.execute(sql`select private.nayax_clear_session(${sourceId}::uuid)`);
+/** Glömmer sessionen; med `token` bara om den sparade sessionen fortfarande är just den. */
+async function clearSession(db: Db, sourceId: string, token: string | null = null) {
+  await db.execute(sql`select private.nayax_clear_session(${sourceId}::uuid, ${token}::text)`);
 }
 
 // -----------------------------------------------------------------------------
 // Atomiska anspråk (två körningar loggar aldrig in samtidigt)
 // -----------------------------------------------------------------------------
 
-/** Ägarens försök: bara spärren för en pågående inloggning. */
+/**
+ * Ägarens försök, atomiskt: ingen inloggning pågår, ingen spärr gäller och förra försöket var
+ * minst MANUAL_SIGN_IN_GAP_MS sedan (också med två flikar eller ett dubbelklick). Försöket
+ * räknas direkt (lastSignInAt) och förra lyckade inloggningen gäller inte längre
+ * (lastSignInOk = null): dör processen mitt i testet loggar cron aldrig in automatiskt.
+ */
 async function claimManualSignIn(db: Db, sourceId: string, now: Date): Promise<boolean> {
+  const nowIso = now.toISOString();
   const rows = await query<{ id: string }>(
     db,
     sql`update public.data_sources ds
         set config = jsonb_set(ds.config, '{nayax,login}',
               (ds.config #> '{nayax,login}') || jsonb_build_object(
-                'signInLeaseUntil', ${new Date(now.getTime() + SIGN_IN_LEASE_MS).toISOString()}::text))
+                'signInLeaseUntil', ${new Date(now.getTime() + SIGN_IN_LEASE_MS).toISOString()}::text,
+                'lastSignInAt', ${nowIso}::text,
+                'lastSignInOk', null))
         where ds.id = ${sourceId}::uuid and ds.provider = 'nayax'
           and ds.config #>> '{nayax,login,username}' is not null
           and (ds.config #>> '{nayax,login,signInLeaseUntil}' is null
-               or (ds.config #>> '{nayax,login,signInLeaseUntil}')::timestamptz < ${now.toISOString()}::timestamptz)
+               or (ds.config #>> '{nayax,login,signInLeaseUntil}')::timestamptz < ${nowIso}::timestamptz)
+          and (ds.config #>> '{nayax,login,lockedUntil}' is null
+               or (ds.config #>> '{nayax,login,lockedUntil}')::timestamptz <= ${nowIso}::timestamptz)
+          and (ds.config #>> '{nayax,login,lastSignInAt}' is null
+               or (ds.config #>> '{nayax,login,lastSignInAt}')::timestamptz
+                  <= ${new Date(now.getTime() - MANUAL_SIGN_IN_GAP_MS).toISOString()}::timestamptz)
         returning ds.id::text as id`,
   );
   return rows.length > 0;
@@ -286,6 +300,10 @@ async function claimAutoSignIn(db: Db, sourceId: string, now: Date): Promise<boo
         set config = jsonb_set(ds.config, '{nayax,login}',
               (ds.config #> '{nayax,login}') || jsonb_build_object(
                 'lastAutoSignInAt', ${nowIso}::text,
+                'lastSignInAt', ${nowIso}::text,
+                -- Utfallet är okänt tills försöket är klart (ingen ny automatisk inloggning
+                -- om processen dör mitt i).
+                'lastSignInOk', null,
                 'signInLeaseUntil', ${new Date(now.getTime() + SIGN_IN_LEASE_MS).toISOString()}::text))
         where ds.id = ${sourceId}::uuid and ds.provider = 'nayax'
           and ds.config #>> '{nayax,login,username}' is not null
@@ -304,13 +322,18 @@ async function claimAutoSignIn(db: Db, sourceId: string, now: Date): Promise<boo
   return rows.length > 0;
 }
 
-/** Stoppar hämtningen (halted) och glömmer sessionen. Bara ägaren startar den igen. */
+/**
+ * Stoppar hämtningen (halted) och glömmer sessionen. Bara ägaren startar den igen.
+ * `releaseLease` bara för den som själv håller spärren för en pågående inloggning (annars
+ * kunde t.ex. "Stoppa" släppa fram ett andra test medan det första pågår).
+ */
 async function halt(
   db: Db,
   sourceId: string,
   now: Date,
   reason: string,
   extra: Record<string, unknown> = {},
+  releaseLease = false,
 ) {
   await clearSession(db, sourceId).catch(() => undefined);
   await writeNayaxState(db, sourceId, "login", {
@@ -320,7 +343,7 @@ async function halt(
     lastErrorAt: now.toISOString(),
     lastError: reason,
     lastErrorKind: "halted",
-    signInLeaseUntil: null,
+    ...(releaseLease ? { signInLeaseUntil: null } : {}),
     ...extra,
   });
 }
@@ -409,7 +432,9 @@ export async function testNayaxLogin(
   const creds = await readCredentials(deps.db, source.id);
   if (!creds) throw new NayaxLoginError("Spara användarnamn och lösenord till Nayax först.");
   if (!(await claimManualSignIn(deps.db, source.id, now()))) {
-    throw new NayaxLoginError("En inloggning hos Nayax pågår redan. Vänta en minut.");
+    throw new NayaxLoginError(
+      "En inloggning hos Nayax pågår redan eller gjordes nyss. Vänta en minut.",
+    );
   }
   await clearSession(deps.db, source.id);
 
@@ -510,13 +535,20 @@ export async function testNayaxLogin(
   const reason = blocking
     ? signInMessage(lynxOutcome === blocking ? "lynx" : "moma", blocking)
     : (moma?.message ?? lynx.message);
-  await halt(deps.db, source.id, now(), reason, {
-    method: null,
-    lastSignInAt: startedAt.toISOString(),
-    lastSignInOk: false,
-    lastTest,
-    ...(blocking ? lockedUntil(blocking, startedAt) : {}),
-  });
+  await halt(
+    deps.db,
+    source.id,
+    now(),
+    reason,
+    {
+      method: null,
+      lastSignInAt: startedAt.toISOString(),
+      lastSignInOk: false,
+      lastTest,
+      ...(blocking ? lockedUntil(blocking, startedAt) : {}),
+    },
+    true,
+  );
   return { ok: false, method: null, lynx, moma, machines: 0, message: reason };
 }
 
@@ -570,7 +602,7 @@ async function autoSignIn(
   const creds = await readCredentials(deps.db, source.id);
   if (!creds) {
     const message = "Inloggningen till Nayax saknas. Spara användarnamn och lösenord igen.";
-    await halt(deps.db, source.id, now, message, { lastSignInOk: false });
+    await halt(deps.db, source.id, now, message, { lastSignInOk: false }, true);
     return { kind: "halted", message };
   }
   const outcome = await signIn(deps, method, creds);
@@ -579,11 +611,14 @@ async function autoSignIn(
       method === "lynx-login" ? "lynx" : "moma",
       outcome,
     )} Hämtningen är stoppad tills du testar inloggningen igen.`;
-    await halt(deps.db, source.id, now, message, {
-      lastSignInAt: now.toISOString(),
-      lastSignInOk: false,
-      ...lockedUntil(outcome, now),
-    });
+    await halt(
+      deps.db,
+      source.id,
+      now,
+      message,
+      { lastSignInAt: now.toISOString(), lastSignInOk: false, ...lockedUntil(outcome, now) },
+      true,
+    );
     return { kind: "halted", message };
   }
   await saveSession(deps.db, source.id, outcome.token, method, outcome.expiresAt);
@@ -601,12 +636,20 @@ function expired(session: Session, now: Date): boolean {
   );
 }
 
-/** Hämtar och läser in en källas senaste köp via inloggningen. Kastar aldrig. */
+const SESSION_REJECTED =
+  "Nayax godtog inte sessionen (401) vid hämtningen. Nästa hämtning loggar in automatiskt enligt reglerna (högst en gång per 6 timmar).";
+
+/**
+ * Hämtar och läser in en källas senaste köp via inloggningen. Kastar aldrig.
+ * `allowSignIn: false` (hämtningen direkt efter ägarens test): ingen automatisk inloggning
+ * alls, så att en handling från ägaren aldrig ger mer än testets försök.
+ */
 export async function pollNayaxLogin(
   deps: NayaxLoginDeps,
   dataSourceId: string,
-  opts: { force?: boolean } = {},
+  opts: { force?: boolean; allowSignIn?: boolean } = {},
 ): Promise<NayaxLoginPollResult> {
+  const allowSignIn = opts.allowSignIn ?? true;
   const now = deps.now ?? (() => new Date());
   const source = await loadSource(deps.db, dataSourceId);
   const base = {
@@ -652,6 +695,9 @@ export async function pollNayaxLogin(
     if (session && (session.method !== method || expired(session, now()))) session = null;
     let token = session?.token ?? null;
     let signedIn = false;
+    if (!token && !allowSignIn) {
+      return { ...base, ok: false, skipped: "waiting", message: "Ingen giltig session hos Nayax." };
+    }
     if (!token) {
       const r = await autoSignIn(deps, source, state, now());
       if (r.kind !== "token") {
@@ -683,8 +729,17 @@ export async function pollNayaxLogin(
       );
     } catch (error) {
       if (!(error instanceof LynxError) || error.kind !== "auth") throw error;
-      // 401: sessionen har gått ut hos Nayax.
-      await clearSession(deps.db, source.id);
+      if (!allowSignIn) {
+        await writeNayaxState(deps.db, source.id, "login", {
+          lastErrorAt: now().toISOString(),
+          lastError: SESSION_REJECTED,
+          lastErrorKind: "session_expired",
+        });
+        return { ...base, ok: false, skipped: "waiting", message: SESSION_REJECTED };
+      }
+      // 401: sessionen har gått ut hos Nayax. Bara just den sessionen glöms (en annan körning
+      // kan redan ha sparat en ny).
+      await clearSession(deps.db, source.id, token);
       if (signedIn) {
         const message =
           "Nayax godtog inte den nya inloggningen (401). Hämtningen är stoppad tills du testar inloggningen igen.";
@@ -755,7 +810,6 @@ export async function pollNayaxLogin(
       lastErrorAt: now().toISOString(),
       lastError: message,
       lastErrorKind: error instanceof LynxError ? error.kind : "other",
-      signInLeaseUntil: null,
     }).catch(() => undefined);
     if (!(error instanceof LynxError)) {
       console.error(

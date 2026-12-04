@@ -409,7 +409,8 @@ async function testAndFetch(deps: NayaxDeps, id: string): Promise<NayaxLoginActi
   const d = loginDeps(deps);
   const result = await testNayaxLogin(d, id);
   if (!result.ok) return { ...result, fetched: 0, created: 0 };
-  const poll = await pollNayaxLogin(d, id, { force: true });
+  // Ingen automatisk inloggning i samma handling: testets försök är det enda.
+  const poll = await pollNayaxLogin(d, id, { force: true, allowSignIn: false });
   return {
     ...result,
     fetched: poll.fetched,

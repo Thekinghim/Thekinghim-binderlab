@@ -73,6 +73,31 @@ describe("classifySignIn", () => {
     });
   });
 
+  it("tvåsteg i ett statusord (OTP_REQUIRED, MFA_REQUIRED) känns igen", () => {
+    expect(classifySignIn(200, { status: "OTP_REQUIRED" })).toEqual({ kind: "mfa" });
+    expect(classifySignIn(200, { ok: false, message: "MFA_REQUIRED" })).toEqual({ kind: "mfa" });
+    expect(classifySignIn(200, { result: { status: "otp-required" } })).toEqual({ kind: "mfa" });
+  });
+
+  it("fel uppgifter i en okänd form: aldrig ett försök till via Nayax-appen", () => {
+    for (const [status, body] of [
+      [200, { message: "Invalid username or password" }],
+      [200, { error: "Wrong password" }],
+      [200, { status: "INVALID_CREDENTIALS" }],
+      [403, { message: "Login failed: incorrect password" }],
+      [404, { errorMessage: "User not found" }],
+    ] as const) {
+      const o = classifySignIn(status, body);
+      expect(o, JSON.stringify(body)).toEqual({ kind: "bad_credentials" });
+      expect(signInBlocksOtherPaths(o)).toBe(true);
+    }
+    // Ett okänt svar utan nej är fortfarande okänt (Nayax-appen får provas en gång).
+    expect(classifySignIn(200, { ok: true, message: "Welcome" })).toEqual({
+      kind: "unknown",
+      status: 200,
+    });
+  });
+
   it("captcha kringgås aldrig", () => {
     expect(classifySignIn(200, { recaptchaRequired: true })).toEqual({ kind: "captcha" });
     expect(classifySignIn(400, { message: "Captcha validation failed" })).toEqual({

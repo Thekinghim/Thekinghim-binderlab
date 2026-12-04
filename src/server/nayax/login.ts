@@ -61,7 +61,10 @@ const NESTED_KEYS = new Set(["data", "result", "user", "auth", "session", "paylo
 const TOKEN_SHAPE = /^[\x21-\x7e]{8,8000}$/;
 /** Nycklar eller texter som betyder tvåstegsverifiering. */
 const MFA_TEXT =
-  /(two[\s_-]?factor|2fa|\bmfa\b|totp|\botp\b|one[\s_-]?time[\s_-]?(pass|code)|verification[\s_-]?code|authenticator|tvåsteg)/i;
+  /(two[\s_-]?factor|(?<![a-z0-9])(2fa|mfa|otp)(?![a-z0-9])|totp|one[\s_-]?time[\s_-]?(pass|code)|verification[\s_-]?code|authenticator|tvåsteg)/i;
+/** Texter som betyder fel användarnamn eller lösenord (då provas ingen annan väg). */
+const BAD_CREDENTIALS_TEXT =
+  /((invalid|incorrect|wrong|bad)[\s_-]*(user[\s_-]*name|user|password|credentials?|login|e-?mail)|(user|account)[\s_-]*not[\s_-]*found|(authentication|login|sign[\s_-]*in)[\s_-]*failed)/i;
 const CAPTCHA = /captcha/i;
 const MESSAGE_KEYS = new Set([
   "message",
@@ -160,6 +163,19 @@ function needsMfa(body: unknown): boolean {
   return false;
 }
 
+function saysBadCredentials(body: unknown): boolean {
+  for (const [k, v] of entries(body)) {
+    if (
+      MESSAGE_KEYS.has(k.toLowerCase()) &&
+      typeof v === "string" &&
+      BAD_CREDENTIALS_TEXT.test(v)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function needsCaptcha(body: unknown): boolean {
   for (const [k, v] of entries(body)) {
     if (CAPTCHA.test(k) && truthy(v) && !/sitekey|enabled$|available$/i.test(k)) return true;
@@ -214,9 +230,12 @@ export function classifySignIn(
     if (isObject(body) && (body.ok === false || body.success === false)) {
       return { kind: "bad_credentials" };
     }
+    // Ett nej i en okänd form räknas som fel uppgifter: hellre inget försök till.
+    if (saysBadCredentials(body)) return { kind: "bad_credentials" };
     return { kind: "unknown", status };
   }
   if (status === 400 || status === 401) return { kind: "bad_credentials" };
+  if (saysBadCredentials(body)) return { kind: "bad_credentials" };
   return { kind: "unknown", status };
 }
 

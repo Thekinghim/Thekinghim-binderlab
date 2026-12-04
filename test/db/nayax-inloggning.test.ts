@@ -525,3 +525,159 @@ describe("Nayax-inloggning: bara ägare och admin, aldrig i en demo", () => {
     }
   });
 });
+
+/** En fetch som håller det första anropet som matchar tills testet släpper det. */
+function gatedFetch(match: (url: string) => boolean) {
+  let release!: () => void;
+  let reached!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const hit = new Promise<void>((r) => (reached = r));
+  let armed = true;
+  const f: typeof fetch = async (input, init) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (armed && match(url)) {
+      armed = false;
+      reached();
+      await gate;
+    }
+    return fetch(input, init);
+  };
+  return { fetch: f, reached: hit, release: () => release() };
+}
+
+const isSignIn = (url: string) => url.endsWith("/signin");
+
+describe("Nayax-inloggning: aldrig två inloggningar för en handling (granskning)", () => {
+  it("dubbelklick på 'Spara och testa' (fel lösenord): ett enda försök hos Nayax", async () => {
+    const st = await setup("BL-306", 943306);
+    try {
+      const g = gatedFetch(isSignIn);
+      const deps = { ...st.deps(), login: { ...st.deps().login, fetch: g.fetch } };
+      const input = { username: USERNAME, password: "fel-lösenord" };
+      const first = saveAndTestNayaxLoginFor(await st.viewer(), input, deps);
+      await g.reached;
+      await expect(saveAndTestNayaxLoginFor(await st.viewer(), input, deps)).rejects.toBeInstanceOf(
+        NayaxLoginError,
+      );
+      g.release();
+      expect(await first).toMatchObject({ ok: false, lynx: { outcome: "bad_credentials" } });
+      expect(st.fake.signIns()).toBe(1);
+    } finally {
+      await st.fake.close();
+    }
+  });
+
+  it("'Stoppa' mitt i ett test släpper inte fram ett andra test samtidigt", async () => {
+    const st = await setup("BL-307", 943307);
+    try {
+      await saveAndTestNayaxLoginFor(
+        await st.viewer(),
+        { username: USERNAME, password: PASSWORD },
+        st.deps(),
+      );
+      expect(st.fake.signIns()).toBe(1);
+      later(st, 60_000);
+      const g = gatedFetch(isSignIn);
+      const deps = { ...st.deps(), login: { ...st.deps().login, fetch: g.fetch } };
+      const first = testNayaxLoginFor(await st.viewer(), deps);
+      await g.reached;
+      await stopNayaxLoginFor(await st.viewer(), deps);
+      await expect(testNayaxLoginFor(await st.viewer(), deps)).rejects.toBeInstanceOf(
+        NayaxLoginError,
+      );
+      g.release();
+      await first;
+      expect(st.fake.signIns()).toBe(2);
+    } finally {
+      await st.fake.close();
+    }
+  });
+
+  it("hämtningen direkt efter ägarens test loggar aldrig in en gång till (401 på köpen)", async () => {
+    const st = await setup("BL-308", 943308);
+    try {
+      const f: typeof fetch = async (input, init) => {
+        const url = input instanceof Request ? input.url : String(input);
+        return url.includes("/lastSales")
+          ? new Response(JSON.stringify({ message: "Unauthorized" }), { status: 401 })
+          : fetch(input, init);
+      };
+      const deps = { ...st.deps(), login: { ...st.deps().login, fetch: f } };
+      const r = await saveAndTestNayaxLoginFor(
+        await st.viewer(),
+        { username: USERNAME, password: PASSWORD },
+        deps,
+      );
+      expect(r).toMatchObject({ ok: true, method: "lynx-login" });
+      expect(st.fake.signIns()).toBe(1);
+    } finally {
+      await st.fake.close();
+    }
+  });
+
+  it("två körningar samtidigt: den gamla sessionens 401 raderar inte den nya sessionen", async () => {
+    const st = await setup("BL-309", 943309);
+    try {
+      await saveAndTestNayaxLoginFor(
+        await st.viewer(),
+        { username: USERNAME, password: PASSWORD },
+        st.deps(),
+      );
+      const id = await st.sourceId();
+      st.fake.expireSessions();
+      later(st, 5 * 60_000);
+      const g = gatedFetch((url) => /\/v1\/machines(\?|$)/.test(url));
+      const slow = pollNayaxLogin({ ...pollDeps(st), fetch: g.fetch }, id);
+      await g.reached;
+      const fast = await pollNayaxLogin(pollDeps(st), id);
+      expect(fast).toMatchObject({ ok: true, signedIn: true });
+      g.release();
+      await slow;
+      expect(st.fake.signIns()).toBe(2);
+      const session = await one<{ v: Record<string, unknown> }>(
+        db(),
+        sql`select private.nayax_read_session(${id}::uuid) as v`,
+      );
+      expect(session.v.token).toBe(st.fake.issued.at(-1));
+      later(st, 5 * 60_000);
+      expect(await pollNayaxLogin(pollDeps(st), id)).toMatchObject({ ok: true, signedIn: false });
+      expect(st.fake.signIns()).toBe(2);
+    } finally {
+      await st.fake.close();
+    }
+  });
+
+  it("ett test som avbröts mitt i (processen dog): ingen automatisk inloggning efteråt", async () => {
+    const st = await setup("BL-310", 943310);
+    try {
+      await saveAndTestNayaxLoginFor(
+        await st.viewer(),
+        { username: USERNAME, password: PASSWORD },
+        st.deps(),
+      );
+      later(st, 60_000);
+      // Inloggningen svarar aldrig (som om servern dog mitt i testet).
+      let reached!: () => void;
+      const hit = new Promise<void>((r) => (reached = r));
+      const hang: typeof fetch = async (input, init) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (isSignIn(url)) {
+          reached();
+          return new Promise<Response>(() => undefined);
+        }
+        return fetch(input, init);
+      };
+      void testNayaxLoginFor(await st.viewer(), {
+        ...st.deps(),
+        login: { ...st.deps().login, fetch: hang },
+      });
+      await hit;
+      const before = st.fake.signIns();
+      later(st, 10 * 60_000);
+      await pollNayaxLogin(pollDeps(st), await st.sourceId());
+      expect(st.fake.signIns()).toBe(before);
+    } finally {
+      await st.fake.close();
+    }
+  });
+});

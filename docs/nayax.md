@@ -144,11 +144,16 @@ stoppad eller inte) och utfallet per väg (Lynx, Nayax-appen). "Testa inloggning
 3. Nayax-appen (MoMa): `POST https://moma-api.nayax.com/v1/auth/signin` med `{username, password}` (ett anrop),
    sedan `GET v1/machines`. Provas **bara** när Lynx gav 401/403 på automaterna, eller när Lynx svarade utan att
    neka uppgifterna (inget token, 404, 5xx, nätverksfel). **Aldrig** efter fel uppgifter, spärr, tvåsteg, captcha
-   eller 429 från Lynx. Fungerar det sparas vägen **`moma`**.
-4. Fungerar ingen väg stoppas hämtningen (`halted`) med beskedet.
+   eller 429 från Lynx. Ett svar vars text säger fel uppgifter ("Invalid username or password", "Login failed" …)
+   räknas som fel uppgifter också utan `ok:false`. Fungerar det sparas vägen **`moma`**.
+4. Hämtningen direkt efter ett lyckat test loggar aldrig in igen (ger den 401 väntar den på nästa körning).
+5. Fungerar ingen väg stoppas hämtningen (`halted`) med beskedet.
 
 Ett nytt test nekas utan anrop när kontot är spärrat hos Nayax (`lockedUntil`, från `minutesToUnlock`; också med
 samma användarnamn sparat igen), inom 30 s från förra försöket och medan en inloggning pågår (`signInLeaseUntil`).
+Allt det kontrolleras atomiskt i databasen när försöket tas (dubbelklick, två flikar, "Stoppa" mitt i ett test,
+nya uppgifter mitt i ett test). Försöket räknas direkt (`lastSignInAt`) och `lastSignInOk` blir `null` tills det är
+klart: dör processen mitt i en inloggning loggar cron aldrig in automatiskt efteråt, ägaren testar igen.
 
 **Hämtningen** (`pollAllNayaxLoginSources`, i `/api/cron/awish` efter token-hämtningen inom samma 10 s): bara
 källor med en lyckad inloggning som inte är stoppade. Automaterna och de senaste köpen per automat via den sparade
@@ -164,7 +169,8 @@ preliminära order). MoMa-fälten: `transactionId`, `machineId`, `productName`, 
 - bara när sessionen har gått ut (JWT `exp`/`expiresIn`, eller 401) **och** förra inloggningen lyckades, inget är
   stoppat och ingen spärr gäller;
 - högst en gång per 6 timmar (`lastAutoSignInAt`, kontrolleras atomiskt i databasen, så två körningar samtidigt
-  loggar inte in två gånger);
+  loggar inte in två gånger). En körning som får 401 med en gammal session glömmer bara just den sessionen
+  (`private.nayax_clear_session(källa, token)`), aldrig en ny som en annan körning nyss sparade;
 - ett försök. Misslyckas det (fel uppgifter, tvåsteg, spärr, nätverk, vad som helst), eller ger den nya sessionen
   401, stoppas hämtningen (`halted`). Inga fler anrop till Nayax förrän ägaren trycker "Testa inloggning" eller
   sparar nya uppgifter.

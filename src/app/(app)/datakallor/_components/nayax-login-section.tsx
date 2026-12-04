@@ -140,9 +140,11 @@ export function NayaxLoginSection({
               <Line status={status}>
                 {login.halted
                   ? `Stoppad: ${login.haltedReason ?? "okänt fel"}${login.haltedAt ? ` (${when(login.haltedAt)})` : ""}`
-                  : login.method
+                  : login.method && login.lastSignInOk === true
                     ? `Hämtar köpen via ${METHOD_NAME[login.method]} som ${login.username}`
-                    : `Sparad för ${login.username}, inte testad än`}
+                    : login.method
+                      ? `Inloggningen som ${login.username} pågår eller avbröts; tryck på ”Testa inloggning” om det dröjer`
+                      : `Sparad för ${login.username}, inte testad än`}
               </Line>
               <Line
                 status={
@@ -150,7 +152,7 @@ export function NayaxLoginSection({
                 }
               >
                 {login.lastSignInAt
-                  ? `Senaste inloggning ${when(login.lastSignInAt)}: ${login.lastSignInOk ? "lyckades" : "misslyckades"}`
+                  ? `Senaste inloggning ${when(login.lastSignInAt)}: ${login.lastSignInOk === null ? "pågår eller avbröts" : login.lastSignInOk ? "lyckades" : "misslyckades"}`
                   : "Ingen inloggning gjord än"}
               </Line>
               <Line status={login.lastOkAt ? "ok" : "neutral"}>

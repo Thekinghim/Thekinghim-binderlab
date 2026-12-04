@@ -101,6 +101,10 @@ begin
     -- Minsta tiden mellan två inloggningar räknas från förra försöket.
     v_state := v_state || jsonb_build_object('lastSignInAt', v_old -> 'lastSignInAt');
   end if;
+  if v_old ? 'signInLeaseUntil' then
+    -- En inloggning som pågår (t.ex. ett dubbelklick) får inte sällskap av en till.
+    v_state := v_state || jsonb_build_object('signInLeaseUntil', v_old -> 'signInLeaseUntil');
+  end if;
 
   update public.data_sources ds
   set config = jsonb_set(
@@ -244,7 +248,9 @@ $$;
 revoke all on function private.nayax_save_session(uuid, text, text, timestamptz)
   from public, anon, authenticated, service_role;
 
-create function private.nayax_clear_session(p_data_source_id uuid)
+-- Glömmer sessionen. Med p_token bara om den sparade sessionen är just den (en körning med
+-- en gammal session får aldrig radera en ny som en annan körning nyss sparade).
+create function private.nayax_clear_session(p_data_source_id uuid, p_token text default null)
 returns void
 language plpgsql
 volatile
@@ -258,11 +264,13 @@ begin
   from public.data_sources ds
   join vault.decrypted_secrets s
     on s.name = ds.organization_id::text || '/nayax-session:' || ds.id::text
-  where ds.id = p_data_source_id and ds.provider = 'nayax';
+  where ds.id = p_data_source_id and ds.provider = 'nayax'
+    and (p_token is null or s.decrypted_secret::jsonb ->> 'token' = p_token);
   if v_secret_id is not null then
     perform vault.update_secret(v_secret_id, '{}');
   end if;
 end
 $$;
 
-revoke all on function private.nayax_clear_session(uuid) from public, anon, authenticated, service_role;
+revoke all on function private.nayax_clear_session(uuid, text)
+  from public, anon, authenticated, service_role;
