@@ -35,7 +35,7 @@ Supabase pg_cron (*/5 * * * *) → private.awish_cron_tick() → pg_net GET {APP
   missat att registrera köp, som 4 dec. 2026) skapar synken en preliminär order per pack i datakällan "Saknade köp
   (från saldot)" (`provider = 'awish_stock_gap'`), före inventeringen, så att försäljningen stämmer och saldot blir
   exakt Awish. Bara när orderna lästes färdigt i samma körning, aldrig vid första läsningen, byten, borttagna varor
-  eller fack, väntande sändningar, saldo ändrat i appen sedan förra läsningen, demo eller fler än 3 pack per titel och
+  eller fack, väntande sändningar, saldo ändrat i appen sedan förra läsningen (utom när en sändning till Awish gick fram efter ändringen), demo eller fler än 3 pack per titel och
   läsning, och inte i en automat där Awish lämnat ut något utan försäljning (testköp, hämtkod, gratis) sedan förra
   läsningen. Kommer Awishs order senare ersätter den den
   preliminära (räknas en gång, dras ur lagret en gång). Antalet står i `lastRun.stock.missingSales`. Reglerna:

@@ -24,7 +24,8 @@
  * - Titeln har inte tappat ett fack sedan förra läsningen (`lostChannelTitles`: ett borttaget
  *   fack är ingen försäljning, även om titeln finns kvar i ett annat fack).
  * - Saldot för titeln har inte ändrats i appen sedan förra läsningen (påfyllning, justering,
- *   inventering, flytt: Awish kanske inte visar det än). Avgörs av anroparen (`excluded`).
+ *   inventering, flytt: Awish kanske inte visar det än), utom när en sändning till Awish gick
+ *   fram efteråt och hela saldot ryms i facken. Avgörs av anroparen (`excluded`).
  * - Awish har inte lämnat ut något i automaten utan försäljning sedan förra läsningen
  *   (`nonSaleVendSince`: testköp, hämtkod, gratisköp; de importeras inte som order men sänker
  *   saldot). Då räknas ingenting i automaten i den läsningen (inventering som förut).

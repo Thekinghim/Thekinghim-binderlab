@@ -557,8 +557,17 @@ export async function applyMachineStock(
           ...classified.renamed.flatMap((r) => [r.fromTitleId, r.toTitleId]),
           // Ett borttaget fack är ingen försäljning (titeln kan finnas kvar i ett annat fack).
           ...lostChannelTitles(prevChannels, channelsNow),
-          // Saldot ändrat i appen sedan förra läsningen: Awish kanske inte visar det än.
-          ...(await changedInAppSince(tx, org, location.id, location.synced, at)),
+          // Saldot ändrat i appen sedan förra läsningen: Awish kanske inte visar det än
+          // (utom när en sändning till Awish gick fram efteråt, se changedInAppSince).
+          ...(await changedInAppSince(tx, {
+            org,
+            machineId: input.machineId,
+            locationId: location.id,
+            synced: location.synced,
+            at,
+            levels: level,
+            fill,
+          })),
         ]),
         machineWaiting: classified.deferred.length > 0,
       });
@@ -758,25 +767,62 @@ async function findGaps(
  * Titlar vars saldo på automatens plats ändrats i appen sedan förra läsningen: allt utom
  * försäljning (orderna) och Awishs egna inventeringar, t.ex. påfyllning, justering, inventering
  * eller flytt. Awish kanske inte visar ändringen än, så en skillnad där är ingen försäljning.
+ *
+ * Undantag: en sändning till Awish gick fram ('awish_push' i automation_log) efter titelns
+ * senaste ändring i appen. Sändningen höjer facken till vårt saldo (./web-push, sänker
+ * aldrig), så Awish visade då vårt saldo, och en minskning efteråt är ett köp (t.ex. ett köp
+ * som Awish saknar direkt efter en påfyllning). Gäller bara när hela saldot fick plats i
+ * facken (saldot före läsningen högst kapaciteten nu) och titeln inte är ett mystery pack
+ * (ett mystery-fack med pack kvar fylls inte på), annars kan Awish vara lägre utan köp.
  */
 async function changedInAppSince(
   tx: Tx,
-  org: string,
-  locationId: string,
-  synced: unknown,
-  at: string,
+  input: {
+    org: string;
+    machineId: string;
+    locationId: string;
+    synced: unknown;
+    at: string;
+    levels: ReadonlyMap<string, { quantity: number }>;
+    fill: ReadonlyMap<string, { capacity: number }>;
+  },
 ): Promise<string[]> {
-  const since = synced instanceof Date ? synced : new Date(String(synced ?? ""));
+  const since = input.synced instanceof Date ? input.synced : new Date(String(input.synced ?? ""));
   if (!Number.isFinite(since.getTime())) return [];
-  const rows = await query<{ title_id: string }>(
+  const rows = await query<{ title_id: string; pushed: boolean; mystery: boolean }>(
     tx,
-    sql`select distinct e.title_id::text as title_id from public.stock_events e
-        where e.organization_id = ${org}::uuid and e.location_id = ${locationId}::uuid
-          and e.kind <> 'sale' and e.source is distinct from 'awish'
-          and e.occurred_at > ${since.toISOString()}::timestamptz
-          and e.occurred_at <= ${at}::timestamptz`,
+    sql`with changed as (
+          select e.title_id, max(e.created_at) as last_change
+          from public.stock_events e
+          where e.organization_id = ${input.org}::uuid and e.location_id = ${input.locationId}::uuid
+            and e.kind <> 'sale' and e.source is distinct from 'awish'
+            and e.occurred_at > ${since.toISOString()}::timestamptz
+            and e.occurred_at <= ${input.at}::timestamptz
+          group by e.title_id
+        )
+        select c.title_id::text as title_id,
+               exists (
+                 select 1 from public.automation_log a
+                 where a.organization_id = ${input.org}::uuid
+                   and a.machine_id = ${input.machineId}::uuid
+                   and a.kind = 'awish_push'
+                   and a.created_at > c.last_change
+                   and a.occurred_at <= ${input.at}::timestamptz
+               ) as pushed,
+               exists (
+                 select 1 from public.mystery_recipes r
+                 where r.organization_id = ${input.org}::uuid and r.title_id = c.title_id
+               ) as mystery
+        from changed c`,
   );
-  return rows.map((r) => r.title_id);
+  return rows
+    .filter((r) => {
+      if (!r.pushed || r.mystery) return true;
+      const book = input.levels.get(r.title_id)?.quantity;
+      const capacity = input.fill.get(r.title_id)?.capacity ?? 0;
+      return book === undefined || Number(book) > capacity;
+    })
+    .map((r) => r.title_id);
 }
 
 /** Datakällan "Saknade köp (från saldot)" för organisationen; skapas första gången. */

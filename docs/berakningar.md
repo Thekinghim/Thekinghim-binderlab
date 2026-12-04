@@ -404,7 +404,11 @@ läsningen, så en omkörning skapar inget nytt. Bara när allt detta gäller:
 - titeln har inte tappat ett fack sedan förra läsningen (`lostChannelTitles`: ett borttaget fack är ingen
   försäljning, även när titeln finns kvar i ett annat fack),
 - saldot för titeln på automaten har inte ändrats i appen sedan förra läsningen (påfyllning, justering,
-  inventering, flytt; allt utom försäljning och Awishs inventeringar): Awish kanske inte visar ändringen än,
+  inventering, flytt; allt utom försäljning och Awishs inventeringar): Awish kanske inte visar ändringen än.
+  Undantag: en sändning till Awish gick fram (`awish_push`) efter titelns senaste ändring i appen, titeln är
+  inget mystery pack och saldot före läsningen ryms i facken (högst kapaciteten). Sändningen höjde då facken
+  till vårt saldo, så en minskning efteråt är ett köp (t.ex. ett köp som Awish saknar direkt efter en
+  påfyllning i appen),
 - Awish har inte lämnat ut något i automaten utan försäljning sedan förra läsningen (10 min marginal): testköp
   (`PAY_TEST`), hämtkod (`PAY_PICK_UP_CODE`), gratisköp och okända statusar importeras aldrig som order men sänker
   saldot (`nonSaleVendSince`). Då räknas inget saknat köp i automaten i den läsningen.
