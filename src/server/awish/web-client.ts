@@ -189,16 +189,27 @@ export function awishChangedMessage(operationName: string): string {
   return `Awish har ändrat sitt system. ${what} Säg till så rättar vi appen.`;
 }
 
-/** Awishs feltext i en form som går att logga: kort, och utan långa kodade värden. */
-function technicalForLog(raw: string): string {
-  return raw.replace(/[A-Za-z0-9+/=_-]{40,}/g, "[dolt]").slice(0, 500);
+/**
+ * Awishs feltext i en form som går att logga och spara (awish_path_health.last_error_text):
+ * kort, utan långa kodade värden (token, signerad indata) och utan e-postadresser.
+ */
+export function technicalForLog(raw: string): string {
+  return raw
+    .replace(/[^\s"'<>@,;:]+@[^\s"'<>@,;:]+/g, "[e-post]")
+    .replace(/[A-Za-z0-9+/=_-]{40,}/g, "[dolt]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 500);
 }
 
-function classifyGraphqlError(operationName: string, errors: GraphqlError[]): AwishApiError {
+export function classifyGraphqlError(operationName: string, errors: GraphqlError[]): AwishApiError {
   const first = errors[0];
   const raw = (first?.message ?? "").trim();
   const code = (first?.extensions?.code ?? "").toUpperCase();
   const lowered = raw.toLowerCase();
+  // Awishs egen text och kod sparas alltid i felets tekniska fält (loggen och
+  // awish_path_health.last_error_text), även när användaren får en fast svensk text.
+  const detail = `${operationName || "anrop"} code=${code || "-"} ${technicalForLog(raw)}`.trim();
   const explicitAuth = code === "UNAUTHENTICATED" || code === "UNAUTHORIZED";
   if (
     !explicitAuth &&
@@ -215,22 +226,32 @@ function classifyGraphqlError(operationName: string, errors: GraphqlError[]): Aw
     explicitAuth ||
     /unauthenticated|unauthorized|token|invalid credentials|incorrect|password|login/.test(lowered)
   ) {
-    return toApiError(
+    console.error(`[awish-webb] inloggningen nekades: ${detail}`);
+    return new AwishApiError(
+      "auth",
       raw && !/token/i.test(raw)
         ? `Awish nekade inloggningen: ${raw}`
         : "Awish nekade inloggningen. Kontrollera e-post och lösenord under Datakällor.",
-      "auth",
+      null,
+      detail,
     );
   }
   if (code === "FORBIDDEN" || /forbidden|permission|not allowed/.test(lowered)) {
-    return toApiError("Awish-kontot saknar behörighet för den åtgärden.", "auth");
+    return new AwishApiError(
+      "auth",
+      "Awish-kontot saknar behörighet för den åtgärden.",
+      null,
+      detail,
+    );
   }
   if (/not found|does not exist/.test(lowered)) {
-    return toApiError(raw || "Awish hittade inte posten.", "server");
+    return new AwishApiError("server", raw || "Awish hittade inte posten.", null, detail);
   }
-  return toApiError(
-    raw ? `Awish svarade med ett fel: ${raw}` : "Awish svarade med ett fel.",
+  return new AwishApiError(
     "server",
+    raw ? `Awish svarade med ett fel: ${raw}` : "Awish svarade med ett fel.",
+    null,
+    detail,
   );
 }
 
@@ -249,6 +270,29 @@ function goodSummary(g: Record<string, unknown>): AwishGoodSummary {
     priceOre: awishPriceToOre(g.price),
     thumb: typeof g.thumb === "string" && g.thumb !== "" ? g.thumb : null,
   };
+}
+
+/**
+ * Felsökning (tillfälligt): webbpanelens läsande frågor som synkens prov får köra
+ * (dokumenten ordagrant ur panelen 1.30.5). Bara frågor, aldrig en mutation: allt annat
+ * avvisas innan något skickas.
+ */
+export const AWISH_PROBE_DOCUMENTS = {
+  DeliveryLogs: `query DeliveryLogs($input: DeliveryLogsQueryInput!) { deliveryLogs(input: $input) { total currentPage perPage lastPage data { created_at updated_at id code delivery_no delivery_index trace_id status fail_reason machine_id machine { id name machine_no is_online group_id } } } }`,
+  MachineLogs: `query MachineLogs($machine_id: Int!, $input: PageInput!) { machineLogs(machine_id: $machine_id, input: $input) { total currentPage perPage lastPage data { id machine_id method payload pushed_at } } }`,
+  Restocks: `query Restocks($input: RestocksQueryInput!) { restocks(input: $input) { total currentPage perPage lastPage data { id machine_id addr code prev_inventory current_inventory description transaction_type source_type created_at } } }`,
+  OrdersLite: `query OrdersLite($input: OrdersQueryInput!) { ordersLite(input: $input) { total data { id trade_id trade_type status machine_id pay_time created_at amount payment_platform_name } } }`,
+  Machine: `query Machine($id: Int!) { machine(id: $id) { status is_online config { async_order_push_enabled uptime_minutes_today network_rssi app_version } } }`,
+  CurrentDailySale: `query CurrentDailySale($merchant_id: Int, $machine_ids: [Int!]) { currentDailySale(merchant_id: $merchant_id, machine_ids: $machine_ids) { date total_amount paid_amount unpaid_amount total_orders paid_count unpaid_count } }`,
+} as const;
+
+export type AwishProbeOperation = keyof typeof AWISH_PROBE_DOCUMENTS;
+
+/** Är `name` en av provets läsande frågor (och dokumentet en fråga, inte en mutation)? */
+export function isAwishProbeOperation(name: string): name is AwishProbeOperation {
+  if (!Object.prototype.hasOwnProperty.call(AWISH_PROBE_DOCUMENTS, name)) return false;
+  const doc = AWISH_PROBE_DOCUMENTS[name as AwishProbeOperation];
+  return /^query\s/.test(doc) && !/\bmutation\b/i.test(doc);
 }
 
 export interface AwishWebApi {
@@ -279,6 +323,14 @@ export interface AwishWebApi {
   updateGood(id: number, input: GoodInput): Promise<unknown>;
   /** En automats fack med vara, status, felstatus, antal och kapacitet (Products). */
   slots(machineId: number): Promise<AwishSlot[]>;
+  /**
+   * Felsökning (tillfälligt): en av provets läsande frågor (AWISH_PROBE_DOCUMENTS) med vanliga
+   * JSON-variabler, med den inloggning klienten redan har. Ett försök. Kastar vid fel.
+   */
+  probeRead?(
+    operationName: AwishProbeOperation,
+    variables: Record<string, unknown>,
+  ): Promise<Record<string, unknown>>;
   /** Sätter ett facks antal (absolut). Panelens UpdateProduct. */
   setProductInventory(
     id: number,
@@ -369,9 +421,21 @@ export function createAwishWebClient(options: AwishWebClientOptions = {}): Awish
       clearTimeout(timer);
     }
     if (res.status === 401 || res.status === 403) {
-      throw toApiError(
-        "Awish nekade inloggningen. Kontrollera e-post och lösenord under Datakällor.",
+      // Svaret sparas (kort och rensat) i felets tekniska fält: skiljer en spärr framför Awish
+      // (t.ex. en HTML-sida) från Awishs eget GraphQL-fel. Aldrig inloggningsuppgifter.
+      let body = "";
+      try {
+        body = technicalForLog((await res.text()).slice(0, 300));
+      } catch {
+        body = "";
+      }
+      const detail = `${operationName} HTTP ${res.status}${body ? ` ${body}` : ""}`;
+      console.error(`[awish-webb] ${detail}`);
+      throw new AwishApiError(
         "auth",
+        "Awish nekade inloggningen. Kontrollera e-post och lösenord under Datakällor.",
+        null,
+        detail,
       );
     }
     if (res.status === 429) {
@@ -666,6 +730,17 @@ export function createAwishWebClient(options: AwishWebClientOptions = {}): Awish
           now(),
         ),
       });
+    },
+
+    async probeRead(operationName, variables) {
+      if (!isAwishProbeOperation(operationName)) {
+        throw new AwishApiError("server", `Anropet ${String(operationName)} är inte tillåtet.`);
+      }
+      return call<Record<string, unknown>>(
+        operationName,
+        AWISH_PROBE_DOCUMENTS[operationName],
+        variables,
+      );
     },
   };
   return api;

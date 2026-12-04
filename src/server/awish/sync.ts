@@ -81,7 +81,15 @@ import {
 import { machinesJustLow, type SlotBalance } from "./stock-drop";
 import { isNonSaleVend } from "./stock-gap";
 import { raiseOrderAttention, resolveOrderAttention, type OrderAttention } from "./order-attention";
-import { recordPathResult, type AwishRoute } from "./health";
+import { openBreaker, recordPathResult, type AwishRoute } from "./health";
+import {
+  grpcProbe,
+  PROBE_BUDGET_MS,
+  probeActive,
+  webProbe,
+  webProbeDue,
+  type ProbeEntry,
+} from "./probe";
 import { webStockFallback, type StockFallback } from "./stock-web-fallback";
 import type { AwishWebApi, AwishWebClientOptions } from "./web-client";
 
@@ -131,6 +139,11 @@ export interface AwishSyncDeps {
   timeBudgetMs?: number;
   /** Webbpanelens klient för reservvägen (testerna ger låtsas-panelen). */
   makeWebClient?: (options: AwishWebClientOptions) => AwishWebApi;
+  /**
+   * Felsökningen (tillfälligt, ./probe). Standard: på när klienten är den riktiga (ingen
+   * `connect` given), av i testerna med låtsas-Awish.
+   */
+  probe?: boolean;
 }
 
 /** Tidsgränser som synken ger klienten (se grpc-client.ts). */
@@ -175,6 +188,8 @@ export interface AwishSyncState {
    * nollställer flaggan.
    */
   alertCheckDue?: boolean;
+  /** Felsökning (tillfälligt, ./probe): senaste gången webbpanelens del av provet kördes. */
+  probeWebAt?: string;
 }
 
 /** Ett steg i en körning: lyckades det, vilken väg, och felets art. */
@@ -231,6 +246,11 @@ export interface AwishLastRun {
     payTime: string | null;
     machineId: string;
   }>;
+  /**
+   * Felsökning (tillfälligt, ./probe, till 2026-12-06): Awishs svar efter 2026-12-04 13:50 UTC
+   * från gRPC och webbpanelen, rensade och kortade.
+   */
+  probe?: Array<{ q: string; r: string }>;
 }
 
 export interface AwishSyncResult {
@@ -283,6 +303,7 @@ export function parseState(text: unknown): AwishSyncState {
     stockSyncedAt: typeof value.stockSyncedAt === "string" ? value.stockSyncedAt : null,
     fillReadAt: typeof value.fillReadAt === "string" ? value.fillReadAt : null,
     ...(value.alertCheckDue === true ? { alertCheckDue: true } : {}),
+    ...(typeof value.probeWebAt === "string" ? { probeWebAt: value.probeWebAt } : {}),
   };
 }
 
@@ -623,6 +644,9 @@ export async function syncAwishSource(
 
   // Orderna som Awish skickade i den här körningen (för lastRun.newest).
   let seenOrders: AwishGrpcOrder[] = [];
+  // Felsökning (tillfälligt, ./probe): svaren och när webbpanelens del senast kördes.
+  const probe: ProbeEntry[] = [];
+  let probeWebAt: string | undefined = before.probeWebAt;
   const finish = async (
     result: Omit<AwishSyncResult, "organizationId" | "dataSourceId" | "skipped">,
     paging: SyncCursor,
@@ -663,6 +687,7 @@ export async function syncAwishSource(
         : {}),
       ...(extra.steps && Object.keys(extra.steps).length > 0 ? { steps: extra.steps } : {}),
       ...(newest.length > 0 ? { newest } : {}),
+      ...(probe.length > 0 ? { probe } : {}),
     };
     const state: AwishSyncState = {
       v: 1,
@@ -680,6 +705,7 @@ export async function syncAwishSource(
           ? extra.stock.at
           : before.stockSyncedAt,
       fillReadAt: before.fillReadAt,
+      ...(probeWebAt !== undefined ? { probeWebAt } : {}),
       // "Synka nu" svarar den som tryckte och startar inga larm: flaggan (och det som just
       // blev slut i den här körningen) sparas till nästa schemalagda synk. I en schemalagd
       // körning tas flaggan inte med: den rapporteras i resultatet nedan och är förbrukad.
@@ -982,6 +1008,24 @@ export async function syncAwishSource(
     });
     if (merchant !== null) steps.merchant = merchant;
 
+    // 5. Felsökning (tillfälligt, till 2026-12-06): letar efter data hos Awish efter
+    // 2026-12-04 13:50 UTC. Bara läsningar, högst PROBE_BUDGET_MS, kastar aldrig.
+    if ((deps.probe ?? deps.connect === undefined) && probeActive(now())) {
+      const out = await runProbe({
+        api,
+        fallback,
+        db: deps.db,
+        source,
+        now,
+        clock,
+        deadlineAt,
+        seenOrders,
+        lastWebAt: before.probeWebAt,
+      });
+      probe.push(...out.entries);
+      if (out.webAt) probeWebAt = out.webAt;
+    }
+
     if (ordersError !== null || !collected || !outcome) {
       return finish(
         {
@@ -1036,6 +1080,79 @@ export async function syncAwishSource(
   } finally {
     api.close();
   }
+}
+
+/**
+ * Felsökningen (./probe): gRPC-delen varje körning, webbpanelens del högst var 30:e minut och
+ * bara med sparad webbinloggning och stängd brytare (högst en inloggning). Kastar aldrig.
+ */
+async function runProbe(input: {
+  api: AwishApi;
+  fallback: StockFallback;
+  db: Db;
+  source: SourceRow;
+  now: () => Date;
+  clock: () => number;
+  deadlineAt: number;
+  seenOrders: readonly AwishGrpcOrder[];
+  lastWebAt: string | undefined;
+}): Promise<{ entries: ProbeEntry[]; webAt: string | null }> {
+  const entries: ProbeEntry[] = [];
+  let webAt: string | null = null;
+  try {
+    const until = Math.min(input.clock() + PROBE_BUDGET_MS, input.deadlineAt - 1_000);
+    const left = () => until - input.clock();
+    if (left() < 1_000) return { entries: [{ q: "prov", r: "ingen tid kvar" }], webAt };
+    let top: number | null = null;
+    const seen = input.seenOrders.map((o) => Number(o.id)).filter(Number.isSafeInteger);
+    if (seen.length > 0) top = Math.max(...seen);
+    else {
+      try {
+        const known = Number(await maxKnownId(input.db, input.source));
+        top = Number.isSafeInteger(known) && known > 0 ? known : null;
+      } catch {
+        top = null;
+      }
+    }
+    const grpcPart = grpcProbe({ api: input.api, topOrderId: top, left }).catch(
+      (error: unknown): ProbeEntry[] => [{ q: "grpc", r: kindOf(error) }],
+    );
+    const webPart = (async (): Promise<ProbeEntry[]> => {
+      if (!webProbeDue(input.now(), input.lastWebAt)) {
+        return [{ q: "web", r: `nästa tidigast 30 min efter ${input.lastWebAt ?? "-"}` }];
+      }
+      const handle = input.fallback.probeWeb ? await input.fallback.probeWeb() : null;
+      const res = await webProbe({
+        open: async () => (handle ? handle.open() : null),
+        onSigninFailed: async (error) => {
+          // Nekad inloggning: brytaren öppnas (6 h), så att ingen ny inloggning görs.
+          if (
+            handle &&
+            error instanceof AwishApiError &&
+            (error.kind === "auth" || error.kind === "changed" || error.kind === "rate_limited")
+          ) {
+            await openBreaker(
+              input.db,
+              handle.sourceId,
+              "stock",
+              "webbpanelen",
+              error.kind,
+              input.now(),
+            );
+          }
+        },
+        now: input.now(),
+        left,
+      });
+      if (res.attempted) webAt = input.now().toISOString();
+      return res.entries;
+    })().catch((error: unknown): ProbeEntry[] => [{ q: "web", r: kindOf(error) }]);
+    const [g, w] = await Promise.all([grpcPart, webPart]);
+    entries.push(...g, ...w);
+  } catch (error) {
+    entries.push({ q: "prov", r: kindOf(error) });
+  }
+  return { entries, webAt };
 }
 
 /** De tolv nyaste orderna (högst id först) för lastRun.newest. */

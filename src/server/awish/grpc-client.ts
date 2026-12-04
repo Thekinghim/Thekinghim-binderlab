@@ -207,8 +207,48 @@ export interface AwishApi {
    * finns en reservväg (högst `timeoutMs`, `attempts` försök, inget nytt försök på internt fel).
    */
   products(machineId: string, call?: AwishCallOptions): Promise<AwishProduct[]>;
+  /**
+   * Felsökning (tillfälligt): ett läsande anrop med rått svar. Bara AWISH_PROBE_METHODS;
+   * allt annat (Merchant, som skickar app_secret, och alla skrivningar) avvisas innan något
+   * skickas. Aldrig nya försök efter internt fel.
+   */
+  probeRaw?(
+    method: AwishProbeMethod,
+    request: Record<string, unknown>,
+    call?: AwishCallOptions,
+  ): Promise<unknown>;
   close(): void;
 }
+
+/**
+ * Läsande anrop som felsökningen får göra. Merchant finns inte med (svaret innehåller
+ * app_secret), inte heller någon skrivning (ExecuteShipment, ReplenishProductInventory,
+ * UpdateMachineConfig ...).
+ */
+export const AWISH_PROBE_METHODS: ReadonlySet<string> = new Set([
+  "Order",
+  "Orders",
+  "Machine",
+  "Machines",
+  "Products",
+  "Banners",
+  "PickupCodes",
+  "Channels",
+  "Version",
+  "Currencies",
+]);
+
+export type AwishProbeMethod =
+  | "Order"
+  | "Orders"
+  | "Machine"
+  | "Machines"
+  | "Products"
+  | "Banners"
+  | "PickupCodes"
+  | "Channels"
+  | "Version"
+  | "Currencies";
 
 /** Per anrop: kortare tidsgräns och färre försök (t.ex. när en reservväg finns). */
 export interface AwishCallOptions {
@@ -775,6 +815,12 @@ export function createAwishClient(
     async products(machineId, per) {
       const res = obj(await call("Products", { machine_id: machineId }, true, per));
       return (Array.isArray(res.data) ? res.data : []).map(toProduct);
+    },
+    async probeRaw(method, request, per) {
+      if (!AWISH_PROBE_METHODS.has(method)) {
+        throw new AwishApiError("server", `Anropet ${String(method)} är inte tillåtet.`);
+      }
+      return call(method, request, true, { ...per, retryServer: false });
     },
     async banners(machineId) {
       const res = obj(await call("Banners", { machine_id: machineId }));

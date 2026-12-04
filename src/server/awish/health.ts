@@ -13,7 +13,7 @@
  * stängs brytaren, annars öppnas den igen lika länge.
  *
  * Inget här kastar: ett databasfel loggas bara, och synken eller åtgärden fortsätter.
- * Feltexterna kortas till 200 tecken och rensas från långa kodade värden och adresser med
+ * Feltexterna kortas till 200 tecken (500 med Awishs tekniska text) och rensas från långa kodade värden och adresser med
  * frågesträng; inloggningsuppgifter finns aldrig i dem.
  */
 
@@ -106,19 +106,38 @@ export function describeError(error: unknown): {
   const code = error instanceof AwishApiError ? error.grpcCode : null;
   const raw =
     error instanceof Error ? error.message || error.name : typeof error === "string" ? error : "";
+  // Awishs egen text (HTTP-status, GraphQL-kod och meddelande) följer med efter den svenska
+  // texten, så att last_error_text visar varför Awish nekade. Rensas som all annan text.
+  const technical = error instanceof AwishApiError ? (error.technical ?? "").trim() : "";
+  if (technical && !raw.includes(technical)) {
+    return {
+      kind,
+      code,
+      text: safeErrorText(`${raw} [Awish: ${technical}]`, TECHNICAL_TEXT_MAX),
+    };
+  }
   return { kind, code, text: safeErrorText(raw) };
 }
 
+/** Längsta sparade feltexten när Awishs tekniska text följer med. */
+export const TECHNICAL_TEXT_MAX = 500;
+
 /**
- * Text som går att spara: långa kodade värden (token, signerad indata) döljs, frågesträngar
- * i adresser tas bort, och texten kortas till 200 tecken.
+ * Text som går att spara: långa kodade värden (token, signerad indata), värden efter
+ * token/password/secret och e-postadresser döljs, frågesträngar i adresser tas bort, och texten
+ * kortas till `max` tecken (200; 500 när Awishs tekniska text följer med).
  */
-export function safeErrorText(raw: string): string {
+export function safeErrorText(raw: string, max = 200): string {
   const cleaned = raw
     .replace(/(https?:\/\/[^\s?#]+)[?#]\S*/gi, "$1")
-    .replace(/\b(bearer|token|password|secret|appkey|appsecret)\b\s*[:=]?\s*\S+/gi, "$1 [dolt]")
+    .replace(/\bbearer\s+\S+/gi, "Bearer [dolt]")
+    .replace(
+      /\b(access_token|refresh_token|token|password|passwd|secret|app_secret|appkey|app_key|appsecret)\b"?\s*[:=]\s*"?[^\s",}]+/gi,
+      "$1 [dolt]",
+    )
+    .replace(/[^\s"'<>@,;:]+@[^\s"'<>@,;:]+/g, "[e-post]")
     .replace(/[A-Za-z0-9+/=_-]{32,}/g, "[dolt]");
-  return clip(cleaned, 200) || "Okänt fel";
+  return clip(cleaned, max) || "Okänt fel";
 }
 
 function iso(v: unknown): string | null {
