@@ -21,7 +21,16 @@
  * - Minskningen är högst MAX_GAP_PER_READ pack (fler på fem minuter är inte troligt: hellre en
  *   vanlig inventering än påhittade köp).
  * - Priset i automaten är känt (Awish varupris i samma läsning, annars machine_sale_prices).
+ * - Titeln har inte tappat ett fack sedan förra läsningen (`lostChannelTitles`: ett borttaget
+ *   fack är ingen försäljning, även om titeln finns kvar i ett annat fack).
+ * - Saldot för titeln har inte ändrats i appen sedan förra läsningen (påfyllning, justering,
+ *   inventering, flytt: Awish kanske inte visar det än). Avgörs av anroparen (`excluded`).
+ * - Awish har inte lämnat ut något i automaten utan försäljning sedan förra läsningen
+ *   (`nonSaleVendSince`: testköp, hämtkod, gratisköp; de importeras inte som order men sänker
+ *   saldot). Då räknas ingenting i automaten i den läsningen (inventering som förut).
  */
+
+import { statusKind } from "@/import/adapters/awish-grpc";
 
 /** Högst så många saknade köp per titel och läsning; större minskningar blir en inventering. */
 export const MAX_GAP_PER_READ = 3;
@@ -102,4 +111,70 @@ export function stockGapExternalId(
   index: number,
 ): string {
   return `${STOCK_GAP_EXTERNAL_PREFIX}${locationId}:${titleId}:${readAt}:${index}`;
+}
+
+/**
+ * Titlar som tappat ett fack sedan förra läsningen: ett fack som stod på titeln förut och inte
+ * gör det nu (borttaget eller bytt till en annan vara). Minskningen där är ingen försäljning.
+ */
+export function lostChannelTitles(
+  previous: ReadonlyMap<string, readonly string[]>,
+  current: ReadonlyArray<{ readonly channel: string; readonly titleId: string }>,
+): Set<string> {
+  const now = new Set(current.map((c) => `${c.titleId}\u0000${c.channel.trim()}`));
+  const out = new Set<string>();
+  for (const [titleId, channels] of previous) {
+    for (const channel of channels) {
+      if (channel.trim() !== "" && !now.has(`${titleId}\u0000${channel.trim()}`)) {
+        out.add(titleId);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/** En order i Awish som lämnade ut en vara utan att vara en importerad försäljning. */
+export interface AwishVend {
+  /** Awishs automat-id (source_machines.external_id). */
+  readonly machineId: string;
+  /** Orderns senaste möjliga tid (UTC), eller null när den är okänd. */
+  readonly at: Date | null;
+}
+
+/**
+ * Lämnade Awish ut en vara utan försäljning? Testköp (PAY_TEST), hämtkod (PAY_PICK_UP_CODE),
+ * en betald order som är gratis och okända statusar (försiktigt). Sådana order importeras
+ * aldrig (sync.ts), men automaten sänker saldot. Obetalda och misslyckade order lämnar inte ut
+ * något; en återbetald order är redan importerad (eller aldrig utlämnad).
+ */
+export function isNonSaleVend(order: {
+  readonly status: string;
+  readonly isFree: boolean;
+}): boolean {
+  const kind = statusKind(order.status);
+  if (kind === "paid") return order.isFree;
+  return kind === "test" || kind === "pickup" || kind === "unknown";
+}
+
+/** Marginal för klockor (Awishs ordertid mot läsningens tid). */
+export const VEND_CLOCK_MARGIN_MS = 10 * 60_000;
+
+/**
+ * Har automaten en utlämning utan försäljning sedan förra läsningen (med marginal)? En
+ * utlämning utan känd tid räknas alltid (försiktigt).
+ */
+export function nonSaleVendSince(
+  vends: readonly AwishVend[],
+  machineId: string,
+  syncedAt: Date | null,
+): boolean {
+  return vends.some(
+    (v) =>
+      v.machineId === machineId &&
+      (v.at === null ||
+        syncedAt === null ||
+        !Number.isFinite(syncedAt.getTime()) ||
+        v.at.getTime() >= syncedAt.getTime() - VEND_CLOCK_MARGIN_MS),
+  );
 }

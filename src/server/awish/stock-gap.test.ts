@@ -4,7 +4,10 @@ import { STOCK_GAP_LABEL as ORDER_LABEL } from "../../app/(app)/order/_lib/test-
 
 import {
   detectStockGaps,
+  isNonSaleVend,
+  lostChannelTitles,
   MAX_GAP_PER_READ,
+  nonSaleVendSince,
   STOCK_GAP_EXTERNAL_PREFIX,
   STOCK_GAP_LABEL,
   stockGapExternalId,
@@ -113,5 +116,46 @@ describe("saknade köp från saldot", () => {
 
   it("Order visar samma etikett som synken beskriver", () => {
     expect(ORDER_LABEL).toBe(STOCK_GAP_LABEL);
+  });
+});
+
+describe("minskningar som inte är försäljning", () => {
+  it("ett fack som försvunnit eller bytt vara: titeln räknas inte", () => {
+    const previous = new Map([
+      ["a", ["A1", "A4"]],
+      ["b", ["A2"]],
+      ["c", ["A3"]],
+    ]);
+    const current = [
+      { channel: "A1", titleId: "a" },
+      { channel: "A2", titleId: "x" },
+      { channel: "A3", titleId: "c" },
+      { channel: "A5", titleId: "c" },
+    ];
+    expect([...lostChannelTitles(previous, current)].sort()).toEqual(["a", "b"]);
+    expect(lostChannelTitles(new Map(), current).size).toBe(0);
+  });
+
+  it("testköp, hämtkod, gratis och okänd status lämnar ut en vara utan försäljning", () => {
+    expect(isNonSaleVend({ status: "PAY_TEST", isFree: false })).toBe(true);
+    expect(isNonSaleVend({ status: "PAY_PICK_UP_CODE", isFree: false })).toBe(true);
+    expect(isNonSaleVend({ status: "PAY_SUCCESS", isFree: true })).toBe(true);
+    expect(isNonSaleVend({ status: "NÅGOT_NYTT", isFree: false })).toBe(true);
+    expect(isNonSaleVend({ status: "PAY_SUCCESS", isFree: false })).toBe(false);
+    expect(isNonSaleVend({ status: "PAY_FAILED", isFree: false })).toBe(false);
+    expect(isNonSaleVend({ status: "PAY_REFUNDED", isFree: false })).toBe(false);
+  });
+
+  it("utlämning sedan förra läsningen (med tio minuters marginal) gäller bara sin automat", () => {
+    const synced = new Date("2026-12-04T14:00:00Z");
+    const vend = (machineId: string, at: string | null) => ({
+      machineId,
+      at: at === null ? null : new Date(at),
+    });
+    expect(nonSaleVendSince([vend("1", "2026-12-04T13:55:00Z")], "1", synced)).toBe(true);
+    expect(nonSaleVendSince([vend("1", "2026-12-04T13:45:00Z")], "1", synced)).toBe(false);
+    expect(nonSaleVendSince([vend("2", "2026-12-04T14:05:00Z")], "1", synced)).toBe(false);
+    expect(nonSaleVendSince([vend("1", null)], "1", synced)).toBe(true);
+    expect(nonSaleVendSince([], "1", synced)).toBe(false);
   });
 });

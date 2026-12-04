@@ -537,3 +537,174 @@ describe("saknade köp i en demo", () => {
     expect((await st.levels())["Surging Sparks"]).toBe(4);
   });
 });
+
+/** Titelns id i organisationen. */
+async function titleIdOf(orgId: string, name: string): Promise<string> {
+  return (
+    await one<{ id: string }>(
+      db(),
+      sql`select id from public.titles where organization_id = ${orgId}::uuid and name = ${name}`,
+    )
+  ).id;
+}
+
+describe("saknade köp: minskningar som inte är försäljning", () => {
+  let st: Setup;
+
+  beforeAll(async () => {
+    st = await setup("BL-004", new Date("2026-11-20T10:00:00Z"));
+    expect((await st.run()).ok).toBe(true);
+  });
+  afterAll(async () => {
+    await st.fake.stop();
+  });
+
+  it("ett testköp eller gratisköp i Awish (importeras inte) blir ingen försäljning", async () => {
+    // Awish lämnade ut ett pack som testköp och ett gratis: saldot sjunker med 2, men ingen
+    // av orderna är en betald försäljning.
+    st.fake.state.orders.push(
+      fakeOrder(9201, {
+        title: "Surging Sparks",
+        amount: "0.00",
+        status: "PAY_TEST",
+        records: [{ productId: "11", quantity: "1", price: "79.00" }],
+        payTime: awishTime(new Date("2026-11-20T10:02:00Z")),
+        date: "2026-11-20",
+      }),
+      fakeOrder(9202, {
+        title: "Surging Sparks",
+        amount: "79.00",
+        isFree: true,
+        records: [{ productId: "11", quantity: "1", price: "79.00" }],
+        payTime: awishTime(new Date("2026-11-20T10:03:00Z")),
+        date: "2026-11-20",
+      }),
+    );
+    slot(st, "A1").current = 3;
+    st.now = new Date("2026-11-20T10:05:00Z");
+    const r = await st.run();
+    expect(r.ok, r.message ?? "").toBe(true);
+    expect(r.stock?.missingSales).toBeUndefined();
+    expect(await st.gapOrders()).toEqual([]);
+    expect((await st.levels())["Surging Sparks"]).toBe(3);
+  });
+
+  it("en ändring av saldot i appen sedan förra läsningen blir ingen försäljning", async () => {
+    // Ägaren justerar automatens saldo i appen (+1) utan att Awish ändras.
+    await db().execute(sql`
+      insert into public.stock_events (organization_id, location_id, title_id, kind, quantity, occurred_at, performed_by)
+      values (${st.orgId}::uuid, ${st.locationId}::uuid,
+              ${await titleIdOf(st.orgId, "Prismatic Evolution")}::uuid, 'adjustment', 1,
+              '2026-11-20T10:07:00Z'::timestamptz, null)`);
+    st.now = new Date("2026-11-20T10:10:00Z");
+    const r = await st.run();
+    expect(r.ok, r.message ?? "").toBe(true);
+    expect(r.stock?.missingSales).toBeUndefined();
+    expect(await st.gapOrders()).toEqual([]);
+    expect((await st.levels())["Prismatic Evolution"]).toBe(4);
+  });
+
+  it("ett fack som tas bort (titeln finns kvar i ett annat fack) blir ingen försäljning", async () => {
+    st.fake.state.products["2"]!.push({
+      channel: "A4",
+      good: "Surging Sparks",
+      current: 2,
+      capacity: 8,
+      price: "79.00",
+    });
+    st.now = new Date("2026-11-20T10:15:00Z");
+    expect((await st.run()).ok).toBe(true);
+    expect((await st.levels())["Surging Sparks"]).toBe(5);
+    // A4 tas bort ur automaten: Surging Sparks 5 → 3, men inget såldes.
+    st.fake.state.products["2"] = st.fake.state.products["2"]!.filter((p) => p.channel !== "A4");
+    st.now = new Date("2026-11-20T10:20:00Z");
+    const r = await st.run();
+    expect(r.ok, r.message ?? "").toBe(true);
+    expect(r.stock?.missingSales).toBeUndefined();
+    expect(await st.gapOrders()).toEqual([]);
+    expect((await st.levels())["Surging Sparks"]).toBe(3);
+  });
+
+  it("Awishs order med tid före en inventering: saldot blir ändå exakt Awish", async () => {
+    // 10:25: påfyllt direkt i Awish (3 → 8), synken inventerar titeln.
+    slot(st, "A1").current = 8;
+    st.now = new Date("2026-11-20T10:25:00Z");
+    expect((await st.run()).ok).toBe(true);
+    expect((await st.levels())["Surging Sparks"]).toBe(8);
+    // 10:30: ett köp som Awish saknar.
+    slot(st, "A1").current = 7;
+    st.now = new Date("2026-11-20T10:30:00Z");
+    expect((await st.run()).stock).toMatchObject({ missingSales: 1 });
+    expect((await st.levels())["Surging Sparks"]).toBe(7);
+    // Awishs order kommer, med en tid strax före inventeringen 10:25 (Awishs klocka).
+    st.fake.state.orders.push(
+      fakeOrder(9203, {
+        title: "Surging Sparks",
+        amount: "79.00",
+        records: [{ productId: "11", quantity: "1", price: "79.00" }],
+        payTime: awishTime(new Date("2026-11-20T10:23:00Z")),
+        date: "2026-11-20",
+      }),
+    );
+    st.now = new Date("2026-11-20T10:35:00Z");
+    const r = await st.run();
+    expect(r.ok, r.message ?? "").toBe(true);
+    expect(r.summary?.new).toBe(1);
+    expect((await st.gapOrders()).filter((g) => g.replaced)).toHaveLength(1);
+    // Saldot är Awish, och nästa läsning skapar inget nytt saknat köp.
+    expect((await st.levels())["Surging Sparks"]).toBe(7);
+    st.now = new Date("2026-11-20T10:40:00Z");
+    const next = await st.run();
+    expect(next.stock?.missingSales).toBeUndefined();
+    expect((await st.gapOrders()).filter((g) => !g.replaced)).toHaveLength(0);
+  });
+});
+
+describe("saknade köp: stängd månad med en preliminär order som redan är testköp", () => {
+  let st: Setup;
+
+  beforeAll(async () => {
+    st = await setup("BL-005", new Date("2026-10-31T21:00:00Z"));
+  });
+  afterAll(async () => {
+    await st.fake.stop();
+  });
+
+  it("den sena riktiga ordern importeras och räknas (köpet räknas en gång)", async () => {
+    expect((await st.run()).ok).toBe(true);
+    slot(st, "A1").current = 4;
+    st.now = new Date("2026-10-31T22:05:00Z");
+    expect((await st.run()).stock).toMatchObject({ missingSales: 1 });
+    const [gap] = await st.gapOrders();
+    // Ägaren trodde inte på köpet och markerade det som testköp, sedan stängdes oktober.
+    await asUser(st.owner, (tx) =>
+      tx.execute(sql`select public.set_test_purchase(${st.orgId}::uuid, ${gap!.id}::uuid, true)`),
+    );
+    await asPostgres((tx) =>
+      tx.execute(
+        sql`insert into public.period_closes (organization_id, month)
+            values (${st.orgId}::uuid, '2026-10-01'::date)`,
+      ),
+    );
+    st.fake.state.orders.push(
+      fakeOrder(9301, {
+        title: "Surging Sparks",
+        amount: "79.00",
+        records: [{ productId: "11", quantity: "1", price: "79.00" }],
+        payTime: awishTime(new Date("2026-10-31T22:02:00Z")),
+        date: "2026-11-01",
+      }),
+    );
+    st.now = new Date("2026-11-01T08:00:00Z");
+    const r = await st.run();
+    expect(r.ok, r.message ?? "").toBe(true);
+    expect(r.summary?.new).toBe(1);
+    const counted = await one<{ n: number }>(
+      db(),
+      sql`select count(*)::int as n from public.orders
+          where organization_id = ${st.orgId}::uuid and test_purchase_at is null`,
+    );
+    expect(counted.n).toBe(1);
+    expect((await st.levels())["Surging Sparks"]).toBe(4);
+  });
+});

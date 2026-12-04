@@ -400,7 +400,16 @@ läsningen, så en omkörning skapar inget nytt. Bara när allt detta gäller:
 - titeln står kvar i automaten med kapacitet > 0 (en borttagen vara, t.ex. 20 → 0, är ingen försäljning),
 - titeln är inte del av ett produktbyte eller namnbyte, automaten väntar inte på en sändning till Awish
   (`unsentRefillTitles`, uppskjutet byte) och titeln är inte ny i läsningen,
-- högst 3 pack per titel och läsning (fler blir en vanlig inventering), och priset är känt.
+- högst 3 pack per titel och läsning (fler blir en vanlig inventering), och priset är känt,
+- titeln har inte tappat ett fack sedan förra läsningen (`lostChannelTitles`: ett borttaget fack är ingen
+  försäljning, även när titeln finns kvar i ett annat fack),
+- saldot för titeln på automaten har inte ändrats i appen sedan förra läsningen (påfyllning, justering,
+  inventering, flytt; allt utom försäljning och Awishs inventeringar): Awish kanske inte visar ändringen än,
+- Awish har inte lämnat ut något i automaten utan försäljning sedan förra läsningen (10 min marginal): testköp
+  (`PAY_TEST`), hämtkod (`PAY_PICK_UP_CODE`), gratisköp och okända statusar importeras aldrig som order men sänker
+  saldot (`nonSaleVendSince`). Då räknas inget saknat köp i automaten i den läsningen.
+
+I alla undantagen blir skillnaden en vanlig inventering, som före regeln.
 
 **Ordningen i lagret.** De preliminära orderna skrivs i samma transaktion, efter produktbytena och **före**
 inventeringarna. Varje order får sin försäljningshändelse (−1, triggern `t50_sale_event`) vid lästiden, så saldot
@@ -414,7 +423,10 @@ ersätter den äldsta väntande preliminära ordern med samma automat och titel 
 
 1. `replaced_by_order_id` sätts på den preliminära ordern (sätts bara av databasen),
 2. dess försäljningshändelse tas bort (ett kontrollerat undantag i `private.forbid_mutation`): den riktiga orderns
-   händelse är minskningen nu, så packet dras en gång och saldot blir som om ordern kommit i tid,
+   händelse är minskningen nu, så packet dras en gång och saldot blir som om ordern kommit i tid. Undantag: ligger
+   en inventering mellan den riktiga orderns tid och den preliminära händelsen (Awishs ordertid före en läsning
+   som inventerade titeln) räknar inventeringen bort den riktiga händelsen; då står den preliminära händelsen kvar,
+   annars blev saldot ett pack för högt och nästa läsning skapade ett nytt saknat köp,
 3. den preliminära ordern räknas inte: `test_purchase_at` sätts, **samma mekanism som testköp**. Allt som utesluter
    testköp (intäkt, vinst, butikens andel, avräkning, bokföring, rapporter, assistentens vyer, prognos,
    `portal_sales`, `close_period`) utesluter den då, utan en ny regel på varje ställe. Order visar "Ersatt av Awish"
@@ -422,7 +434,8 @@ ersätter den äldsta väntande preliminära ordern med samma automat och titel 
 
 **Stängd månad.** Är den preliminära orderns dag i en stängd månad ändras den inte (månadens siffror står kvar).
 Den riktiga ordern sparas som en sen order (`late_in_closed_period`) och får i stället `test_purchase_at`, så att
-köpet räknas en gång. Lagret följer samma regel som ovan.
+köpet räknas en gång. Har ägaren redan markerat den preliminära ordern som testköp räknas den riktiga (annars räknades
+köpet inte alls). Lagret följer samma regel som ovan.
 
 **Vem ser vad.** Ägare och admin ser orderna i Order med etiketten "Från saldot" (detaljvyn: "Från saldot - Awish
 saknar ordern") och raden "Awish saknar N köp i dag - räknade från saldot" i Att göra och på Hem. Läsaren ser

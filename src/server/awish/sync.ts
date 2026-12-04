@@ -48,6 +48,7 @@ import { powerHoursOf, type PowerHours } from "@/analytics/health/power";
 import type { Db, Tx } from "@/db/client";
 import {
   assertSecretRefInNamespace,
+  latestInstantOf,
   mapAwishOrders,
   statusKind,
   type AwishGrpcMachine,
@@ -78,6 +79,7 @@ import {
   type AwishStockSummary,
 } from "./stock";
 import { machinesJustLow, type SlotBalance } from "./stock-drop";
+import { isNonSaleVend } from "./stock-gap";
 import { raiseOrderAttention, resolveOrderAttention, type OrderAttention } from "./order-attention";
 import { recordPathResult, type AwishRoute } from "./health";
 import { webStockFallback, type StockFallback } from "./stock-web-fallback";
@@ -951,6 +953,11 @@ export async function syncAwishSource(
             outcome !== null &&
             collected !== null &&
             collected.headComplete,
+          // Testköp, hämtkoder och gratisköp sänker saldot utan att vara försäljning.
+          nonSaleVends: (collected?.orders ?? []).filter(isNonSaleVend).map((o) => ({
+            machineId: o.machineId,
+            at: latestInstantOf(o, source.source_timezone),
+          })),
         });
         steps.stock = stockStep(stock);
       } catch (error) {

@@ -280,10 +280,14 @@ begin
     update public.orders p
     set replaced_by_order_id = new.id
     where p.organization_id = v_gap.organization_id and p.id = v_gap.id;
-    update public.orders o
-    set test_purchase_at = now()
-    where o.organization_id = new.organization_id and o.id = new.id
-      and o.test_purchase_at is null;
+    -- Räknas den preliminära ordern inte (ägaren markerade den som testköp) räknas den
+    -- riktiga, annars inget alls (och orders_before_update skulle neka ändringen).
+    if v_gap.test_purchase_at is null then
+      update public.orders o
+      set test_purchase_at = now()
+      where o.organization_id = new.organization_id and o.id = new.id
+        and o.test_purchase_at is null;
+    end if;
   else
     update public.orders p
     set replaced_by_order_id = new.id,
@@ -292,11 +296,23 @@ begin
   end if;
 
   -- Packet dras en gång: den riktiga orderns försäljningshändelse (t50_sale_event) ersätter
-  -- den preliminära orderns.
+  -- den preliminära orderns. Undantag: ligger en inventering mellan den riktiga orderns tid
+  -- och den preliminära händelsen (Awishs ordertid före en läsning som inventerade titeln)
+  -- räknar inventeringen bort den riktiga händelsen; då står den preliminära kvar, annars
+  -- skulle saldot bli ett pack för högt (och nästa läsning skapa ett nytt saknat köp).
   delete from public.stock_events e
   where e.organization_id = v_gap.organization_id
     and e.order_id = v_gap.id
-    and e.kind = 'sale';
+    and e.kind = 'sale'
+    and not exists (
+      select 1 from public.stock_events c
+      where c.organization_id = e.organization_id
+        and c.location_id = e.location_id
+        and c.title_id = e.title_id
+        and c.kind = 'count'
+        and c.occurred_at > new.ordered_at
+        and (c.occurred_at, c.seq) < (e.occurred_at, e.seq)
+    );
   return null;
 end
 $$;

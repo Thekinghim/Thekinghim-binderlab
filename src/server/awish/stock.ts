@@ -70,8 +70,11 @@ import {
 import { classifySwaps, swapNote, type ProductSwap } from "./product-swap";
 import {
   detectStockGaps,
+  lostChannelTitles,
+  nonSaleVendSince,
   STOCK_GAP_SOURCE_NAME,
   stockGapExternalId,
+  type AwishVend,
   type StockGap,
 } from "./stock-gap";
 import { awishRefillNote, refillDeductions } from "./refill-deduction";
@@ -467,9 +470,12 @@ export async function applyMachineStock(
       const titleId = name !== "" ? byKey.get(name.toLowerCase()) : undefined;
       return titleId && p.channel.trim() !== "" ? [{ channel: p.channel, titleId }] : [];
     });
+    const prevChannels = syncedBefore
+      ? await previousChannels(tx, org, input.machineId, location.id)
+      : new Map<string, string[]>();
     const classified = syncedBefore
       ? classifySwaps({
-          previous: await previousChannels(tx, org, input.machineId, location.id),
+          previous: prevChannels,
           current: channelsNow,
           unitsNow: new Map([...wanted].map(([titleId, w]) => [titleId, w.units])),
           levels: new Map(
@@ -549,6 +555,10 @@ export async function applyMachineStock(
           ...createdIds,
           ...swaps.flatMap((w) => [w.fromTitleId, w.toTitleId]),
           ...classified.renamed.flatMap((r) => [r.fromTitleId, r.toTitleId]),
+          // Ett borttaget fack är ingen försäljning (titeln kan finnas kvar i ett annat fack).
+          ...lostChannelTitles(prevChannels, channelsNow),
+          // Saldot ändrat i appen sedan förra läsningen: Awish kanske inte visar det än.
+          ...(await changedInAppSince(tx, org, location.id, location.synced, at)),
         ]),
         machineWaiting: classified.deferred.length > 0,
       });
@@ -742,6 +752,31 @@ async function findGaps(
       priceOre: input.salePrices.get(titleId) ?? stored.get(titleId) ?? null,
     })),
   });
+}
+
+/**
+ * Titlar vars saldo på automatens plats ändrats i appen sedan förra läsningen: allt utom
+ * försäljning (orderna) och Awishs egna inventeringar, t.ex. påfyllning, justering, inventering
+ * eller flytt. Awish kanske inte visar ändringen än, så en skillnad där är ingen försäljning.
+ */
+async function changedInAppSince(
+  tx: Tx,
+  org: string,
+  locationId: string,
+  synced: unknown,
+  at: string,
+): Promise<string[]> {
+  const since = synced instanceof Date ? synced : new Date(String(synced ?? ""));
+  if (!Number.isFinite(since.getTime())) return [];
+  const rows = await query<{ title_id: string }>(
+    tx,
+    sql`select distinct e.title_id::text as title_id from public.stock_events e
+        where e.organization_id = ${org}::uuid and e.location_id = ${locationId}::uuid
+          and e.kind <> 'sale' and e.source is distinct from 'awish'
+          and e.occurred_at > ${since.toISOString()}::timestamptz
+          and e.occurred_at <= ${at}::timestamptz`,
+  );
+  return rows.map((r) => r.title_id);
 }
 
 /** Datakällan "Saknade köp (från saldot)" för organisationen; skapas första gången. */
@@ -1159,6 +1194,11 @@ export async function syncSourceStock(
      * (sync.ts); Uppdatera i Fyll på läser inga order.
      */
     detectGaps?: boolean;
+    /**
+     * Awish order i körningen som lämnade ut en vara utan försäljning (testköp, hämtkod,
+     * gratis). En automat med en sådan sedan förra läsningen räknar inga saknade köp.
+     */
+    nonSaleVends?: readonly AwishVend[];
   },
 ): Promise<AwishStockSummary> {
   const fallback =
@@ -1326,7 +1366,17 @@ export async function syncSourceStock(
         machineId: m.machine_id,
         products,
         at: opts.now(),
-        detectGaps: opts.detectGaps === true,
+        detectGaps:
+          opts.detectGaps === true &&
+          !nonSaleVendSince(
+            opts.nonSaleVends ?? [],
+            m.external_id,
+            m.synced_at === null
+              ? null
+              : m.synced_at instanceof Date
+                ? m.synced_at
+                : new Date(m.synced_at),
+          ),
       });
       if (r.skipped === null) {
         read += 1;
