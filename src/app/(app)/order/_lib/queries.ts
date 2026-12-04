@@ -68,6 +68,11 @@ export interface RawOrderRow {
   readonly amountOre: number;
   /** Markerad som testköp (räknas inte). */
   readonly testPurchase: boolean;
+  /**
+   * Preliminär order från saldot (Awish saknar ordern): "open" väntar på Awish, "replaced" är
+   * ersatt av Awishs order (räknas inte). Utelämnad för vanliga order.
+   */
+  readonly stockGap?: "open" | "replaced";
 }
 
 /** uuid[]-literal. Id:na är redan validerade (kommer från databasen eller isUuid). */
@@ -280,7 +285,9 @@ function rowsSql(
   return sql`
       select o.id, o.external_id, o.ordered_at, o.business_date::text as business_date,
              o.title_id, ${raw} as raw_title,
-             o.machine_id, o.amount_ore, (o.test_purchase_at is not null) as test_purchase
+             o.machine_id, o.amount_ore, (o.test_purchase_at is not null) as test_purchase,
+             case when o.stock_gap_from is null then null
+                  when o.replaced_by_order_id is null then 'open' else 'replaced' end as stock_gap
       from public.orders o
       where ${where(orgId, filter, filter.period, false)}${cursor}
       order by ${orderBy(sort, ranks, filter.placements)}`;
@@ -297,6 +304,7 @@ function toRow(r: Record<string, unknown>): RawOrderRow {
     machineId: r.machine_id ? String(r.machine_id) : null,
     amountOre: toNumber(r.amount_ore),
     testPurchase: Boolean(r.test_purchase),
+    ...(r.stock_gap === "open" || r.stock_gap === "replaced" ? { stockGap: r.stock_gap } : {}),
   };
 }
 
@@ -390,6 +398,12 @@ export interface RawOrderDetail {
   readonly testPurchaseAt: string | null;
   /** Vem som markerade (visningsnamn ur audit_log och profiles), eller null. */
   readonly testPurchaseBy: string | null;
+  /** Preliminär order från saldot: förra läsningens tid (ISO), annars null. */
+  readonly stockGapFrom: string | null;
+  /** Awishs order som ersatte den preliminära (ordernumret), eller null. */
+  readonly replacedByExternalId: string | null;
+  /** Ordern ersatte en preliminär order i en stängd månad (räknas därför inte). */
+  readonly replacesClosedGap: boolean;
 }
 
 /** En order med titel, automat, källans automat, datakälla och import. null om den inte finns (eller inte syns). */
@@ -413,7 +427,14 @@ export async function queryOrderDetail(
                  and ir.import_id = o.import_id
                  and ir.order_id = o.id
                order by ir.row_number limit 1) as import_row_number,
-             o.late_in_closed_period, o.created_at, o.test_purchase_at,
+             o.late_in_closed_period, o.created_at, o.test_purchase_at, o.stock_gap_from,
+             (select r.external_id from public.orders r
+               where r.organization_id = o.organization_id
+                 and r.id = o.replaced_by_order_id) as replaced_by_external_id,
+             exists (select 1 from public.orders p
+                      where p.organization_id = o.organization_id
+                        and p.replaced_by_order_id = o.id
+                        and p.test_purchase_at is null) as replaces_closed_gap,
              exists (select 1 from public.period_closes pc
                       where pc.organization_id = o.organization_id
                         and pc.reopened_at is null
@@ -475,6 +496,9 @@ export async function queryOrderDetail(
     createdAt: toIso(r.created_at),
     testPurchaseAt: r.test_purchase_at ? toIso(r.test_purchase_at) : null,
     testPurchaseBy: str(r.test_purchase_by),
+    stockGapFrom: r.stock_gap_from ? toIso(r.stock_gap_from) : null,
+    replacedByExternalId: str(r.replaced_by_external_id),
+    replacesClosedGap: Boolean(r.replaces_closed_gap),
   };
 }
 

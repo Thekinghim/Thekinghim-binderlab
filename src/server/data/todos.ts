@@ -23,6 +23,7 @@ import { AuthorizationError, requireRoleFor, withUserDbFor } from "@/server/acce
 import { healthOf } from "@/server/alerts/inputs";
 import type { AwishExpiryNotice } from "@/server/awish/expiry";
 import { loadAwishExpiryFor } from "@/server/awish/expiry-notice";
+import { loadMissingSalesTodayFor } from "@/server/awish/stock-gap-notice";
 import { readyPackageFor } from "@/server/bokforing/stored";
 import { loadNewMachinesFor } from "@/server/machines/new-machines";
 import { readinessTodo, type ReadinessTodo } from "@/server/onboarding/machine-ready";
@@ -155,18 +156,22 @@ export async function loadTodoExtrasFor(viewer: Viewer): Promise<{
   newMachines: number;
   awishExpiry: AwishExpiryNotice | null;
   startklar: ReadinessTodo | null;
+  /** Köp i dag som Awish saknar, räknade från saldot (bara ägare och admin, annars 0). */
+  missingSales: number;
 }> {
-  const [ready, found, awishExpiry, startklar] = await Promise.all([
+  const [ready, found, awishExpiry, startklar, missing] = await Promise.all([
     readyPackageFor(viewer).catch(degradedNull),
     loadNewMachinesFor(viewer).catch(degradedNull),
     loadAwishExpiryFor(viewer).catch(degradedNull),
     loadStartklarFor(viewer),
+    loadMissingSalesTodayFor(viewer).catch(degradedNull),
   ]);
   return {
     bokforingMonth: ready?.month ?? null,
     newMachines: found?.machines.length ?? 0,
     awishExpiry,
     startklar,
+    missingSales: missing ?? 0,
   };
 }
 
@@ -209,7 +214,8 @@ export async function loadTodoCount(): Promise<number> {
       (extras.bokforingMonth ? 1 : 0) +
       (extras.newMachines > 0 ? 1 : 0) +
       (extras.awishExpiry ? 1 : 0) +
-      (extras.startklar ? 1 : 0)
+      (extras.startklar ? 1 : 0) +
+      (extras.missingSales > 0 ? 1 : 0)
     );
   });
 }
@@ -236,7 +242,8 @@ export async function loadTodoCountFor(viewer: Viewer, now: Date = new Date()): 
     (extras.bokforingMonth ? 1 : 0) +
     (extras.newMachines > 0 ? 1 : 0) +
     (extras.awishExpiry ? 1 : 0) +
-    (extras.startklar ? 1 : 0)
+    (extras.startklar ? 1 : 0) +
+    (extras.missingSales > 0 ? 1 : 0)
   );
 }
 

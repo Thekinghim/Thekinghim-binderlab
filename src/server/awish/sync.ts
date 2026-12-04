@@ -204,7 +204,15 @@ export interface AwishLastRun {
   /** Saldot från Awish i den här körningen, om det lästes. */
   stock?: Pick<
     AwishStockSummary,
-    "machines" | "read" | "counts" | "warehouseOut" | "failed" | "deferred" | "error" | "viaWeb"
+    | "machines"
+    | "read"
+    | "counts"
+    | "warehouseOut"
+    | "missingSales"
+    | "failed"
+    | "deferred"
+    | "error"
+    | "viaWeb"
   >;
   /** Stegen (automater, order, fack, kontots slutdag) var för sig. */
   steps?: AwishSyncSteps;
@@ -221,8 +229,6 @@ export interface AwishLastRun {
     payTime: string | null;
     machineId: string;
   }>;
-  /** Felsökning (tillfälligt): order per automat och order efter den nyaste i listan. */
-  probe?: Array<{ q: string; r: string }>;
 }
 
 export interface AwishSyncResult {
@@ -615,7 +621,6 @@ export async function syncAwishSource(
 
   // Orderna som Awish skickade i den här körningen (för lastRun.newest).
   let seenOrders: AwishGrpcOrder[] = [];
-  const probe: Array<{ q: string; r: string }> = [];
   const finish = async (
     result: Omit<AwishSyncResult, "organizationId" | "dataSourceId" | "skipped">,
     paging: SyncCursor,
@@ -649,13 +654,13 @@ export async function syncAwishSource(
               failed: extra.stock.failed,
               deferred: extra.stock.deferred,
               ...(extra.stock.viaWeb ? { viaWeb: extra.stock.viaWeb } : {}),
+              ...(extra.stock.missingSales ? { missingSales: extra.stock.missingSales } : {}),
               ...(extra.stock.error ? { error: extra.stock.error } : {}),
             },
           }
         : {}),
       ...(extra.steps && Object.keys(extra.steps).length > 0 ? { steps: extra.steps } : {}),
       ...(newest.length > 0 ? { newest } : {}),
-      ...(probe.length > 0 ? { probe } : {}),
     };
     const state: AwishSyncState = {
       v: 1,
@@ -938,6 +943,14 @@ export async function syncAwishSource(
           // Automaterna och orderna svarade inte (hänger, nere): facken går direkt till
           // webbpanelen i stället för att vänta på samma Open API en gång till.
           grpcErrorsBefore: grpcErrorsInRow,
+          // Saknade köp (./stock-gap): bara när orderna lästes färdigt i den här körningen
+          // (de nyaste orderna, huvudet). Annars kan en minskning vara en vanlig order som
+          // inte hunnit hämtas.
+          detectGaps:
+            ordersError === null &&
+            outcome !== null &&
+            collected !== null &&
+            collected.headComplete,
         });
         steps.stock = stockStep(stock);
       } catch (error) {
@@ -953,7 +966,7 @@ export async function syncAwishSource(
     // Jämförs efter både orderna och facken: Awish är facit, så en order som drog saldot
     // till 0 men där facket visar sig ha pack kvar larmar inte.
     const stockDropped =
-      (outcome?.summary?.new ?? 0) > 0 || (stock?.counts ?? 0) > 0
+      (outcome?.summary?.new ?? 0) > 0 || (stock?.counts ?? 0) > 0 || (stock?.missingSales ?? 0) > 0
         ? await droppedSince(deps.db, source.organization_id, baseline)
         : [];
     // 4. Awish-kontots slutdag, högst en gång per dygn (reserv: webbpanelens Profile).
@@ -961,34 +974,6 @@ export async function syncAwishSource(
       webExpiry: fallback.merchantExpiry,
     });
     if (merchant !== null) steps.merchant = merchant;
-
-    // Felsökning (tillfälligt, högst 8 s): finns order som inte står i listan?
-    try {
-      const probeUntil = clock() + 8_000;
-      const short = { timeoutMs: 3_000, attempts: 1 };
-      const show = (o: AwishGrpcOrder | null) =>
-        o ? `${o.id} ${o.status} ${o.amount} ${o.payTime ?? "-"} m${o.machineId}` : "null";
-      for (const m of ["10219", "10234", "10235", "10236"]) {
-        if (clock() > probeUntil) break;
-        try {
-          const res = await api.orders({ currentPage: 1, perPage: 3, machineIds: [m] }, short);
-          probe.push({ q: `machine ${m}`, r: res.items.map(show).join(" | ") || "tom" });
-        } catch (e) {
-          probe.push({ q: `machine ${m}`, r: `fel ${kindOf(e)}` });
-        }
-      }
-      const top = Math.max(0, ...seenOrders.map((o) => Number(o.id)).filter(Number.isFinite));
-      for (let id = top + 1; id <= top + 40 && clock() < probeUntil; id += 1) {
-        try {
-          const o = await api.order(String(id));
-          if (o) probe.push({ q: `order ${id}`, r: show(o) });
-        } catch (e) {
-          if (id <= top + 3) probe.push({ q: `order ${id}`, r: `fel ${kindOf(e)}` });
-        }
-      }
-    } catch {
-      // Felsökningen får aldrig stoppa synken.
-    }
 
     if (ordersError !== null || !collected || !outcome) {
       return finish(

@@ -22,6 +22,11 @@ export interface OrderRow {
   readonly amountOre: number;
   /** Markerad som testköp: står i listan men räknas inte i antal och summa. */
   readonly testPurchase: boolean;
+  /**
+   * Preliminär order från saldot (Awish saknar ordern): "open" räknas och väntar på Awish,
+   * "replaced" är ersatt av Awishs order och räknas inte. Utelämnad för vanliga order.
+   */
+  readonly stockGap?: "open" | "replaced";
 }
 
 export interface TitleOption {
@@ -145,4 +150,11 @@ export interface OrderDetail {
   readonly createdAt: string;
   /** Markerad som testköp: när (ISO) och av vem (namn, om det finns), annars null. */
   readonly testPurchase: { readonly at: string; readonly by: string | null } | null;
+  /**
+   * Preliminär order från saldot (Awish saknar ordern): förra läsningens tid och, när Awishs
+   * order kom senare, dess ordernummer. Utelämnad för vanliga order.
+   */
+  readonly stockGap?: { readonly from: string; readonly replacedBy: string | null } | null;
+  /** Ordern ersatte en preliminär order i en stängd månad och räknas därför inte. */
+  readonly replacesClosedGap?: boolean;
 }

@@ -234,12 +234,16 @@ describe("saldot från Awish", () => {
     expect(same.stock).toMatchObject({ read: 1, counts: 0 });
     expect(await awishCounts()).toBe(3);
 
-    fake.state.products["2"]![0]!.current = 1;
+    // Fyra pack färre utan order: fler än ett saknat köp per läsning kan förklara
+    // (MAX_GAP_PER_READ), så det blir en vanlig inventering (saknade köp: awish-saknade-kop).
+    fake.state.products["2"]![0]!.current = 0;
+    fake.state.products["2"]![1]!.current = 1;
     now = new Date("2026-11-02T15:50:00Z");
     const changed = await run();
     expect(changed.stock).toMatchObject({ read: 1, counts: 1 });
+    expect(changed.stock?.missingSales).toBeUndefined();
     expect(await awishCounts()).toBe(4);
-    expect((await levels())["Surging Sparks"]).toBe(3);
+    expect((await levels())["Surging Sparks"]).toBe(1);
     // Sortimentet är oförändrat (samma fack): inga nya perioder.
     const n = await one<{ n: number }>(
       db(),
@@ -283,7 +287,7 @@ describe("saldot från Awish", () => {
     now = new Date("2026-11-02T16:40:00Z");
     const empty = await run();
     expect(empty.stock).toMatchObject({ read: 0, counts: 0 });
-    expect(await levels()).toMatchObject({ "Surging Sparks": 3 });
+    expect(await levels()).toMatchObject({ "Surging Sparks": 1 });
   });
 
   it("klientroller kan inte skriva en Awish-inventering eller awish_synced_at", async () => {

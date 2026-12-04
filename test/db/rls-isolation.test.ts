@@ -67,6 +67,32 @@ let B: TenantFixture;
 beforeAll(async () => {
   A = await seedTenantFixture();
   B = await seedTenantFixture();
+  // Saknade köp (20270104000100_saknade_kop.sql): en preliminär order från saldot i A som en
+  // senare order från Awish ersätter, så orders.replaced_by_order_id har en rad att testa.
+  // Bara här, inte i den delade fixturen, så andra tester räknar samma order och källor som förut.
+  await asPostgres(async (tx) => {
+    const { id: gapSource } = await one<{ id: string }>(
+      tx,
+      sql`insert into public.data_sources (organization_id, provider, name)
+          values (${A.orgId}::uuid, 'awish_stock_gap', 'Saknade köp (från saldot)')
+          returning id`,
+    );
+    await tx.execute(
+      sql`insert into public.orders (organization_id, data_source_id, external_id, raw_title,
+            title_id, ordered_at, stock_gap_from, amount_ore, payment_method, machine_id, source_hash)
+          values (${A.orgId}::uuid, ${gapSource}::uuid, 'saldo:fixtur:0', 'Surging Sparks',
+            ${A.secondTitleId}::uuid, '2025-03-12T10:05:00Z', '2025-03-12T09:55:00Z', 8900, 'card',
+            ${A.machineId}::uuid, 'gap-fixtur')`,
+    );
+    await tx.execute(
+      sql`insert into public.orders (organization_id, data_source_id, external_id, raw_title,
+            title_id, ordered_at, amount_ore, payment_method, source_machine_id, machine_id,
+            import_id, source_hash)
+          values (${A.orgId}::uuid, ${A.dataSourceId}::uuid, '42003', 'Surging Sparks',
+            ${A.secondTitleId}::uuid, '2025-03-12T10:00:00Z', 8900, 'card',
+            ${A.sourceMachineId}::uuid, ${A.machineId}::uuid, ${A.importId}::uuid, 'h3')`,
+    );
+  });
 });
 
 describe("fixturen", () => {

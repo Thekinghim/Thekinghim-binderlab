@@ -17,7 +17,7 @@ import { groupByDay, timeOf, type DayGroup } from "../_lib/day-groups";
 import { formatAt } from "../_lib/headline";
 import { nextSortFor, sortRows } from "../_lib/list-sort";
 import { withOrderParams, type OrderSort, type OrderSortKey } from "../_lib/params";
-import { isTestPurchase, TEST_PURCHASE_LABEL } from "../_lib/test-purchase";
+import { isTestPurchase, rowTag } from "../_lib/test-purchase";
 import type {
   MachineOption,
   OrderDayTotal,
@@ -315,6 +315,7 @@ function OrderRowItem({
   onOpen: (row: OrderRow) => void;
 }) {
   const name = title ?? r.rawTitle;
+  const tag = rowTag(r, test);
   return (
     <li className="ord-li">
       <button
@@ -333,9 +334,9 @@ function OrderRowItem({
               <span className={cn("truncate", !title && "text-v2-mute")} title={name ?? undefined}>
                 {name ?? MISSING}
               </span>
-              {test ? (
+              {tag ? (
                 <StatusTag status="neutral" className="h-5 shrink-0">
-                  {TEST_PURCHASE_LABEL}
+                  {tag.text}
                 </StatusTag>
               ) : null}
             </span>

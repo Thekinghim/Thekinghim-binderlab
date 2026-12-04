@@ -439,6 +439,21 @@ describe("buildPage", () => {
     expect(extraTodos({ bokforingMonth: null, newMachines: 0, awishExpiry: null })).toEqual([]);
   });
 
+  it("köp som Awish saknar i dag (räknade från saldot) blir en rad efter Awish-kontot", () => {
+    expect(
+      extraTodos({
+        bokforingMonth: null,
+        newMachines: 0,
+        awishExpiry: { text: "Awish-kontot går ut", level: "soon" },
+        missingSales: 7,
+      }).map((e) => [e.key, e.title, e.level]),
+    ).toEqual([
+      ["awish-expiry", "Awish-kontot går ut", "soon"],
+      ["stock-gap", "Awish saknar 7\u00a0köp i dag - räknade från saldot", "soon"],
+    ]);
+    expect(extraTodos({ bokforingMonth: null, newMachines: 0, missingSales: 0 })).toEqual([]);
+  });
+
   it("utan extra rader blir inget kvar", () => {
     expect(extraTodos({ bokforingMonth: null, newMachines: 0 })).toEqual([]);
     // Startklar (R2-9): en egen rad, efter nya automater och före bokföringen.

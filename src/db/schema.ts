@@ -65,6 +65,8 @@ export const dataSourceProvider = pgEnum("data_source_provider", [
   "awish_extension",
   // Annan automatplattform, försäljning som CSV (20261111020000_plattform_manuell_csv.sql).
   "manual_csv",
+  // Saknade köp räknade från Awish saldo (20270104000000_saknade_kop_kalla.sql).
+  "awish_stock_gap",
 ]);
 export const dataSourceStatus = pgEnum("data_source_status", ["active", "paused", "error"]);
 export const importTrigger = pgEnum("import_trigger", [
@@ -495,6 +497,13 @@ export const orders = pgTable("orders", {
    * bokföring eller rapporter. Sätts bara via set_test_purchase(); vem står i audit_log.
    */
   testPurchaseAt: ts("test_purchase_at"),
+  /**
+   * Preliminär order från saldot (Awish saknar ordern, 20270104000100_saknade_kop.sql): tiden
+   * för automatens förra läsning från Awish. null = vanlig order.
+   */
+  stockGapFrom: ts("stock_gap_from"),
+  /** Den preliminära ordern är ersatt av Awishs riktiga order (sätts bara av databasen). */
+  replacedByOrderId: uuid("replaced_by_order_id"),
   ...stamps(),
 });
 

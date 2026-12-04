@@ -12,6 +12,7 @@ const EXTRA_HREF: Record<string, string> = {
   "awish-expiry": "/datakallor",
   "new-machines": "/att-gora",
   bokforing: "/ekonomi?vy=bokforing",
+  "stock-gap": "/order",
 };
 
 /** Raderna utanför reglerna som Hem visar dem, med samma texter som Att göra. */
@@ -21,12 +22,15 @@ export function homeExtraTodos(input: {
   awishExpiry?: { text: string; level: "now" | "soon" } | null;
   /** Startklar-raden (readinessTodo): texten och formuläret för nästa steg. */
   startklar?: { title: string; href: string } | null;
+  /** Köp i dag som Awish saknar, räknade från saldot. */
+  missingSales?: number;
 }): HomeExtraTodo[] {
   return extraTodos({
     bokforingMonth: input.bokforingMonth ? monthText(input.bokforingMonth) : null,
     newMachines: input.newMachines,
     awishExpiry: input.awishExpiry ?? null,
     startklar: input.startklar ?? null,
+    missingSales: input.missingSales ?? 0,
   }).map((e) => ({
     ...e,
     href:

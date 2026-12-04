@@ -219,6 +219,8 @@ export function extraTodos(input: {
   readonly awishExpiry?: { readonly text: string; readonly level: "now" | "soon" } | null;
   /** Startklar: en automat har steg kvar som går att göra (readinessTodo), annars null. */
   readonly startklar?: { readonly title: string } | null;
+  /** Köp i dag som Awish saknar, räknade från saldot (src/server/awish/stock-gap.ts). */
+  readonly missingSales?: number;
 }): ExtraTodo[] {
   const out: ExtraTodo[] = [];
   if (input.awishExpiry) {
@@ -226,6 +228,13 @@ export function extraTodos(input: {
       key: "awish-expiry",
       title: input.awishExpiry.text,
       level: input.awishExpiry.level,
+    });
+  }
+  if (input.missingSales && input.missingSales > 0) {
+    out.push({
+      key: "stock-gap",
+      title: `Awish saknar ${plural(input.missingSales, "köp", "köp")} i dag - räknade från saldot`,
+      level: "soon",
     });
   }
   if (input.newMachines > 0) {

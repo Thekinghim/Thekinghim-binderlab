@@ -379,6 +379,62 @@ Saldo per plats (titel i automat) = senaste inventeringen + alla händelser efte
 inventerat): inventering 5 från Awish, saldot blir 5. Nästa läsning med A1 = 1: inventering 3. En order efter
 läsningen drar 1 (saldo 2) tills nästa läsning.
 
+### Saknade köp från saldot (Awish missar order)
+
+Awish har perioder då köp inte registreras: kortläsaren drar pengarna och automaten lämnar ut packet (Awish saldo i
+facket sjunker), men ordern kommer aldrig i Awish orderlista (4 dec. 2026: 15 köp hos Nayax, 8 i Awish). Utan
+regeln nedan skulle inventeringen från Awish tyst sänka saldot och köpet saknas i försäljningen.
+
+**Regeln** (`src/server/awish/stock-gap.ts`, i `applyMachineStock` i `src/server/awish/stock.ts`). Synken läser
+orderna först och facken sedan, så efter orderna ska det väntade saldot vara lika med Awish. Är Awish **lägre** blir
+varje saknat pack en **preliminär order** i datakällan "Saknade köp (från saldot)" (`provider = 'awish_stock_gap'`,
+en per organisation, skapas första gången): kort, beloppet = priset i automaten (varans pris i samma läsning,
+annars `machine_sale_prices`), tiden = lästiden, automat och titel satta, `orders.stock_gap_from` = automatens förra
+läsning (köpet skedde mellan de två läsningarna). Ordernumret (`saldo:<plats>:<titel>:<lästid>:<n>`) är bestämt av
+läsningen, så en omkörning skapar inget nytt. Bara när allt detta gäller:
+
+- orderna lästes färdigt i samma körning (de nyaste orderna, `headComplete`), annars kan en minskning vara en vanlig
+  order som inte hunnit hämtas; Uppdatera i Fyll på (bara facken) räknar aldrig,
+- organisationen är ingen demo,
+- automaten har lästs förut och titeln har ett räknat saldo där (aldrig första läsningen),
+- titeln står kvar i automaten med kapacitet > 0 (en borttagen vara, t.ex. 20 → 0, är ingen försäljning),
+- titeln är inte del av ett produktbyte eller namnbyte, automaten väntar inte på en sändning till Awish
+  (`unsentRefillTitles`, uppskjutet byte) och titeln är inte ny i läsningen,
+- högst 3 pack per titel och läsning (fler blir en vanlig inventering), och priset är känt.
+
+**Ordningen i lagret.** De preliminära orderna skrivs i samma transaktion, efter produktbytena och **före**
+inventeringarna. Varje order får sin försäljningshändelse (−1, triggern `t50_sale_event`) vid lästiden, så saldot
+blir exakt Awish och ingen inventering skrivs för titeln. Uttaget för påfyllning (Awish högre än saldot) räknas på
+saldot före läsningen och påverkas aldrig: här är Awish lägre.
+
+**När Awishs order kommer senare** (`20270104000100_saknade_kop.sql`, triggern `t45_stock_gap_replace` på
+`orders`, gäller alla vägar in: synken, importen, CSV, koppling i kön). En riktig order som får automat och titel
+ersätter den äldsta väntande preliminära ordern med samma automat och titel där orderns tid ligger i
+`[stock_gap_from − 10 min, ordered_at + 10 min]`. I samma transaktion:
+
+1. `replaced_by_order_id` sätts på den preliminära ordern (sätts bara av databasen),
+2. dess försäljningshändelse tas bort (ett kontrollerat undantag i `private.forbid_mutation`): den riktiga orderns
+   händelse är minskningen nu, så packet dras en gång och saldot blir som om ordern kommit i tid,
+3. den preliminära ordern räknas inte: `test_purchase_at` sätts, **samma mekanism som testköp**. Allt som utesluter
+   testköp (intäkt, vinst, butikens andel, avräkning, bokföring, rapporter, assistentens vyer, prognos,
+   `portal_sales`, `close_period`) utesluter den då, utan en ny regel på varje ställe. Order visar "Ersatt av Awish"
+   i stället för "Testköp", och den kan inte ångras (`set_test_purchase` nekar).
+
+**Stängd månad.** Är den preliminära orderns dag i en stängd månad ändras den inte (månadens siffror står kvar).
+Den riktiga ordern sparas som en sen order (`late_in_closed_period`) och får i stället `test_purchase_at`, så att
+köpet räknas en gång. Lagret följer samma regel som ovan.
+
+**Vem ser vad.** Ägare och admin ser orderna i Order med etiketten "Från saldot" (detaljvyn: "Från saldot - Awish
+saknar ordern") och raden "Awish saknar N köp i dag - räknade från saldot" i Att göra och på Hem. Läsaren ser
+etiketten i Order. Påfyllare och butiker ser inget nytt: de läser inte order eller datakällor; butiken ser köpet
+som en vanlig försäljning i sin portal (samma siffra som avräkningen). Försäljningsnotisen skickas bara för
+Awish-API:ts order, inte för preliminära. Täckningen per automat (`sales_data_until_rows`) räknar inte datakällan
+från saldot.
+
+**Exempel.** Awish läses 15:30 (Surging Sparks 4) och 15:35 (2), inga order däremellan: två preliminära order à
+79 kr vid 15:35, saldot 4 − 2 = 2 = Awish, ingen inventering. 15:40 kommer Awishs order (köpt 15:33): den äldsta
+preliminära ersätts, försäljningen är 2 × 79 kr (en preliminär + en riktig), saldot fortfarande 2.
+
 ### Vårt lager (centrallagret)
 
 Vårt eget lager har en egen flik, **Vårt lager** (`/vart-lager`, ägare, admin och läsare; ägare och admin skriver).

@@ -29,6 +29,7 @@ export const PROVIDER_LABELS: Record<string, string> = {
   awish_web: "Awish · webb",
   awish_extension: "Awish · Chrome-tillägg",
   manual_csv: "Annan automat · försäljning (CSV)",
+  awish_stock_gap: "Awish · köp som Awish saknar (från saldot)",
 };
 
 /**

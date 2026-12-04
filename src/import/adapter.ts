@@ -87,7 +87,9 @@ export type DataSourceProvider =
   | "awish_web"
   | "awish_extension"
   // Annan automatplattform: försäljning uppladdad som CSV (adapters/manual-csv.ts).
-  | "manual_csv";
+  | "manual_csv"
+  // Saknade köp räknade från Awish saldo (src/server/awish/stock-gap.ts). Ingen import.
+  | "awish_stock_gap";
 
 /** Indata till en adapter: alltid datakällans inställningar, plus adapterns egna. */
 export interface AdapterInput {

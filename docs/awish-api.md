@@ -31,6 +31,14 @@ Supabase pg_cron (*/5 * * * *) → private.awish_cron_tick() → pg_net GET {APP
   sedan går först; det som inte hinns med tas nästa körning. Fel för en automat stoppar inte de andra eller
   orderna. Resultatet står i `lastRun.stock` och `stockSyncedAt` i `data_sources.cursor`. Reglerna:
   `docs/berakningar.md`, avsnitt 8 (Saldot i automaterna).
+- **Saknade köp från saldot:** är Awish saldo för en titel lägre än det väntade saldot efter orderna (Awish har
+  missat att registrera köp, som 4 dec. 2026) skapar synken en preliminär order per pack i datakällan "Saknade köp
+  (från saldot)" (`provider = 'awish_stock_gap'`), före inventeringen, så att försäljningen stämmer och saldot blir
+  exakt Awish. Bara när orderna lästes färdigt i samma körning, aldrig vid första läsningen, byten, borttagna varor,
+  väntande sändningar, demo eller fler än 3 pack per titel och läsning. Kommer Awishs order senare ersätter den den
+  preliminära (räknas en gång, dras ur lagret en gång). Antalet står i `lastRun.stock.missingSales`. Reglerna:
+  `docs/berakningar.md`, avsnitt 8 (Saknade köp från saldot). Engångsskriptet för 4 dec. 2026:
+  `scripts/ops/backfill-saknade-kop-2026-12-04.sql` (torrkörning: `...-dryrun.sql`).
 - **Påfyllning dras ur vårt lager:** visar en automat som redan har lästs fler pack av en titel än saldot (och
   titeln är räknad där) skriver synken i samma transaktion ett uttag ur centrallagret: `adjustment` med negativt
   antal, `source = 'awish'`, noteringen "Awish-påfyllning <kod> <butik>" (regeln i

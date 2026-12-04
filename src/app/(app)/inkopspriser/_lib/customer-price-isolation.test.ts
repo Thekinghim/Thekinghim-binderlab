@@ -90,6 +90,11 @@ const GUARD_MIGRATION = "supabase/migrations/20261226000000_kundpris_andel.sql";
  * priser, utan någon beräkning, funktion eller policy.
  */
 const VIEWS_MIGRATION = "supabase/migrations/20270102000000_assistent_vyer.sql";
+/**
+ * Saknade köp: vyn assistant.orders skapas om (två nya kolumner) med samma rad för priset.
+ * Kolumnen får bara stå i den vyn, inte i migreringens funktioner.
+ */
+const VIEWS_REPLACED_MIGRATION = "supabase/migrations/20270104000100_saknade_kop.sql";
 
 function files(dir: string, keep: (file: string) => boolean): string[] {
   const out: string[] = [];
@@ -148,7 +153,22 @@ describe("pris mot kund läses bara av Inköpspriser", () => {
       .filter((f) => MENTION.test(readFileSync(f, "utf8")))
       .map(rel)
       .sort();
-    expect(hits).toEqual([MIGRATION, GUARD_MIGRATION, VIEWS_MIGRATION].sort());
+    expect(hits).toEqual(
+      [MIGRATION, GUARD_MIGRATION, VIEWS_MIGRATION, VIEWS_REPLACED_MIGRATION].sort(),
+    );
+    // Den omskapade vyn: priset bara som kronor, och bara i create view assistant.orders.
+    const replaced = readFileSync(path.join(ROOT, VIEWS_REPLACED_MIGRATION), "utf8")
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("--"))
+      .join("\n");
+    const statements = replaced.split(/;\s*\n/).filter((st) => /customer_price_ore/.test(st));
+    expect(statements).toHaveLength(1);
+    expect(statements[0]).toMatch(/^\s*create or replace view assistant\.orders\b/i);
+    for (const use of statements[0]!.match(/[^\n]*customer_price_ore[^\n]*/g) ?? []) {
+      expect(use).toMatch(
+        /(round\(\w+\.customer_price_ore \/ 100\.0, 2\) as kundpris_kr|select x\.unit_cost_ore, x\.customer_price_ore)/,
+      );
+    }
     // Vyerna visar bara kolumnen i kronor (ingen beräkning med den) och har inga funktioner
     // eller policyer.
     const views = readFileSync(path.join(ROOT, VIEWS_MIGRATION), "utf8")

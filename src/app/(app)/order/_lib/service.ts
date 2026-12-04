@@ -382,6 +382,10 @@ export async function loadOrderDetailFor(
       monthClosed: r.monthClosed,
       createdAt: r.createdAt,
       testPurchase: r.testPurchaseAt ? { at: r.testPurchaseAt, by: r.testPurchaseBy } : null,
+      stockGap: r.stockGapFrom
+        ? { from: r.stockGapFrom, replacedBy: r.replacedByExternalId }
+        : null,
+      replacesClosedGap: r.replacesClosedGap,
     };
   });
 }

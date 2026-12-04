@@ -30,6 +30,9 @@ function syncStatus(
   if (demo && source.provider.startsWith("awish")) {
     return { status: "neutral", text: "Avstängt i demon" };
   }
+  // Köp som Awish saknar, räknade från saldot: fylls av Awish-synken när Awish missar order.
+  // Inga nya order är det normala (Awish registrerar allt), inte ett tecken på gammal data.
+  if (source.provider === "awish_stock_gap") return { status: "neutral", text: "Från saldot" };
   if (source.status === "error") return { status: "critical", text: "Fel" };
   if (source.status === "paused") return { status: "offline", text: "Pausad" };
   if (!source.latestOrderAt) {

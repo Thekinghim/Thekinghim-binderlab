@@ -35,6 +35,11 @@
  *   "Produktbyte A3: A → B") och en ny titels pack dras därifrån, och bytet loggas i
  *   product_swaps. Då stämmer räkningen av den gamla titeln med väntat saldo (inget svinn).
  *   Aldrig vid första läsningen och aldrig när automaten väntar på en sändning.
+ * - Saknade köp (./stock-gap, docs/berakningar.md): är Awish lägre än det väntade saldot efter
+ *   orderna (och orderna lästes färdigt i körningen, `detectGaps`) skapas en preliminär
+ *   order per saknat pack i datakällan "Saknade köp (från saldot)", före inventeringarna.
+ *   Orderns försäljningshändelse förklarar minskningen, så ingen inventering skrivs för
+ *   titeln. Aldrig för en demo, vid första läsningen, vid byten eller väntande sändningar.
  * - stock_locations.awish_synced_at sätts, så att Lager vet att saldot är känt.
  * - Kapaciteten per titel (fyllnadsgraden) skrivs till machine_slot_capacity
  *   (./slot-capacity).
@@ -63,6 +68,12 @@ import {
   webIdsVerifiedAt,
 } from "./health";
 import { classifySwaps, swapNote, type ProductSwap } from "./product-swap";
+import {
+  detectStockGaps,
+  STOCK_GAP_SOURCE_NAME,
+  stockGapExternalId,
+  type StockGap,
+} from "./stock-gap";
 import { awishRefillNote, refillDeductions } from "./refill-deduction";
 import { webStockFallback, type StockFallback } from "./stock-web-fallback";
 
@@ -166,6 +177,8 @@ export interface AwishStockSummary {
   readonly counts: number;
   /** Pack som drogs ur vårt lager för påfyllningar som Awish visade. */
   readonly warehouseOut?: number;
+  /** Preliminära order för köp som Awish saknar (./stock-gap). */
+  readonly missingSales?: number;
   /** Nya titlar från okända varor. */
   readonly titlesCreated: number;
   /** Automater som inte gick att läsa eller spara. */
@@ -195,6 +208,8 @@ export interface MachineStockResult {
   readonly swaps?: number;
   /** Titlar vars pris i automaten ändrades (machine_sale_prices, målandelen). */
   readonly pricesChanged?: number;
+  /** Preliminära order för köp som Awish saknar (./stock-gap). */
+  readonly missingSales?: number;
 }
 
 /**
@@ -334,6 +349,11 @@ export async function applyMachineStock(
     machineId: string;
     products: readonly AwishProduct[];
     at: Date;
+    /**
+     * Räkna saknade köp (./stock-gap): bara när orderna lästes färdigt i samma körning
+     * (sync.ts). Uppdatera i Fyll på läser inga order och räknar inget.
+     */
+    detectGaps?: boolean;
   },
 ): Promise<MachineStockResult> {
   const org = input.organizationId;
@@ -412,6 +432,22 @@ export async function applyMachineStock(
       f.channels += g.slotCount;
       f.empty += g.emptySlots;
       fill.set(titleId, f);
+    }
+
+    // Målandelen och saknade köp: priset per titel i automaten (varans pris i Awish).
+    const pricesByTitle = new Map<string, number[]>();
+    for (const p of input.products) {
+      if (!p.goodName || !p.goodPriceOre) continue;
+      const titleId = byKey.get(goodKey(p.goodName));
+      if (!titleId) continue;
+      const list = pricesByTitle.get(titleId) ?? [];
+      list.push(p.goodPriceOre);
+      pricesByTitle.set(titleId, list);
+    }
+    const salePrices = new Map<string, number>();
+    for (const [titleId, list] of pricesByTitle) {
+      const common = commonSalePrice(list);
+      if (common) salePrices.set(titleId, common.priceOre);
     }
 
     const levels = await query<{ title_id: string; quantity: number; last_counted_at: unknown }>(
@@ -495,6 +531,56 @@ export async function applyMachineStock(
       });
     }
 
+    // Saknade köp (./stock-gap): en preliminär order per pack, före inventeringarna. Orderns
+    // försäljningshändelse (−1) sänker saldot till Awish antal, så ingen inventering skrivs
+    // för titeln och ingen påfyllning kan räknas (Awish är aldrig högre än saldot här).
+    let missingSales = 0;
+    if (input.detectGaps && syncedBefore) {
+      const gaps = await findGaps(tx, {
+        org,
+        machineId: input.machineId,
+        syncedBefore,
+        wanted,
+        fill,
+        levels,
+        salePrices,
+        excluded: new Set([
+          ...unsent,
+          ...createdIds,
+          ...swaps.flatMap((w) => [w.fromTitleId, w.toTitleId]),
+          ...classified.renamed.flatMap((r) => [r.fromTitleId, r.toTitleId]),
+        ]),
+        machineWaiting: classified.deferred.length > 0,
+      });
+      if (gaps.length > 0) {
+        missingSales = await writeStockGaps(tx, {
+          org,
+          machineId: input.machineId,
+          locationId: location.id,
+          gapFrom: location.synced,
+          at,
+          gaps,
+          names: new Map(groups.map((g) => [byKey.get(g.key)!, g.name])),
+        });
+        if (missingSales > 0) {
+          // Saldot efter de nya försäljningshändelserna (inventeringen nedan jämför med det).
+          const after = await query<{ title_id: string; quantity: number }>(
+            tx,
+            sql`select title_id, quantity from public.stock_levels
+                where organization_id = ${org}::uuid and location_id = ${location.id}::uuid
+                  and title_id in (${sql.join(
+                    gaps.map((g) => sql`${g.titleId}::uuid`),
+                    sql`, `,
+                  )})`,
+          );
+          for (const r of after) {
+            const l = level.get(r.title_id);
+            if (l) level.set(r.title_id, { ...l, quantity: r.quantity });
+          }
+        }
+      }
+    }
+
     const counts: { titleId: string; quantity: number }[] = [];
     for (const [titleId, w] of wanted) {
       const l = level.get(titleId);
@@ -560,22 +646,8 @@ export async function applyMachineStock(
       });
     }
 
-    // Målandelen: priset per titel i automaten (varans pris i Awish). En titel utan känt pris
+    // Målandelen: priset per titel i automaten (salePrices ovan). En titel utan känt pris
     // behåller det sparade; en titel som inte längre står i automaten tas bort.
-    const pricesByTitle = new Map<string, number[]>();
-    for (const p of input.products) {
-      if (!p.goodName || !p.goodPriceOre) continue;
-      const titleId = byKey.get(goodKey(p.goodName));
-      if (!titleId) continue;
-      const list = pricesByTitle.get(titleId) ?? [];
-      list.push(p.goodPriceOre);
-      pricesByTitle.set(titleId, list);
-    }
-    const salePrices = new Map<string, number>();
-    for (const [titleId, list] of pricesByTitle) {
-      const common = commonSalePrice(list);
-      if (common) salePrices.set(titleId, common.priceOre);
-    }
     const pricesChanged = await writeMachineSalePrices(tx, {
       organizationId: org,
       machineId: input.machineId,
@@ -605,11 +677,143 @@ export async function applyMachineStock(
       skipped: null,
       ...(heldBack > 0 ? { heldBack } : {}),
       ...(pricesChanged.length > 0 ? { pricesChanged: pricesChanged.length } : {}),
+      ...(missingSales > 0 ? { missingSales } : {}),
       ...(swaps.length > 0 ? { swaps: swaps.length } : {}),
       ...(classified.renamed.length > 0 ? { renamed: classified.renamed.length } : {}),
       ...(classified.deferred.length > 0 ? { swapsDeferred: classified.deferred.length } : {}),
     };
   });
+}
+
+/**
+ * Saknade köp i en automat (./stock-gap). Läser om organisationen är en demo (då aldrig)
+ * och priset i automaten för titlar utan pris i läsningen (machine_sale_prices).
+ */
+async function findGaps(
+  tx: Tx,
+  input: {
+    org: string;
+    machineId: string;
+    syncedBefore: boolean;
+    wanted: ReadonlyMap<string, { units: number }>;
+    fill: ReadonlyMap<string, { capacity: number }>;
+    levels: ReadonlyArray<{ title_id: string; quantity: number; last_counted_at: unknown }>;
+    salePrices: ReadonlyMap<string, number>;
+    excluded: ReadonlySet<string>;
+    machineWaiting: boolean;
+  },
+): Promise<StockGap[]> {
+  const [org] = await query<{ is_demo: boolean }>(
+    tx,
+    sql`select is_demo from public.organizations where id = ${input.org}::uuid`,
+  );
+  if (!org || org.is_demo) return [];
+  const levels = new Map(
+    input.levels.map((l) => [
+      l.title_id,
+      { quantity: Number(l.quantity), counted: l.last_counted_at !== null },
+    ]),
+  );
+  // Bara titlar som sjunkit behöver ett pris.
+  const dropped = [...input.wanted].filter(([titleId, w]) => {
+    const l = levels.get(titleId);
+    return l !== undefined && l.counted && w.units < l.quantity;
+  });
+  if (dropped.length === 0) return [];
+  const stored = new Map(
+    (
+      await query<{ title_id: string; price_ore: string | number }>(
+        tx,
+        sql`select title_id::text as title_id, price_ore from public.machine_sale_prices
+            where organization_id = ${input.org}::uuid and machine_id = ${input.machineId}::uuid`,
+      )
+    ).map((r) => [r.title_id, Number(r.price_ore)]),
+  );
+  return detectStockGaps({
+    enabled: true,
+    syncedBefore: input.syncedBefore,
+    machineWaiting: input.machineWaiting,
+    excluded: input.excluded,
+    levels,
+    titles: dropped.map(([titleId, w]) => ({
+      titleId,
+      units: w.units,
+      capacity: input.fill.get(titleId)?.capacity ?? 0,
+      priceOre: input.salePrices.get(titleId) ?? stored.get(titleId) ?? null,
+    })),
+  });
+}
+
+/** Datakällan "Saknade köp (från saldot)" för organisationen; skapas första gången. */
+export async function stockGapSourceId(tx: Tx, org: string): Promise<string> {
+  const find = async () =>
+    (
+      await query<{ id: string }>(
+        tx,
+        sql`select id::text as id from public.data_sources
+            where organization_id = ${org}::uuid and provider = 'awish_stock_gap'`,
+      )
+    )[0]?.id;
+  const found = await find();
+  if (found) return found;
+  // Namnet kan (i teorin) vara upptaget av en annan datakälla: då med ett tillägg.
+  for (const name of [STOCK_GAP_SOURCE_NAME, `${STOCK_GAP_SOURCE_NAME} · Awish`]) {
+    await tx.execute(
+      sql`insert into public.data_sources (organization_id, provider, name, source_timezone)
+          select o.id, 'awish_stock_gap', ${name}, o.timezone
+          from public.organizations o where o.id = ${org}::uuid
+          on conflict do nothing`,
+    );
+    const id = await find();
+    if (id) return id;
+  }
+  throw new Error("Datakällan för saknade köp kunde inte skapas.");
+}
+
+/**
+ * Preliminära order för saknade köp: en per pack, med tiden för läsningen, priset i automaten
+ * och betalsättet kort (Awish missar köp med kort; kontanter finns inte i automaterna).
+ * Ordernumret är bestämt av läsningen (stockGapExternalId), så en omkörning skapar inget nytt.
+ * Returnerar antalet nya order.
+ */
+async function writeStockGaps(
+  tx: Tx,
+  input: {
+    org: string;
+    machineId: string;
+    locationId: string;
+    gapFrom: unknown;
+    at: string;
+    gaps: readonly StockGap[];
+    names: ReadonlyMap<string, string>;
+  },
+): Promise<number> {
+  const from =
+    input.gapFrom instanceof Date ? input.gapFrom : new Date(String(input.gapFrom ?? ""));
+  if (!Number.isFinite(from.getTime()) || from.getTime() > Date.parse(input.at)) return 0;
+  const sourceId = await stockGapSourceId(tx, input.org);
+  const rows = input.gaps.flatMap((g) =>
+    Array.from({ length: g.missing }, (_, i) => ({
+      external_id: stockGapExternalId(input.locationId, g.titleId, input.at, i),
+      raw_title: (input.names.get(g.titleId) ?? "Okänd vara").slice(0, 200),
+      title_id: g.titleId,
+      amount_ore: g.priceOre,
+    })),
+  );
+  const inserted = await query<{ id: string }>(
+    tx,
+    sql`insert into public.orders
+          (organization_id, data_source_id, external_id, raw_title, title_id, ordered_at,
+           amount_ore, payment_method, machine_id, source_hash, stock_gap_from)
+        select ${input.org}::uuid, ${sourceId}::uuid, r.external_id, r.raw_title, r.title_id,
+               ${input.at}::timestamptz, r.amount_ore, 'Card', ${input.machineId}::uuid,
+               md5(r.external_id), ${from.toISOString()}::timestamptz
+        from jsonb_to_recordset(${JSON.stringify(rows)}::jsonb)
+          as r(external_id text, raw_title text, title_id uuid, amount_ore bigint)
+        on conflict (organization_id, data_source_id, external_id) do nothing
+        returning id`,
+  );
+  return inserted.length;
 }
 
 /** Högsta antal fack som sparas per automat (stock_locations.awish_channels). */
@@ -950,6 +1154,11 @@ export async function syncSourceStock(
      * första felet räcker för att gå till webbpanelen.
      */
     interactive?: boolean;
+    /**
+     * Orderna lästes färdigt i samma körning: räkna saknade köp (./stock-gap). Bara synken
+     * (sync.ts); Uppdatera i Fyll på läser inga order.
+     */
+    detectGaps?: boolean;
   },
 ): Promise<AwishStockSummary> {
   const fallback =
@@ -1023,6 +1232,7 @@ export async function syncSourceStock(
   let viaWeb = 0;
   let counts = 0;
   let warehouseOut = 0;
+  let missingSales = 0;
   let titlesCreated = 0;
   let failed = 0;
   let deferred = 0;
@@ -1116,6 +1326,7 @@ export async function syncSourceStock(
         machineId: m.machine_id,
         products,
         at: opts.now(),
+        detectGaps: opts.detectGaps === true,
       });
       if (r.skipped === null) {
         read += 1;
@@ -1123,6 +1334,7 @@ export async function syncSourceStock(
       }
       counts += r.counts;
       warehouseOut += r.warehouseOut;
+      missingSales += r.missingSales ?? 0;
       titlesCreated += r.titlesCreated;
     } catch (error) {
       if (error instanceof AwishApiError && error.kind === "budget") {
@@ -1208,6 +1420,7 @@ export async function syncSourceStock(
     failed,
     deferred,
     ...(viaWeb > 0 ? { viaWeb } : {}),
+    ...(missingSales > 0 ? { missingSales } : {}),
     ...(firstError ? { error: firstError } : {}),
     at: opts.now().toISOString(),
   };

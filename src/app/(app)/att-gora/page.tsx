@@ -33,6 +33,7 @@ import { NewMachinesFound, loadNewMachinesSafe } from "@/app/(app)/_nya-automate
 import { StartklarRow } from "@/app/(app)/_nya-automater/startklar-row";
 import { AwishExpiry } from "@/app/(app)/_awish/awish-expiry";
 import { loadAwishExpirySafe } from "@/server/awish/expiry-notice";
+import { loadMissingSalesTodaySafe } from "@/server/awish/stock-gap-notice";
 import { readyPackageFor } from "@/server/bokforing/stored";
 import { loadAdvisorStateFor } from "@/server/assistant/advisor/service";
 
@@ -100,7 +101,7 @@ export default async function TodoPage({
   // Rådgivarens förslag, bokföringen att ladda ner och nya automater (ägare och admin; tomt
   // för andra roller). Läses här en gång, så att rubriken räknar med raderna som visas.
   const viewer = organization ? { user, organization } : null;
-  const [advisor, ready, newMachines, awishExpiry, startklar] = viewer
+  const [advisor, ready, newMachines, awishExpiry, startklar, missingSales] = viewer
     ? await Promise.all([
         loadAdvisorStateFor(viewer, now),
         readyPackageFor(viewer).catch((error: unknown) => {
@@ -111,8 +112,10 @@ export default async function TodoPage({
         loadAwishExpirySafe(viewer, now),
         // Startklar: en ny automat har steg kvar (samma rad som menyns räknare och Hem).
         loadStartklarFor(viewer),
+        // Köp som Awish saknar i dag, räknade från saldot (samma rad som räknaren och Hem).
+        loadMissingSalesTodaySafe(viewer, now),
       ])
-    : [null, null, null, null, null];
+    : [null, null, null, null, null, 0];
 
   // Påfyllningsrutan räknar som Fyll på: fackens kapacitet och lagret automaten fylls på
   // från. Läses bara när det finns något att fylla på; fel ger rutan utan förslag.
@@ -158,6 +161,7 @@ export default async function TodoPage({
       newMachines: newMachines?.machines.length ?? 0,
       awishExpiry,
       startklar,
+      missingSales,
     }),
     dismissed: dismissed.map((d) => ({
       key: d.key,
