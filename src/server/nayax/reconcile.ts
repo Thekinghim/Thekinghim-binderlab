@@ -873,3 +873,108 @@ export async function nayaxCoversMachine(
   );
   return row?.ok === true;
 }
+
+/** Hur långt bakåt ett köp som Awish saldo inte visat räknas (påfyllning och Awish som kommer ikapp). */
+export const AWISH_CATCH_UP_DAYS = 7;
+
+/**
+ * Köp som Awish saldo (facken) inte har visat: ordern kommer från Nayax och ingen minskning i
+ * Awish saldo har förklarat den. Det gäller en Nayax-order som inte ersatte en preliminär order
+ * från saldot och inte fick titeln av en minskning (title_source 'drop'), en 'nayax-bild:…'-order,
+ * och Awishs sena order som ersatt en sådan Nayax-order (t44). `o` är ordern, `ds` dess källa.
+ */
+const UNSEEN_BY_AWISH = sql`(
+  (ds.provider::text = 'nayax' and not exists (
+     select 1 from public.orders g
+     where g.organization_id = o.organization_id and g.replaced_by_order_id = o.id
+       and g.external_id not like 'nayax-bild:%')
+   and not exists (
+     select 1 from public.nayax_transactions nt
+     where nt.organization_id = o.organization_id and nt.order_id = o.id
+       and nt.title_source = 'drop'))
+  or (ds.provider = 'awish_stock_gap' and o.external_id like 'nayax-bild:%')
+  or exists (
+     select 1 from public.orders n
+     join public.data_sources nd on nd.organization_id = n.organization_id and nd.id = n.data_source_id
+     where n.organization_id = o.organization_id and n.replaced_by_order_id = o.id
+       and nd.provider::text = 'nayax'
+       and not exists (
+         select 1 from public.orders g
+         where g.organization_id = n.organization_id and g.replaced_by_order_id = n.id
+           and g.external_id not like 'nayax-bild:%')
+       and not exists (
+         select 1 from public.nayax_transactions nt
+         where nt.organization_id = n.organization_id and nt.order_id = n.id
+           and nt.title_source = 'drop'))
+)`;
+
+/**
+ * Per titel på automatens plats: försäljningshändelser efter senaste inventeringen (de sänker
+ * saldot just nu), de senaste AWISH_CATCH_UP_DAYS dagarna, för köp som Awish saldo inte har visat (UNSEEN_BY_AWISH). Visar Awish fler
+ * pack än saldot är skillnaden upp till det antalet köp som Awish inte sett, ingen påfyllning
+ * (./../awish/stock.ts drar då inget ur vårt lager).
+ */
+export async function salesUnseenByAwish(
+  tx: Tx,
+  input: { org: string; locationId: string; at: Date },
+): Promise<Map<string, number>> {
+  const rows = await query<{ title_id: string; n: number }>(
+    tx,
+    sql`select e.title_id::text as title_id, count(*)::int as n
+        from public.stock_events e
+        join public.orders o on o.organization_id = e.organization_id and o.id = e.order_id
+        join public.data_sources ds on ds.organization_id = o.organization_id and ds.id = o.data_source_id
+        where e.organization_id = ${input.org}::uuid and e.location_id = ${input.locationId}::uuid
+          and e.kind = 'sale' and o.test_purchase_at is null and o.replaced_by_order_id is null
+          and e.occurred_at > ${input.at.toISOString()}::timestamptz
+                              - ${`${AWISH_CATCH_UP_DAYS} days`}::interval
+          and not exists (
+            select 1 from public.stock_events c
+            where c.organization_id = e.organization_id and c.location_id = e.location_id
+              and c.title_id = e.title_id and c.kind = 'count'
+              and (c.occurred_at, c.seq) > (e.occurred_at, e.seq))
+          and ${UNSEEN_BY_AWISH}
+        group by e.title_id`,
+  );
+  return new Map(rows.map((r) => [r.title_id, Number(r.n)]));
+}
+
+/**
+ * Per titel i automaten: räknade köp med titel som Awish saldo inte har visat (UNSEEN_BY_AWISH)
+ * och som en senare inventering (Awish stillastående antal) redan har skrivit över, de senaste
+ * AWISH_CATCH_UP_DAYS dagarna och efter senaste inventeringen i appen. Sjunker Awish saldo
+ * sedan för titeln är det Awish som kommer ikapp med köpen, inga nya köp: ./../awish/stock.ts
+ * skapar inga preliminära order för den delen (köpen räknas redan, från Nayax).
+ */
+export async function overwrittenSalesUnseenByAwish(
+  tx: Tx,
+  input: { org: string; machineId: string; locationId: string; at: Date },
+): Promise<Map<string, number>> {
+  const rows = await query<{ title_id: string; n: number }>(
+    tx,
+    sql`select o.title_id::text as title_id, count(*)::int as n
+        from public.orders o
+        join public.data_sources ds on ds.organization_id = o.organization_id and ds.id = o.data_source_id
+        left join public.stock_events e
+          on e.organization_id = o.organization_id and e.order_id = o.id and e.kind = 'sale'
+        where o.organization_id = ${input.org}::uuid and o.machine_id = ${input.machineId}::uuid
+          and o.title_id is not null and o.test_purchase_at is null
+          and o.replaced_by_order_id is null
+          and o.ordered_at <= ${input.at.toISOString()}::timestamptz
+          and o.ordered_at > ${input.at.toISOString()}::timestamptz
+                             - ${`${AWISH_CATCH_UP_DAYS} days`}::interval
+          and (e.id is null or exists (
+            select 1 from public.stock_events c
+            where c.organization_id = e.organization_id and c.location_id = e.location_id
+              and c.title_id = e.title_id and c.kind = 'count'
+              and (c.occurred_at, c.seq) > (e.occurred_at, e.seq)))
+          and not exists (
+            select 1 from public.stock_events m
+            where m.organization_id = o.organization_id and m.location_id = ${input.locationId}::uuid
+              and m.title_id = o.title_id and m.kind = 'count' and m.source is null
+              and m.occurred_at >= o.ordered_at)
+          and ${UNSEEN_BY_AWISH}
+        group by o.title_id`,
+  );
+  return new Map(rows.map((r) => [r.title_id, Number(r.n)]));
+}

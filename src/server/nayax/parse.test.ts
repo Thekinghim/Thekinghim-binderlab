@@ -176,6 +176,30 @@ describe("parseNayaxFile", () => {
     expect(r.warnings).toEqual([]);
   });
 
+  it("svensk rubrik för ursprungligt id: återbetalningen gäller köpet den pekar på", async () => {
+    for (const header of [
+      "Ursprungligt transaktions-ID",
+      "Ursprungligt transaktionsid",
+      "Ursprunglig transaktion",
+      "Original Transaction ID",
+    ]) {
+      const r = await parseNayaxFile(
+        enc(
+          `Transaktions-ID;${header};Automat;Avräknat belopp;Transaktionsdatum;Status\n` +
+            "1;;BL-001;79,00;2026-12-04 10:00:00;Settled\n" +
+            "2;1;BL-001;-79,00;2026-12-04 10:05:00;Refunded\n",
+        ),
+      );
+      expect(
+        r.sales.map((s) => [s.transactionId, s.kind, s.refundOf]),
+        header,
+      ).toEqual([
+        ["1", "sale", null],
+        ["2", "refund", "1"],
+      ]);
+    }
+  });
+
   it("DTM med tab, AM/PM och statuskolumn: inte avräknade och återbetalade räknas inte som köp", async () => {
     const r = await parseNayaxFile(enc(DTM_TAB));
     expect(r.sales.map((s) => [s.transactionId, s.kind])).toEqual([

@@ -459,7 +459,9 @@ en väntande preliminär order i fönstret ovan (via `t45_stock_gap_replace`, ti
 en ny order i datakällan "Nayax". Kommer Awishs order senare ersätter den Nayax-ordern (`t44_nayax_replace`, samma
 mekanism: `replaced_by_order_id` och `test_purchase_at`, händelsen tas bort). Har Lynx hämtat köpen de senaste
 10 minuterna och är automaten kopplad skapas inga preliminära order där. En Nayax-order utan titel drar inget ur
-lagret förrän saldot sjunker för en titel med samma pris; då får den titeln i stället för en ny preliminär order.
+lagret förrän saldot sjunker för en titel med samma pris; då får den titeln i stället för en ny preliminär order. Köp från Nayax som
+Awish saldo inte har visat (stillastående fack) dras inte ur vårt lager som "Awish-påfyllning", och när Awish saldo
+senare kommer ikapp blir minskningen inga nya preliminära order (`docs/nayax.md`, Lagret).
 
 ### Preliminärt saldo (tillfälligt, medan Awish inte registrerar köp)
 

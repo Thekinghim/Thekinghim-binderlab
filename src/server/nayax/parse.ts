@@ -95,7 +95,13 @@ export const FIELD_ALIASES: Readonly<Record<NayaxField, readonly string[]>> = {
     "transaktionsnummer",
     "transaktion",
   ],
-  originalTransactionId: ["originaltransactionid", "ursprungligtransaktionsid"],
+  originalTransactionId: [
+    "originaltransactionid",
+    "ursprungligttransaktionsid",
+    "ursprungligtransaktionsid",
+    "ursprungligtransaktion",
+    "ursprungligttransaktionsnummer",
+  ],
   machineId: ["machineid", "nayaxmachineid", "maskinid", "automatid"],
   machineName: [
     "machinename",

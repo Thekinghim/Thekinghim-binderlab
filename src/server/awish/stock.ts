@@ -79,7 +79,13 @@ import {
 } from "./stock-gap";
 import { awishRefillNote, refillDeductions } from "./refill-deduction";
 import { webStockFallback, type StockFallback } from "./stock-web-fallback";
-import { claimUntitledNayaxOrders, nayaxCoversMachine } from "@/server/nayax/reconcile";
+import {
+  AWISH_CATCH_UP_DAYS,
+  claimUntitledNayaxOrders,
+  nayaxCoversMachine,
+  overwrittenSalesUnseenByAwish,
+  salesUnseenByAwish,
+} from "@/server/nayax/reconcile";
 
 type Row = Record<string, unknown>;
 
@@ -496,7 +502,12 @@ export async function applyMachineStock(
         })
       : { swaps: [], deferred: [], renamed: [] };
     const swaps = classified.swaps;
-    // Påfyllning enligt Awish: ökningen dras ur vårt lager (./refill-deduction).
+    // Påfyllning enligt Awish: ökningen dras ur vårt lager (./refill-deduction). Köp från Nayax
+    // som Awish saldo inte har visat (stillastående fack) har sänkt saldot: den delen av
+    // skillnaden är ingen påfyllning (docs/nayax.md).
+    const unseen = syncedBefore
+      ? await salesUnseenByAwish(tx, { org, locationId: location.id, at: new Date(at) })
+      : new Map<string, number>();
     const deductions = refillDeductions({
       syncedBefore,
       levels: new Map(
@@ -505,7 +516,9 @@ export async function applyMachineStock(
           { quantity: Number(l.quantity), counted: l.last_counted_at !== null },
         ]),
       ),
-      awish: new Map([...wanted].map(([titleId, w]) => [titleId, w.units])),
+      awish: new Map(
+        [...wanted].map(([titleId, w]) => [titleId, w.units - (unseen.get(titleId) ?? 0)]),
+      ),
     });
     const moving = swaps.filter((w) => w.returned > 0 || w.taken > 0);
     // Automatens "Fylls på från" (ett aktivt eget lager), annars standardlagret.
@@ -603,6 +616,36 @@ export async function applyMachineStock(
             : 0;
           claimed += n;
           if (g.missing - n > 0) remaining.push({ ...g, missing: g.missing - n });
+        }
+        // Awish kommer ikapp: köp från Nayax som Awish saldo inte visade (och som Awish
+        // stillastående antal skrev över) förklarar minskningen. De räknas redan, så ingen
+        // preliminär order skapas för dem; köp utan titel med samma pris får titeln (docs/nayax.md).
+        if (remaining.length > 0) {
+          const behind = await overwrittenSalesUnseenByAwish(tx, {
+            org,
+            machineId: input.machineId,
+            locationId: location.id,
+            at: new Date(at),
+          });
+          for (let i = remaining.length - 1; i >= 0; i--) {
+            const g = remaining[i]!;
+            let missing = g.missing - Math.min(g.missing, behind.get(g.titleId) ?? 0);
+            if (missing > 0) {
+              const n = await claimUntitledNayaxOrders(tx, {
+                org,
+                machineId: input.machineId,
+                titleId: g.titleId,
+                priceOre: g.priceOre,
+                from: new Date(new Date(at).getTime() - AWISH_CATCH_UP_DAYS * 86_400_000),
+                at: new Date(at),
+                limit: missing,
+              });
+              claimed += n;
+              missing -= n;
+            }
+            if (missing > 0) remaining[i] = { ...g, missing };
+            else remaining.splice(i, 1);
+          }
         }
         const nayaxCovers =
           remaining.length > 0 &&

@@ -90,6 +90,17 @@ Köpet räknas och dras ur lagret en gång. **Stängd månad:** Nayax-ordern st�
   automaten kopplad skapar Awish-synken inga "saknade köp från saldot" där (Nayax har dem). Skillnaden blir en
   vanlig inventering. Med bara filuppladdning skapas preliminära order som förut, och filen ersätter dem.
 - Stängda månader ändras aldrig: en ny order i en stängd månad blir en sen order som alla andra.
+- **Köp som Awish saldo inte har visat** (`UNSEEN_BY_AWISH` i `reconcile.ts`): en Nayax-order som inte ersatte en
+  preliminär order från saldot och inte fick titeln av en minskning, en `nayax-bild:…`-order, och Awishs sena order
+  som ersatt en sådan Nayax-order. Står Awish fack still (som sedan 2026-12-04) visar Awish fler pack än saldot
+  efter de köpen. Två regler i Awish-synken (`src/server/awish/stock.ts`), båda de senaste 7 dagarna
+  (`AWISH_CATCH_UP_DAYS`):
+  - **Ingen påhittad påfyllning:** skillnaden upp till antalet sådana köp efter senaste inventeringen
+    (`salesUnseenByAwish`) dras inte ur vårt lager som "Awish-påfyllning". Inventeringen skrivs som förut (Awish
+    antal; "Preliminärt saldo" i `docs/berakningar.md` visar saldot minus köpen).
+  - **Awish kommer ikapp:** sjunker Awish saldo senare för titeln förklaras minskningen först av sådana köp som en
+    inventering redan skrivit över (`overwrittenSalesUnseenByAwish`), sedan av Nayax-köp utan titel med samma pris
+    (de får titeln). Bara resten blir preliminära order. Köpen räknas alltså en gång.
 
 ## Nayax API (Lynx), automatiskt
 
@@ -132,3 +143,8 @@ Lynx Token. Lynx API kan behöva slås på av Nayax support för kontot.
 - En preliminär order från saldot som Nayax inte har (under en period Nayax täcker) tas inte bort automatiskt; den
   räknas och visas i sammanfattningen.
 - En titel gissad från priset kan bli fel om två varor byter pris.
+- "Awish kommer ikapp" förbrukar inte köpen: inom 7 dagar förklarar samma köp från Nayax en senare minskning av
+  samma titel i automaten igen, så att ingen preliminär order skapas för den. Köpet kommer då med nästa fil eller
+  Lynx-hämtning (Nayax är facit), inte från saldot.
+- Fylls automaten på medan Awish saldo står still och köp från Nayax väntar, dras bara skillnaden utöver köpen ur
+  vårt lager.
