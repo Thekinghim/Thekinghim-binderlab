@@ -431,6 +431,7 @@ export function buildLagerModel(input: LagerModelInput): LagerModel {
       lastRestockedAt: row?.lastRestockedAt ?? null,
       retired: isRetired,
       alertAt: alertAt.get(k) ?? null,
+      ...(known && row?.unregistered ? { unregistered: row.unregistered } : {}),
     };
   };
 

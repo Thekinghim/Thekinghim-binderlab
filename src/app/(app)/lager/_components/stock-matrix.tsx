@@ -2,10 +2,12 @@
 
 import { useState } from "react";
 
+import { PreliminaryBadge } from "@/components/stock/preliminary-badge";
 import { Icon } from "@/components/ui/icon";
 import { StatusGlyph } from "@/components/ui/status-tag";
 import { cn } from "@/lib/cn";
 import { formatInt, MISSING } from "@/lib/format";
+import { preliminaryHint } from "@/lib/preliminary-stock";
 
 import {
   codeText,
@@ -194,6 +196,11 @@ function Cell({
       : cell.retired
         ? `${title.name} i ${machine.code}: ${packs(cell.onHand)}. Utgår ur sortimentet, fylls inte på.`
         : `${title.name} i ${machine.code}: ${packs(cell.onHand)}, ${daysLeftLong(cell, windowDays)}. Status ${STATUS_LABEL[cell.status]}.`;
+  // TILLFÄLLIGT (Preliminärt saldo): antalet är saldot minus köp som Awish inte registrerat.
+  const fullLabel =
+    cell.stocked && cell.known && cell.unregistered
+      ? `${label} Preliminärt: ${preliminaryHint(cell.unregistered)}`
+      : label;
   const body =
     cell.stocked && !cell.known ? (
       // Ingen inventering och inget från Awish: aldrig "tom", bara okänt.
@@ -204,6 +211,7 @@ function Cell({
     ) : cell.stocked && cell.retired ? (
       // Utgången titel: säljs ut, ingen status och ingen signal (design.md §3).
       <>
+        <PreliminaryBadge unregistered={cell.unregistered} />
         <span className="tnum text-v2-lg leading-none font-[650] text-v2-mute">
           {formatInt(cell.onHand)}
         </span>
@@ -211,6 +219,7 @@ function Cell({
       </>
     ) : cell.stocked ? (
       <>
+        <PreliminaryBadge unregistered={cell.unregistered} />
         <span className="flex w-full flex-wrap items-baseline justify-end gap-x-2">
           <span className="text-v2-xs text-v2-mute">{daysLeftText(cell)}</span>
           <span className="tnum text-v2-lg leading-none font-[650]">{formatInt(cell.onHand)}</span>
@@ -244,7 +253,7 @@ function Cell({
   if (!canRegister) {
     return (
       <div className={cls}>
-        <span className="sr-only">{label}</span>
+        <span className="sr-only">{fullLabel}</span>
         <span aria-hidden className="contents">
           {body}
         </span>
@@ -258,7 +267,7 @@ function Cell({
         cls,
         "transition-colors duration-150 hover:bg-v2-hover focus-visible:-outline-offset-2",
       )}
-      aria-label={`${label} Registrera påfyllning eller inventering.`}
+      aria-label={`${fullLabel} Registrera påfyllning eller inventering.`}
       onClick={() => onSelect(machine, title, cell)}
     >
       {body}

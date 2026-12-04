@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import { PACE_WINDOW_DAYS } from "@/analytics/fleet-status";
+import { PreliminaryBadge } from "@/components/stock/preliminary-badge";
 import { ButtonLink } from "@/components/v2/button";
 import { MachineGlyph, glyphStatusOf } from "@/components/v2/machine-glyph";
 import { PackImage } from "@/components/v2/pack-image";
@@ -23,6 +24,8 @@ export interface HeroRefill {
   readonly onHand: number;
   /** Kapaciteten från Awish, annars null. */
   readonly capacity: number | null;
+  /** TILLFÄLLIGT (Preliminärt saldo): köp som Awish inte registrerat, annars utelämnat. */
+  readonly unregistered?: number;
 }
 
 /**
@@ -229,6 +232,12 @@ function RefillCard({ refill }: { refill: readonly HeroRefill[] }) {
                     : r.capacity
                       ? ` · plats för ${formatInt(r.capacity)}`
                       : ""}
+                  {r.unregistered ? (
+                    <>
+                      {" "}
+                      <PreliminaryBadge unregistered={r.unregistered} />
+                    </>
+                  ) : null}
                 </small>
                 {f !== null ? (
                   <span className="v2-track mh-bar" aria-hidden="true">

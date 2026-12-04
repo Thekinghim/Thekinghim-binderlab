@@ -21,6 +21,11 @@ import { businessToday, type Viewer } from "@/server/data/core/loaders";
 import { queryRefillSources, type RefillSources } from "@/server/data/core/places";
 import { mysteryBatchSql } from "@/server/data/core/queries";
 import { FIELD_REFILL_ROLES } from "@/server/data/field-refills";
+import { preliminaryQuantity } from "@/domain/preliminary-stock";
+import {
+  canSeePreliminaryStock,
+  queryUnregisteredSales,
+} from "@/server/data/core/preliminary-stock";
 import { cityLabel, storeNameLabel } from "@/lib/format";
 import { machineLookOf, type MachineLook } from "@/lib/machine-look";
 import { queryResponsibles } from "@/server/data/team";
@@ -159,7 +164,7 @@ function cleanChannels(raw: unknown): Record<string, string> | null {
 }
 
 export async function loadFillDataFor(viewer: Viewer, now: Date = new Date()): Promise<FillData> {
-  await requireRoleFor(viewer.user, viewer.organization.id, FIELD_REFILL_ROLES);
+  const role = await requireRoleFor(viewer.user, viewer.organization.id, FIELD_REFILL_ROLES);
   const orgId = viewer.organization.id;
   const today = businessToday(now, viewer.organization.timezone);
   const yesterday = addDays(today, -1);
@@ -274,6 +279,11 @@ export async function loadFillDataFor(viewer: Viewer, now: Date = new Date()): P
       queryFillRecipes(tx, orgId),
       queryAwishPending(tx, orgId),
     ]);
+    // TILLFÄLLIGT: köp som Awish inte registrerat (Preliminärt saldo). Efter de andra
+    // frågorna: den går i en egen savepoint i transaktionen.
+    const unregisteredSales = canSeePreliminaryStock(role)
+      ? await queryUnregisteredSales(tx, orgId)
+      : [];
 
     const storeOf = new Map(placements.map((p) => [p.machineId, p.storeName]));
     const byLocation = new Map(
@@ -287,9 +297,20 @@ export async function loadFillDataFor(viewer: Viewer, now: Date = new Date()): P
     const home = new Map(
       Object.entries(sources.defaultPlaceId ? (sources.stock[sources.defaultPlaceId] ?? {}) : {}),
     );
+    // TILLFÄLLIGT (Preliminärt saldo): automatens saldo minus köp som Awish inte registrerat,
+    // så att "fyll på" räknas från det preliminära antalet.
+    const unregistered = new Map<string, number>();
+    for (const g of unregisteredSales) {
+      const machineId = byLocation.get(g.locationId);
+      if (!machineId || g.unregistered <= 0) continue;
+      const k = pairKey(machineId, g.titleId);
+      unregistered.set(k, (unregistered.get(k) ?? 0) + g.unregistered);
+    }
     for (const l of levels) {
       const machineId = byLocation.get(l.locationId);
-      if (machineId) machineStock.set(pairKey(machineId, l.titleId), Number(l.quantity));
+      if (!machineId) continue;
+      const k = pairKey(machineId, l.titleId);
+      machineStock.set(k, preliminaryQuantity(Number(l.quantity), unregistered.get(k) ?? 0));
     }
     const sold = new Map<string, number>();
     for (const r of sales) {
@@ -329,6 +350,7 @@ export async function loadFillDataFor(viewer: Viewer, now: Date = new Date()): P
       mystery: new Map(
         titles.flatMap((t) => (t.batch === null ? [] : [[t.id, Number(t.batch)] as const])),
       ),
+      unregistered,
     });
     return {
       machines: list,

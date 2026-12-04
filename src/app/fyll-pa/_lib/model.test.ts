@@ -840,3 +840,52 @@ describe("påminnelsen om att starta om automaten", () => {
     expect(needsRestartReminder(retried, ["m2"], ["m1"])).toBe(false);
   });
 });
+
+describe("Preliminärt saldo (tillfälligt)", () => {
+  const fill = [{ title_id: T1, units: 10, capacity: 12, channels: 1, empty: 0 }];
+
+  it("förslaget räknas från det preliminära saldot, och raden har köpen", () => {
+    const [m] = fillMachines(
+      input({
+        machines: [machine("m1", "BL-001", fill)],
+        // Saldot 10 minus 3 köp som Awish inte registrerat (data.ts drar av dem).
+        machineStock: new Map([[pairKey("m1", T1), 7]]),
+        home: new Map([[T1, 50]]),
+        unregistered: new Map([[pairKey("m1", T1), 3]]),
+      }),
+    );
+    const row = m!.rows.find((r) => r.titleId === T1)!;
+    expect(row.now).toBe(7);
+    expect(row.suggested).toBe(5);
+    expect(row.unregistered).toBe(3);
+  });
+
+  it("utan köp: inget preliminärt på raden", () => {
+    const [m] = fillMachines(
+      input({
+        machines: [machine("m1", "BL-001", fill)],
+        machineStock: new Map([[pairKey("m1", T1), 10]]),
+        home: new Map([[T1, 50]]),
+      }),
+    );
+    expect(m!.rows[0]!.unregistered).toBeUndefined();
+    expect(m!.rows[0]!.suggested).toBe(2);
+  });
+
+  it("en påfyllning eller inventering i appen tar bort det preliminära", () => {
+    const machines = fillMachines(
+      input({
+        machines: [machine("m1", "BL-001", fill)],
+        machineStock: new Map([[pairKey("m1", T1), 7]]),
+        home: new Map([[T1, 50]]),
+        unregistered: new Map([[pairKey("m1", T1), 3]]),
+      }),
+    );
+    const refilled = applyAdjustments(machines, {}, [
+      { machineId: "m1", titleId: T1, quantity: 2, fromWarehouse: false },
+    ]);
+    expect(refilled.machines[0]!.rows[0]!).toMatchObject({ now: 9, unregistered: 0 });
+    const counted = applyAdjustments(machines, {}, [], new Map([[pairKey("m1", T1), 6]]));
+    expect(counted.machines[0]!.rows[0]!).toMatchObject({ now: 6, unregistered: 0 });
+  });
+});

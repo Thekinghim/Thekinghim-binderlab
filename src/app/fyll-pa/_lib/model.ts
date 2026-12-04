@@ -76,6 +76,12 @@ export interface FillInput {
   readonly sold?: ReadonlyMap<string, number>;
   /** Mystery packs: titelns id → pack per omgång (gällande innehåll). */
   readonly mystery?: ReadonlyMap<string, number>;
+  /**
+   * TILLFÄLLIGT (Preliminärt saldo, src/lib/preliminary-stock.ts): köp som Awish inte
+   * registrerat, som nycklar som machineStock. `machineStock` är då redan saldot minus köpen;
+   * antalet visas bara vid raden ("Preliminärt").
+   */
+  readonly unregistered?: ReadonlyMap<string, number>;
 }
 
 /** Fönstret för försäljningstakten (hela dagar t.o.m. i går), som Att göra. */
@@ -106,6 +112,11 @@ export interface FillRow {
   readonly status: RowStatus;
   /** Mystery pack: pack per omgång (fylls bara på när facket är tomt), annars null. */
   readonly batchSize?: number | null;
+  /**
+   * TILLFÄLLIGT (Preliminärt saldo): köp som Awish inte registrerat. `now` är då saldot minus
+   * köpen. Utelämnat = inget preliminärt.
+   */
+  readonly unregistered?: number;
 }
 
 export interface FillMachine {
@@ -344,6 +355,7 @@ export function machineRows(machine: FillMachineInput, input: FillInput): FillRo
     const home = input.home.get(titleId) ?? 0;
     const sold = Math.max(0, input.sold?.get(key) ?? 0);
     const batchSize = mysteryBatch(input.mystery?.get(titleId));
+    const unregistered = input.machineStock.has(key) ? (input.unregistered?.get(key) ?? 0) : 0;
     rows.push({
       titleId,
       name,
@@ -357,6 +369,7 @@ export function machineRows(machine: FillMachineInput, input: FillInput): FillRo
       sold,
       status: rowStatus(now, sold, capacity, batchSize),
       ...(batchSize !== null ? { batchSize } : {}),
+      ...(unregistered > 0 ? { unregistered } : {}),
     });
   }
   return rows.sort(rowOrder);
@@ -542,6 +555,9 @@ export function applyAdjustments(
             ? 0
             : r.emptySlots,
         status: rowStatus(now, r.sold, r.capacity, r.batchSize ?? null),
+        // TILLFÄLLIGT (Preliminärt saldo): en påfyllning eller inventering i appen speglar
+        // verkligheten, så antalet är inte längre preliminärt.
+        ...(counted !== undefined || plus !== 0 ? { unregistered: 0 } : {}),
       };
     });
     if (!changed) return m;
