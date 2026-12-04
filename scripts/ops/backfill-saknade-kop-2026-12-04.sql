@@ -91,6 +91,10 @@ with
              (select sp.price_ore from public.machine_sale_prices sp
                where sp.organization_id = '1f155038-480f-46c8-ab4d-9c5b281c3854'::uuid
                  and sp.machine_id = h.machine_id and sp.title_id = h.title_id),
+             -- Titelns pris i en annan automat (samma pris i alla automater i dag).
+             (select max(sp.price_ore) from public.machine_sale_prices sp
+               where sp.organization_id = '1f155038-480f-46c8-ab4d-9c5b281c3854'::uuid
+                 and sp.title_id = h.title_id),
              (select mode() within group (order by o.amount_ore) from public.orders o
                where o.organization_id = '1f155038-480f-46c8-ab4d-9c5b281c3854'::uuid
                  and o.machine_id = h.machine_id and o.title_id = h.title_id
