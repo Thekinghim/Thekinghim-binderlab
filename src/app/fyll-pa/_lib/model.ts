@@ -555,9 +555,10 @@ export function applyAdjustments(
             ? 0
             : r.emptySlots,
         status: rowStatus(now, r.sold, r.capacity, r.batchSize ?? null),
-        // TILLFÄLLIGT (Preliminärt saldo): en påfyllning eller inventering i appen speglar
-        // verkligheten, så antalet är inte längre preliminärt.
-        ...(counted !== undefined || plus !== 0 ? { unregistered: 0 } : {}),
+        // TILLFÄLLIGT (Preliminärt saldo): en inventering i appen speglar verkligheten, så
+        // antalet är inte längre preliminärt. En påfyllning är ett tillägg till det
+        // preliminära antalet, som förblir preliminärt.
+        ...(counted !== undefined ? { unregistered: 0 } : {}),
       };
     });
     if (!changed) return m;

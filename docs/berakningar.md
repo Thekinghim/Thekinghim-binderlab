@@ -464,7 +464,8 @@ N köp. Siffran är Awish saldo minus köpen från Nayax." Fyll på räknar för
 Ett köp räknas (`public.preliminary_stock_gaps`, `src/domain/preliminary-stock.ts`) när ordern är `nayax-bild:…`
 eller i en `nayax`-källa, har automat och titel, inte är testköp eller ersatt av Awishs order, är lagd efter stoppet
 (`PRELIMINARY_STOCK_SINCE`), en inventering har skrivit över dess försäljningshändelse (eller den saknar en), och
-ingen inventering eller påfyllning gjord i appen ligger vid eller efter köpet. Synkens egna saknade köp
+ingen inventering gjord i appen ligger vid eller efter köpet (så länge Awish-synken inte skrivit över den med ett
+annat antal; en påfyllning är ett tillägg och nollställer inget). Synkens egna saknade köp
 (`saldo:…`) räknas aldrig: Awish antal efter dem är redan lägre. Stängs av med `PRELIMINARY_STOCK_ENABLED` i
 `src/lib/preliminary-stock.ts`.
 

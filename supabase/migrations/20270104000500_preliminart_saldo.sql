@@ -18,8 +18,10 @@
 -- - ordern är lagd från p_since (när Awish slutade registrera köp),
 -- - saldot inte redan har räknat bort den: ordern saknar försäljningshändelse, eller en
 --   inventering (vilken som helst) ligger efter händelsen och har skrivit över den,
--- - ingen inventering eller påfyllning gjord i appen (source null, performed_by satt) ligger
---   vid eller efter ordern: den speglar redan verkligheten.
+-- - ingen inventering gjord i appen (kind 'count', source null, performed_by satt) ligger
+--   vid eller efter ordern: den speglar verkligheten. Det gäller bara så länge Awish-synken
+--   inte skrivit över den med ett annat antal (Awish stillastående antal, saldot är då åter
+--   för högt med köpen). En påfyllning i appen är ett tillägg och nollställer inget.
 --
 -- Saknade köp som synken själv skapar ('saldo:…') räknas aldrig: Awish antal efter dem är
 -- redan lägre. Bara antal, inga belopp. Ägare, admin, påfyllare och läsare (42501 annars):
@@ -74,16 +76,29 @@ begin
             and (c.occurred_at, c.seq) > (se.occurred_at, se.seq)
         )
       )
-      -- Ingen inventering eller påfyllning i appen vid eller efter köpet.
+      -- Ingen inventering i appen vid eller efter köpet som saldot fortfarande bygger på.
+      -- En påfyllning är ett tillägg (+N), inte ett räknat antal: köpen före den saknas
+      -- fortfarande. En inventering som Awish-synken skrivit över med ett annat antal
+      -- (Awish stillastående antal) speglar inte längre saldot.
       and not exists (
         select 1 from public.stock_events m
         where m.organization_id = o.organization_id
           and m.location_id = l.id
           and m.title_id = o.title_id
-          and m.kind in ('count', 'refill')
+          and m.kind = 'count'
           and m.source is null
           and m.performed_by is not null
           and m.occurred_at >= o.ordered_at
+          and not exists (
+            select 1 from public.stock_events a
+            where a.organization_id = m.organization_id
+              and a.location_id = m.location_id
+              and a.title_id = m.title_id
+              and a.kind = 'count'
+              and a.source = 'awish'
+              and (a.occurred_at, a.seq) > (m.occurred_at, m.seq)
+              and a.quantity <> m.quantity
+          )
       )
     group by l.id, o.title_id;
 end

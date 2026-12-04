@@ -7,6 +7,7 @@
  *   order i andra källor och order före stoppet räknas inte,
  * - ett köp efter senaste inventeringen (saldot har redan dragit det) räknas inte,
  * - en inventering i appen (performed_by satt, source null) nollställer: bara köp efter den,
+ *   tills Awish-synken skriver över den med ett annat antal; en påfyllning nollställer inget,
  * - preliminärt = saldot − köpen, minst 0 (withPreliminary),
  * - roller: ägare, admin, påfyllare och läsare får antalen; butik nekas (42501).
  */
@@ -56,6 +57,8 @@ describe("Preliminärt saldo", () => {
   let machineId: string;
   let t1: string;
   let t2: string;
+  let t3: string;
+  let t4: string;
 
   beforeAll(async () => {
     owner = await createUser();
@@ -90,6 +93,8 @@ describe("Preliminärt saldo", () => {
         ).id;
       t1 = await title("Surging Sparks");
       t2 = await title("Black Bolt");
+      t3 = await title("Prismatic Evolutions");
+      t4 = await title("Destined Rivals");
       const source = async (provider: string, name: string) =>
         (
           await one<{ id: string }>(
@@ -150,6 +155,25 @@ describe("Preliminärt saldo", () => {
       await count(t2, 4, at("15:30"), owner.id); // inventering i appen
       await order(gap, "nayax-bild:t2-2", t2, at("15:45"));
       await count(t2, 4, at("16:00"));
+
+      // Titel 3: en påfyllning i appen är ett tillägg (+5), inte en inventering: saldot är
+      // fortfarande för högt med köpet före den.
+      await count(t3, 10, at("13:00"));
+      await order(gap, "nayax-bild:t3-1", t3, at("14:00"));
+      await count(t3, 10, at("15:00"));
+      await tx.execute(sql`
+        insert into public.stock_events
+          (organization_id, location_id, title_id, kind, quantity, occurred_at, performed_by)
+        values (${orgId}::uuid, ${locationId}::uuid, ${t3}::uuid, 'refill', 5,
+                ${at("15:30")}::timestamptz, ${owner.id}::uuid)`);
+
+      // Titel 4: inventering i appen (9) som Awish-synken skriver över med Awish stillastående
+      // 10: köpet före inventeringen saknas igen i saldot.
+      await count(t4, 10, at("13:00"));
+      await order(gap, "nayax-bild:t4-1", t4, at("14:00"));
+      await count(t4, 10, at("15:00"));
+      await count(t4, 9, at("15:30"), owner.id);
+      await count(t4, 10, at("16:00"));
     });
   });
 
@@ -164,9 +188,11 @@ describe("Preliminärt saldo", () => {
     expect(replaced.external_id).toBe("nayax-bild:4");
     const gaps = await gapsAs(owner);
     const by = Object.fromEntries(gaps.map((g) => [g.titleId, g]));
-    expect(gaps).toHaveLength(2);
+    expect(gaps).toHaveLength(4);
     expect(by[t1]).toEqual({ locationId, titleId: t1, unregistered: 2 });
     expect(by[t2]).toEqual({ locationId, titleId: t2, unregistered: 1 });
+    expect(by[t3]).toEqual({ locationId, titleId: t3, unregistered: 1 });
+    expect(by[t4]).toEqual({ locationId, titleId: t4, unregistered: 1 });
   });
 
   it("preliminärt = saldot − köpen", async () => {
@@ -186,6 +212,9 @@ describe("Preliminärt saldo", () => {
     const prelim = Object.fromEntries(out.map((r) => [r.titleId, r.onHand]));
     expect(prelim[t1]).toBe(7);
     expect(prelim[t2]).toBe(3);
+    // Titel 3: 10 + 5 påfyllda − köpet. Titel 4: Awish 10 − köpet (= inventeringen i appen).
+    expect([book[t3], prelim[t3]]).toEqual([15, 14]);
+    expect([book[t4], prelim[t4]]).toEqual([10, 9]);
   });
 
   it("tiden för stoppet styr vilka köp som räknas", async () => {
@@ -203,7 +232,7 @@ describe("Preliminärt saldo", () => {
   it("påfyllare, admin och läsare får antalen; butik och andra organisationer nekas", async () => {
     for (const role of ["refiller", "admin", "viewer"] as const) {
       const u = await createMember(orgId, role);
-      expect((await gapsAs(u)).length, role).toBe(2);
+      expect((await gapsAs(u)).length, role).toBe(4);
     }
     const storeRow = await one<{ id: string }>(
       db(),

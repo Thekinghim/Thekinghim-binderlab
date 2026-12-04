@@ -872,7 +872,7 @@ describe("Preliminärt saldo (tillfälligt)", () => {
     expect(m!.rows[0]!.suggested).toBe(2);
   });
 
-  it("en påfyllning eller inventering i appen tar bort det preliminära", () => {
+  it("en inventering i appen tar bort det preliminära, en påfyllning (ett tillägg) inte", () => {
     const machines = fillMachines(
       input({
         machines: [machine("m1", "BL-001", fill)],
@@ -884,7 +884,7 @@ describe("Preliminärt saldo (tillfälligt)", () => {
     const refilled = applyAdjustments(machines, {}, [
       { machineId: "m1", titleId: T1, quantity: 2, fromWarehouse: false },
     ]);
-    expect(refilled.machines[0]!.rows[0]!).toMatchObject({ now: 9, unregistered: 0 });
+    expect(refilled.machines[0]!.rows[0]!).toMatchObject({ now: 9, unregistered: 3 });
     const counted = applyAdjustments(machines, {}, [], new Map([[pairKey("m1", T1), 6]]));
     expect(counted.machines[0]!.rows[0]!).toMatchObject({ now: 6, unregistered: 0 });
   });
