@@ -353,6 +353,11 @@ export async function applyMachineStock(
     products: readonly AwishProduct[];
     at: Date;
     /**
+     * När läsningen av facken började (före anropet till Awish). En sändning till Awish som
+     * loggades senare kan saknas i läsningen (changedInAppSince). Standard: `at`.
+     */
+    readStartedAt?: Date;
+    /**
      * Räkna saknade köp (./stock-gap): bara när orderna lästes färdigt i samma körning
      * (sync.ts). Uppdatera i Fyll på läser inga order och räknar inget.
      */
@@ -565,6 +570,7 @@ export async function applyMachineStock(
             locationId: location.id,
             synced: location.synced,
             at,
+            readStartedAt: (input.readStartedAt ?? input.at).toISOString(),
             levels: level,
             fill,
           })),
@@ -767,6 +773,8 @@ async function findGaps(
  * Titlar vars saldo på automatens plats ändrats i appen sedan förra läsningen: allt utom
  * försäljning (orderna) och Awishs egna inventeringar, t.ex. påfyllning, justering, inventering
  * eller flytt. Awish kanske inte visar ändringen än, så en skillnad där är ingen försäljning.
+ * En ändring räknas efter sin tid (occurred_at) eller när den sparades (created_at): en
+ * påfyllning från Fyll på offline sparas senare med tiden då den gjordes.
  *
  * Undantag: en sändning till Awish gick fram ('awish_push' i automation_log) efter titelns
  * senaste ändring i appen. Sändningen höjer facken till vårt saldo (./web-push, sänker
@@ -783,6 +791,7 @@ async function changedInAppSince(
     locationId: string;
     synced: unknown;
     at: string;
+    readStartedAt: string;
     levels: ReadonlyMap<string, { quantity: number }>;
     fill: ReadonlyMap<string, { capacity: number }>;
   },
@@ -796,8 +805,16 @@ async function changedInAppSince(
           from public.stock_events e
           where e.organization_id = ${input.org}::uuid and e.location_id = ${input.locationId}::uuid
             and e.kind <> 'sale' and e.source is distinct from 'awish'
-            and e.occurred_at > ${since.toISOString()}::timestamptz
-            and e.occurred_at <= ${input.at}::timestamptz
+            and (
+              (e.occurred_at > ${since.toISOString()}::timestamptz
+               and e.occurred_at <= ${input.at}::timestamptz)
+              -- Sparad efter förra läsningen men med en tidigare tid (Fyll på offline): också
+              -- en ändring. Förra läsningens transaktion satte platsens updated_at.
+              or e.created_at > (
+                select l.updated_at from public.stock_locations l
+                where l.organization_id = ${input.org}::uuid and l.id = ${input.locationId}::uuid
+              )
+            )
           group by e.title_id
         )
         select c.title_id::text as title_id,
@@ -807,7 +824,8 @@ async function changedInAppSince(
                    and a.machine_id = ${input.machineId}::uuid
                    and a.kind = 'awish_push'
                    and a.created_at > c.last_change
-                   and a.occurred_at <= ${input.at}::timestamptz
+                   -- Loggad innan läsningen började: Awish svar har sändningen med.
+                   and a.occurred_at < ${input.readStartedAt}::timestamptz
                ) as pushed,
                exists (
                  select 1 from public.mystery_recipes r
@@ -1346,6 +1364,7 @@ export async function syncSourceStock(
       break;
     }
     try {
+      const readStartedAt = opts.now();
       let products: AwishProduct[] | null = null;
       let web = false;
       /** Båda vägarna svarade tomt (Open API och webbpanelen). */
@@ -1412,6 +1431,7 @@ export async function syncSourceStock(
         machineId: m.machine_id,
         products,
         at: opts.now(),
+        readStartedAt,
         detectGaps:
           opts.detectGaps === true &&
           !nonSaleVendSince(

@@ -330,6 +330,27 @@ describe("4 december: Awish saknar 7 av 15 köp", () => {
     expect(await mismatches()).toEqual([]);
   });
 
+  it("en påfyllning från Fyll på offline (sparad nu, med en tid före förra läsningen) blir inget köp", async () => {
+    // Prismatic Evolution i BL-002: +2 gjordes 16:02 men sparas först efter läsningen 16:10, och
+    // når aldrig Awish. Saldot blir 2 högre än Awish utan att något sålts.
+    const pe = await one<{ id: string }>(
+      db(),
+      sql`select id from public.titles where organization_id = ${orgId}::uuid and name = 'Prismatic Evolution'`,
+    );
+    await asUser(owner, (tx) =>
+      tx.execute(
+        sql`select * from public.register_refill_once(${orgId}::uuid, ${randomUUID()}::uuid,
+              ${machineIds["2"]!}::uuid, ${pe.id}::uuid, 2, true,
+              '2026-12-04T16:02:00Z'::timestamptz, null, null)`,
+      ),
+    );
+    now = new Date("2026-12-04T16:15:00Z");
+    const r = await run();
+    expect(r.stock?.missingSales).toBeUndefined();
+    expect(await day()).toEqual({ n: 15, kr: 1911, gaps: 7, gap_kr: 1068, replaced: 7 });
+    expect(await mismatches()).toEqual([]);
+  });
+
   it("en sammanslagning av titeln ger ingen ny försäljningshändelse för en ersatt order", async () => {
     const mystery = await one<{ id: string }>(
       db(),
