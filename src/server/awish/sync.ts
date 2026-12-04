@@ -221,6 +221,8 @@ export interface AwishLastRun {
     payTime: string | null;
     machineId: string;
   }>;
+  /** Felsökning (tillfälligt): order per automat och order efter den nyaste i listan. */
+  probe?: Array<{ q: string; r: string }>;
 }
 
 export interface AwishSyncResult {
@@ -613,6 +615,7 @@ export async function syncAwishSource(
 
   // Orderna som Awish skickade i den här körningen (för lastRun.newest).
   let seenOrders: AwishGrpcOrder[] = [];
+  const probe: Array<{ q: string; r: string }> = [];
   const finish = async (
     result: Omit<AwishSyncResult, "organizationId" | "dataSourceId" | "skipped">,
     paging: SyncCursor,
@@ -652,6 +655,7 @@ export async function syncAwishSource(
         : {}),
       ...(extra.steps && Object.keys(extra.steps).length > 0 ? { steps: extra.steps } : {}),
       ...(newest.length > 0 ? { newest } : {}),
+      ...(probe.length > 0 ? { probe } : {}),
     };
     const state: AwishSyncState = {
       v: 1,
@@ -957,6 +961,34 @@ export async function syncAwishSource(
       webExpiry: fallback.merchantExpiry,
     });
     if (merchant !== null) steps.merchant = merchant;
+
+    // Felsökning (tillfälligt, högst 8 s): finns order som inte står i listan?
+    try {
+      const probeUntil = clock() + 8_000;
+      const short = { timeoutMs: 3_000, attempts: 1 };
+      const show = (o: AwishGrpcOrder | null) =>
+        o ? `${o.id} ${o.status} ${o.amount} ${o.payTime ?? "-"} m${o.machineId}` : "null";
+      for (const m of ["10219", "10234", "10235", "10236"]) {
+        if (clock() > probeUntil) break;
+        try {
+          const res = await api.orders({ currentPage: 1, perPage: 3, machineIds: [m] }, short);
+          probe.push({ q: `machine ${m}`, r: res.items.map(show).join(" | ") || "tom" });
+        } catch (e) {
+          probe.push({ q: `machine ${m}`, r: `fel ${kindOf(e)}` });
+        }
+      }
+      const top = Math.max(0, ...seenOrders.map((o) => Number(o.id)).filter(Number.isFinite));
+      for (let id = top + 1; id <= top + 40 && clock() < probeUntil; id += 1) {
+        try {
+          const o = await api.order(String(id));
+          if (o) probe.push({ q: `order ${id}`, r: show(o) });
+        } catch (e) {
+          if (id <= top + 3) probe.push({ q: `order ${id}`, r: `fel ${kindOf(e)}` });
+        }
+      }
+    } catch {
+      // Felsökningen får aldrig stoppa synken.
+    }
 
     if (ordersError !== null || !collected || !outcome) {
       return finish(
