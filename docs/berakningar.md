@@ -421,7 +421,7 @@ inventeringarna. Varje order får sin försäljningshändelse (−1, triggern `t
 blir exakt Awish och ingen inventering skrivs för titeln. Uttaget för påfyllning (Awish högre än saldot) räknas på
 saldot före läsningen och påverkas aldrig: här är Awish lägre.
 
-**När Awishs order kommer senare** (`20270104000100_saknade_kop.sql`, triggern `t45_stock_gap_replace` på
+**När Awishs order kommer senare** (`20270104000100_saknade_kop.sql` med rättningarna i `20270104000200_saknade_kop_rattningar.sql`, triggern `t45_stock_gap_replace` på
 `orders`, gäller alla vägar in: synken, importen, CSV, koppling i kön). En riktig order som får automat och titel
 ersätter den äldsta väntande preliminära ordern med samma automat och titel där orderns tid ligger i
 `[stock_gap_from − 10 min, ordered_at + 10 min]`. I samma transaktion:

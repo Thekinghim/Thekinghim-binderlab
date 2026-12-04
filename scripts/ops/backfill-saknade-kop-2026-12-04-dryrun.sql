@@ -5,7 +5,7 @@
 -- En rad per preliminär order (7 pack): automat, titel, Awish-inventeringen som sänkte
 -- saldot (tid och antal), orderns tid och pris, ordernumret och om ordern redan finns.
 -- Kontrollera: 7 rader, träffar = 1 på varje rad, pris satt, summan 1 068 kr (sista raden).
--- Kör via Supabase management API (SQL). Kräver migreringarna 20270104000000 och 20270104000100.
+-- Kör via Supabase management API (SQL). Kräver migreringarna 20270104000000, 20270104000100 och 20270104000200.
 -- =============================================================================
 
 with

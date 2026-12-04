@@ -38,6 +38,9 @@ begin
   ) then
     raise exception 'Migreringen 20270104000100_saknade_kop.sql är inte körd.';
   end if;
+  if pg_get_functiondef('private.orders_sync_sale_event()'::regprocedure) not like '%replaced_by_order_id%' then
+    raise exception 'Migreringen 20270104000200_saknade_kop_rattningar.sql är inte körd.';
+  end if;
   if not exists (
     select 1 from public.organizations o
     where o.id = '1f155038-480f-46c8-ab4d-9c5b281c3854'::uuid and not o.is_demo
