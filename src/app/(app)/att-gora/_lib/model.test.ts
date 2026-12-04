@@ -449,7 +449,11 @@ describe("buildPage", () => {
       }).map((e) => [e.key, e.title, e.level]),
     ).toEqual([
       ["awish-expiry", "Awish-kontot går ut", "soon"],
-      ["stock-gap", "Awish saknar 7\u00a0köp i dag - räknade från saldot", "soon"],
+      [
+        "stock-gap",
+        "Awish saknar 7\u00a0köp i dag - räknade från saldot. Läs in köpen från Nayax",
+        "soon",
+      ],
     ]);
     expect(extraTodos({ bokforingMonth: null, newMachines: 0, missingSales: 0 })).toEqual([]);
   });

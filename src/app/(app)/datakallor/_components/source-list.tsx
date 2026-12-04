@@ -33,6 +33,8 @@ function syncStatus(
   // Köp som Awish saknar, räknade från saldot: fylls av Awish-synken när Awish missar order.
   // Inga nya order är det normala (Awish registrerar allt), inte ett tecken på gammal data.
   if (source.provider === "awish_stock_gap") return { status: "neutral", text: "Från saldot" };
+  // Köp från Nayax: fylls bara när Awish missar köp (fil eller Lynx API).
+  if (source.provider === "nayax") return { status: "neutral", text: "Från Nayax" };
   if (source.status === "error") return { status: "critical", text: "Fel" };
   if (source.status === "paused") return { status: "offline", text: "Pausad" };
   if (!source.latestOrderAt) {

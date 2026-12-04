@@ -453,6 +453,14 @@ från saldot.
 79 kr vid 15:35, saldot 4 − 2 = 2 = Awish, ingen inventering. 15:40 kommer Awishs order (köpt 15:33): den äldsta
 preliminära ersätts, försäljningen är 2 × 79 kr (en preliminär + en riktig), saldot fortfarande 2.
 
+**Köp från Nayax** (`docs/nayax.md`). Kortläsarens köp läses in från en fil (Datakällor → Nayax) eller Lynx API.
+Ett avräknat köp som Awish har (samma automat, samma belopp, högst 3 min isär) ger inget nytt. Annars ersätter det
+en väntande preliminär order i fönstret ovan (via `t45_stock_gap_replace`, titeln från den preliminära), eller blir
+en ny order i datakällan "Nayax". Kommer Awishs order senare ersätter den Nayax-ordern (`t44_nayax_replace`, samma
+mekanism: `replaced_by_order_id` och `test_purchase_at`, händelsen tas bort). Har Lynx hämtat köpen de senaste
+10 minuterna och är automaten kopplad skapas inga preliminära order där. En Nayax-order utan titel drar inget ur
+lagret förrän saldot sjunker för en titel med samma pris; då får den titeln i stället för en ny preliminär order.
+
 ### Vårt lager (centrallagret)
 
 Vårt eget lager har en egen flik, **Vårt lager** (`/vart-lager`, ägare, admin och läsare; ägare och admin skriver).

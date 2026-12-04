@@ -12,7 +12,8 @@ const EXTRA_HREF: Record<string, string> = {
   "awish-expiry": "/datakallor",
   "new-machines": "/att-gora",
   bokforing: "/ekonomi?vy=bokforing",
-  "stock-gap": "/order",
+  // Awish saknar köp: läs in köpen från Nayax (Datakällor → Nayax).
+  "stock-gap": "/datakallor#nayax",
 };
 
 /** Raderna utanför reglerna som Hem visar dem, med samma texter som Att göra. */

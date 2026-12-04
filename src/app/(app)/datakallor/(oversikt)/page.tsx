@@ -17,6 +17,7 @@ import { AwishCard } from "../_components/awish-card";
 import { AwishHealthPanel } from "../_components/awish-health-panel";
 import { ImportLog } from "../_components/import-log";
 import { MachineQueue } from "../_components/machine-queue";
+import { NayaxCard } from "../_components/nayax-card";
 import { SourceList } from "../_components/source-list";
 import { UploadPanel } from "../_components/upload-panel";
 import { formatWhen, plural } from "../_lib/display";
@@ -25,6 +26,7 @@ import { loadAwishHealthPanelFor } from "../_lib/awish-health-load";
 import { loadDatakallorFor } from "../_lib/service";
 import { currentViewer } from "../_lib/session";
 import { loadAwishPanelFor } from "@/server/awish/manage";
+import { loadNayaxPanelFor } from "@/server/nayax/manage";
 import { DEMO_MESSAGES, isDemoFor } from "@/server/demo/guard";
 import { loadAwishExpirySafe } from "@/server/awish/expiry-notice";
 import { AwishExpiry } from "@/app/(app)/_awish/awish-expiry";
@@ -53,11 +55,12 @@ export const maxDuration = 60;
 export default async function DatakallorPage() {
   await requireRoute("datakallor");
   const viewer = await currentViewer();
-  const [data, awish, demo, awishExpiry] = await Promise.all([
+  const [data, awish, demo, awishExpiry, nayax] = await Promise.all([
     loadDatakallorFor(viewer),
     loadAwishPanelFor(viewer),
     isDemoFor(viewer.user, viewer.organization.id),
     loadAwishExpirySafe(viewer),
+    loadNayaxPanelFor(viewer),
   ]);
   // Om Awish krånglar: hälsan per väg (null vid fel eller utan Awish-nycklar: döljs).
   const awishHealth = awish.source?.credentials
@@ -125,6 +128,14 @@ export default async function DatakallorPage() {
             <CsvLink />
           </section>
         )}
+
+        {/* Nayax (kortläsaren): facit för betalda köp när Awish missar order (docs/nayax.md). */}
+        <section aria-labelledby="nayax-rubrik" className="flex scroll-mt-24 flex-col gap-3">
+          <h2 id="nayax-rubrik" className="sr-only">
+            Nayax
+          </h2>
+          <NayaxCard data={nayax} demo={demo} timeZone={data.timeZone} now={data.now} />
+        </section>
 
         <OpenOnHash id="ladda-upp" />
         <FoldCard

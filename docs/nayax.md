@@ -1,0 +1,128 @@
+# Nayax: köpen från kortläsaren
+
+Awish registrerar inte alla köp (sedan 4 dec. 2026). Kortläsaren (Nayax) drar pengarna för varje köp, så Nayax
+är facit för **betalda** köp. Appen läser in köpen från Nayax och lägger till dem som Awish saknar, utan att
+räkna något köp två gånger. Awish är fortfarande källan för saldot i facken och för titeln.
+
+Koden: `src/server/nayax/` (`parse.ts` filen, `match.ts` avstämningen, `reconcile.ts` inläsningen,
+`lynx.ts`/`lynx-sync.ts` API:t, `manage.ts` behörighet). Databasen: `20270105000000_nayax_kalla.sql` och
+`20270105000100_nayax.sql`.
+
+## Ladda upp en fil (ägare och admin, också från telefonen)
+
+**Datakällor → kortet "Nayax (kortläsaren)" → "Ladda upp köp från Nayax" → välj filen → "Läs in köpen".**
+Raden "Awish saknar N köp i dag" på Hem och i Att göra länkar hit (`/datakallor#nayax`).
+
+I Nayax Core: Reports → Transactions (eller Dynamic Transaction Monitor) → välj period → Export → Excel eller CSV.
+
+- **Format:** `.xlsx` eller CSV (`.csv`, `.txt`, `.tsv`; avgränsare `,` `;` tab eller `|` gissas; UTF-8, UTF-16
+  eller Windows-1252). `.xls`, PDF och filer över 4 MB nekas med ett svenskt besked.
+- **Rubrikraden** söks bland de första 20 raderna (rubriker och rader över tabellen hoppas över). Engelska och
+  svenska namn, stora/små bokstäver och skiljetecken spelar ingen roll. Kolumnerna som används:
+  transaktions-id, automatens id/namn/serienummer/enhet, avräknat belopp (`Settlement Value`, annars `Paid`/
+  `Amount`/`Belopp`, sist auktoriserat belopp), valuta, tid (GMT-kolumnerna först, annars lokal tid i
+  organisationens tidszon), status, produkt (`Product(Name,Code)` delas i namn och fack), betalsätt.
+  Hela listan: `FIELD_ALIASES` i `parse.ts`.
+- **Belopp:** SEK, decimalkomma eller decimalpunkt, tusentalsavgränsare och "kr" tolereras.
+- **Datum:** dag först eller månad först avgörs en gång för hela filen; går det inte att avgöra antas dag först
+  och en varning visas.
+- **Bara avräknade köp räknas:** nekade, avbrutna och okända statusar, 0 kr, annan valuta än SEK och summarader
+  hoppas över (räknas i sammanfattningen). Saknas transaktions-id byggs ett ur automat, tid, belopp och ordning.
+- **Återbetalningar** (status refund/återbetald eller negativt belopp): köpet markeras som återbetalt och räknas
+  inte. Är köpet redan inläst och räknat visas det i sammanfattningen ("kontrollera dem i Order"); ordern ändras
+  inte automatiskt.
+- **Samma fil igen** (eller en överlappande period): varje transaktion sparas en gång per datakälla
+  (`nayax_transactions`, unik på transaktions-id). Sammanfattningen säger "N köp var redan inlästa".
+
+Sammanfattningen efter uppladdningen: nya köp och belopp, köp som fanns i Awish, köp som ersatte ett uppskattat köp
+från saldot, köp utan känd vara, köp som väntar på automat, återbetalda, uppskattade köp som Nayax inte har, rader
+som inte räknades.
+
+## Automaterna
+
+Nayax automater sparas i `source_machines` för datakällan "Nayax" (`provider = 'nayax'`, en per organisation).
+En ny automat kopplas automatiskt när den känns igen: automatens kod (t.ex. `BL-002`) i något av Nayax fält, Awishs
+maskinnummer i något fält, eller exakt samma namn. Annars väntar köpen i kön under **Koppla automater** på
+Datakällor; när automaten kopplas där stäms de väntande köpen av direkt.
+
+## Avstämningen (`match.ts`, `reconcile.ts`)
+
+För varje nytt avräknat köp med känd automat, i ordning:
+
+1. **Awishs order finns:** samma automat, samma belopp, högst 3 min isär, en mot en (närmast först). Inget nytt
+   skapas; köpet markeras `matched_awish`.
+2. **En preliminär order från saldot väntar** (datakällan "Saknade köp (från saldot)"): samma automat, tiden i
+   `[stock_gap_from − 10 min, ordered_at + 10 min]`, samma belopp eller samma titel (en annan känd titel räknas
+   inte). Nayax-köpet blir en order med den preliminära orderns titel och `t45_stock_gap_replace` ersätter den
+   preliminära (samma mekanism som när Awishs order kommer sent). Status `replaced_gap`.
+3. **Annars en ny order** i datakällan "Nayax" (`status = 'created'`), kort, beloppet och tiden från Nayax.
+
+**Titeln** (`title_source`): från Awishs order eller den preliminära ordern; annars produktnamnet i Nayax om det
+känns igen (titel eller alias); annars priset, men bara när exakt en titel har det priset i automaten
+(`machine_sale_prices`); annars ingen titel ("Okänd vara (Nayax)" i Order). En order utan titel räknas i
+försäljningen men drar inget ur lagret förrän Awishs saldo visar vilken vara det var: när saldot för en titel
+sjunker i automaten får den äldsta Nayax-ordern utan titel med samma pris (efter förra läsningen) titeln
+(`title_source = 'drop'`), i stället för en ny preliminär order.
+
+Avstämningen och Awish-synken tar samma rådgivande lås per organisation (`binderlab:nayax-match:<org>`), så de
+missar inte varandra.
+
+## När Awishs order kommer efter Nayax
+
+Triggern `t44_nayax_replace` på `orders` (alla vägar in: synken, CSV, kön): en Awish-order med automat som har
+samma belopp som en räknad Nayax-order i samma automat, högst 3 min isär (närmast först, en mot en), ersätter
+Nayax-ordern precis som en preliminär order från saldot: Nayax-ordern får `replaced_by_order_id` och
+`test_purchase_at` (räknas inte), dess försäljningshändelse tas bort och Awishs order (med titeln) drar packet.
+Köpet räknas och dras ur lagret en gång. **Stängd månad:** Nayax-ordern står kvar och Awishs sena order får
+`test_purchase_at` i stället.
+
+## Lagret
+
+- En Nayax-order med titel får sin försäljningshändelse (−1) vid Nayax tid (`t50_sale_event`), som alla order.
+- Ersätter den en preliminär order tas den preliminära händelsen bort (t45); en inventering mellan tiderna räknar
+  som förut.
+- **Inga preliminära order när Nayax täcker automaten:** har Lynx API hämtat köpen de senaste 10 minuterna och är
+  automaten kopplad skapar Awish-synken inga "saknade köp från saldot" där (Nayax har dem). Skillnaden blir en
+  vanlig inventering. Med bara filuppladdning skapas preliminära order som förut, och filen ersätter dem.
+- Stängda månader ändras aldrig: en ny order i en stängd månad blir en sen order som alla andra.
+
+## Nayax API (Lynx), automatiskt
+
+**Datakällor → Nayax (kortläsaren) → "Nayax API (automatiskt var femte minut)" → klistra in token → "Spara
+token" → "Testa anslutningen".**
+
+Token: Nayax Core → ditt namn uppe till höger → Account Settings → Security and Login → User Tokens → Add Token →
+Lynx Token. Lynx API kan behöva slås på av Nayax support för kontot.
+
+- Token sparas i Vault (`public.nayax_save_token`, ägare och admin; hemligheten `<org>/nayax:<datakälla>`). Bara
+  de fyra sista tecknen syns (`config.nayax.token.tokenLast4`). Servern läser den med
+  `private.nayax_read_token` (bara systemrollen).
+- Cron-rutten `/api/cron/awish` (var femte minut) hämtar först Nayax (högst 10 s): automaterna
+  (`GET /operational/v1/machines`, sidor om 100) och de senaste köpen per automat
+  (`GET /operational/v1/machines/{id}/lastSales`). Bara okända transaktions-id läses in, med samma avstämning som
+  filen. Sedan körs Awish-synken med resten av tiden.
+- Status i `data_sources.config.nayax.lynx`: `lastOkAt`, antal automater, eller `lastError`/`lastErrorKind`.
+  Efter 429 (för många anrop) väntar hämtningen 5 min. Felmeddelanden innehåller aldrig token.
+- "Hämta nu" kör samma hämtning direkt.
+- `NAYAX_LYNX_BASE_URL` (miljövariabel) byter adressen, för tester och en låtsasserver. Standard:
+  `https://lynx.nayax.com/operational`. Testerna använder `src/server/nayax/testing/fake-lynx.ts` och anropar
+  aldrig Nayax.
+
+## Vem ser vad
+
+- **Ägare och admin:** kortet på Datakällor, `nayax_transactions` (RLS), etiketten "Från Nayax" i Order (detaljvyn
+  säger att Awish saknade köpet, eller "Ersatt av Awish").
+- **Läsare:** etiketten i Order (läser order som förut), inte kortet eller transaktionerna.
+- **Påfyllare, butiker:** inget nytt. Butiken ser köpet som en vanlig försäljning i sin portal.
+- **Demo:** kortet säger att kopplingarna är avstängda; uppladdning, token och hämtning nekas.
+- Assistenten: kolumnen `fran_nayax` i `assistant.orders`.
+
+## Kända begränsningar
+
+- Exakta kolumnnamn i Nayax Core-exporten är inte bekräftade mot en riktig fil; tolkaren är tolerant och nekar med
+  ett svenskt besked när belopp eller tid/transaktions-id saknas.
+- Hur många köp `lastSales` returnerar, token-livslängd och Lynx gränser för anrop är okända. Hämtas köpen sällan
+  kan äldre köp missas; ladda då upp en fil för perioden.
+- En preliminär order från saldot som Nayax inte har (under en period Nayax täcker) tas inte bort automatiskt; den
+  räknas och visas i sammanfattningen.
+- En titel gissad från priset kan bli fel om två varor byter pris.

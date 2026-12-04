@@ -41,6 +41,10 @@ Supabase pg_cron (*/5 * * * *) → private.awish_cron_tick() → pg_net GET {APP
   preliminära (räknas en gång, dras ur lagret en gång). Antalet står i `lastRun.stock.missingSales`. Reglerna:
   `docs/berakningar.md`, avsnitt 8 (Saknade köp från saldot). Engångsskriptet för 4 dec. 2026:
   `scripts/ops/backfill-saknade-kop-2026-12-04.sql` (torrkörning: `...-dryrun.sql`).
+- **Nayax:** cron-rutten hämtar först köpen från Nayax Lynx API (högst 10 s, bara med sparad token), sedan körs
+  synken med resten av tiden. En Awish-order som kommer efter samma köp från Nayax ersätter Nayax-ordern
+  (`t44_nayax_replace`). Har Lynx hämtat de senaste 10 minuterna och automaten är kopplad skapas inga saknade köp
+  från saldot där; en Nayax-order utan titel får i stället titeln när saldot sjunker. Se `docs/nayax.md`.
 - **Påfyllning dras ur vårt lager:** visar en automat som redan har lästs fler pack av en titel än saldot (och
   titeln är räknad där) skriver synken i samma transaktion ett uttag ur centrallagret: `adjustment` med negativt
   antal, `source = 'awish'`, noteringen "Awish-påfyllning <kod> <butik>" (regeln i

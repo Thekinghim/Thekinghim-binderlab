@@ -491,6 +491,45 @@ export const ACTIONS: ActionSpec[] = [
     allowed: OP,
     args: () => [false],
   },
+  // Datakällor → Nayax (kortläsaren): fil, token för Lynx API i Vault, test och hämta nu.
+  {
+    module: "@/app/(app)/datakallor/nayax-actions",
+    name: "uploadNayaxFile",
+    allowed: OP,
+    args: () => {
+      const form = new FormData();
+      form.set(
+        "file",
+        new File(
+          [
+            "Transaction ID,Machine ID,Settlement Value,Machine Authorization Time\n1,942001,79,2026-12-04 14:00\n",
+          ],
+          "nayax.csv",
+          { type: "text/csv" },
+        ),
+      );
+      return [form];
+    },
+  },
+  {
+    module: "@/app/(app)/datakallor/nayax-actions",
+    name: "saveNayaxToken",
+    allowed: OP,
+    args: () => [{ token: "rodteam-lynx-token-0123456789" }],
+  },
+  {
+    module: "@/app/(app)/datakallor/nayax-actions",
+    name: "testNayaxConnection",
+    allowed: OP,
+    readOnly: true,
+    args: () => [],
+  },
+  {
+    module: "@/app/(app)/datakallor/nayax-actions",
+    name: "pollNayaxNow",
+    allowed: OP,
+    args: () => [],
+  },
   // Om Awish krånglar → "Testa reservvägen": läser facken via webbpanelen, sparar bara hälsan.
   {
     module: "@/app/(app)/datakallor/actions",

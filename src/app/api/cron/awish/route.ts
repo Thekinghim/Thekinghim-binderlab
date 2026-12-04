@@ -17,7 +17,7 @@ import { getServerEnv } from "@/lib/env";
 import { cronAuthorized } from "@/server/alerts/cron-auth";
 import { runOfflineAlerts } from "@/server/awish/offline-alerts";
 import { resolveAppBaseUrl } from "@/server/request-info";
-import { syncAllAwishSources } from "@/server/awish/sync";
+import { syncAllAwishSources, TIME_BUDGET_MS } from "@/server/awish/sync";
 import { pushRefillToAwish } from "@/server/awish/control/refill-push";
 import { retryPendingAwishPushesForAll } from "@/server/awish/web-service";
 import { publishAllDueCampaigns } from "@/server/campaigns/service";
@@ -27,6 +27,7 @@ import { CRON_JOBS, withCronMonitor } from "@/server/monitoring/cron-monitor";
 import { syncWatchAlertsForAll } from "@/server/monitoring/watch";
 import { invalidateUnpaidSettlements } from "@/server/settlements/cache";
 import { expireAppData } from "@/server/data/core";
+import { NAYAX_POLL_BUDGET_MS, pollAllNayaxSources } from "@/server/nayax/lynx-sync";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -129,9 +130,31 @@ export async function GET(request: Request): Promise<Response> {
   const allFailed = (r: Awaited<ReturnType<typeof syncAllAwishSources>>) =>
     r.sources.length > 0 && r.sources.every((s) => !s.ok);
   const db = await freshServiceDb();
+  // Nayax Lynx API (bara källor med en sparad token, docs/nayax.md): köpen från kortläsaren
+  // före Awish-synken, så att saldoläsningen ser dem och inga preliminära order skapas för
+  // köp som Nayax redan har. Med en egen tidsgräns; ett fel stoppar inte Awish-synken.
+  const nayax = await pollAllNayaxSources({
+    db,
+    deadlineAt: startedAt + NAYAX_POLL_BUDGET_MS,
+  }).catch((error: unknown) => {
+    console.error("[nayax] hämtningen", error instanceof Error ? error.name : "fel");
+    return null;
+  });
+  for (const org of new Set(
+    (nayax ?? [])
+      .filter((r) => (r.summary?.created ?? 0) + (r.summary?.replacedGap ?? 0) > 0)
+      .map((r) => r.organizationId),
+  )) {
+    invalidateUnpaidSettlements(org);
+  }
   const result = await withCronMonitor(
     CRON_JOBS.awish,
-    () => syncAllAwishSources({ db }),
+    // Awishs tidsgräns räknas från körningens start (Nayax tog en del av den).
+    () =>
+      syncAllAwishSources({
+        db,
+        timeBudgetMs: Math.max(20_000, TIME_BUDGET_MS - (Date.now() - startedAt)),
+      }),
     (r) => !allFailed(r),
   );
   // Vakten, före utskicken nedan så att ett nytt larm går ut i samma körning: hämtningen
@@ -206,6 +229,15 @@ export async function GET(request: Request): Promise<Response> {
         historyDone: s.historyDone,
       })),
       campaigns: campaigns ? { shown: campaigns.shown, failed: campaigns.failed } : null,
+      nayax: nayax
+        ? nayax.map((r) => ({
+            id: r.dataSourceId,
+            ok: r.ok,
+            skipped: r.skipped,
+            fetched: r.fetched,
+            new: (r.summary?.created ?? 0) + (r.summary?.replacedGap ?? 0),
+          }))
+        : null,
       pushRetry,
       watch,
       salePush,

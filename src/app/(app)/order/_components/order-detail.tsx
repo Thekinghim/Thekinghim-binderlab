@@ -24,6 +24,7 @@ import {
   type TestPurchaseStep,
   STOCK_GAP_LABEL,
   STOCK_GAP_REPLACED_TAG,
+  NAYAX_LABEL,
 } from "../_lib/test-purchase";
 import type { OrderDetail } from "../_lib/types";
 
@@ -34,6 +35,7 @@ const PROVIDER: Record<string, string> = {
   awish_extension: "Awish, Chrome-tillägg",
   manual_csv: "Annan automat, CSV-fil",
   awish_stock_gap: "Awish saldo, köpet saknas i Awish",
+  nayax: "Nayax, kortläsaren (köpet saknas i Awish)",
 };
 
 /** Ord i providerns namn; står alla redan i datakällans namn upprepas providern inte. */
@@ -44,6 +46,7 @@ const PROVIDER_WORDS: Record<string, readonly string[]> = {
   awish_extension: ["awish", "tillägg"],
   manual_csv: ["csv"],
   awish_stock_gap: ["saldot"],
+  nayax: ["nayax"],
 };
 
 /** Providern att visa efter datakällans namn, eller null när namnet redan säger den. */
@@ -186,6 +189,22 @@ function StockGapStatus({ detail, timeZone }: { detail: OrderDetail; timeZone: s
       </div>
     );
   }
+  if (detail.nayax) {
+    const replaced = detail.nayax.replacedBy;
+    return (
+      <div className="mb-6 flex flex-col gap-2" data-nayax>
+        <p className="flex flex-wrap items-center gap-2 text-v2-md text-fg">
+          <StatusTag status="neutral">{replaced ? STOCK_GAP_REPLACED_TAG : NAYAX_LABEL}</StatusTag>
+          <span>{replaced ? "Räknas inte i försäljningen." : "Räknas i försäljningen."}</span>
+        </p>
+        <p className="text-sm text-muted">
+          {replaced
+            ? `Awish registrerade köpet senare (order ${replaced}). Den ordern räknas i stället.`
+            : "Kortläsaren (Nayax) drog pengarna, men Awish har ingen order för köpet. Kommer Awishs order senare ersätter den här ordern."}
+        </p>
+      </div>
+    );
+  }
   if (detail.replacesClosedGap) {
     return (
       <div className="mb-6 flex flex-col gap-2" data-stock-gap>
@@ -194,8 +213,8 @@ function StockGapStatus({ detail, timeZone }: { detail: OrderDetail; timeZone: s
           <span>Räknas inte i försäljningen.</span>
         </p>
         <p className="text-sm text-muted">
-          Köpet räknades redan från saldot i en stängd månad, så den här ordern räknas inte en gång
-          till.
+          Köpet räknades redan (från saldot eller Nayax) i en stängd månad, så den här ordern räknas
+          inte en gång till.
         </p>
       </div>
     );
@@ -205,7 +224,14 @@ function StockGapStatus({ detail, timeZone }: { detail: OrderDetail; timeZone: s
 
 /** Testköpets rad överst i detaljvyn (bara när ordern är ett testköp). */
 function TestPurchaseStatus({ detail, timeZone }: { detail: OrderDetail; timeZone: string }) {
-  if (!detail.testPurchase || detail.stockGap?.replacedBy || detail.replacesClosedGap) return null;
+  if (
+    !detail.testPurchase ||
+    detail.stockGap?.replacedBy ||
+    detail.nayax?.replacedBy ||
+    detail.replacesClosedGap
+  ) {
+    return null;
+  }
   const note = testPurchaseNote(detail.testPurchase, (iso) => at(iso, timeZone));
   return (
     <div className="mb-6 flex flex-col gap-2">
@@ -414,8 +440,9 @@ export function OrderDetailView({
           ) : null}
         </Row>
       </Group>
-      {detail.stockGap?.replacedBy || detail.replacesClosedGap ? null : testPurchase &&
-        detail.monthClosed ? (
+      {detail.stockGap?.replacedBy ||
+      detail.nayax?.replacedBy ||
+      detail.replacesClosedGap ? null : testPurchase && detail.monthClosed ? (
         <p className="mt-6 border-t border-line pt-4 text-sm text-muted" data-month-closed>
           {MONTH_CLOSED_TEXT}
         </p>

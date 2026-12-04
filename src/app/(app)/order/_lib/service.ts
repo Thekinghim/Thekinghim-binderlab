@@ -385,6 +385,7 @@ export async function loadOrderDetailFor(
       stockGap: r.stockGapFrom
         ? { from: r.stockGapFrom, replacedBy: r.replacedByExternalId }
         : null,
+      nayax: r.dataSourceProvider === "nayax" ? { replacedBy: r.replacedByExternalId } : null,
       replacesClosedGap: r.replacesClosedGap,
     };
   });

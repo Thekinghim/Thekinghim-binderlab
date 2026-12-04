@@ -72,7 +72,7 @@ export interface RawOrderRow {
    * Preliminär order från saldot (Awish saknar ordern): "open" väntar på Awish, "replaced" är
    * ersatt av Awishs order (räknas inte). Utelämnad för vanliga order.
    */
-  readonly stockGap?: "open" | "replaced";
+  readonly stockGap?: "open" | "replaced" | "nayax";
 }
 
 /** uuid[]-literal. Id:na är redan validerade (kommer från databasen eller isUuid). */
@@ -286,8 +286,13 @@ function rowsSql(
       select o.id, o.external_id, o.ordered_at, o.business_date::text as business_date,
              o.title_id, ${raw} as raw_title,
              o.machine_id, o.amount_ore, (o.test_purchase_at is not null) as test_purchase,
-             case when o.stock_gap_from is null then null
-                  when o.replaced_by_order_id is null then 'open' else 'replaced' end as stock_gap
+             case when o.stock_gap_from is not null
+                    then case when o.replaced_by_order_id is null then 'open' else 'replaced' end
+                  when exists (select 1 from public.data_sources ds
+                               where ds.organization_id = o.organization_id
+                                 and ds.id = o.data_source_id and ds.provider = 'nayax')
+                    then case when o.replaced_by_order_id is null then 'nayax' else 'replaced' end
+             end as stock_gap
       from public.orders o
       where ${where(orgId, filter, filter.period, false)}${cursor}
       order by ${orderBy(sort, ranks, filter.placements)}`;
@@ -304,7 +309,9 @@ function toRow(r: Record<string, unknown>): RawOrderRow {
     machineId: r.machine_id ? String(r.machine_id) : null,
     amountOre: toNumber(r.amount_ore),
     testPurchase: Boolean(r.test_purchase),
-    ...(r.stock_gap === "open" || r.stock_gap === "replaced" ? { stockGap: r.stock_gap } : {}),
+    ...(r.stock_gap === "open" || r.stock_gap === "replaced" || r.stock_gap === "nayax"
+      ? { stockGap: r.stock_gap }
+      : {}),
   };
 }
 

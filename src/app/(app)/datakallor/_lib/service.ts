@@ -173,7 +173,11 @@ export async function loadDatakallorFor(
       query(
         tx,
         sql`select sm.id, sm.data_source_id, ds.name as data_source_name, sm.external_id,
-                   sm.external_name, count(o.id)::int as pending_orders,
+                   sm.external_name,
+                   -- Köp från Nayax som väntar på automaten (inga order än, docs/nayax.md).
+                   (count(o.id) + (select count(*) from public.nayax_transactions n
+                     where n.organization_id = sm.organization_id and n.source_machine_id = sm.id
+                       and n.status = 'unmapped'))::int as pending_orders,
                    min(o.ordered_at) as first_order_at, max(o.ordered_at) as last_order_at
             from public.source_machines sm
             join public.data_sources ds on ds.organization_id = sm.organization_id and ds.id = sm.data_source_id

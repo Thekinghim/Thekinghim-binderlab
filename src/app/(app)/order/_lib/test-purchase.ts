@@ -13,13 +13,19 @@ export const STOCK_GAP_LABEL = "Från saldot - Awish saknar ordern";
 /** Listans etikett för en preliminär order som Awishs order har ersatt (räknas inte). */
 export const STOCK_GAP_REPLACED_TAG = "Ersatt av Awish";
 
-/** Etiketten för raden i listan: testköp, från saldot eller ersatt (eller null). */
+/** Listans etikett för ett köp från Nayax som Awish saknar. */
+export const NAYAX_TAG = "Från Nayax";
+/** Detaljvyns etikett (samma text som NAYAX_LABEL i src/server/nayax/reconcile.ts). */
+export const NAYAX_LABEL = "Från Nayax - Awish saknar ordern";
+
+/** Etiketten för raden i listan: testköp, från saldot, från Nayax eller ersatt (eller null). */
 export function rowTag(
   row: Pick<OrderRow, "stockGap">,
   test: boolean,
 ): { readonly text: string } | null {
   if (row.stockGap === "replaced") return { text: STOCK_GAP_REPLACED_TAG };
   if (row.stockGap === "open" && !test) return { text: STOCK_GAP_TAG };
+  if (row.stockGap === "nayax" && !test) return { text: NAYAX_TAG };
   return test ? { text: TEST_PURCHASE_LABEL } : null;
 }
 export const MARK_LABEL = "Markera som testköp";

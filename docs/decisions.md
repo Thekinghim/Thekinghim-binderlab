@@ -474,3 +474,29 @@ en dag mellan Mystery och de andra.
 **Konsekvenser.** En ny migrering: `20261211000000_nayax_rapport.sql` (kolumnen `payouts.statement`, får vara
 tom). Den kan köras medan den gamla koden är live. Rapportens automater kopplas inte till appens automater: de
 visas med Nayax egna namn så att en automat som saknas i appen syns.
+
+## ADR 31. Nayax är facit för betalda köp; Awish för saldot och titeln
+
+**Bakgrund.** Sedan 4 dec. 2026 registrerar Awish inte alla köp. Preliminära order från saldot (ADR i
+`20270104000100_saknade_kop.sql`) fångar bara köp som syns i facken, gissar tiden och kräver en läsning. Nayax
+kortläsare drar pengarna för varje köp.
+
+**Beslut.**
+
+1. **Köpen läses in från Nayax**: en fil som ägaren exporterar ur Nayax Core (xlsx eller CSV, också från
+   telefonen), och Lynx API när en token finns (cron var femte minut, samma rutt som Awish). Båda går genom samma
+   avstämning (`src/server/nayax/reconcile.ts`) och sparar varje transaktion en gång (`nayax_transactions`).
+2. **Ordningen**: Awishs order (samma automat och belopp, högst 3 min isär, en mot en) → en preliminär order från
+   saldot i dess fönster → en ny order i datakällan "Nayax". Bara avräknade köp; återbetalda räknas inte.
+3. **Awish sent ersätter Nayax** med samma mekanism som för preliminära order (`replaced_by_order_id` +
+   `test_purchase_at`, händelsen tas bort, triggern `t44_nayax_replace`). Awishs order har titeln och facket. Ett
+   rådgivande lås per organisation gör att synken och inläsningen inte missar varandra. Stängd månad: inget ändras
+   bakåt; den sena ordern räknas inte.
+4. **Titeln** från Awish, den preliminära ordern, Nayax produktnamn eller ett unikt pris; annars ingen titel tills
+   saldot visar vilken vara det var. Ingen titel hellre än en fel titel i lagret.
+5. **Inga preliminära order** i en automat som Lynx täcker (hämtat inom 10 min, automaten kopplad).
+6. **Synlighet**: ägare och admin (kortet, etiketten "Från Nayax"); butiker, påfyllare och demo ser inget nytt.
+
+**Konsekvenser.** Två tilläggsmigreringar (`20270105000000_nayax_kalla.sql`, `20270105000100_nayax.sql`); den
+gamla koden fungerar mot dem. Token ligger i Vault. Testerna använder en låtsasserver för Lynx
+(`NAYAX_LYNX_BASE_URL`). Kolumnnamnen i Nayax export och gränserna i Lynx är inte bekräftade mot ett riktigt konto.

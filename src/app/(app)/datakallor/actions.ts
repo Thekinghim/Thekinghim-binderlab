@@ -33,6 +33,7 @@ import {
 } from "@/server/awish/manage";
 import type { AwishConnectionTest } from "@/server/awish/sync";
 import { DEMO_MESSAGES, isDemoFor } from "@/server/demo/guard";
+import { reconcileNayaxPendingFor } from "@/server/nayax/manage";
 import { dbErrorMessage, safeErrorForLog } from "@/server/errors";
 import { AuthorizationError } from "@/server/access";
 import { OPERATOR_ROLES, requireContextRole, revalidateSettlementData } from "@/server/data/core";
@@ -133,6 +134,11 @@ export async function mapSourceMachine(
     const viewer = await operator();
     const input = mapMachineSchema.parse(raw);
     const data = await mapSourceMachineFor(viewer, input);
+    // Köp från Nayax som väntade på automaten stäms av nu (docs/nayax.md). Ett fel här
+    // stoppar inte kopplingen; köpen tas vid nästa inläsning.
+    await reconcileNayaxPendingFor(viewer).catch((error: unknown) => {
+      console.error("[nayax] avstämning efter koppling", safeErrorForLog(error));
+    });
     await revalidateSettlementData();
     return { ok: true, data };
   } catch (error) {

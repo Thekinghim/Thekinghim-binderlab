@@ -79,6 +79,7 @@ import {
 } from "./stock-gap";
 import { awishRefillNote, refillDeductions } from "./refill-deduction";
 import { webStockFallback, type StockFallback } from "./stock-web-fallback";
+import { claimUntitledNayaxOrders, nayaxCoversMachine } from "@/server/nayax/reconcile";
 
 type Row = Record<string, unknown>;
 
@@ -578,16 +579,46 @@ export async function applyMachineStock(
         machineWaiting: classified.deferred.length > 0,
       });
       if (gaps.length > 0) {
-        missingSales = await writeStockGaps(tx, {
-          org,
-          machineId: input.machineId,
-          locationId: location.id,
-          gapFrom: location.synced,
-          at,
-          gaps,
-          names: new Map(groups.map((g) => [byKey.get(g.key)!, g.name])),
-        });
-        if (missingSales > 0) {
+        // Nayax (docs/nayax.md): köp från Nayax utan titel i samma automat och fönster med
+        // samma belopp förklarar minskningen (de får titeln). Hämtar Lynx API automatens köp
+        // just nu skapas inga preliminära order alls: köpen kommer från Nayax, och det som
+        // återstår blir en vanlig inventering.
+        const gapFrom =
+          location.synced instanceof Date
+            ? location.synced
+            : new Date(String(location.synced ?? ""));
+        let claimed = 0;
+        const remaining: StockGap[] = [];
+        for (const g of gaps) {
+          const n = Number.isFinite(gapFrom.getTime())
+            ? await claimUntitledNayaxOrders(tx, {
+                org,
+                machineId: input.machineId,
+                titleId: g.titleId,
+                priceOre: g.priceOre,
+                from: gapFrom,
+                at: new Date(at),
+                limit: g.missing,
+              })
+            : 0;
+          claimed += n;
+          if (g.missing - n > 0) remaining.push({ ...g, missing: g.missing - n });
+        }
+        const nayaxCovers =
+          remaining.length > 0 &&
+          (await nayaxCoversMachine(tx, org, input.machineId, new Date(at)));
+        missingSales = nayaxCovers
+          ? 0
+          : await writeStockGaps(tx, {
+              org,
+              machineId: input.machineId,
+              locationId: location.id,
+              gapFrom: location.synced,
+              at,
+              gaps: remaining,
+              names: new Map(groups.map((g) => [byKey.get(g.key)!, g.name])),
+            });
+        if (missingSales > 0 || claimed > 0) {
           // Saldot efter de nya försäljningshändelserna (inventeringen nedan jämför med det).
           const after = await query<{ title_id: string; quantity: number }>(
             tx,
@@ -887,6 +918,7 @@ async function writeStockGaps(
     names: ReadonlyMap<string, string>;
   },
 ): Promise<number> {
+  if (input.gaps.length === 0) return 0;
   const from =
     input.gapFrom instanceof Date ? input.gapFrom : new Date(String(input.gapFrom ?? ""));
   if (!Number.isFinite(from.getTime()) || from.getTime() > Date.parse(input.at)) return 0;

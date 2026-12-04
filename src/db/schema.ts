@@ -67,6 +67,8 @@ export const dataSourceProvider = pgEnum("data_source_provider", [
   "manual_csv",
   // Saknade köp räknade från Awish saldo (20270104000000_saknade_kop_kalla.sql).
   "awish_stock_gap",
+  // Köp från Nayax (kortläsaren) när Awish saknar dem (20270105000000_nayax_kalla.sql).
+  "nayax",
 ]);
 export const dataSourceStatus = pgEnum("data_source_status", ["active", "paused", "error"]);
 export const importTrigger = pgEnum("import_trigger", [
@@ -502,7 +504,10 @@ export const orders = pgTable("orders", {
    * för automatens förra läsning från Awish. null = vanlig order.
    */
   stockGapFrom: ts("stock_gap_from"),
-  /** Den preliminära ordern är ersatt av Awishs riktiga order (sätts bara av databasen). */
+  /**
+   * Den preliminära ordern (från saldot) eller Nayax-ordern är ersatt av Awishs riktiga order
+   * (sätts bara av databasen; 20270105000100_nayax.sql för Nayax).
+   */
   replacedByOrderId: uuid("replaced_by_order_id"),
   ...stamps(),
 });
@@ -971,3 +976,5 @@ export * from "./schema/awish-halsa";
 export * from "./schema/utbetalning";
 // Awish styrning: API-läge, granskningslogg och strömschema (20261231000000_awish_styrning.sql).
 export * from "./schema/awish-styrning";
+// Nayax som facit för betalda köp (20270105000100_nayax.sql).
+export * from "./schema/nayax";

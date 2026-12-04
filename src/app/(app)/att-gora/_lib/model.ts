@@ -233,7 +233,8 @@ export function extraTodos(input: {
   if (input.missingSales && input.missingSales > 0) {
     out.push({
       key: "stock-gap",
-      title: `Awish saknar ${plural(input.missingSales, "köp", "köp")} i dag - räknade från saldot`,
+      // Nayax är facit: köpen läses in under Datakällor → Nayax (docs/nayax.md).
+      title: `Awish saknar ${plural(input.missingSales, "köp", "köp")} i dag - räknade från saldot. Läs in köpen från Nayax`,
       level: "soon",
     });
   }

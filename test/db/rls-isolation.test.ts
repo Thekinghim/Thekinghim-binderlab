@@ -26,6 +26,7 @@ import {
   seedTenantFixture,
   type TenantFixture,
 } from "./helpers";
+import { seedNayax } from "./nayax-fixture";
 
 const tables = await publicTables();
 const views = await publicViews();
@@ -67,6 +68,8 @@ let B: TenantFixture;
 beforeAll(async () => {
   A = await seedTenantFixture();
   B = await seedTenantFixture();
+  await seedNayax(A);
+  await seedNayax(B);
   // Saknade köp (20270104000100_saknade_kop.sql): en preliminär order från saldot i A som en
   // senare order från Awish ersätter, så orders.replaced_by_order_id har en rad att testa.
   // Bara här, inte i den delade fixturen, så andra tester räknar samma order och källor som förut.

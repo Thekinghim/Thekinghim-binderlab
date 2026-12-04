@@ -95,6 +95,8 @@ const VIEWS_MIGRATION = "supabase/migrations/20270102000000_assistent_vyer.sql";
  * Kolumnen får bara stå i den vyn, inte i migreringens funktioner.
  */
 const VIEWS_REPLACED_MIGRATION = "supabase/migrations/20270104000100_saknade_kop.sql";
+/** Nayax: vyn assistant.orders skapas om igen (kolumnen fran_nayax sist) med samma rad för priset. */
+const VIEWS_NAYAX_MIGRATION = "supabase/migrations/20270105000100_nayax.sql";
 
 function files(dir: string, keep: (file: string) => boolean): string[] {
   const out: string[] = [];
@@ -154,20 +156,28 @@ describe("pris mot kund läses bara av Inköpspriser", () => {
       .map(rel)
       .sort();
     expect(hits).toEqual(
-      [MIGRATION, GUARD_MIGRATION, VIEWS_MIGRATION, VIEWS_REPLACED_MIGRATION].sort(),
+      [
+        MIGRATION,
+        GUARD_MIGRATION,
+        VIEWS_MIGRATION,
+        VIEWS_REPLACED_MIGRATION,
+        VIEWS_NAYAX_MIGRATION,
+      ].sort(),
     );
-    // Den omskapade vyn: priset bara som kronor, och bara i create view assistant.orders.
-    const replaced = readFileSync(path.join(ROOT, VIEWS_REPLACED_MIGRATION), "utf8")
-      .split("\n")
-      .filter((line) => !line.trimStart().startsWith("--"))
-      .join("\n");
-    const statements = replaced.split(/;\s*\n/).filter((st) => /customer_price_ore/.test(st));
-    expect(statements).toHaveLength(1);
-    expect(statements[0]).toMatch(/^\s*create or replace view assistant\.orders\b/i);
-    for (const use of statements[0]!.match(/[^\n]*customer_price_ore[^\n]*/g) ?? []) {
-      expect(use).toMatch(
-        /(round\(\w+\.customer_price_ore \/ 100\.0, 2\) as kundpris_kr|select x\.unit_cost_ore, x\.customer_price_ore)/,
-      );
+    // De omskapade vyerna: priset bara som kronor, och bara i create view assistant.orders.
+    for (const migration of [VIEWS_REPLACED_MIGRATION, VIEWS_NAYAX_MIGRATION]) {
+      const replaced = readFileSync(path.join(ROOT, migration), "utf8")
+        .split("\n")
+        .filter((line) => !line.trimStart().startsWith("--"))
+        .join("\n");
+      const statements = replaced.split(/;\s*\n/).filter((st) => /customer_price_ore/.test(st));
+      expect(statements).toHaveLength(1);
+      expect(statements[0]).toMatch(/^\s*create or replace view assistant\.orders\b/i);
+      for (const use of statements[0]!.match(/[^\n]*customer_price_ore[^\n]*/g) ?? []) {
+        expect(use).toMatch(
+          /(round\(\w+\.customer_price_ore \/ 100\.0, 2\) as kundpris_kr|select x\.unit_cost_ore, x\.customer_price_ore)/,
+        );
+      }
     }
     // Vyerna visar bara kolumnen i kronor (ingen beräkning med den) och har inga funktioner
     // eller policyer.

@@ -100,6 +100,8 @@ const RPCS = [
   "my_recent_mystery_packings",
   // Abonnemang: organisationens egen plan och automater (ägare, admin).
   "my_subscription",
+  // Nayax: spara token för Lynx API i Vault (20270105000100_nayax.sql, ägare, admin).
+  "nayax_save_token",
   // Mystery packs (20261115000000_mystery_packs.sql): packa (ägare, admin, påfyllare).
   "pack_mystery",
   // Abonnemang: plattformens data och planer (bara plattformsoperatörer).
@@ -250,6 +252,8 @@ describe("tabeller", () => {
         "mystery_packings",
         "mystery_recipe_items",
         "mystery_recipes",
+        // Nayax: köpen från kortläsaren (20270105000100_nayax.sql).
+        "nayax_transactions",
         "orders",
         "organization_settings",
         "organizations",
@@ -705,6 +709,7 @@ describe("anon", () => {
       my_invitations: sql``,
       my_recent_mystery_packings: sql`gen_random_uuid(), gen_random_uuid()`,
       my_subscription: sql`gen_random_uuid()`,
+      nayax_save_token: sql`gen_random_uuid(), gen_random_uuid(), 'x'`,
       pack_mystery: sql`gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 1`,
       platform_overview_data: sql``,
       platform_save_plan: sql`gen_random_uuid(), '2026-01-01'::date, 'active', 0::bigint, 'SEK', null::date, null, null, null`,

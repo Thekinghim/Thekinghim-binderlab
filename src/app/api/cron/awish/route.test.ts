@@ -24,7 +24,12 @@ const sync = vi.fn(async () => ({
     },
   ],
 }));
-vi.mock("@/server/awish/sync", () => ({ syncAllAwishSources: sync }));
+vi.mock("@/server/awish/sync", () => ({ syncAllAwishSources: sync, TIME_BUDGET_MS: 40_000 }));
+const nayaxPoll = vi.fn(async (_deps: unknown) => [] as unknown[]);
+vi.mock("@/server/nayax/lynx-sync", () => ({
+  pollAllNayaxSources: nayaxPoll,
+  NAYAX_POLL_BUDGET_MS: 10_000,
+}));
 const campaigns = vi.fn(async () => ({ organizations: 1, shown: 2, failed: 0 }));
 vi.mock("@/server/campaigns/service", () => ({ publishAllDueCampaigns: campaigns }));
 const pushRetry = vi.fn(async (_db: unknown, _o: { deadline: number }) => ({
@@ -109,6 +114,7 @@ describe("/api/cron/awish", () => {
         },
       ],
       campaigns: { shown: 2, failed: 0 },
+      nayax: [],
       pushRetry: { organizations: 1, tried: 1, cleared: 1 },
       watch: { raised: 0, resolved: 0 },
       salePush: { orders: 2, sent: 1 },
@@ -222,5 +228,19 @@ describe("/api/cron/awish", () => {
     const res = await GET(req(`Bearer ${SECRET}`));
     expect(res.status).toBe(200);
     expect((await res.json()).pushRetry).toBeNull();
+  });
+
+  it("Nayax hämtas före Awish-synken, och ett fel där stoppar inte synken", async () => {
+    process.env.CRON_SECRET = SECRET;
+    nayaxPoll.mockClear();
+    await GET(req(`Bearer ${SECRET}`));
+    expect(nayaxPoll).toHaveBeenCalledTimes(1);
+    expect(nayaxPoll.mock.invocationCallOrder[0]!).toBeLessThan(sync.mock.invocationCallOrder[0]!);
+    sync.mockClear();
+    nayaxPoll.mockRejectedValueOnce(new Error("nere"));
+    const res = await GET(req(`Bearer ${SECRET}`));
+    expect(res.status).toBe(200);
+    expect(sync).toHaveBeenCalledTimes(1);
+    expect((await res.json()).nayax).toBeNull();
   });
 });

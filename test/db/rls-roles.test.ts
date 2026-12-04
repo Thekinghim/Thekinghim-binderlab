@@ -117,6 +117,8 @@ const VIEWER_OWN_ROWS_ONLY = [
   // Awish styrning: API-läget och granskningsloggen, bara ägare och admin.
   "awish_actions",
   "awish_api_state",
+  // Nayax: köpen från kortläsaren (avstämningen), bara ägare och admin.
+  "nayax_transactions",
 ];
 
 let F: TenantFixture;

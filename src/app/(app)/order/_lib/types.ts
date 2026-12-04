@@ -24,9 +24,10 @@ export interface OrderRow {
   readonly testPurchase: boolean;
   /**
    * Preliminär order från saldot (Awish saknar ordern): "open" räknas och väntar på Awish,
-   * "replaced" är ersatt av Awishs order och räknas inte. Utelämnad för vanliga order.
+   * "replaced" är ersatt av Awishs order och räknas inte (också en ersatt order från Nayax),
+   * "nayax" är ett köp från Nayax som Awish saknar. Utelämnad för vanliga order.
    */
-  readonly stockGap?: "open" | "replaced";
+  readonly stockGap?: "open" | "replaced" | "nayax";
 }
 
 export interface TitleOption {
@@ -155,6 +156,11 @@ export interface OrderDetail {
    * order kom senare, dess ordernummer. Utelämnad för vanliga order.
    */
   readonly stockGap?: { readonly from: string; readonly replacedBy: string | null } | null;
+  /**
+   * Köp från Nayax (Awish saknade ordern, docs/nayax.md) och, när Awishs order kom senare,
+   * dess ordernummer. Utelämnad för andra order.
+   */
+  readonly nayax?: { readonly replacedBy: string | null } | null;
   /** Ordern ersatte en preliminär order i en stängd månad och räknas därför inte. */
   readonly replacesClosedGap?: boolean;
 }
