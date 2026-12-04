@@ -13,8 +13,11 @@
  * (samma som webbvägen). Ett obekräftat versionsbyte stänger av API-vägen (webbpanelen
  * används i stället).
  *
- * Används bara när organisationen har valt API under Datakällor (slot_writes_via) OCH
+ * Används när organisationen har valt API under Datakällor (slot_writes_via) OCH
  * signeringen är testad (sign_status 'ok'); annars används webbpanelen (refill-push.ts).
+ * Undantag: när webbpanelen inte går att använda (nekad inloggning, öppen brytare, ingen
+ * webbinloggning) är API-vägen reserven även i läget Webbpanelen, och då räcker det att
+ * signeringen inte har nekats (sign_status inte 'failed'), se apiPushFallbackReady.
  */
 
 import "server-only";
@@ -25,18 +28,23 @@ import { sql } from "drizzle-orm";
 
 import { getServiceDb, type Db } from "@/db/client";
 import { isDemoOrganization } from "@/server/demo/guard";
-import { logAwishPushOutcomes, logAwishPushes, pendingAwishPushes } from "@/server/varde/log";
+import {
+  logAwishPushOutcomes,
+  logAwishPushes,
+  markAwishPushesPending,
+  pendingAwishPushes,
+} from "@/server/varde/log";
 
 import { AwishApiError } from "../grpc-client";
 import { recordPathResult } from "../health";
-import { AwishNotConnectedError } from "../marketing";
+import { AwishNotConnectedError, awishSourceOf } from "../marketing";
 import type { AwishWebProduct } from "../web-client";
 import { machineTitleStock, type MachinePushResult, type WebPushResult } from "../web-service";
 import { planAwishPush } from "../web-push";
 import { apiFor, awishMachineIdFor, controlContextFor, type ControlDeps } from "./connect";
 import { AwishUnknownOutcomeError, controlErrorMessage, isSignError } from "./errors";
 import { versionNeedsAck } from "./guard";
-import { updateApiState } from "./state";
+import { loadApiState, updateApiState } from "./state";
 import { withAwishWriteLockWait } from "./write-lock";
 import type { AwishProductDetail } from "./types";
 
@@ -46,6 +54,14 @@ export interface ApiPushDeps extends ControlDeps {
   dryRun?: boolean;
   /** Användaren som startade påfyllningen (Fyll på, Drift), annars systemet. */
   actorId?: string | null;
+  /**
+   * Reserven när webbpanelen inte går att använda (refill-push.ts): signeringen behöver inte
+   * vara testad, bara inte nekad (sign_status 'unverified' räcker). Nekar Awish signaturen
+   * sparas 'failed' som vanligt, och reserven provas inte igen förrän den fungerar.
+   */
+  allowUnverifiedSign?: boolean;
+  /** Felet från webbpanelen före reserven (sparas som senaste fel i hälsan för "push"). */
+  priorError?: unknown;
 }
 
 /** WebPushResult plus automaterna där utfallet är okänt (ska inte provas via webben). */
@@ -181,10 +197,19 @@ export async function pushMachinesViaApi(
     if (error instanceof AwishNotConnectedError) return off("no_credentials");
     throw error;
   }
-  // Signering inte testad, ingen adress svarar eller ett obekräftat versionsbyte: API-vägen
-  // är av, och påfyllningen går via webbpanelen (refill-push.ts).
-  if (ctx.state.signStatus !== "ok" || ctx.endpoint === null || versionNeedsAck(ctx.state)) {
+  // Signering inte testad (eller nekad, för reserven), ingen adress svarar eller ett
+  // obekräftat versionsbyte: API-vägen är av, och påfyllningen går via webbpanelen
+  // (refill-push.ts).
+  const signUsable =
+    ctx.state.signStatus === "ok" ||
+    (deps.allowUnverifiedSign === true && ctx.state.signStatus === "unverified");
+  if (!signUsable || ctx.endpoint === null || versionNeedsAck(ctx.state)) {
     return off("disabled");
+  }
+  if (!deps.dryRun) {
+    // Väntande FÖRE sändningen, som webbvägen: stoppas funktionen mitt i står automaterna
+    // kvar som väntande. logAwishPushOutcomes nedan stänger raderna som gick fram.
+    await markAwishPushesPending(db, organizationId, ids);
   }
 
   const codes = await machineCodes(db, organizationId, ids);
@@ -310,7 +335,11 @@ export async function pushMachinesViaApi(
         path: "push",
         route: "open_api",
         ok: failedOne === undefined,
-        ...(failedOne ? { error: firstError ?? new Error(failedOne.error ?? "fel") } : {}),
+        ...(failedOne
+          ? { error: firstError ?? new Error(failedOne.error ?? "fel") }
+          : deps.priorError !== undefined && deps.priorError !== null
+            ? { error: deps.priorError }
+            : {}),
       });
     }
     await logAwishPushes(db, organizationId, machines);
@@ -321,4 +350,34 @@ export async function pushMachinesViaApi(
     );
   }
   return { status: "done", machines, unknownMachineIds };
+}
+
+/**
+ * Kan API-vägen ta påfyllningen när webbpanelen inte går att använda? Läser bara databasen
+ * och miljön (inget anrop till Awish): källan finns, styrningen och reserven är inte
+ * avstängda (AWISH_CONTROL_DISABLED, AWISH_PUSH_API_FALLBACK=false), signeringen har inte
+ * nekats och inget versionsbyte väntar på kvittering. Adressen (TLS) och inloggningen
+ * kontrolleras av pushMachinesViaApi, som svarar "off" om de saknas. Kastar aldrig.
+ */
+export async function apiPushFallbackReady(
+  db: Db,
+  organizationId: string,
+  env: Record<string, string | undefined> = process.env,
+): Promise<boolean> {
+  const flag = (name: string) => (env[name] ?? "").trim().toLowerCase();
+  if (flag("AWISH_PUSH_API_FALLBACK") === "false") return false;
+  if (flag("AWISH_CONTROL_DISABLED") === "true") return false;
+  try {
+    const source = await awishSourceOf(db, organizationId);
+    if (!source || !source.secret_ref) return false;
+    const state = await loadApiState(db, organizationId, source.id);
+    if (!state) return true;
+    return state.signStatus !== "failed" && !versionNeedsAck(state);
+  } catch (error) {
+    console.error(
+      "[awish] kunde inte läsa API-reserven för påfyllningen",
+      error instanceof Error ? error.name : "fel",
+    );
+    return false;
+  }
 }

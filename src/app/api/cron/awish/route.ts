@@ -18,7 +18,10 @@ import { cronAuthorized } from "@/server/alerts/cron-auth";
 import { runOfflineAlerts } from "@/server/awish/offline-alerts";
 import { resolveAppBaseUrl } from "@/server/request-info";
 import { syncAllAwishSources } from "@/server/awish/sync";
-import { pushRefillToAwish } from "@/server/awish/control/refill-push";
+import {
+  pushRefillToAwish,
+  refillPushBypassesWebBreaker,
+} from "@/server/awish/control/refill-push";
 import { retryPendingAwishPushesForAll } from "@/server/awish/web-service";
 import { publishAllDueCampaigns } from "@/server/campaigns/service";
 import { runSaleNotifications, SALE_PUSH_BUDGET_MS } from "@/server/sales-push/job";
@@ -91,6 +94,8 @@ async function retryAwishPushesAfterSync(startedAt: number) {
     const r = await retryPendingAwishPushesForAll(getServiceDb(), {
       deadline,
       push: pushRefillToAwish,
+      // Nekad inloggning i webbpanelen: väntande sändningar går via API:t (ingen inloggning).
+      bypassWebBreaker: (orgId) => refillPushBypassesWebBreaker(orgId),
     });
     return { organizations: r.organizations, tried: r.tried, cleared: r.cleared };
   } catch (error) {

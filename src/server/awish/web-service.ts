@@ -158,7 +158,8 @@ export interface WebPushDeps {
   /**
    * Sändningen för "Försök igen" och de automatiska försöken. Standard pushMachinesToAwish
    * (webbpanelen); anroparna skickar pushRefillToAwish (control/refill-push.ts), som går via
-   * API:t när organisationen har valt det under Datakällor och annars är exakt webbvägen.
+   * API:t när organisationen har valt det under Datakällor, och annars via webbpanelen med
+   * API:t som reserv när webbpanelen nekar inloggningen.
    */
   push?: (
     organizationId: string,
@@ -652,6 +653,12 @@ export interface PushRetryAllOptions extends Pick<
   readonly now?: () => Date;
   /** Bara de här organisationerna (tester); utelämnat = alla. */
   readonly organizationIds?: readonly string[];
+  /**
+   * Får organisationen provas fast brytaren för webbpanelen är öppen? Ja när sändningen
+   * (`push`) då går via API:t utan inloggning i webbpanelen (control/refill-push.ts
+   * refillPushBypassesWebBreaker). Utelämnat: brytaren hoppar alltid över organisationen.
+   */
+  readonly bypassWebBreaker?: (organizationId: string) => Promise<boolean>;
 }
 
 export interface PushRetryAllResult {
@@ -681,7 +688,8 @@ const tsOf = (v: unknown): Date | null =>
  *
  * - Demo-organisationer och arkiverade hoppas över.
  * - En öppen brytare för "push" (nekad inloggning: 6 h) hoppar över organisationen, så att
- *   kontot inte spärras av upprepade inloggningar.
+ *   kontot inte spärras av upprepade inloggningar, utom när sändningen då går via API:t
+ *   (`bypassWebBreaker`).
  * - Varje försök loggas som 'awish_push_retry' (för väntetiden) och i hälsan.
  * - Kastar aldrig.
  */
@@ -763,7 +771,11 @@ export async function retryPendingAwishPushesForAll(
         continue;
       }
       const source = await loadWebSource(db, orgId);
-      if (source && (await breakerOpen(db, source.id, "push", "webbpanelen", now()))) {
+      if (
+        source &&
+        (await breakerOpen(db, source.id, "push", "webbpanelen", now())) &&
+        !(opts.bypassWebBreaker && (await opts.bypassWebBreaker(orgId)))
+      ) {
         out.breaker += 1;
         continue;
       }
