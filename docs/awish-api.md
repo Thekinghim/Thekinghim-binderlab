@@ -355,7 +355,9 @@ webbpanelen inloggningen (eller svarar 429) under sändningen: automaterna som f
 API:t. Reserven kräver bara att signeringen inte har nekats (`sign_status` `unverified` eller
 `ok`) och att inget versionsbyte väntar; nekar Awish signaturen sparas `failed` och reserven
 provas inte igen förrän Testa signering fungerar. Den automatiska körningen (cron) provar
-väntande sändningar trots webbpanelens brytare när reserven kan ta dem. Hälsan för `push`
+väntande sändningar trots webbpanelens brytare när reserven kan ta dem. Visar sig API-vägen
+vara av först när den provas (t.ex. ingen adress svarar) loggar körningen ändå aldrig in i
+webbpanelen medan brytaren är öppen (`respectWebBreaker`); automaterna väntar kvar. Hälsan för `push`
 sparas med `open_api` (webbpanelens fel som senaste fel), och webbpanelens brytare står kvar.
 `AWISH_PUSH_API_FALLBACK=false` stänger av reserven; `AWISH_CONTROL_DISABLED=true` också.
 Skrivningen är UpdateProduct `{ id, current_inventory, status bara när den ändras }`, aldrig

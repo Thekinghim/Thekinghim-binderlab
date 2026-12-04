@@ -135,6 +135,13 @@ export interface WebPushResult {
 
 export interface WebPushDeps {
   serviceDb?: Db;
+  /**
+   * Den automatiska körningen (cron): ingen inloggning i webbpanelen medan brytaren för
+   * "push" är öppen. Automaterna svaras då med fel (auth) och står kvar som väntande, utan
+   * nya loggrader. Manuella sändningar (Fyll på, "Försök igen") sätter den inte. Värdet är
+   * klockan som brytaren jämförs med (samma som körningens).
+   */
+  respectWebBreaker?: () => Date;
   /** Klienten mot Awish; injiceras i tester (annars riktiga webb-klienten). */
   makeClient?: (options: AwishWebClientOptions) => AwishWebApi;
   clientOptions?: AwishWebClientOptions;
@@ -354,6 +361,26 @@ export async function pushMachinesToAwish(
   if (!creds) return { status: "off", reason: "no_credentials", machines: [] };
 
   const codes = await machineCodes(db, organizationId, ids);
+  if (
+    deps.respectWebBreaker &&
+    !deps.dryRun &&
+    (await breakerOpen(db, source.id, "push", "webbpanelen", deps.respectWebBreaker()))
+  ) {
+    // Brytaren är öppen (nekad inloggning): ingen ny inloggning som kunde spärra kontot.
+    // Inget loggas, så automaterna står kvar som väntande till nästa försök.
+    return {
+      status: "done",
+      machines: ids.map((machineId) => ({
+        machineId,
+        machineCode: codes.get(machineId) ?? null,
+        status: "error" as const,
+        slotsUpdated: 0,
+        titlesWithoutSlot: [],
+        error: "Awish nekade inloggningen i webbpanelen. Appen försöker igen senare.",
+        errorKind: "auth" as const,
+      })),
+    };
+  }
   const nowMs = deps.nowMs ?? (() => Date.now());
   const deadlineAt = deps.deadlineAt ?? nowMs() + interactivePushBudgetMs(ids.length);
   // Klientens egen tidsgräns: inget enskilt anrop (inloggning, läsning) får gå förbi
@@ -793,6 +820,9 @@ export async function retryPendingAwishPushesForAll(
         ...(opts.sleep ? { sleep: opts.sleep } : {}),
         ...(opts.nowMs ? { nowMs: opts.nowMs } : {}),
         ...(opts.push ? { push: opts.push } : {}),
+        // Gick körningen förbi brytaren (API:t tar över) får sändningen ändå aldrig logga in
+        // i webbpanelen om API-vägen visar sig vara av.
+        respectWebBreaker: now,
         deadlineAt: opts.deadline,
       });
       if (r.pending.length === 0) out.cleared += 1;

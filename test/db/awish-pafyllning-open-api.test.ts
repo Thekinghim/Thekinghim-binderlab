@@ -367,6 +367,34 @@ describe("påfyllning via Open API när webbpanelen nekar inloggningen", () => {
     expect(await pending(o)).toEqual([]);
   });
 
+  it("den automatiska körningen loggar aldrig in i webbpanelen när API:t inte nås (brytaren öppen)", async () => {
+    const o = await freshOrg();
+    await setLevel(o, "30th Celebration", 7);
+    web.state.authFail = true;
+    await ws.pushMachinesToAwish(o.orgId, [o.machineId], deps());
+    expect(await breakerOpen(db(), o.sourceId, "push", "webbpanelen")).toBe(true);
+    const later = () => new Date(Date.now() + 10 * 60_000);
+    // Adressen väljs automatiskt (som i produktion) och TLS-adressen svarar inte: API-vägen
+    // blir "off" först när den provas, efter att körningen gått förbi brytaren.
+    const deadEnv = { AWISH_GRPC_TLS_ADDRESS: "127.0.0.1:1" };
+
+    const signinsBefore = signins();
+    const out = await ws.retryPendingAwishPushesForAll(db(), {
+      deadline: Date.now() + 30_000,
+      now: later,
+      organizationIds: [o.orgId],
+      makeClient,
+      push: (org, ids, d) => pushRefillToAwish(org, ids, { ...d, control: { env: deadEnv } }),
+      bypassWebBreaker: (org) =>
+        refillPushBypassesWebBreaker(org, { serviceDb: db(), control: { env: deadEnv } }),
+    });
+    expect(out.errors).toBe(0);
+    // Ingen ny inloggning medan brytaren är öppen, och påfyllningen väntar kvar.
+    expect(signins()).toBe(signinsBefore);
+    expect(await pending(o)).toEqual([o.machineId]);
+    expect(slot71().current).toBe(2);
+  });
+
   it("nekad signering: ingen reserv, automaten väntar", async () => {
     const o = await freshOrg();
     await ensureApiState(db(), o.orgId, o.sourceId);

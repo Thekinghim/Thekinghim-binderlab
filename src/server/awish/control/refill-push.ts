@@ -147,11 +147,13 @@ export async function pushViaWebWithApiFallback(
   // Webbpanelen går inte att använda just nu: API:t direkt (ingen ny inloggning som kunde
   // spärra kontot). Påfyllning till Awish måste vara påslagen (samma flagga som webbvägen).
   const source = await loadWebSource(db, organizationId);
+  let apiTried = false;
   if (source?.enabled) {
     const blocked =
       (await breakerOpen(db, source.id, "push", "webbpanelen")) ||
       (await readWebCredentials(db, source.id)) === null;
     if (blocked && (await apiPushFallbackReady(db, organizationId, env))) {
+      apiTried = true;
       const api = await pushMachinesViaApi(organizationId, machineIds, {
         ...apiDeps,
         withPending: deps.withPending,
@@ -165,7 +167,10 @@ export async function pushViaWebWithApiFallback(
   const failed = web.machines
     .filter((m) => m.status === "error" && m.errorKind && WEB_ACCOUNT_ERRORS.has(m.errorKind))
     .map((m) => m.machineId);
-  if (failed.length === 0 || !(await apiPushFallbackReady(db, organizationId, env))) return web;
+  // API-vägen provades redan ovan och var av: inget nytt försök (ny adressprovning).
+  if (failed.length === 0 || apiTried || !(await apiPushFallbackReady(db, organizationId, env))) {
+    return web;
+  }
   const failedOne = web.machines.find((m) => failed.includes(m.machineId));
   const api = await pushMachinesViaApi(organizationId, failed, {
     ...apiDeps,
