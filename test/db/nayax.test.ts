@@ -637,6 +637,78 @@ describe("Nayax Lynx API: en avbruten hämtning täcker inte automaterna", () =>
   });
 });
 
+describe("Nayax: tiderna i filen förskjutna (lokal tid i en GMT-kolumn)", () => {
+  let st: Setup;
+
+  beforeAll(async () => {
+    st = await setup("BL-151", new Date("2026-11-20T09:00:00Z"));
+    expect((await st.run()).ok).toBe(true);
+    for (const [id, t] of [
+      [9501, "2026-11-20T10:00:00Z"],
+      [9502, "2026-11-20T10:20:00Z"],
+      [9503, "2026-11-20T10:40:00Z"],
+    ] as const) {
+      st.fake.state.orders.push(
+        fakeOrder(id, {
+          title: "Prismatic Evolution",
+          amount: "129.00",
+          records: [{ productId: "12", quantity: "1", price: "129.00" }],
+          payTime: awishTime(new Date(t)),
+          date: "2026-11-20",
+        }),
+      );
+    }
+    st.now = new Date("2026-11-20T11:00:00Z");
+    const r = await st.run();
+    expect(r.ok, r.message ?? "").toBe(true);
+  });
+  afterAll(async () => {
+    await st.fake.stop();
+  });
+
+  it("en timme fel: filen nekas, inga köp räknas dubbelt", async () => {
+    // Svensk tid (UTC+1) i kolumnen Settlement Time, som läses som GMT.
+    const file = [
+      "Transaction ID,Machine Name,Settlement Value,Settlement Time",
+      "8850001,BL-151,129.00,2026-11-20 11:00:05",
+      "8850002,BL-151,129.00,2026-11-20 11:20:04",
+      "8850003,BL-151,129.00,2026-11-20 11:40:06",
+      "8850004,BL-151,79.00,2026-11-20 11:45:00",
+    ].join("\n");
+    await expect(
+      uploadNayaxFileFor(
+        await st.viewer(),
+        { name: "forskjuten.csv", bytes: enc(file) },
+        { serviceDb: db() },
+      ),
+    ).rejects.toThrow(/förskjutna/);
+    expect(await revenue(st.orgId)).toEqual({ n: 3, kr: 387 });
+    const n = await one<{ n: number }>(
+      db(),
+      sql`select count(*)::int as n from public.nayax_transactions
+          where organization_id = ${st.orgId}::uuid`,
+    );
+    expect(n.n).toBe(0);
+  });
+
+  it("rätt tid: köpen matchar Awish", async () => {
+    const file = [
+      "Transaction ID,Machine Name,Settlement Value,Settlement Time",
+      "8850001,BL-151,129.00,2026-11-20 10:00:05",
+      "8850002,BL-151,129.00,2026-11-20 10:20:04",
+      "8850003,BL-151,129.00,2026-11-20 10:40:06",
+      "8850004,BL-151,79.00,2026-11-20 10:45:00",
+    ].join("\n");
+    const up = await uploadNayaxFileFor(
+      await st.viewer(),
+      { name: "ratt.csv", bytes: enc(file) },
+      { serviceDb: db() },
+    );
+    expect(up.summary).toMatchObject({ matchedAwish: 3, created: 1 });
+    expect(await revenue(st.orgId)).toEqual({ n: 4, kr: 466 });
+  });
+});
+
 describe("Nayax i en demo", () => {
   let st: Setup;
 

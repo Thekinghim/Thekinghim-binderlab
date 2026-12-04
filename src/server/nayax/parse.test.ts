@@ -255,7 +255,7 @@ describe("parseNayaxFile", () => {
     const file = [
       "Transaction ID,Machine Name,Settlement Value,Settlement Time",
       "1,BL-001,79.00,2026-12-04 14:00:00",
-      "2,BL-001,\"1,234\",2026-12-04 14:01:00",
+      '2,BL-001,"1,234",2026-12-04 14:01:00',
     ].join("\n");
     const r = await parseNayaxFile(enc(file));
     expect(r.sales.map((s) => s.amountOre)).toEqual([7900, 123400]);

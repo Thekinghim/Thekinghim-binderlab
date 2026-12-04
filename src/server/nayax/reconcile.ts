@@ -32,7 +32,7 @@ import {
   type MatchGapOrder,
   type MatchTxn,
 } from "./match";
-import { machineKey, type NayaxSale } from "./parse";
+import { machineKey, NayaxFileError, type NayaxSale } from "./parse";
 
 type Row = Record<string, unknown>;
 
@@ -560,6 +560,15 @@ export async function importNayaxSales(
       input.sales.map((s) => ({ key: machineKey(s.machine), ...s.machine })),
     );
 
+    if (input.trigger === "upload") {
+      await refuseShiftedTimes(
+        tx,
+        org,
+        input.sales.filter((s) => s.kind === "sale"),
+        machineIds,
+      );
+    }
+
     const sha256 =
       input.fileSha256 ??
       createHash("sha256")
@@ -723,6 +732,70 @@ export async function importNayaxSales(
     );
     return summary;
   });
+}
+
+/** Förskjutningar (timmar) som prövas: lokal tid i en GMT-kolumn eller tvärtom, sommartid. */
+const SHIFT_HOURS = [-3, -2, -1, 1, 2, 3];
+
+/**
+ * Skydd mot dubbelräkning: står filens tider i fel tidszon (t.ex. svensk tid i en kolumn som
+ * läses som GMT) matchar inget köp Awishs order (högst 3 min isär) och alla blir nya köp. Matchar
+ * köpen Awishs order klart bättre när tiderna flyttas hela timmar nekas filen (inget sparas).
+ */
+async function refuseShiftedTimes(
+  tx: Tx,
+  org: string,
+  sales: readonly NayaxSale[],
+  machineIds: ReadonlyMap<string, string>,
+): Promise<void> {
+  const payload = sales.flatMap((s) => {
+    const sm = machineIds.get(machineKey(s.machine));
+    return sm ? [{ sm, at: s.paidAt.toISOString(), ore: s.amountOre }] : [];
+  });
+  if (payload.length < 3) return;
+  const rows = await query<{ shift: number; n: number }>(
+    tx,
+    sql`with s as (
+          select r.at, r.ore, sm.machine_id
+          from jsonb_to_recordset(${JSON.stringify(payload)}::jsonb)
+            as r(sm uuid, at timestamptz, ore bigint)
+          join public.source_machines sm on sm.organization_id = ${org}::uuid and sm.id = r.sm
+          where sm.machine_id is not null
+        ),
+        shifts as (
+          select unnest(${sql.raw(`array[0, ${SHIFT_HOURS.join(", ")}]`)}::int[]) as shift
+        )
+        select h.shift, count(*) filter (where exists (
+                 select 1 from public.orders o
+                 join public.data_sources ds on ds.organization_id = o.organization_id
+                  and ds.id = o.data_source_id
+                 where o.organization_id = ${org}::uuid
+                   and ds.provider in ${AWISH_PROVIDERS}
+                   and o.machine_id = s.machine_id and o.amount_ore = s.ore
+                   and o.ordered_at between s.at + make_interval(hours => h.shift) - interval '3 minutes'
+                                        and s.at + make_interval(hours => h.shift) + interval '3 minutes'
+               ))::int as n
+        from shifts h cross join s
+        group by h.shift`,
+  );
+  const at = (shift: number) => Number(rows.find((r) => Number(r.shift) === shift)?.n ?? 0);
+  const base = at(0);
+  let best = 0;
+  let bestShift = 0;
+  for (const shift of SHIFT_HOURS) {
+    if (at(shift) > best) {
+      best = at(shift);
+      bestShift = shift;
+    }
+  }
+  if (best >= 3 && best >= 2 * base + 2) {
+    const hours = Math.abs(bestShift);
+    throw new NayaxFileError(
+      `Tiderna i filen verkar vara förskjutna ${hours} ${hours === 1 ? "timme" : "timmar"} ` +
+        `(${best} köp stämmer med Awish om tiden flyttas, ${base} som den står). Inget lästes in. ` +
+        "Exportera igen med tiden i GMT (Settlement Time) eller med automatens tid (Machine AuTime).",
+    );
+  }
 }
 
 /**

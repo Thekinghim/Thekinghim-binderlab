@@ -23,7 +23,12 @@ I Nayax Core: Reports → Transactions (eller Dynamic Transaction Monitor) → v
   `Amount`/`Belopp`, sist auktoriserat belopp), valuta, tid (GMT-kolumnerna först, annars lokal tid i
   organisationens tidszon), status, produkt (`Product(Name,Code)` delas i namn och fack), betalsätt.
   Hela listan: `FIELD_ALIASES` i `parse.ts`.
-- **Belopp:** SEK, decimalkomma eller decimalpunkt, tusentalsavgränsare och "kr" tolereras.
+- **Belopp:** SEK, decimalkomma eller decimalpunkt, tusentalsavgränsare och "kr" tolereras. Har varje belopp i
+  filen exakt tre decimaler (`79.000`, `129,500`) är det kronor, inte tusental.
+- **Förskjutna tider:** stämmer filens köp med Awishs order (samma automat och belopp, högst 3 min isär) klart
+  bättre när tiderna flyttas hela timmar (±1–3 h: lokal tid i en GMT-kolumn, sommartid) nekas hela filen med ett
+  besked, så att inga köp räknas dubbelt (`refuseShiftedTimes` i `reconcile.ts`; minst 3 träffar och minst
+  dubbelt så många + 2 som utan förskjutning).
 - **Datum:** dag först eller månad först avgörs en gång för hela filen; går det inte att avgöra antas dag först
   och en varning visas.
 - **Bara avräknade köp räknas:** nekade, avbrutna och okända statusar, 0 kr, annan valuta än SEK och summarader
@@ -101,7 +106,8 @@ Lynx Token. Lynx API kan behöva slås på av Nayax support för kontot.
   (`GET /operational/v1/machines`, sidor om 100) och de senaste köpen per automat
   (`GET /operational/v1/machines/{id}/lastSales`). Bara okända transaktions-id läses in, med samma avstämning som
   filen. Sedan körs Awish-synken med resten av tiden.
-- Status i `data_sources.config.nayax.lynx`: `lastOkAt`, antal automater, eller `lastError`/`lastErrorKind`.
+- Status i `data_sources.config.nayax.lynx`: `lastOkAt` (bara när varje automats köp hämtades; en hämtning som
+  tidsgränsen avbröt sätter `lastPartialAt`), antal automater, eller `lastError`/`lastErrorKind`.
   Efter 429 (för många anrop) väntar hämtningen 5 min. Felmeddelanden innehåller aldrig token.
 - "Hämta nu" kör samma hämtning direkt.
 - `NAYAX_LYNX_BASE_URL` (miljövariabel) byter adressen, för tester och en låtsasserver. Standard:
