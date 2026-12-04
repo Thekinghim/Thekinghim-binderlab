@@ -20,7 +20,8 @@
 -- avbryter (rollback) om något skiljer.
 --
 -- Säkert att köra flera gånger: samma ordernummer (on conflict do nothing). Avbryter om en
--- rad inte hittar exakt en inventering, om ett pris saknas eller om migreringen saknas.
+-- rad inte hittar exakt en inventering, om ett pris saknas, om migreringen saknas eller om
+-- Awish redan har kommit ikapp med en order för köpet (importerad efter inventeringen).
 -- Kommer Awishs riktiga order senare ersätter den den preliminära (räknas en gång).
 --
 -- Kör först torrkörningen (backfill-saknade-kop-2026-12-04-dryrun.sql). Ren SQL i en
@@ -137,6 +138,28 @@ begin
   end if;
   if (select count(*) from bf_rows) <> 7 then
     raise exception 'Väntade 7 order, fick %.', (select count(*) from bf_rows);
+  end if;
+  -- Awish har kommit ikapp: en order för samma automat och titel, köpt före inventeringen och importerad
+  -- minst 5 min efter den, förklarar redan köpet. Då ska raden inte skapas (köpet räknas annars
+  -- två gånger); granska med torrkörningen (kolumnen sen_awish_order).
+  select string_agg(r.machine_code || ' ' || r.title_name || ' ' || r.count_at::text, '; ')
+    into v_bad
+  from bf_rows r
+  where not exists (
+          select 1 from public.orders g
+          join public.data_sources gs on gs.organization_id = g.organization_id and gs.id = g.data_source_id
+          where g.organization_id = '1f155038-480f-46c8-ab4d-9c5b281c3854'::uuid
+            and gs.provider = 'awish_stock_gap' and g.external_id = r.external_id
+        )
+    and (select count(*) from public.orders o
+             join public.data_sources ds on ds.organization_id = o.organization_id and ds.id = o.data_source_id
+             where o.organization_id = '1f155038-480f-46c8-ab4d-9c5b281c3854'::uuid
+               and ds.provider <> 'awish_stock_gap'
+               and o.machine_id = r.machine_id and o.title_id = r.title_id
+               and o.ordered_at between r.stock_gap_from - interval '10 minutes' and r.count_at
+               and o.created_at > r.count_at + interval '5 minutes') > 0;
+  if v_bad is not null then
+    raise exception 'Awish har kommit ikapp (order importerad efter inventeringen) för: %', v_bad;
   end if;
   if exists (select 1 from bf_rows where price_ore is null or price_ore <= 0) then
     raise exception 'Priset i automaten saknas för: %',

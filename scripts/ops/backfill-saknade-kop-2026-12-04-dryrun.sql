@@ -76,14 +76,23 @@ with
              join public.data_sources ds on ds.organization_id = o.organization_id and ds.id = o.data_source_id
              where o.organization_id = '1f155038-480f-46c8-ab4d-9c5b281c3854'::uuid
                and ds.provider = 'awish_stock_gap' and o.external_id = e.external_id
-           ) as finns_redan
+           ) as finns_redan,
+           -- Awishs order för samma automat och titel, köpt före inventeringen men importerad efter
+           -- den (Awish har kommit ikapp): ska vara 0, annars räknas köpet två gånger.
+           (select count(*) from public.orders o
+             join public.data_sources ds on ds.organization_id = o.organization_id and ds.id = o.data_source_id
+             where o.organization_id = '1f155038-480f-46c8-ab4d-9c5b281c3854'::uuid
+               and ds.provider <> 'awish_stock_gap'
+               and o.machine_id = e.machine_id and o.title_id = e.title_id
+               and o.ordered_at between e.stock_gap_from - interval '10 minutes' and e.count_at
+               and o.created_at > e.count_at + interval '5 minutes') as sen_awish_order
     from expanded e
   )
 select automat, titel, inventering_tid, inventerat_antal, traffar, order_tid, fonster_fran,
-       pris_ore, ordernummer, finns_redan
+       pris_ore, ordernummer, finns_redan, sen_awish_order
 from listed
 union all
 select 'SUMMA', count(*)::text || ' order (' || count(*) filter (where not finns_redan)::text || ' nya)',
-       null, null, null, null, null, sum(pris_ore), null, null
+       null, null, null, null, null, sum(pris_ore), null, null, sum(sen_awish_order)
 from listed
 order by order_tid nulls last, automat, titel, ordernummer;
