@@ -208,6 +208,19 @@ export interface AwishLastRun {
   >;
   /** Stegen (automater, order, fack, kontots slutdag) var för sig. */
   steps?: AwishSyncSteps;
+  /**
+   * Felsökning: de nyaste orderna som Awish skickade (id, status, gratis, belopp, tid,
+   * automat). Visar varför en försäljning inte importerades (t.ex. en okänd status).
+   */
+  newest?: Array<{
+    id: string;
+    status: string;
+    isFree: boolean;
+    amount: string;
+    date: string;
+    payTime: string | null;
+    machineId: string;
+  }>;
 }
 
 export interface AwishSyncResult {
@@ -598,6 +611,8 @@ export async function syncAwishSource(
     };
   }
 
+  // Orderna som Awish skickade i den här körningen (för lastRun.newest).
+  let seenOrders: AwishGrpcOrder[] = [];
   const finish = async (
     result: Omit<AwishSyncResult, "organizationId" | "dataSourceId" | "skipped">,
     paging: SyncCursor,
@@ -609,6 +624,7 @@ export async function syncAwishSource(
       steps?: AwishSyncSteps;
     } = {},
   ): Promise<AwishSyncResult> => {
+    const newest = newestForLog(seenOrders);
     const at = now();
     const lastRun: AwishLastRun = {
       at: at.toISOString(),
@@ -635,6 +651,7 @@ export async function syncAwishSource(
           }
         : {}),
       ...(extra.steps && Object.keys(extra.steps).length > 0 ? { steps: extra.steps } : {}),
+      ...(newest.length > 0 ? { newest } : {}),
     };
     const state: AwishSyncState = {
       v: 1,
@@ -841,6 +858,7 @@ export async function syncAwishSource(
       });
       pages = collected.pages;
       fetched = collected.orders.length;
+      seenOrders = collected.orders;
       // Ingen sida med order lästes (anropet tog slut på tid): det är ett fel, inte en lyckad
       // hämtning av noll order. Annars flyttas "senast hämtat" fram och allt ser färskt ut
       // medan försäljningen står still. Automaternas anslutning är redan sparad ovan.
@@ -994,6 +1012,22 @@ export async function syncAwishSource(
   } finally {
     api.close();
   }
+}
+
+/** De tolv nyaste orderna (högst id först) för lastRun.newest. */
+function newestForLog(orders: readonly AwishGrpcOrder[]): NonNullable<AwishLastRun["newest"]> {
+  return [...orders]
+    .sort((a, b) => Number(b.id) - Number(a.id) || b.id.localeCompare(a.id))
+    .slice(0, 12)
+    .map((o) => ({
+      id: o.id,
+      status: o.status,
+      isFree: o.isFree,
+      amount: o.amount,
+      date: o.date,
+      payTime: o.payTime,
+      machineId: o.machineId,
+    }));
 }
 
 function isBudget(error: unknown): boolean {
