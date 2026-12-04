@@ -233,6 +233,34 @@ describe("parseNayaxFile", () => {
     expect(r.sales[0]!.paidAt.toISOString()).toBe("2026-12-04T15:10:00.000Z");
   });
 
+  it("belopp med tre decimaler (79.000, 129,500) är kronor, inte tusental", async () => {
+    const file = [
+      "Transaction ID,Machine Name,Settlement Value,Settlement Time",
+      "1,BL-001,79.000,2026-12-04 14:00:00",
+      "2,BL-001,129.500,2026-12-04 14:01:00",
+      "3,BL-001,59,2026-12-04 14:02:00",
+    ].join("\n");
+    const r = await parseNayaxFile(enc(file));
+    expect(r.sales.map((s) => s.amountOre)).toEqual([7900, 12950, 5900]);
+    const sv = [
+      "Transaktions-ID;Maskinnamn;Belopp;Datum/tid",
+      "1;BL-001;79,000;04.12.2026 15:00",
+      "2;BL-001;1 079,000;04.12.2026 15:01",
+    ].join("\n");
+    const r2 = await parseNayaxFile(enc(sv));
+    expect(r2.sales.map((s) => s.amountOre)).toEqual([7900, 107900]);
+  });
+
+  it("tusental utan decimaler står kvar när filen har vanliga decimaler", async () => {
+    const file = [
+      "Transaction ID,Machine Name,Settlement Value,Settlement Time",
+      "1,BL-001,79.00,2026-12-04 14:00:00",
+      "2,BL-001,\"1,234\",2026-12-04 14:01:00",
+    ].join("\n");
+    const r = await parseNayaxFile(enc(file));
+    expect(r.sales.map((s) => s.amountOre)).toEqual([7900, 123400]);
+  });
+
   it("utan Transaction ID: ett id ur automat, tid och belopp (samma fil ger samma id)", async () => {
     const csv =
       "Machine Name,Amount,Date,Time\nBL-001,79,2026-12-04,15:00\nBL-001,79,2026-12-04,15:00\n";

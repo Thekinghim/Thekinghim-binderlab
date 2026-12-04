@@ -169,8 +169,12 @@ export async function pollNayaxSource(
     const machines = await api.machines();
     await saveMachines(deps.db, source, machines);
     const sales = [];
+    let complete = true;
     for (const m of machines) {
-      if (deps.deadlineAt !== undefined && now().getTime() > deps.deadlineAt) break;
+      if (deps.deadlineAt !== undefined && now().getTime() > deps.deadlineAt) {
+        complete = false;
+        break;
+      }
       sales.push(...(await api.lastSales(m.machineId)));
     }
     const rows = lynxSalesToNayax(sales);
@@ -200,12 +204,21 @@ export async function pollNayaxSource(
             actorUserId: null,
           })
         : null;
-    await writeLynxState(deps.db, source.id, {
-      lastOkAt: now().toISOString(),
-      lastError: null,
-      lastErrorKind: null,
-      machines: machines.length,
-    });
+    // lastOkAt betyder att varje automats köp hämtades (nayaxCoversMachine i ./reconcile.ts
+    // skapar då inga preliminära order). En hämtning som tidsgränsen avbröt täcker inte
+    // automaterna som inte hann hämtas: bara lastPartialAt.
+    await writeLynxState(
+      deps.db,
+      source.id,
+      complete
+        ? {
+            lastOkAt: now().toISOString(),
+            lastError: null,
+            lastErrorKind: null,
+            machines: machines.length,
+          }
+        : { lastPartialAt: now().toISOString(), machines: machines.length },
+    );
     return {
       ...base,
       ok: true,

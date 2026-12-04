@@ -300,7 +300,10 @@ function hasMachine(m: Partial<Record<NayaxField, number>>): boolean {
  * Kronor som text → öre. "79", "79,00", "79.00", "1 234,50", "1.234,50", "1,234.50",
  * "79,00 kr", "SEK 79.00", "-79,00", "(79.00)". null när texten inte är ett belopp.
  */
-export function parseAmountOre(text: string): number | null {
+export function parseAmountOre(
+  text: string,
+  options: { readonly threeDecimals?: boolean } = {},
+): number | null {
   let s = text.trim();
   if (s === "") return null;
   let negative = false;
@@ -336,7 +339,12 @@ export function parseAmountOre(text: string): number | null {
       const tail = parts[parts.length - 1]!;
       // En avgränsare följd av exakt tre siffror (och fler grupper eller ingen decimal) är
       // tusental: "1.234", "1,234,567". Annars decimaler: "79,5", "79.00".
-      if (parts.length > 2 || (tail.length === 3 && parts[0] !== "0" && parts[0] !== "")) {
+      // Filen visar alla belopp med tre decimaler (threeDecimals, se threeDecimalAmounts):
+      // "79.000" är 79 kr, inte 79 000.
+      if (
+        parts.length > 2 ||
+        (tail.length === 3 && parts[0] !== "0" && parts[0] !== "" && !options.threeDecimals)
+      ) {
         if (parts.length > 2 && tail.length !== 3) return null;
         intPart = parts.join("");
       } else {
@@ -352,6 +360,22 @@ export function parseAmountOre(text: string): number | null {
   const ore = Number(intPart) * 100 + Math.round(frac * 100);
   if (!Number.isSafeInteger(ore)) return null;
   return negative ? -ore : ore;
+}
+
+/**
+ * Visar filen beloppen med tre decimaler ("79.000", "129,500")? Ja när varje belopp med en
+ * avgränsare har exakt tre siffror efter den sista. Ett tusental ("1,234") i en fil med
+ * vanliga decimaler ("79.00") står kvar som tusental.
+ */
+export function threeDecimalAmounts(texts: readonly string[]): boolean {
+  let any = false;
+  for (const raw of texts) {
+    const t = raw.trim().replace(/[^0-9.,]/g, "");
+    if (!/[.,]/.test(t)) continue;
+    any = true;
+    if (!/[.,]\d{3}$/.test(t)) return false;
+  }
+  return any;
 }
 
 interface DateParts {
@@ -923,6 +947,15 @@ export async function parseNayaxFile(
   const seen = new Set<string>();
   const synthetic = new Map<string, number>();
   const hasSettlement = map.settlementValue !== undefined;
+  const amountFields: NayaxField[] = [
+    "settlementValue",
+    "payedValue",
+    "amount",
+    "authorizationValue",
+  ];
+  const threeDecimals = threeDecimalAmounts(
+    body.flatMap((r) => amountFields.map((f) => get(r.cells, f)).filter((t) => t !== "")),
+  );
   let syntheticIds = 0;
 
   for (const r of body) {
@@ -967,7 +1000,7 @@ export async function parseNayaxFile(
       continue;
     }
     const chosen = amountText || fallbackText;
-    const amount = parseAmountOre(chosen);
+    const amount = parseAmountOre(chosen, { threeDecimals });
     if (amount === null) {
       problem(r.line, chosen === "" ? "Belopp saknas." : `Okänt belopp "${chosen}".`);
       continue;

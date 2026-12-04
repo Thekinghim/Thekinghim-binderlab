@@ -594,6 +594,49 @@ describe("Nayax Lynx API (låtsas-Nayax)", () => {
   });
 });
 
+describe("Nayax Lynx API: en avbruten hämtning täcker inte automaterna", () => {
+  const TOKEN = "lynx-test-token-partial-0123456789";
+  let st: Setup;
+  let lynx: FakeLynx;
+
+  beforeAll(async () => {
+    st = await setup("BL-141", new Date("2026-11-20T10:00:00Z"));
+    expect((await st.run()).ok).toBe(true);
+    lynx = await startFakeLynx(TOKEN);
+    lynx.machines.push({ MachineID: 942141, MachineName: "Binderlab BL-141" });
+  });
+  afterAll(async () => {
+    await st.fake.stop();
+    await lynx.close();
+  });
+
+  it("tidsgränsen före automatens köp: inga preliminära order uteblir", async () => {
+    await saveNayaxTokenFor(await st.viewer(), { token: TOKEN }, { serviceDb: db() });
+    const source = await one<{ id: string }>(
+      db(),
+      sql`select id from public.data_sources where organization_id = ${st.orgId}::uuid and provider = 'nayax'`,
+    );
+    st.now = new Date("2026-11-20T10:04:00Z");
+    const r = await pollNayaxSource(
+      {
+        db: db(),
+        connect: (token: string) => createLynxClient(token, { baseUrl: lynx.baseUrl }),
+        now: () => st.now,
+        // Tiden är redan slut: automatens köp hämtas inte.
+        deadlineAt: st.now.getTime() - 1,
+      },
+      source.id,
+    );
+    expect(r.ok).toBe(true);
+    // Saldot sjunker utan order: Nayax har inte hämtat automaten, så en preliminär order skapas.
+    slot(st, "A1").current = 4;
+    st.now = new Date("2026-11-20T10:05:00Z");
+    const sync = await st.run();
+    expect(sync.ok, sync.message ?? "").toBe(true);
+    expect(sync.stock).toMatchObject({ missingSales: 1 });
+  });
+});
+
 describe("Nayax i en demo", () => {
   let st: Setup;
 
