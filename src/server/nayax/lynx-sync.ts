@@ -59,14 +59,14 @@ function defaultConnect(token: string): LynxApi {
   return createLynxClient(token, { baseUrl });
 }
 
-interface SourceRow extends Row {
+export interface SourceRow extends Row {
   id: string;
   organization_id: string;
   secret_ref: string | null;
   config: Record<string, unknown> | null;
 }
 
-async function loadSource(db: Db, id: string): Promise<SourceRow | undefined> {
+export async function loadSource(db: Db, id: string): Promise<SourceRow | undefined> {
   const [row] = await query<SourceRow>(
     db,
     sql`select ds.id::text as id, ds.organization_id::text as organization_id, ds.secret_ref,
@@ -90,16 +90,26 @@ export async function readNayaxToken(db: Db, source: SourceRow): Promise<string 
   return typeof row?.token === "string" && row.token !== "" ? row.token : null;
 }
 
-async function writeLynxState(db: Db, sourceId: string, patch: Record<string, unknown>) {
+/** Läget i data_sources.config.nayax.<key> (lynx = token, login = inloggningen). Aldrig hemligheter. */
+export async function writeNayaxState(
+  db: Db,
+  sourceId: string,
+  key: "lynx" | "login",
+  patch: Record<string, unknown>,
+) {
   await db.execute(
     sql`update public.data_sources ds
         set config = jsonb_set(
               jsonb_set(ds.config, '{nayax}', coalesce(ds.config -> 'nayax', '{}'::jsonb)),
-              '{nayax,lynx}',
-              coalesce(ds.config #> '{nayax,lynx}', '{}'::jsonb) || ${JSON.stringify(patch)}::jsonb
+              array['nayax', ${key}]::text[],
+              coalesce(ds.config #> array['nayax', ${key}]::text[], '{}'::jsonb) || ${JSON.stringify(patch)}::jsonb
             )
         where ds.id = ${sourceId}::uuid and ds.provider = 'nayax'`,
   );
+}
+
+function writeLynxState(db: Db, sourceId: string, patch: Record<string, unknown>) {
+  return writeNayaxState(db, sourceId, "lynx", patch);
 }
 
 function safeMessage(error: unknown): string {
@@ -108,7 +118,7 @@ function safeMessage(error: unknown): string {
 }
 
 /** Nayax-automaterna in i datakällan (kopplas automatiskt när det går). */
-async function saveMachines(db: Db, source: SourceRow, machines: readonly LynxMachine[]) {
+export async function saveMachines(db: Db, source: SourceRow, machines: readonly LynxMachine[]) {
   if (machines.length === 0) return;
   await db.transaction(async (tx) => {
     await upsertNayaxMachines(
@@ -125,6 +135,64 @@ async function saveMachines(db: Db, source: SourceRow, machines: readonly LynxMa
       })),
     );
   });
+}
+
+/**
+ * Automaterna och deras senaste köp från Nayax (Lynx eller Nayax-appen), in i datakällan med
+ * samma avstämning som filen. Bara okända transaktions-id läses in. Kastar LynxError.
+ * `complete` är false när tidsgränsen avbröt innan varje automat hämtades.
+ */
+export async function fetchAndImport(
+  deps: Pick<NayaxPollDeps, "db" | "now" | "deadlineAt">,
+  source: SourceRow,
+  api: LynxApi,
+  label: string,
+): Promise<{
+  machines: LynxMachine[];
+  complete: boolean;
+  fetched: number;
+  summary: NayaxImportSummary | null;
+}> {
+  const now = deps.now ?? (() => new Date());
+  const machines = await api.machines();
+  await saveMachines(deps.db, source, machines);
+  const sales = [];
+  let complete = true;
+  for (const m of machines) {
+    if (deps.deadlineAt !== undefined && now().getTime() > deps.deadlineAt) {
+      complete = false;
+      break;
+    }
+    sales.push(...(await api.lastSales(m.machineId)));
+  }
+  const rows = lynxSalesToNayax(sales);
+  // Bara köp som inte redan är inlästa (ingen import i loggen var femte minut i onödan).
+  const ids = rows.map((r) => r.transactionId);
+  const known = new Set(
+    ids.length === 0
+      ? []
+      : (
+          await query<{ transaction_id: string }>(
+            deps.db,
+            sql`select transaction_id from public.nayax_transactions
+                where organization_id = ${source.organization_id}::uuid
+                  and data_source_id = ${source.id}::uuid
+                  and transaction_id in (select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb))`,
+          )
+        ).map((r) => r.transaction_id),
+  );
+  const fresh = rows.filter((r) => !known.has(r.transactionId));
+  const summary =
+    fresh.length > 0
+      ? await importNayaxSales(deps.db, {
+          organizationId: source.organization_id,
+          sales: fresh,
+          trigger: "schedule",
+          fileName: `${label} · ${fresh.length} ${fresh.length === 1 ? "nytt köp" : "nya köp"}`,
+          actorUserId: null,
+        })
+      : null;
+  return { machines, complete, fetched: rows.length, summary };
 }
 
 /** Hämtar och läser in en källas senaste köp. Kastar aldrig; felet står i resultatet. */
@@ -166,44 +234,12 @@ export async function pollNayaxSource(
   }
   const api = (deps.connect ?? defaultConnect)(token);
   try {
-    const machines = await api.machines();
-    await saveMachines(deps.db, source, machines);
-    const sales = [];
-    let complete = true;
-    for (const m of machines) {
-      if (deps.deadlineAt !== undefined && now().getTime() > deps.deadlineAt) {
-        complete = false;
-        break;
-      }
-      sales.push(...(await api.lastSales(m.machineId)));
-    }
-    const rows = lynxSalesToNayax(sales);
-    // Bara köp som inte redan är inlästa (ingen import i loggen var femte minut i onödan).
-    const ids = rows.map((r) => r.transactionId);
-    const known = new Set(
-      ids.length === 0
-        ? []
-        : (
-            await query<{ transaction_id: string }>(
-              deps.db,
-              sql`select transaction_id from public.nayax_transactions
-                  where organization_id = ${source.organization_id}::uuid
-                    and data_source_id = ${source.id}::uuid
-                    and transaction_id in (select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb))`,
-            )
-          ).map((r) => r.transaction_id),
+    const { machines, complete, fetched, summary } = await fetchAndImport(
+      deps,
+      source,
+      api,
+      "Nayax API",
     );
-    const fresh = rows.filter((r) => !known.has(r.transactionId));
-    const summary =
-      fresh.length > 0
-        ? await importNayaxSales(deps.db, {
-            organizationId: source.organization_id,
-            sales: fresh,
-            trigger: "schedule",
-            fileName: `Nayax API · ${fresh.length} ${fresh.length === 1 ? "nytt köp" : "nya köp"}`,
-            actorUserId: null,
-          })
-        : null;
     // lastOkAt betyder att varje automats köp hämtades (nayaxCoversMachine i ./reconcile.ts
     // skapar då inga preliminära order). En hämtning som tidsgränsen avbröt täcker inte
     // automaterna som inte hann hämtas: bara lastPartialAt.
@@ -225,7 +261,7 @@ export async function pollNayaxSource(
       skipped: null,
       message: null,
       machines: machines.length,
-      fetched: rows.length,
+      fetched,
       summary,
     };
   } catch (error) {

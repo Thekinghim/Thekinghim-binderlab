@@ -30,6 +30,7 @@ import { CRON_JOBS, withCronMonitor } from "@/server/monitoring/cron-monitor";
 import { syncWatchAlertsForAll } from "@/server/monitoring/watch";
 import { invalidateUnpaidSettlements } from "@/server/settlements/cache";
 import { expireAppData } from "@/server/data/core";
+import { pollAllNayaxLoginSources } from "@/server/nayax/login-sync";
 import { NAYAX_POLL_BUDGET_MS, pollAllNayaxSources } from "@/server/nayax/lynx-sync";
 
 export const runtime = "nodejs";
@@ -145,8 +146,17 @@ export async function GET(request: Request): Promise<Response> {
     console.error("[nayax] hämtningen", error instanceof Error ? error.name : "fel");
     return null;
   });
+  // Nayax-inloggningen (ägarens användarnamn och lösenord, docs/nayax.md): inom samma
+  // tidsgräns. Loggar in automatiskt bara enligt reglerna i login-sync.ts (aldrig efter ett fel).
+  const nayaxLogin = await pollAllNayaxLoginSources({
+    db,
+    deadlineAt: startedAt + NAYAX_POLL_BUDGET_MS,
+  }).catch((error: unknown) => {
+    console.error("[nayax] inloggningen", error instanceof Error ? error.name : "fel");
+    return null;
+  });
   for (const org of new Set(
-    (nayax ?? [])
+    [...(nayax ?? []), ...(nayaxLogin ?? [])]
       .filter((r) => (r.summary?.created ?? 0) + (r.summary?.replacedGap ?? 0) > 0)
       .map((r) => r.organizationId),
   )) {
@@ -239,6 +249,16 @@ export async function GET(request: Request): Promise<Response> {
             id: r.dataSourceId,
             ok: r.ok,
             skipped: r.skipped,
+            fetched: r.fetched,
+            new: (r.summary?.created ?? 0) + (r.summary?.replacedGap ?? 0),
+          }))
+        : null,
+      nayaxLogin: nayaxLogin
+        ? nayaxLogin.map((r) => ({
+            id: r.dataSourceId,
+            ok: r.ok,
+            skipped: r.skipped,
+            signedIn: r.signedIn,
             fetched: r.fetched,
             new: (r.summary?.created ?? 0) + (r.summary?.replacedGap ?? 0),
           }))

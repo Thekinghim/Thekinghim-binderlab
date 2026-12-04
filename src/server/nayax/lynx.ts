@@ -46,6 +46,8 @@ export interface LynxSale {
   readonly currency: string | null;
   readonly productName: string | null;
   readonly paymentMethod: string | null;
+  /** Facket (t.ex. "A1") när Nayax ger produktkoden (MoMa); Lynx lastSales har den inte. */
+  readonly productCode?: string | null;
   /** Tiden i UTC (AuthorizationDateTimeGMT, annars SettlementDateTimeGMT). */
   readonly at: Date | null;
 }
@@ -220,7 +222,7 @@ export function lynxSalesToNayax(sales: readonly LynxSale[]): NayaxSale[] {
       currency: s.currency ? s.currency.toUpperCase() : null,
       paidAt: s.at,
       product: product || null,
-      productCode: null,
+      productCode: s.productCode ?? null,
       paymentMethod: s.paymentMethod ? s.paymentMethod.slice(0, 60) : null,
       line: 0,
     });

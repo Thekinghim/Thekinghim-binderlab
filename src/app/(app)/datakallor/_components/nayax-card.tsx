@@ -12,6 +12,7 @@ import { formatInt } from "@/lib/format";
 import type { NayaxPanelData, NayaxUploadResult } from "@/server/nayax/manage";
 
 import { formatWhen } from "../_lib/display";
+import { NayaxLoginSection } from "./nayax-login-section";
 import {
   pollNayaxNow,
   saveNayaxToken,
@@ -357,6 +358,8 @@ export function NayaxCard({
           ) : null}
         </div>
       </details>
+
+      <NayaxLoginSection login={source?.login ?? null} when={when} now={nowDate.getTime()} />
     </Panel>
   );
 }

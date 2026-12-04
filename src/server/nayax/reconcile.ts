@@ -866,9 +866,16 @@ export async function nayaxCoversMachine(
           join public.source_machines sm on sm.organization_id = ds.organization_id
            and sm.data_source_id = ds.id and sm.machine_id = ${machineId}::uuid
           where ds.organization_id = ${org}::uuid and ds.provider = 'nayax'
-            and ds.archived_at is null and ds.status <> 'paused' and ds.secret_ref is not null
-            and (ds.config #>> '{nayax,lynx,lastOkAt}')::timestamptz
-                >= ${at.toISOString()}::timestamptz - ${`${NAYAX_FRESH_MS / 1000} seconds`}::interval
+            and ds.archived_at is null and ds.status <> 'paused'
+            and (
+              (ds.secret_ref is not null
+               and (ds.config #>> '{nayax,lynx,lastOkAt}')::timestamptz
+                   >= ${at.toISOString()}::timestamptz - ${`${NAYAX_FRESH_MS / 1000} seconds`}::interval)
+              -- Nayax-inloggningen (login-sync.ts), så länge den inte är stoppad.
+              or (coalesce(ds.config #>> '{nayax,login,halted}', 'false') = 'false'
+                  and (ds.config #>> '{nayax,login,lastOkAt}')::timestamptz
+                      >= ${at.toISOString()}::timestamptz - ${`${NAYAX_FRESH_MS / 1000} seconds`}::interval)
+            )
         ) as ok`,
   );
   return row?.ok === true;

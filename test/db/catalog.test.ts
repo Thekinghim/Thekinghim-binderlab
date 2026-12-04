@@ -101,6 +101,10 @@ const RPCS = [
   // Abonnemang: organisationens egen plan och automater (ägare, admin).
   "my_subscription",
   // Nayax: spara token för Lynx API i Vault (20270105000100_nayax.sql, ägare, admin).
+  // Nayax-inloggning: ta bort och spara användarnamn och lösenord i Vault
+  // (20270105000200_nayax_inloggning.sql, ägare, admin).
+  "nayax_delete_login",
+  "nayax_save_login",
   "nayax_save_token",
   // Mystery packs (20261115000000_mystery_packs.sql): packa (ägare, admin, påfyllare).
   "pack_mystery",
@@ -713,6 +717,8 @@ describe("anon", () => {
       my_recent_mystery_packings: sql`gen_random_uuid(), gen_random_uuid()`,
       my_subscription: sql`gen_random_uuid()`,
       nayax_save_token: sql`gen_random_uuid(), gen_random_uuid(), 'x'`,
+      nayax_save_login: sql`gen_random_uuid(), gen_random_uuid(), 'x', 'y'`,
+      nayax_delete_login: sql`gen_random_uuid(), gen_random_uuid()`,
       pack_mystery: sql`gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 1`,
       platform_overview_data: sql``,
       platform_save_plan: sql`gen_random_uuid(), '2026-01-01'::date, 'active', 0::bigint, 'SEK', null::date, null, null, null`,

@@ -29,6 +29,11 @@ export default defineConfig({
     fileParallelism: false,
     testTimeout: 30_000,
     hookTimeout: 60_000,
-    env: { DATABASE_URL: testUrl },
+    env: {
+      DATABASE_URL: testUrl,
+      // Aldrig riktiga Nayax: utan en låtsasserver går anropen till en stängd port.
+      NAYAX_LYNX_BASE_URL: "http://127.0.0.1:9/operational",
+      NAYAX_MOMA_BASE_URL: "http://127.0.0.1:9/moma",
+    },
   },
 });

@@ -530,6 +530,33 @@ export const ACTIONS: ActionSpec[] = [
     allowed: OP,
     args: () => [],
   },
+  // Nayax-inloggning (automatiskt): användarnamn och lösenord i Vault, test, stoppa, ta bort.
+  // Användarnamnet har en radbrytning: rollkontrollen kommer före valideringen, och den
+  // utomstående (ägare i B) nekas av valideringen, så att inget anrop går till Nayax.
+  {
+    module: "@/app/(app)/datakallor/nayax-actions",
+    name: "saveAndTestNayaxLogin",
+    allowed: OP,
+    args: () => [{ username: "rod\nteam", password: "rodteam-losen" }],
+  },
+  {
+    module: "@/app/(app)/datakallor/nayax-actions",
+    name: "testNayaxLogin",
+    allowed: OP,
+    args: () => [],
+  },
+  {
+    module: "@/app/(app)/datakallor/nayax-actions",
+    name: "stopNayaxLogin",
+    allowed: OP,
+    args: () => [],
+  },
+  {
+    module: "@/app/(app)/datakallor/nayax-actions",
+    name: "deleteNayaxLogin",
+    allowed: OP,
+    args: () => [],
+  },
   // Om Awish krånglar → "Testa reservvägen": läser facken via webbpanelen, sparar bara hälsan.
   {
     module: "@/app/(app)/datakallor/actions",

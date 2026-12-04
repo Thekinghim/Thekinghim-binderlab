@@ -5,8 +5,8 @@ Awish registrerar inte alla köp (sedan 4 dec. 2026). Kortläsaren (Nayax) drar 
 räkna något köp två gånger. Awish är fortfarande källan för saldot i facken och för titeln.
 
 Koden: `src/server/nayax/` (`parse.ts` filen, `match.ts` avstämningen, `reconcile.ts` inläsningen,
-`lynx.ts`/`lynx-sync.ts` API:t, `manage.ts` behörighet). Databasen: `20270105000000_nayax_kalla.sql` och
-`20270105000100_nayax.sql`.
+`lynx.ts`/`lynx-sync.ts` API:t, `login.ts`/`login-sync.ts` inloggningen, `manage.ts` behörighet). Databasen:
+`20270105000000_nayax_kalla.sql`, `20270105000100_nayax.sql` och `20270105000200_nayax_inloggning.sql`.
 
 ## Ladda upp en fil (ägare och admin, också från telefonen)
 
@@ -125,13 +125,74 @@ Lynx Token. Lynx API kan behöva slås på av Nayax support för kontot.
   `https://lynx.nayax.com/operational`. Testerna använder `src/server/nayax/testing/fake-lynx.ts` och anropar
   aldrig Nayax.
 
+## Nayax-inloggning (automatiskt)
+
+För när ägarens Lynx-token ger 403 (användaren saknar Lynx-rollen) och ingen vill ladda upp filer: appen loggar in
+hos Nayax med ägarens eget användarnamn och lösenord och hämtar köpen var femte minut.
+
+**Datakällor → Nayax (kortläsaren) → "Nayax-inloggning (automatiskt)" → användarnamn och lösenord → "Spara och
+testa inloggning".** Under knappen syns läget (vilken väg som fungerar, senaste inloggning, senaste hämtning,
+stoppad eller inte) och utfallet per väg (Lynx, Nayax-appen). "Testa inloggning" provar de sparade uppgifterna igen,
+"Stoppa" stoppar hämtningen, "Ta bort inloggningen" tömmer hemligheterna.
+
+**Ägarens test** (`testNayaxLogin` i `login-sync.ts`), ett försök per väg och knapptryck:
+
+1. Lynx: `POST https://lynx.nayax.com/operational/v1/signin` med `{usr, pwd}` (ett anrop). Fel uppgifter ger
+   HTTP 200 `{"ok":false,"minutesToUnlock":0}`. Ett lyckat svar är inte dokumenterat: token söks i nycklarna
+   `token`/`accessToken`/`access_token`/`jwt` (också nästlat) och i svarshuvudet `Authorization`.
+2. Med en token: `GET /v1/machines`. Fungerar det sparas vägen **`lynx-login`**.
+3. Nayax-appen (MoMa): `POST https://moma-api.nayax.com/v1/auth/signin` med `{username, password}` (ett anrop),
+   sedan `GET v1/machines`. Provas **bara** när Lynx gav 401/403 på automaterna, eller när Lynx svarade utan att
+   neka uppgifterna (inget token, 404, 5xx, nätverksfel). **Aldrig** efter fel uppgifter, spärr, tvåsteg, captcha
+   eller 429 från Lynx. Fungerar det sparas vägen **`moma`**.
+4. Fungerar ingen väg stoppas hämtningen (`halted`) med beskedet.
+
+Ett nytt test nekas utan anrop när kontot är spärrat hos Nayax (`lockedUntil`, från `minutesToUnlock`; också med
+samma användarnamn sparat igen), inom 30 s från förra försöket och medan en inloggning pågår (`signInLeaseUntil`).
+
+**Hämtningen** (`pollAllNayaxLoginSources`, i `/api/cron/awish` efter token-hämtningen inom samma 10 s): bara
+källor med en lyckad inloggning som inte är stoppade. Automaterna och de senaste köpen per automat via den sparade
+vägen (Lynx `lastSales` eller MoMa `GET v1/machines/{id}/last-sales`), sedan samma inläsning som Lynx API
+(`fetchAndImport` i `lynx-sync.ts`: bara okända transaktions-id per datakälla, samma avstämning mot Awish och
+preliminära order). MoMa-fälten: `transactionId`, `machineId`, `productName`, `settlementValue` (annars
+`authorizationValue` när `settled` är sant; `settled: false` räknas inte), `currencyCode`, `authorizationTime`
+(UTC; `machineAuthorizationTime` bara med tidszon), produktkoden → fack (0 = A1, 1 = A2, 10 = A11, 20 = A21).
+`config.nayax.login.lastOkAt` räknas som täckning precis som Lynx API (inga preliminära order från saldot).
+
+**Automatisk inloggning** (aldrig annars):
+
+- bara när sessionen har gått ut (JWT `exp`/`expiresIn`, eller 401) **och** förra inloggningen lyckades, inget är
+  stoppat och ingen spärr gäller;
+- högst en gång per 6 timmar (`lastAutoSignInAt`, kontrolleras atomiskt i databasen, så två körningar samtidigt
+  loggar inte in två gånger);
+- ett försök. Misslyckas det (fel uppgifter, tvåsteg, spärr, nätverk, vad som helst), eller ger den nya sessionen
+  401, stoppas hämtningen (`halted`). Inga fler anrop till Nayax förrän ägaren trycker "Testa inloggning" eller
+  sparar nya uppgifter.
+
+Mellan två automatiska inloggningar (sessionen gick ut inom 6 timmar) görs inga anrop alls; kortet säger när nästa
+automatiska inloggning tidigast görs.
+
+**Tvåsteg, captcha, spärr:** kringgås aldrig. Svaret granskas efter `minutesToUnlock > 0`, nycklar som
+`mfaRequired`/`otp`/`totp`/`twoFactor…` och texter om tvåstegsverifiering eller captcha (före en token i samma
+svar). Beskedet: "Nayax kräver tvåstegsverifiering – be Nayax-supporten om API-behörighet."
+
+**Hemligheter:** användarnamn och lösenord i Vault via `public.nayax_save_login` (ägare och admin; hemligheten
+`<org>/nayax-login:<datakälla>`), sessionstoken i `<org>/nayax-session:<datakälla>`. Servern läser dem med
+`private.nayax_read_login`/`private.nayax_read_session` (bara systemrollen). `config.nayax.login` har bara
+användarnamnet och läget. Inga besked, loggar eller importnamn innehåller lösenord eller token.
+`public.nayax_delete_login` tömmer båda hemligheterna.
+
+`NAYAX_LYNX_BASE_URL` och `NAYAX_MOMA_BASE_URL` byter adresserna (tester). Testerna använder
+`src/server/nayax/testing/fake-nayax-login.ts` och anropar aldrig Nayax.
+
 ## Vem ser vad
 
-- **Ägare och admin:** kortet på Datakällor, `nayax_transactions` (RLS), etiketten "Från Nayax" i Order (detaljvyn
+- **Ägare och admin:** kortet på Datakällor (också Nayax-inloggningen), `nayax_transactions` (RLS), etiketten "Från Nayax" i Order (detaljvyn
   säger att Awish saknade köpet, eller "Ersatt av Awish").
-- **Läsare:** etiketten i Order (läser order som förut), inte kortet eller transaktionerna.
+- **Läsare:** etiketten i Order (läser order som förut), inte kortet eller transaktionerna. Läsare kan läsa
+  `data_sources.config` som förut (RLS), alltså användarnamnet till Nayax men aldrig lösenordet.
 - **Påfyllare, butiker:** inget nytt. Butiken ser köpet som en vanlig försäljning i sin portal.
-- **Demo:** kortet säger att kopplingarna är avstängda; uppladdning, token och hämtning nekas.
+- **Demo:** kortet säger att kopplingarna är avstängda; uppladdning, token, inloggning och hämtning nekas.
 - Assistenten: kolumnen `fran_nayax` i `assistant.orders`.
 
 ## Kända begränsningar
@@ -148,3 +209,8 @@ Lynx Token. Lynx API kan behöva slås på av Nayax support för kontot.
   Lynx-hämtning (Nayax är facit), inte från saldot.
 - Fylls automaten på medan Awish saldo står still och köp från Nayax väntar, dras bara skillnaden utöver köpen ur
   vårt lager.
+- Nayax-inloggningen bygger på odokumenterade svar: Lynx lyckade inloggning och MoMa-API:t (nyckelnamnen i
+  inloggningen, listornas form, fälten i köpen) är inte bekräftade mot riktiga Nayax. Koden läser svaren defensivt;
+  ett okänt svar blir ett besked, inte en gissning.
+- Lever sessionen kortare än 6 timmar blir det glapp i hämtningen (högst en automatisk inloggning per 6 timmar).
+  MoMa `v1/users/renew-token` används inte (formen är okänd).

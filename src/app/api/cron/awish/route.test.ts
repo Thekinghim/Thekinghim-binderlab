@@ -26,6 +26,10 @@ const sync = vi.fn(async () => ({
 }));
 vi.mock("@/server/awish/sync", () => ({ syncAllAwishSources: sync, TIME_BUDGET_MS: 40_000 }));
 const nayaxPoll = vi.fn(async (_deps: unknown) => [] as unknown[]);
+const nayaxLoginPoll = vi.fn(async (_deps: unknown) => [] as unknown[]);
+vi.mock("@/server/nayax/login-sync", () => ({
+  pollAllNayaxLoginSources: nayaxLoginPoll,
+}));
 vi.mock("@/server/nayax/lynx-sync", () => ({
   pollAllNayaxSources: nayaxPoll,
   NAYAX_POLL_BUDGET_MS: 10_000,
@@ -115,6 +119,7 @@ describe("/api/cron/awish", () => {
       ],
       campaigns: { shown: 2, failed: 0 },
       nayax: [],
+      nayaxLogin: [],
       pushRetry: { organizations: 1, tried: 1, cleared: 1 },
       watch: { raised: 0, resolved: 0 },
       salePush: { orders: 2, sent: 1 },
@@ -242,5 +247,22 @@ describe("/api/cron/awish", () => {
     expect(res.status).toBe(200);
     expect(sync).toHaveBeenCalledTimes(1);
     expect((await res.json()).nayax).toBeNull();
+  });
+
+  it("Nayax-inloggningen hämtas före Awish-synken, och ett fel där stoppar inte synken", async () => {
+    process.env.CRON_SECRET = SECRET;
+    nayaxLoginPoll.mockClear();
+    sync.mockClear();
+    await GET(req(`Bearer ${SECRET}`));
+    expect(nayaxLoginPoll).toHaveBeenCalledTimes(1);
+    expect(nayaxLoginPoll.mock.invocationCallOrder[0]!).toBeLessThan(
+      sync.mock.invocationCallOrder[0]!,
+    );
+    sync.mockClear();
+    nayaxLoginPoll.mockRejectedValueOnce(new Error("nere"));
+    const res = await GET(req(`Bearer ${SECRET}`));
+    expect(res.status).toBe(200);
+    expect(sync).toHaveBeenCalledTimes(1);
+    expect((await res.json()).nayaxLogin).toBeNull();
   });
 });

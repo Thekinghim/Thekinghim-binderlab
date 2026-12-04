@@ -21,6 +21,15 @@ import { pgErrorOf } from "@/server/errors";
 
 import type { LynxApi } from "./lynx";
 import {
+  pollNayaxLogin,
+  readLoginState,
+  stopNayaxLogin,
+  testNayaxLogin,
+  type NayaxLoginDeps,
+  type NayaxLoginState,
+  type NayaxLoginTestResult,
+} from "./login-sync";
+import {
   pollNayaxSource,
   testNayaxConnection,
   type NayaxConnectionTest,
@@ -52,9 +61,26 @@ export const saveNayaxTokenSchema = z.object({
     .regex(/^\S+$/u, "Token får inte innehålla mellanslag eller radbrytningar."),
 });
 
+export const saveNayaxLoginSchema = z.object({
+  username: z
+    .string()
+    .trim()
+    .min(1, "Skriv användarnamnet till Nayax.")
+    .max(200, "Användarnamnet får vara högst 200 tecken.")
+    .regex(/^[^\u0000-\u001f\u007f]+$/u, "Användarnamnet får inte innehålla radbrytningar."),
+  // Lösenordet trimmas inte (mellanslag kan höra till det).
+  password: z
+    .string()
+    .min(1, "Skriv lösenordet till Nayax.")
+    .max(200, "Lösenordet får vara högst 200 tecken.")
+    .regex(/^[^\u0000-\u001f\u007f]+$/u, "Lösenordet får inte innehålla radbrytningar."),
+});
+
 export interface NayaxDeps {
   serviceDb?: Db;
   connect?: (token: string) => LynxApi;
+  /** Nayax-inloggningen: låtsasservern i testerna. */
+  login?: Omit<NayaxLoginDeps, "db">;
 }
 
 async function query<T extends Row>(tx: Tx | Db, q: ReturnType<typeof sql>): Promise<T[]> {
@@ -80,6 +106,46 @@ function iso(value: unknown): string | null {
   return Number.isFinite(d.getTime()) ? d.toISOString() : null;
 }
 
+export interface NayaxLoginPanel {
+  username: string;
+  savedAt: string | null;
+  method: NayaxLoginState["method"];
+  halted: boolean;
+  haltedAt: string | null;
+  haltedReason: string | null;
+  lockedUntil: string | null;
+  lastSignInAt: string | null;
+  lastSignInOk: boolean | null;
+  lastAutoSignInAt: string | null;
+  lastTest: NayaxLoginState["lastTest"];
+  lastOkAt: string | null;
+  lastErrorAt: string | null;
+  lastError: string | null;
+  machines: number | null;
+}
+
+function loginPanel(config: unknown): NayaxLoginPanel | null {
+  const l = readLoginState(config);
+  if (!l.username) return null;
+  return {
+    username: l.username,
+    savedAt: l.savedAt,
+    method: l.method,
+    halted: l.halted,
+    haltedAt: l.haltedAt,
+    haltedReason: l.haltedReason,
+    lockedUntil: l.lockedUntil,
+    lastSignInAt: l.lastSignInAt,
+    lastSignInOk: l.lastSignInOk,
+    lastAutoSignInAt: l.lastAutoSignInAt,
+    lastTest: l.lastTest,
+    lastOkAt: l.lastOkAt,
+    lastErrorAt: l.lastErrorAt,
+    lastError: l.lastError,
+    machines: l.machines,
+  };
+}
+
 export interface NayaxPanelData {
   source: {
     id: string;
@@ -91,6 +157,8 @@ export interface NayaxPanelData {
       lastError: string | null;
       machines: number | null;
     };
+    /** Nayax-inloggningen: användarnamnet och läget, aldrig lösenordet eller en token. */
+    login: NayaxLoginPanel | null;
     transactions: number;
     created: number;
     matchedAwish: number;
@@ -154,6 +222,7 @@ export async function loadNayaxPanelFor(viewer: Viewer): Promise<NayaxPanelData>
           lastError: str(lynx.lastError),
           machines: typeof lynx.machines === "number" ? lynx.machines : null,
         },
+        login: loginPanel(row.config),
         transactions: Number(row.total),
         created: Number(row.created),
         matchedAwish: Number(row.matched),
@@ -212,14 +281,14 @@ export async function uploadNayaxFileFor(
   };
 }
 
-function rpcError(error: unknown): never {
+function rpcError(error: unknown, fn = "nayax_save_token"): never {
   const pg = pgErrorOf(error);
   if (pg && ["22023", "42501", "P0002", "BL092"].includes(pg.code ?? "") && pg.message) {
     throw new NayaxSetupError(pg.message);
   }
-  // Aldrig frågans parametrar (token) i felet.
+  // Aldrig frågans parametrar (token, lösenord) i felet.
   throw Object.assign(
-    new Error(`nayax_save_token misslyckades${pg ? ` (SQLSTATE ${pg.code})` : ""}.`),
+    new Error(`${fn} misslyckades${pg ? ` (SQLSTATE ${pg.code})` : ""}.`),
     pg ? { code: pg.code, severity: "ERROR" } : {},
   );
 }
@@ -304,5 +373,103 @@ export async function reconcileNayaxPendingFor(
     );
     const c = await reconcilePending(tx, org, source.id, null);
     return { created: c.created, matchedAwish: c.matchedAwish, replacedGap: c.replacedGap };
+  });
+}
+
+// -----------------------------------------------------------------------------
+// Nayax-inloggning (automatiskt): användarnamn och lösenord, se ./login-sync.ts
+// -----------------------------------------------------------------------------
+
+export interface NayaxLoginActionResult extends NayaxLoginTestResult {
+  /** Köpen som hämtades direkt efter en lyckad inloggning. */
+  fetched: number;
+  created: number;
+}
+
+function loginDeps(deps: NayaxDeps): NayaxLoginDeps {
+  return { ...deps.login, db: deps.serviceDb ?? getServiceDb() };
+}
+
+async function loginSourceId(viewer: Viewer, deps: NayaxDeps): Promise<string> {
+  const id = await operatorSourceId(viewer).catch(() => null);
+  if (!id) throw new NayaxSetupError("Spara användarnamn och lösenord till Nayax först.");
+  const db = deps.serviceDb ?? getServiceDb();
+  const [row] = await query<{ username: string | null }>(
+    db,
+    sql`select ds.config #>> '{nayax,login,username}' as username from public.data_sources ds
+        where ds.id = ${id}::uuid and ds.organization_id = ${viewer.organization.id}::uuid`,
+  );
+  if (!row?.username)
+    throw new NayaxSetupError("Spara användarnamn och lösenord till Nayax först.");
+  return id;
+}
+
+/** Testet och, när det lyckas, en hämtning direkt (köpen syns utan att vänta på cron). */
+async function testAndFetch(deps: NayaxDeps, id: string): Promise<NayaxLoginActionResult> {
+  const d = loginDeps(deps);
+  const result = await testNayaxLogin(d, id);
+  if (!result.ok) return { ...result, fetched: 0, created: 0 };
+  const poll = await pollNayaxLogin(d, id, { force: true });
+  return {
+    ...result,
+    fetched: poll.fetched,
+    created: (poll.summary?.created ?? 0) + (poll.summary?.replacedGap ?? 0),
+  };
+}
+
+/**
+ * "Spara och testa inloggning": användarnamn och lösenord i Vault (ägare och admin), sedan
+ * ett test (högst ett försök per väg). Skapar datakällan "Nayax" om den saknas.
+ */
+export async function saveAndTestNayaxLoginFor(
+  viewer: Viewer,
+  input: z.infer<typeof saveNayaxLoginSchema>,
+  deps: NayaxDeps = {},
+): Promise<NayaxLoginActionResult> {
+  await requireNayaxOperator(viewer);
+  const orgId = viewer.organization.id;
+  const db = deps.serviceDb ?? getServiceDb();
+  const id = await nayaxSourceId(db, orgId);
+  await asOperator(viewer, async (tx) => {
+    try {
+      await tx.execute(
+        sql`select public.nayax_save_login(${orgId}::uuid, ${id}::uuid, ${input.username}, ${input.password})`,
+      );
+    } catch (error) {
+      rpcError(error, "nayax_save_login");
+    }
+  });
+  return testAndFetch(deps, id);
+}
+
+/** "Testa inloggning" med de sparade uppgifterna. Startar en stoppad hämtning igen. */
+export async function testNayaxLoginFor(
+  viewer: Viewer,
+  deps: NayaxDeps = {},
+): Promise<NayaxLoginActionResult> {
+  await requireNayaxOperator(viewer);
+  const id = await loginSourceId(viewer, deps);
+  return testAndFetch(deps, id);
+}
+
+/** "Stoppa": ingen hämtning och ingen inloggning förrän ägaren testar igen. */
+export async function stopNayaxLoginFor(viewer: Viewer, deps: NayaxDeps = {}): Promise<void> {
+  await requireNayaxOperator(viewer);
+  const id = await loginSourceId(viewer, deps);
+  await stopNayaxLogin({ db: deps.serviceDb ?? getServiceDb(), now: deps.login?.now }, id);
+}
+
+/** "Ta bort inloggningen": hemligheterna töms (Vault) och läget tas bort. */
+export async function deleteNayaxLoginFor(viewer: Viewer, deps: NayaxDeps = {}): Promise<void> {
+  await requireNayaxOperator(viewer);
+  const id = await loginSourceId(viewer, deps);
+  await asOperator(viewer, async (tx) => {
+    try {
+      await tx.execute(
+        sql`select public.nayax_delete_login(${viewer.organization.id}::uuid, ${id}::uuid)`,
+      );
+    } catch (error) {
+      rpcError(error, "nayax_delete_login");
+    }
   });
 }
