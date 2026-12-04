@@ -1067,6 +1067,7 @@ export function stockLines(args: {
         // Registrerad påfyllning, inte inventeringen (kolumnen "Senast påfylld").
         lastRestockedAt: r.lastRefilledAt ?? null,
         level: level.get(r.titleId) ?? null,
+        ...(r.unregistered ? { unregistered: r.unregistered } : {}),
       };
     })
     .filter((l) => l.onHand !== 0 || l.perDay !== null || l.level !== null);

@@ -237,6 +237,14 @@ export interface StockRow {
    * inventering eller Awish-läsning. null/utelämnad = ingen påfyllning registrerad.
    */
   readonly lastRefilledAt?: string | null;
+  /**
+   * TILLFÄLLIGT (Preliminärt saldo, src/lib/preliminary-stock.ts): saldot i appen när `onHand`
+   * är det preliminära antalet (saldot minus köp som Awish inte registrerat). Utelämnat =
+   * `onHand` är saldot.
+   */
+  readonly bookOnHand?: number;
+  /** TILLFÄLLIGT: köp som Awish inte registrerat (bara satt när fler än 0). */
+  readonly unregistered?: number;
 }
 
 /** Lagret just nu. Tillåtet för alla roller (inga belopp). */

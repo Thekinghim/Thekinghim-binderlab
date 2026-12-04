@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 
 import { parseIsoDate, wallClockIn } from "@/components/shell/period-state";
 import { DataTable, type Column } from "@/components/ui/data-table";
+import { PreliminaryBadge } from "@/components/stock/preliminary-badge";
 import { StatusTag } from "@/components/ui/status-tag";
 import { Button } from "@/components/v2/button";
 import {
@@ -99,7 +100,16 @@ export function StockTable({
         header: "I lager",
         numeric: true,
         sortValue: (l) => l.onHand,
-        render: (l) => `${formatInt(l.onHand)}${NBSP}st`,
+        render: (l) =>
+          l.unregistered ? (
+            // TILLFÄLLIGT (Preliminärt saldo): saldot minus köp som Awish inte registrerat.
+            <span className="inline-flex flex-wrap items-center justify-end gap-x-1.5">
+              <PreliminaryBadge unregistered={l.unregistered} />
+              <span className="font-[650]">{`${formatInt(l.onHand)}${NBSP}st`}</span>
+            </span>
+          ) : (
+            `${formatInt(l.onHand)}${NBSP}st`
+          ),
       },
       {
         key: "perDay",

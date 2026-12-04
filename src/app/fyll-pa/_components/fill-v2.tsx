@@ -5,6 +5,7 @@ import "./fill-v2.css";
 import { useMemo, useState, type ReactNode } from "react";
 
 import { Badge } from "@/components/v2/badge";
+import { PRELIMINARY_LABEL, preliminaryHint } from "@/lib/preliminary-stock";
 import { Button } from "@/components/v2/button";
 import { CallLink, MapsLink } from "@/components/v2/call-link";
 import { Chips } from "@/components/v2/chips";
@@ -412,6 +413,10 @@ export function SlotTile({
       ? `${formatInt(v.shown)} av ${formatInt(cap)} i automaten`
       : `${formatInt(v.shown)} i automaten`,
     v.out ? "slut" : null,
+    // TILLFÄLLIGT (Preliminärt saldo).
+    r.unregistered
+      ? `${PRELIMINARY_LABEL.toLowerCase()}: ${preliminaryHint(r.unregistered)}`
+      : null,
     value > 0 ? `fyller på ${formatInt(value)}` : null,
     short > 0 ? `${formatInt(short)} utan uttag` : null,
   ]
@@ -459,6 +464,11 @@ export function SlotTile({
           <Badge tone="warning" title={`${formatInt(short)} utan uttag`}>
             Utan uttag
           </Badge>
+        </span>
+      ) : r.unregistered ? (
+        // TILLFÄLLIGT (Preliminärt saldo): antalet är saldot minus köp som Awish inte registrerat.
+        <span className="chips" aria-hidden="true">
+          <Badge title={preliminaryHint(r.unregistered)}>{PRELIMINARY_LABEL}</Badge>
         </span>
       ) : null}
     </button>
@@ -537,6 +547,12 @@ export function SlotSheet({
                 {t.fill.stockLine(t.common.placeName(sourceName), r.home)}
                 {short && r.home > 0 ? t.fill.withoutWithdrawalN(value - r.home) : ""}
                 {short && r.home <= 0 ? t.fill.withoutWithdrawal : ""}
+              </small>
+            ) : null}
+            {r.unregistered ? (
+              // TILLFÄLLIGT (Preliminärt saldo): förklaringen syns i sin helhet på telefonen.
+              <small role="note">
+                <b>{PRELIMINARY_LABEL}.</b> {preliminaryHint(r.unregistered)}
               </small>
             ) : null}
             {fullNote ? <small>{`${fullNote} · ${t.fill.fullFastTip}`}</small> : null}

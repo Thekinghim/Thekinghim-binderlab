@@ -453,6 +453,22 @@ från saldot.
 79 kr vid 15:35, saldot 4 − 2 = 2 = Awish, ingen inventering. 15:40 kommer Awishs order (köpt 15:33): den äldsta
 preliminära ersätts, försäljningen är 2 × 79 kr (en preliminär + en riktig), saldot fortfarande 2.
 
+### Preliminärt saldo (tillfälligt, medan Awish inte registrerar köp)
+
+Sedan 2026-12-04 registrerar Awish inga köp och fackens saldo står still. Köp från Nayax läggs in i "Saknade köp
+(från saldot)" med ordernummer `nayax-bild:…` (senare en egen Nayax-källa), men Awish-synken inventerar ändå med
+Awish oförändrade antal, så saldot blir för högt. Lager, automatens sida och Fyll på visar därför
+**preliminärt = saldot − köpen, minst 0**, med etiketten "Preliminärt" och förklaringen "Awish har inte registrerat
+N köp. Siffran är Awish saldo minus köpen från Nayax." Fyll på räknar förslaget från det preliminära antalet.
+
+Ett köp räknas (`public.preliminary_stock_gaps`, `src/domain/preliminary-stock.ts`) när ordern är `nayax-bild:…`
+eller i en `nayax`-källa, har automat och titel, inte är testköp eller ersatt av Awishs order, är lagd efter stoppet
+(`PRELIMINARY_STOCK_SINCE`), en inventering har skrivit över dess försäljningshändelse (eller den saknar en), och
+ingen inventering gjord i appen ligger vid eller efter köpet (så länge Awish-synken inte skrivit över den med ett
+annat antal; en påfyllning är ett tillägg och nollställer inget). Synkens egna saknade köp
+(`saldo:…`) räknas aldrig: Awish antal efter dem är redan lägre. Stängs av med `PRELIMINARY_STOCK_ENABLED` i
+`src/lib/preliminary-stock.ts`.
+
 ### Vårt lager (centrallagret)
 
 Vårt eget lager har en egen flik, **Vårt lager** (`/vart-lager`, ägare, admin och läsare; ägare och admin skriver).

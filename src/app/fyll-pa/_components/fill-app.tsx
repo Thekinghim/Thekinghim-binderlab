@@ -18,6 +18,7 @@ import { useUnsavedInput } from "@/components/pwa/unsaved-input";
 import { useRefillQueue } from "@/components/pwa/use-refill-queue";
 import { PlaceButtons } from "@/components/stock/place-buttons";
 import { pickPlace } from "@/components/stock/place-text";
+import { PreliminaryBadge } from "@/components/stock/preliminary-badge";
 import { CountUp } from "@/components/ui/count-up";
 import { FillBar as Bar } from "@/components/ui/fill-bar";
 import { Icon } from "@/components/ui/icon";
@@ -2392,6 +2393,8 @@ function TitleRow({
               {r.capacity === null ? "" : `/${t.common.int(r.capacity)}`}
             </span>
           </span>
+          {/* TILLFÄLLIGT (Preliminärt saldo): saldot minus köp som Awish inte registrerat. */}
+          <PreliminaryBadge unregistered={r.unregistered} />
           {r.status === "empty" ? (
             <span className="label text-signal-fg">{t.fill.statusEmpty}</span>
           ) : r.emptySlots > 0 ? (

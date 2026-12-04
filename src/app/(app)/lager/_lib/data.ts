@@ -32,6 +32,12 @@ import { querySlotAlerts, SLOT_ALERT_ROLES } from "@/server/data/core/slot-alert
 import { querySlotCapacities } from "@/server/data/core/slot-capacity";
 import { weekShapesInRequest } from "@/server/data/week-shapes";
 
+import { withPreliminary } from "@/domain/preliminary-stock";
+import {
+  canSeePreliminaryStock,
+  queryUnregisteredSales,
+} from "@/server/data/core/preliminary-stock";
+
 import { buildLagerModel, WINDOW_DAYS } from "./model";
 import {
   HISTORY_LIMIT,
@@ -209,7 +215,7 @@ async function modelFor(viewer: Viewer, scope: DataScope, now: Date) {
 
   const [
     master,
-    stock,
+    bookStock,
     sales,
     health,
     slotPeriods,
@@ -219,6 +225,7 @@ async function modelFor(viewer: Viewer, scope: DataScope, now: Date) {
     capacities,
     weekShares,
     route,
+    unregistered,
   ] = await Promise.all([
     loadMasterDataFor(viewer, now),
     loadStockFor(viewer),
@@ -234,7 +241,17 @@ async function modelFor(viewer: Viewer, scope: DataScope, now: Date) {
     weekShapesInRequest(viewer, today),
     // Dagens gräns (V2): samma veckoplan som Rutt, Hem och Drift.
     withUserDbFor(viewer.user, (tx) => queryRoutePlanSettings(tx, orgId)),
+    // TILLFÄLLIGT: köp som Awish inte registrerat (Preliminärt saldo).
+    canSeePreliminaryStock(role)
+      ? withUserDbFor(viewer.user, (tx) => queryUnregisteredSales(tx, orgId))
+      : Promise.resolve([]),
   ]);
+  // TILLFÄLLIGT: Preliminärt saldo i automaterna (saldot minus köp som Awish inte
+  // registrerat), src/lib/preliminary-stock.ts. Egna lager påverkas inte.
+  const stock =
+    unregistered.length > 0
+      ? { ...bookStock, rows: withPreliminary(bookStock.rows, unregistered) }
+      : bookStock;
 
   const model = buildLagerModel({
     now,
