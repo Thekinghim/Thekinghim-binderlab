@@ -329,4 +329,40 @@ describe("4 december: Awish saknar 7 av 15 köp", () => {
     expect(await day()).toEqual({ n: 15, kr: 1911, gaps: 7, gap_kr: 1068, replaced: 7 });
     expect(await mismatches()).toEqual([]);
   });
+
+  it("en sammanslagning av titeln ger ingen ny försäljningshändelse för en ersatt order", async () => {
+    const mystery = await one<{ id: string }>(
+      db(),
+      sql`select id from public.titles where organization_id = ${orgId}::uuid and name = 'Mystery Pack'`,
+    );
+    const [into] = await asUser(owner, (tx) =>
+      tx.insert(s.titles).values({ organizationId: orgId, name: "Mystery Pack (ny)" }).returning(),
+    );
+    const levelsBefore = await rows<{ location_id: string; quantity: number }>(
+      db(),
+      sql`select location_id::text, sum(quantity)::int as quantity from public.stock_levels
+          where organization_id = ${orgId}::uuid and title_id in (${mystery.id}::uuid, ${into!.id}::uuid)
+          group by 1 order by 1`,
+    );
+    await asUser(owner, (tx) =>
+      tx.execute(
+        sql`select public.merge_titles(${orgId}::uuid, ${mystery.id}::uuid, ${into!.id}::uuid)`,
+      ),
+    );
+    const events = await one<{ n: number }>(
+      db(),
+      sql`select count(*)::int as n from public.stock_events e
+          join public.orders o on o.organization_id = e.organization_id and o.id = e.order_id
+          where e.organization_id = ${orgId}::uuid and o.replaced_by_order_id is not null`,
+    );
+    expect(events.n).toBe(0);
+    const levelsAfter = await rows<{ location_id: string; quantity: number }>(
+      db(),
+      sql`select location_id::text, sum(quantity)::int as quantity from public.stock_levels
+          where organization_id = ${orgId}::uuid and title_id in (${mystery.id}::uuid, ${into!.id}::uuid)
+          group by 1 order by 1`,
+    );
+    expect(levelsAfter).toEqual(levelsBefore);
+    expect(await day()).toEqual({ n: 15, kr: 1911, gaps: 7, gap_kr: 1068, replaced: 7 });
+  });
 });

@@ -321,6 +321,66 @@ create trigger t45_stock_gap_replace after insert or update of title_id, machine
   for each row execute function private.orders_replace_stock_gap();
 
 -- -----------------------------------------------------------------------------
+-- Försäljningshändelsen: ingen ny händelse för en ersatt preliminär order (t.ex. när
+-- titeln slås ihop och triggern t50_sale_event körs igen). Annars som i
+-- 20261102100500_stock.sql.
+-- -----------------------------------------------------------------------------
+create or replace function private.orders_sync_sale_event() returns trigger
+language plpgsql security definer
+set search_path = ''
+as $$
+declare
+  v_event_id uuid;
+  v_event_title uuid;
+  v_location uuid;
+begin
+  if new.machine_id is null or new.title_id is null then
+    return null;
+  end if;
+
+  select e.id, e.title_id into v_event_id, v_event_title
+  from public.stock_events e
+  where e.organization_id = new.organization_id
+    and e.order_id = new.id;
+
+  -- En preliminär order som ersatts av Awishs order har ingen försäljningshändelse (den
+  -- riktiga orderns händelse drar packet). En senare ändring av titeln (sammanslagning) får
+  -- inte skapa en ny.
+  if v_event_id is null and new.replaced_by_order_id is not null then
+    return null;
+  end if;
+
+  if v_event_id is not null then
+    if v_event_title <> new.title_id then
+      update public.stock_events
+      set title_id = new.title_id
+      where organization_id = new.organization_id and id = v_event_id;
+    end if;
+    return null;
+  end if;
+
+  select l.id into v_location
+  from public.stock_locations l
+  where l.organization_id = new.organization_id and l.machine_id = new.machine_id;
+
+  if v_location is null then
+    insert into public.stock_locations (organization_id, kind, machine_id, name)
+    select m.organization_id, 'machine', m.id, m.code || ' ' || m.name
+    from public.machines m
+    where m.organization_id = new.organization_id and m.id = new.machine_id
+    returning id into v_location;
+  end if;
+
+  insert into public.stock_events (
+    organization_id, location_id, title_id, kind, quantity, occurred_at, performed_by, order_id
+  ) values (
+    new.organization_id, v_location, new.title_id, 'sale', -1, new.ordered_at, null, new.id
+  );
+  return null;
+end
+$$;
+
+-- -----------------------------------------------------------------------------
 -- set_test_purchase: en ersatt order från saldot ändras inte (annars som i
 -- 20261105070000_testkop.sql).
 -- -----------------------------------------------------------------------------
