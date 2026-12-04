@@ -40,6 +40,12 @@ export interface StockFallback {
    * = ingen reserv; null = Awish skickar ingen slutdag. Kastar vid fel.
    */
   merchantExpiry?: () => Promise<string | null | undefined>;
+  /**
+   * Felsökning (tillfälligt, ./probe): webbpanelens klient med samma inloggning (högst en
+   * per körning). null = ingen webbinloggning sparad eller brytaren öppen. `open` kastar när
+   * inloggningen nekas (samma fel varje gång i körningen; ingen ny inloggning).
+   */
+  probeWeb?: () => Promise<{ sourceId: string; open: () => Promise<AwishWebApi> } | null>;
 }
 
 /** Panelens fack i samma form som Open API:s Products (äldre Products utan inventory). */
@@ -133,6 +139,11 @@ export function webStockFallback(
     if (!p) return undefined;
     const client = await open(p.login);
     return (await client.profile()).expiredAt;
+  };
+  read.probeWeb = async () => {
+    const p = await prepare();
+    if (!p) return null;
+    return { sourceId: p.sourceId, open: () => open(p.login) };
   };
   return read;
 }

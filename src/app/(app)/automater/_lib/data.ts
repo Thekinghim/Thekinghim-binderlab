@@ -24,7 +24,12 @@ import {
 } from "@/server/data/core";
 import { storeShareLabel, storeShareTerms } from "@/lib/store-share";
 import { DEFAULT_MACHINE_LOOK } from "@/lib/machine-look";
-import { isUuid } from "@/server/access";
+import { withPreliminary } from "@/domain/preliminary-stock";
+import { isUuid, withUserDbFor } from "@/server/access";
+import {
+  canSeePreliminaryStock,
+  queryUnregisteredSales,
+} from "@/server/data/core/preliminary-stock";
 import { storeContractStates, type StoreContractState } from "@/analytics/contracts/signed";
 import { loadSignableContractsFor } from "@/server/contracts";
 import type { Viewer } from "@/server/data/core/loaders";
@@ -409,12 +414,18 @@ export async function loadMachineDetail(
   if (!machine) return null;
 
   const p = await loadPeriod(searchParams);
-  const [input, base, orders, contracts] = await Promise.all([
+  const [input, base, orders, contracts, unregistered] = await Promise.all([
     // Hela organisationens indata: butikens hyra fördelas då mellan butikens automater.
     loadDomainInput({ period: p.period, compare: p.compare }),
     signalsFor(ctx),
     currentViewer().then((v) => loadMachineOrdersFor(v, machine.id)),
     ctx.canEdit ? currentViewer().then((v) => contractStatesFor(v, master, ctx.today)) : null,
+    // TILLFÄLLIGT: köp som Awish inte registrerat (Preliminärt saldo).
+    canSeePreliminaryStock(ctx.role)
+      ? currentViewer().then((v) =>
+          withUserDbFor(v.user, (tx) => queryUnregisteredSales(tx, v.organization.id)),
+        )
+      : [],
   ]);
 
   const today = ctx.today;
@@ -466,8 +477,10 @@ export async function loadMachineDetail(
       }
     : null;
   const refill = base.signals.refill.get(machine.id) ?? [];
-  const stockRows = base.stock.rows.filter(
-    (r) => r.locationKind === "machine" && r.machineId === machine.id,
+  // TILLFÄLLIGT: Preliminärt saldo (saldot minus köp som Awish inte registrerat).
+  const stockRows = withPreliminary(
+    base.stock.rows.filter((r) => r.locationKind === "machine" && r.machineId === machine.id),
+    unregistered,
   );
   // Senaste registrerade påfyllning (refill eller flytt in), inte inventeringen.
   const lastRestockedAt =

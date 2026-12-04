@@ -99,6 +99,7 @@ function refillTitles(
       name: l.name,
       onHand: Math.max(0, l.onHand),
       capacity: cap.get(l.titleId) ?? null,
+      ...(l.unregistered ? { unregistered: l.unregistered } : {}),
     }));
 }
 

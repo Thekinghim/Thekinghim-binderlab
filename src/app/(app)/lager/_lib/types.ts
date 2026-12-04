@@ -64,6 +64,11 @@ export interface StockCell {
   readonly retired: boolean;
   /** Larmgräns (pack): saldo högst gränsen gör cellen Låg. null = ingen gräns. */
   readonly alertAt: number | null;
+  /**
+   * TILLFÄLLIGT (Preliminärt saldo): köp som Awish inte registrerat. `onHand` är då saldot
+   * minus köpen. Utelämnat = inget preliminärt.
+   */
+  readonly unregistered?: number;
 }
 
 /** En rad i centrallagret. */

@@ -709,6 +709,65 @@ describe("Nayax: tiderna i filen förskjutna (lokal tid i en GMT-kolumn)", () =>
   });
 });
 
+describe("Nayax ersätter köp från Nayax-bilder ('nayax-bild:…' i saknade köp)", () => {
+  let st: Setup;
+
+  beforeAll(async () => {
+    st = await setup("BL-161", new Date("2026-12-04T15:00:00Z"));
+    expect((await st.run()).ok).toBe(true);
+  });
+  afterAll(async () => {
+    await st.fake.stop();
+  });
+
+  it("samma köp i filen ersätter den inlagda ordern: räknas en gång", async () => {
+    const gapSource = await one<{ id: string }>(
+      db(),
+      sql`select id from public.data_sources
+          where organization_id = ${st.orgId}::uuid and provider = 'awish_stock_gap'`,
+    ).catch(async () =>
+      asPostgres(async (tx) =>
+        one<{ id: string }>(
+          tx,
+          sql`insert into public.data_sources (organization_id, provider, name, source_timezone)
+              values (${st.orgId}::uuid, 'awish_stock_gap', 'Saknade köp (från saldot)',
+                      'Europe/Stockholm') returning id`,
+        ),
+      ),
+    );
+    const title = await one<{ id: string }>(
+      db(),
+      sql`select id from public.titles
+          where organization_id = ${st.orgId}::uuid and name = 'Prismatic Evolution'`,
+    );
+    await asPostgres((tx) =>
+      tx.execute(sql`
+        insert into public.orders
+          (organization_id, data_source_id, external_id, raw_title, title_id, ordered_at,
+           amount_ore, payment_method, machine_id, source_hash, stock_gap_from)
+        values (${st.orgId}::uuid, ${gapSource.id}::uuid, 'nayax-bild:1', 'Prismatic Evolution',
+                ${title.id}::uuid, '2026-12-04T15:20:00Z', 12900, 'Card', ${st.machineId}::uuid,
+                md5('nayax-bild:1'), '2026-12-04T15:20:00Z')`),
+    );
+    expect(await revenue(st.orgId)).toEqual({ n: 1, kr: 129 });
+    const file =
+      "Transaction ID,Machine Name,Settlement Value,Settlement Time\n" +
+      "8860001,BL-161,129.00,2026-12-04 15:20:40\n";
+    const up = await uploadNayaxFileFor(
+      await st.viewer(),
+      { name: "dec.csv", bytes: enc(file) },
+      { serviceDb: db() },
+    );
+    expect(up.summary).toMatchObject({ replacedGap: 1, created: 0 });
+    expect(await revenue(st.orgId)).toEqual({ n: 1, kr: 129 });
+    const orders = await ordersOf(st.orgId);
+    expect(orders.map((o) => [o.external_id, o.counted, o.replaced, o.sale_events])).toEqual([
+      ["nayax-bild:1", false, true, 0],
+      ["8860001", true, false, 1],
+    ]);
+  });
+});
+
 describe("Nayax i en demo", () => {
   let st: Setup;
 

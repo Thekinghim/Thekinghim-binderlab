@@ -461,6 +461,24 @@ mekanism: `replaced_by_order_id` och `test_purchase_at`, händelsen tas bort). H
 10 minuterna och är automaten kopplad skapas inga preliminära order där. En Nayax-order utan titel drar inget ur
 lagret förrän saldot sjunker för en titel med samma pris; då får den titeln i stället för en ny preliminär order.
 
+### Preliminärt saldo (tillfälligt, medan Awish inte registrerar köp)
+
+Sedan 2026-12-04 registrerar Awish inga köp och fackens saldo står still. Köp från Nayax läggs in i "Saknade köp
+(från saldot)" med ordernummer `nayax-bild:…` (senare en egen Nayax-källa), men Awish-synken inventerar ändå med
+Awish oförändrade antal, så saldot blir för högt. Lager, automatens sida och Fyll på visar därför
+**preliminärt = saldot − köpen, minst 0**, med etiketten "Preliminärt" och förklaringen "Awish har inte registrerat
+N köp. Siffran är Awish saldo minus köpen från Nayax." Fyll på räknar förslaget från det preliminära antalet.
+
+Ett köp räknas (`public.preliminary_stock_gaps`, `src/domain/preliminary-stock.ts`) när ordern är `nayax-bild:…`
+eller i en `nayax`-källa, har automat och titel, inte är testköp eller ersatt av Awishs order, är lagd efter stoppet
+(`PRELIMINARY_STOCK_SINCE`), en inventering har skrivit över dess försäljningshändelse (eller den saknar en), och
+ingen inventering gjord i appen ligger vid eller efter köpet (så länge Awish-synken inte skrivit över den med ett
+annat antal; en påfyllning är ett tillägg och nollställer inget). Synkens egna saknade köp
+(`saldo:…`) räknas aldrig: Awish antal efter dem är redan lägre. Stängs av med `PRELIMINARY_STOCK_ENABLED` i
+`src/lib/preliminary-stock.ts`. En `nayax-bild:…`-order är en preliminär order (med `stock_gap_from`): när samma
+köp läses in från Nayax (fil eller Lynx, samma automat och belopp inom fönstret) ersätter Nayax-ordern den, så att
+köpet räknas en gång (`docs/nayax.md`).
+
 ### Vårt lager (centrallagret)
 
 Vårt eget lager har en egen flik, **Vårt lager** (`/vart-lager`, ägare, admin och läsare; ägare och admin skriver).

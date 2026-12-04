@@ -124,6 +124,9 @@ const RPCS = [
   // Butiksportalen: betalningarna för egna perioder (20261221000000_butiksbetalning_period.sql).
   "portal_store_payments",
   "portal_stores",
+  // TILLFÄLLIGT: Preliminärt saldo medan Awish inte registrerar köp
+  // (20270104000500_preliminart_saldo.sql; ägare, admin, påfyllare, läsare).
+  "preliminary_stock_gaps",
   // Att göra (fas 3): påfyllning med uttag från centrallagret (ägare, admin, påfyllare).
   "register_refill",
   "register_refill_once",
@@ -749,6 +752,7 @@ describe("anon", () => {
       varde_automation_counts: sql`gen_random_uuid(), '2026-10-01'::date, '2026-10-31'::date`,
       // Runda 2, spår T1.
       awish_push_pending: sql`gen_random_uuid()`,
+      preliminary_stock_gaps: sql`gen_random_uuid(), now()`,
     };
     const outcome = await asAnon((tx) =>
       attempt(tx, (sp) =>

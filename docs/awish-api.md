@@ -352,10 +352,25 @@ när den ändras), aldrig `good_id`, under samma Awish-lås per organisation som
 API-vägen av just nu (ingen adress svarar, obekräftat versionsbyte) går påfyllningen via
 webbpanelen även i läget API, så att den alltid loggas. Loggraden visar vem som fyllde på.
 
+**Reserv i läget Webbpanelen:** går webbpanelen inte att använda tar API:t påfyllningen
+(`control/refill-push.ts` `pushViaWebWithApiFallback`), med samma plan, samma loggar och
+`refill_push_api` i `awish_actions`. Brytaren för webbpanelen öppen (nekad inloggning 6 h, 429) eller webbinloggningen saknas: API:t direkt, utan inloggning i webbpanelen. Nekar
+webbpanelen inloggningen (eller svarar 429) under sändningen: automaterna som felade går via
+API:t. Reserven kräver bara att signeringen inte har nekats (`sign_status` `unverified` eller
+`ok`) och att inget versionsbyte väntar; nekar Awish signaturen sparas `failed` och reserven
+provas inte igen förrän Testa signering fungerar. Den automatiska körningen (cron) provar
+väntande sändningar trots webbpanelens brytare när reserven kan ta dem. Visar sig API-vägen
+vara av först när den provas (t.ex. ingen adress svarar) loggar körningen ändå aldrig in i
+webbpanelen medan brytaren är öppen (`respectWebBreaker`); automaterna väntar kvar. Hälsan för `push`
+sparas med `open_api` (webbpanelens fel som senaste fel), och webbpanelens brytare står kvar.
+`AWISH_PUSH_API_FALLBACK=false` stänger av reserven; `AWISH_CONTROL_DISABLED=true` också.
+Skrivningen är UpdateProduct `{ id, current_inventory, status bara när den ändras }`, aldrig
+`good_id` eller `category_id` (ReplenishProductInventory fyller till max och används inte).
+
 Med "Om Awish krånglar" (hälsan per väg, `awish_path_health`, och kön av väntande
 sändningar): en automat som inte kom fram via API:t blir väntande som via webben. "Försök
 igen" i Fyll på och de automatiska försöken (cron var femte minut) går samma väg som
-påfyllningen (`pushRefillToAwish`), alltså exakt webbvägen när läget är Webbpanelen. API-vägen
+påfyllningen (`pushRefillToAwish`), alltså webbvägen (med API-reserven ovan) när läget är Webbpanelen. API-vägen
 sparar hälsan för `push` (och `goods` för Ny produkt/Redigera vara) med vägen `open_api`;
 webbvägen sparar `webbpanelen` med nya försök och brytare som förut. Varor via webbpanelen
 har kvar sina nya försök (CreateGood läser listan före ett nytt försök) även när läget är

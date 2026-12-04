@@ -189,6 +189,11 @@ export interface StockLine {
   readonly lastRestockedAt: string | null;
   /** Påfyllningsregelns nivå: nu (< 1 dag), snart (< 2,5 dagar) eller ingen. */
   readonly level: "now" | "soon" | null;
+  /**
+   * TILLFÄLLIGT (Preliminärt saldo): köp som Awish inte registrerat; `onHand` är då saldot
+   * minus köpen. Utelämnat = inget preliminärt.
+   */
+  readonly unregistered?: number;
 }
 
 export interface RecentOrder {
