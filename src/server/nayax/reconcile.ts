@@ -763,7 +763,7 @@ async function refuseShiftedTimes(
           where sm.machine_id is not null
         ),
         shifts as (
-          select unnest(${sql.raw(`array[0, ${SHIFT_HOURS.join(", ")}]`)}::int[]) as shift
+          select (jsonb_array_elements_text(${JSON.stringify([0, ...SHIFT_HOURS])}::jsonb))::int as shift
         )
         select h.shift, count(*) filter (where exists (
                  select 1 from public.orders o
