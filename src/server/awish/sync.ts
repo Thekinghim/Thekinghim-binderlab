@@ -85,6 +85,7 @@ import { openBreaker, recordPathResult, type AwishRoute } from "./health";
 import {
   grpcProbe,
   PROBE_BUDGET_MS,
+  PROBE_MACHINE_IDS,
   probeActive,
   webProbe,
   webProbeDue,
@@ -1010,7 +1011,14 @@ export async function syncAwishSource(
 
     // 5. Felsökning (tillfälligt, till 2026-12-06): letar efter data hos Awish efter
     // 2026-12-04 13:50 UTC. Bara läsningar, högst PROBE_BUDGET_MS, kastar aldrig.
-    if ((deps.probe ?? deps.connect === undefined) && probeActive(now())) {
+    // Bara källan med våra automater: andra organisationers Awish-konton provas inte (och
+    // deras webbinloggning används inte).
+    const probeMachines: readonly number[] = PROBE_MACHINE_IDS;
+    if (
+      (deps.probe ?? deps.connect === undefined) &&
+      probeActive(now()) &&
+      machines.some((m) => probeMachines.includes(Number(m.id)))
+    ) {
       const out = await runProbe({
         api,
         fallback,

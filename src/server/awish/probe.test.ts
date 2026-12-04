@@ -155,6 +155,13 @@ describe("provets tider och sammanfattningar", () => {
     expect(out).toEqual({ config: { uptime_minutes_today: 5 }, note: "Bearer [dolt]" });
     expect(redactPayload('{"token":"abc","slot":3}')).toBe('{"slot":3}');
     expect(redactPayload("x".repeat(400)).length).toBeLessThanOrEqual(300);
+    // JSON som text i ett JSON-värde och hemliga namn med prefix.
+    expect(redactPayload('{"payload":"{\\"wifi_password\\":\\"abc\\",\\"slot\\":3}"}')).toBe(
+      '{"payload":"{\\"wifi_password [dolt]\\",\\"slot\\":3}"}',
+    );
+    expect(redact({ sign: "x", key: "k", wifi_ssid: "n", network_rssi: -60 })).toEqual({
+      network_rssi: -60,
+    });
   });
 
   it("maskinloggar: metoder efter 13:50 med antal och två exempel per metod", () => {

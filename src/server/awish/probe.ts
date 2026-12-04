@@ -55,11 +55,19 @@ export function webProbeDue(now: Date, lastAt: string | null | undefined): boole
 
 /** Nycklar som tas bort ur svaren (hemligheter, inloggning, personuppgifter, adresser). */
 export const PROBE_REDACT_KEYS =
-  /secret|password|passwd|app_key|appkey|appid|token|imei|iccid|whitelist|tel|email|contact|address|phone|ip$/i;
+  /secret|password|passwd|pwd|app_key|appkey|appid|api_?key|access_?key|private|^key$|_key$|^sign$|signature|token|auth|credential|cookie|session|wifi|ssid|imei|iccid|whitelist|tel|email|contact|address|phone|ip$/i;
 
-/** Döljer långa kodade värden och e-postadresser i en text. */
+/**
+ * Värdet efter ett hemligt namn i en text (`password=x`, `"wifi_password":"x"`, även i
+ * JSON som ligger som text i ett annat JSON-värde: `\"token\":\"x\"`).
+ */
+const SECRET_VALUE_IN_TEXT =
+  /([A-Za-z_]*(?:secret|password|passwd|pwd|app_?key|appid|api_?key|access_?key|token|imei|iccid|email|phone)[A-Za-z_]*)[\\"']*\s*[:=]\s*[\\"']*[^\s"',}\\]+/gi;
+
+/** Döljer värden efter hemliga namn, långa kodade värden och e-postadresser i en text. */
 export function maskText(text: string): string {
   return text
+    .replace(SECRET_VALUE_IN_TEXT, "$1 [dolt]")
     .replace(/[^\s"'<>@,;:]+@[^\s"'<>@,;:]+/g, "[e-post]")
     .replace(/[A-Za-z0-9+/=_-]{32,}/g, "[dolt]");
 }
@@ -104,13 +112,7 @@ export function redactPayload(payload: unknown, max = 300): string {
       }
     }
   }
-  const text =
-    typeof value === "string"
-      ? maskText(value).replace(
-          /\b(token|password|secret|app_?key|appid|imei|iccid|email|tel|phone)\b"?\s*[:=]\s*"?[^\s",}]+/gi,
-          "$1 [dolt]",
-        )
-      : clipJson(value, max + 1);
+  const text = typeof value === "string" ? maskText(value) : clipJson(value, max + 1);
   return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 }
 
