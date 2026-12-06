@@ -18,6 +18,7 @@ import { AwishHealthPanel } from "../_components/awish-health-panel";
 import { ImportLog } from "../_components/import-log";
 import { MachineQueue } from "../_components/machine-queue";
 import { NayaxCard } from "../_components/nayax-card";
+import { VndyCard } from "../_components/vndy-card";
 import { SourceList } from "../_components/source-list";
 import { UploadPanel } from "../_components/upload-panel";
 import { formatWhen, plural } from "../_lib/display";
@@ -28,6 +29,10 @@ import { loadDatakallorFor } from "../_lib/service";
 import { currentViewer } from "../_lib/session";
 import { loadAwishPanelFor } from "@/server/awish/manage";
 import { loadNayaxPanelFor } from "@/server/nayax/manage";
+import { loadNewMachinesFor, type NewMachinesState } from "@/server/machines/new-machines";
+import { loadVndyPanelFor, type VndyPanelData } from "@/server/vndy/manage";
+import { VNDY_SOURCE_NAME } from "@/server/vndy/source";
+import { NewMachineCards } from "@/app/(app)/_nya-automater/new-machine-cards";
 import { DEMO_MESSAGES, isDemoFor } from "@/server/demo/guard";
 import { loadAwishExpirySafe } from "@/server/awish/expiry-notice";
 import { AwishExpiry } from "@/app/(app)/_awish/awish-expiry";
@@ -56,7 +61,7 @@ export const maxDuration = 60;
 export default async function DatakallorPage() {
   await requireRoute("datakallor");
   const viewer = await currentViewer();
-  const [data, awish, demo, awishExpiry, nayax, sync] = await Promise.all([
+  const [data, awish, demo, awishExpiry, nayax, sync, vndy, newMachines] = await Promise.all([
     loadDatakallorFor(viewer),
     loadAwishPanelFor(viewer),
     isDemoFor(viewer.user, viewer.organization.id),
@@ -64,7 +69,19 @@ export default async function DatakallorPage() {
     loadNayaxPanelFor(viewer),
     // Skalets synkläge (samma som sidhuvudet och bannern); ett fel får inte stoppa sidan.
     loadSyncInfo().catch(() => null),
+    loadVndyPanelFor(viewer).catch((error: unknown): VndyPanelData => {
+      console.error(
+        "[datakallor] Vndy kunde inte läsas:",
+        error instanceof Error ? error.name : "fel",
+      );
+      return { source: null };
+    }),
+    loadNewMachinesFor(viewer).catch((): NewMachinesState | null => null),
   ]);
+  // Vndys okopplade automater: samma kort som "Ny automat hittad" på Att göra (kod och butik).
+  const vndyNewMachines = (newMachines?.machines ?? []).filter(
+    (m) => m.sourceName === VNDY_SOURCE_NAME,
+  );
   // Om Awish krånglar: hälsan per väg (null vid fel eller utan Awish-nycklar: döljs).
   const awishHealth = awish.source?.credentials
     ? await loadAwishHealthPanelFor(viewer, data.timeZone, new Date(data.now))
@@ -139,6 +156,35 @@ export default async function DatakallorPage() {
             Nayax
           </h2>
           <NayaxCard data={nayax} demo={demo} timeZone={data.timeZone} now={data.now} />
+        </section>
+
+        {/* Vndy (automater, köp och fack via Vndys API; docs/vndy-api.md). */}
+        <section aria-labelledby="vndy-rubrik" className="flex scroll-mt-24 flex-col gap-3">
+          <h2 id="vndy-rubrik" className="sr-only">
+            Vndy
+          </h2>
+          <VndyCard
+            data={vndy}
+            demo={demo}
+            timeZone={data.timeZone}
+            now={data.now}
+            newMachines={
+              vndyNewMachines.length > 0 && newMachines ? (
+                <NewMachineCards
+                  cards={vndyNewMachines.map((m) => ({
+                    id: m.id,
+                    title: m.name,
+                    code: m.suggestedCode,
+                    detail:
+                      m.orders > 0
+                        ? `${formatInt(m.orders)} köp väntar på automaten.`
+                        : "Inga köp än.",
+                  }))}
+                  stores={newMachines.stores}
+                />
+              ) : null
+            }
+          />
         </section>
 
         <OpenOnHash id="ladda-upp" />

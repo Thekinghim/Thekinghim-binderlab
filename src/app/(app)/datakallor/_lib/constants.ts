@@ -31,6 +31,7 @@ export const PROVIDER_LABELS: Record<string, string> = {
   manual_csv: "Annan automat · försäljning (CSV)",
   awish_stock_gap: "Awish · köp som Awish saknar (från saldot)",
   nayax: "Nayax · kortläsarens köp (fil eller API)",
+  vndy: "Vndy · automater, köp och fack (API)",
 };
 
 /**

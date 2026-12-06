@@ -29,6 +29,9 @@ import {
   recordAwishUndo,
 } from "@/server/varde/log";
 
+import { pushSavedVndyMachines, vndyMachineIdSet } from "@/server/vndy/followup";
+import type { VndyPushDeps } from "@/server/vndy/push";
+
 import { pushRefillToAwish, type RefillPushDeps } from "./control/refill-push";
 import { refillAwishStatus, type AwishPushStatus } from "./push-status";
 import { recordAwishPushFailure } from "./web-service";
@@ -42,9 +45,15 @@ export interface FollowupActor {
 export type FollowupDeps = Omit<RefillPushDeps, "withPending" | "actorId"> & {
   /** Sändningen till Awish; injiceras i tester. */
   readonly push?: typeof pushRefillToAwish;
+  /** Sändningen till Vndy för Vndy-automater (testerna ger en låtsasserver). */
+  readonly vndy?: Omit<VndyPushDeps, "serviceDb">;
 };
 
-/** Automaterna (av `machineIds`) som har lästs från Awish (stock_locations.awish_synced_at). */
+/**
+ * Automaterna (av `machineIds`) som har lästs från Awish (stock_locations.awish_synced_at).
+ * Vndy-automater (src/server/vndy/stock.ts sätter samma tid) räknas inte: de får aldrig
+ * Awish-väntan eller Awish-ångring.
+ */
 async function awishMachines(
   db: Db,
   organizationId: string,
@@ -57,6 +66,12 @@ async function awishMachines(
       from public.stock_locations l
       where l.organization_id = ${organizationId}::uuid
         and l.awish_synced_at is not null
+        and not exists (
+          select 1 from public.source_machines sm
+          join public.data_sources ds
+            on ds.organization_id = sm.organization_id and ds.id = sm.data_source_id
+          where sm.organization_id = l.organization_id and sm.machine_id = l.machine_id
+            and ds.provider = 'vndy' and ds.archived_at is null)
         and l.machine_id in (
           select jsonb_array_elements_text(${JSON.stringify([...new Set(machineIds)])}::jsonb)::uuid)`),
   ) as Array<{ machine_id: string }>;
@@ -105,9 +120,39 @@ export async function pushSavedMachines(
   if (ids.length === 0) return undefined;
   const orgId = actor.organizationId;
   const db = deps.serviceDb ?? getServiceDb();
+  // Demo för kunder: inga anrop till Awish eller Vndy.
   try {
-    // Demo för kunder: inga anrop till Awish.
     if (await isDemoFor(actor.user, orgId)) return undefined;
+  } catch (error) {
+    console.error("Kunde inte skicka påfyllningen till Awish.", error);
+    return { ...PUSH_FAILED, failedMachineIds: ids };
+  }
+  // Automater kopplade till Vndy får antalen via Vndy (src/server/vndy/followup.ts), alla
+  // andra som förut via Awish.
+  const vndyIds = await vndyMachineIdSet(db, orgId, ids);
+  const awishIds = ids.filter((id) => !vndyIds.has(id));
+  const [vndy, awish] = await Promise.all([
+    vndyIds.size > 0
+      ? pushSavedVndyMachines(orgId, [...vndyIds], {
+          ...deps.vndy,
+          serviceDb: db,
+          actorId: actor.user.userId,
+        })
+      : Promise.resolve(undefined),
+    awishIds.length > 0 ? pushSavedAwishMachines(orgId, awishIds, actor, db, deps) : undefined,
+  ]);
+  return combineStatus(awish, vndy);
+}
+
+/** Awish-delen av pushSavedMachines (automater som inte är kopplade till Vndy). */
+async function pushSavedAwishMachines(
+  orgId: string,
+  ids: string[],
+  actor: FollowupActor,
+  db: Db,
+  deps: FollowupDeps,
+): Promise<AwishPushStatus | undefined> {
+  try {
     const send = deps.push ?? pushRefillToAwish;
     const pushed = await send(orgId, ids, {
       ...deps,
@@ -130,6 +175,40 @@ export async function pushSavedMachines(
     await recordAwishPushFailure(orgId, ids, { serviceDb: db }).catch(() => {});
     return { ...PUSH_FAILED, failedMachineIds: ids };
   }
+}
+
+const STATE_RANK: Record<AwishPushStatus["state"], number> = {
+  error: 4,
+  partial: 3,
+  manual: 2,
+  sent: 1,
+  off: 0,
+};
+
+/**
+ * Ett besked när en inskickning gällde både Awish- och Vndy-automater: det sämsta läget,
+ * båda texterna och alla automater som väntar eller inte uppdateras automatiskt.
+ */
+function combineStatus(
+  a: AwishPushStatus | undefined,
+  b: AwishPushStatus | undefined,
+): AwishPushStatus | undefined {
+  if (!a) return b;
+  if (!b) return a;
+  const worst = STATE_RANK[a.state] >= STATE_RANK[b.state] ? a : b;
+  const list = (x?: string[], y?: string[]) =>
+    x || y ? [...new Set([...(x ?? []), ...(y ?? [])])] : undefined;
+  const failed = list(a.failedMachineIds, b.failedMachineIds);
+  const manual = list(a.manualMachineIds, b.manualMachineIds);
+  const notSent = a.notSent || b.notSent ? [...(a.notSent ?? []), ...(b.notSent ?? [])] : undefined;
+  return {
+    state: worst.state,
+    message: `${a.message} ${b.message.replace(/^Sparat( i Binderlab)?\.\s*/, "")}`.trim(),
+    ...(a.updatedMachineIds ? { updatedMachineIds: a.updatedMachineIds } : {}),
+    ...(failed ? { failedMachineIds: failed } : {}),
+    ...(manual ? { manualMachineIds: manual } : {}),
+    ...(notSent ? { notSent } : {}),
+  };
 }
 
 /** En titel som Awish fortfarande visar efter Ångra. */

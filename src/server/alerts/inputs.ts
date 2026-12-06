@@ -280,6 +280,8 @@ export async function loadHealthData(
  */
 export function expectedInterval(provider: string): number | null {
   if (provider === "awish_grpc") return 5;
+  // Vndy hämtas var femte minut i samma cron (src/server/vndy/sync.ts).
+  if (provider === "vndy") return 5;
   // Uppladdade filer (Awish orderlista och "Annan automat").
   if (isManualProvider(provider)) return 36 * 60;
   return null;

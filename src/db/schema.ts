@@ -69,6 +69,8 @@ export const dataSourceProvider = pgEnum("data_source_provider", [
   "awish_stock_gap",
   // Köp från Nayax (kortläsaren) när Awish saknar dem (20270105000000_nayax_kalla.sql).
   "nayax",
+  // Vndys automater, köp och fack (20270105005000_vndy_kalla.sql).
+  "vndy",
 ]);
 export const dataSourceStatus = pgEnum("data_source_status", ["active", "paused", "error"]);
 export const importTrigger = pgEnum("import_trigger", [
@@ -991,3 +993,5 @@ export * from "./schema/utbetalning";
 export * from "./schema/awish-styrning";
 // Nayax som facit för betalda köp (20270105000100_nayax.sql).
 export * from "./schema/nayax";
+// Vndy som automatplattform (20270105005100_vndy.sql).
+export * from "./schema/vndy";

@@ -36,6 +36,7 @@ const PROVIDER: Record<string, string> = {
   manual_csv: "Annan automat, CSV-fil",
   awish_stock_gap: "Awish saldo, köpet saknas i Awish",
   nayax: "Nayax, kortläsaren (köpet saknas i Awish)",
+  vndy: "Vndy, API",
 };
 
 /** Ord i providerns namn; står alla redan i datakällans namn upprepas providern inte. */
@@ -47,6 +48,7 @@ const PROVIDER_WORDS: Record<string, readonly string[]> = {
   manual_csv: ["csv"],
   awish_stock_gap: ["saldot"],
   nayax: ["nayax"],
+  vndy: ["vndy"],
 };
 
 /** Providern att visa efter datakällans namn, eller null när namnet redan säger den. */

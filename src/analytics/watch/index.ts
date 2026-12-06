@@ -14,15 +14,18 @@
  *   Awish per väg              "Lagret har inte lästs sedan …" m.fl. (./awish.ts)
  *   schemat når inte synken    "Den schemalagda hämtningen från Awish går inte igenom"
  *   Nayax per källa            "Hämtningen från Nayax är stoppad" m.fl. (./nayax.ts)
+ *   Vndy per källa             "Köpen har inte hämtats från Vndy sedan …" (./vndy.ts)
  *
  * Rent: inga anrop, ingen klocka. Texterna är enkel svenska, det viktigaste först.
  */
 
 import { awishLines, type AwishWatchFacts } from "./awish";
 import { nayaxLines, type NayaxSourceFacts } from "./nayax";
+import { vndyLines, type VndySourceFacts } from "./vndy";
 
 export * from "./awish";
 export * from "./nayax";
+export * from "./vndy";
 
 export type WatchLevel = "critical" | "warning";
 
@@ -384,6 +387,8 @@ export interface WatchFacts {
   readonly awish?: AwishWatchFacts | null;
   /** Nayax-källorna med token eller inloggning. Utelämnat = inga rader. */
   readonly nayax?: readonly NayaxSourceFacts[] | null;
+  /** Vndy-källorna med en sparad token. Utelämnat = inga rader. */
+  readonly vndy?: readonly VndySourceFacts[] | null;
   /** Schemats senaste anrop till Awish-synken, nyast först (private.cron_calls). */
   readonly awishCron?: readonly CronAnswer[] | null;
 }
@@ -394,6 +399,7 @@ export function watchLines(f: WatchFacts, now: Date, when: WhenText): WatchLine[
     ...f.sync.map((s) => syncLine(s, now, when)),
     ...(f.awish ? awishLines(f.awish, now, when) : []),
     ...(f.nayax ? nayaxLines(f.nayax, now, when) : []),
+    ...(f.vndy ? vndyLines(f.vndy, now, when) : []),
     awishCronLine(f.awishCron, when),
     f.reach ? reachLine(f.reach) : null,
     f.alertRun ? alertRunLine(f.alertRun, now, when) : null,

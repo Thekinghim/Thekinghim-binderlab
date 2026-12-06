@@ -8,6 +8,10 @@
  * Vercel Hobby bara tillåter en körning om dagen. Samma CRON_SECRET och samma kontroll
  * som de andra cron-routerna.
  *
+ * Samma körning hämtar också Nayax och Vndy (src/server/vndy/sync.ts: köp, fack och hälsa,
+ * högst VNDY_POLL_BUDGET_MS) och försöker igen med sändningar till Vndy som inte gick fram
+ * (src/server/vndy/push.ts), inom samma tidsbudget.
+ *
  * Kör som systemroll (getServiceDb): organisation och datakälla kommer ur databasen,
  * aldrig ur anropet. Utan CRON_SECRET svarar routen 503 och gör ingenting.
  *
@@ -39,6 +43,8 @@ import { invalidateUnpaidSettlements } from "@/server/settlements/cache";
 import { expireAppData } from "@/server/data/core";
 import { pollAllNayaxLoginSources } from "@/server/nayax/login-sync";
 import { NAYAX_POLL_BUDGET_MS, pollAllNayaxSources } from "@/server/nayax/lynx-sync";
+import { retryPendingVndyPushes } from "@/server/vndy/push";
+import { pollAllVndySources, VNDY_POLL_BUDGET_MS } from "@/server/vndy/sync";
 
 import { AWISH_CRON_DEADLINE_MS, AWISH_MIN_BUDGET_MS, WATCH_RESERVE_MS } from "./budget";
 
@@ -52,6 +58,8 @@ const AWISH_PUSH_RETRY_BUDGET_MS = 20_000;
  * började strax före får avslutas, men inte äta Awish-synkens tid.
  */
 const NAYAX_ABORT_GRACE_MS = 5_000;
+/** Nya försök med sändningar till Vndy (bara när sändningen är påslagen): högst så här länge. */
+const VNDY_RETRY_BUDGET_MS = 6_000;
 
 function json(body: unknown, status = 200): Response {
   return Response.json(body, { status, headers: { "cache-control": "no-store" } });
@@ -136,6 +144,28 @@ export async function GET(request: Request): Promise<Response> {
     () => pollAllNayaxLoginSources({ db, deadlineAt: nayaxDeadline }),
     { log: "Nayax-inloggningen" },
   );
+  // Vndy (automater, köp, fack och hälsa från Vndys API, docs/vndy-api.md): bara källor med en
+  // sparad token, efter Nayax med en egen del av tiden. Ett fel stoppar inte Awish-synken.
+  const vndy = await step(
+    timings,
+    "vndy",
+    () =>
+      pollAllVndySources({
+        db,
+        deadlineAt: Math.min(
+          Date.now() + VNDY_POLL_BUDGET_MS,
+          startedAt + NAYAX_POLL_BUDGET_MS + VNDY_POLL_BUDGET_MS,
+        ),
+      }),
+    { log: "Vndy-hämtningen" },
+  );
+  for (const r of vndy ?? []) {
+    if (!r.ok || r.skipped !== null) continue;
+    if ((r.summary?.ordersCreated ?? 0) + (r.summary?.refunded ?? 0) > 0) {
+      invalidateUnpaidSettlements(r.organizationId);
+    }
+    expireAppData(r.organizationId);
+  }
   for (const org of new Set(
     [...(nayax ?? []), ...(nayaxLogin ?? [])]
       .filter((r) => (r.summary?.created ?? 0) + (r.summary?.replacedGap ?? 0) > 0)
@@ -174,8 +204,14 @@ export async function GET(request: Request): Promise<Response> {
     () =>
       runOfflineAlerts(
         getServiceDb(),
-        // Även när orderna misslyckades: anslutningen sparas före orderna (sync.ts).
-        result.sources.filter((s) => s.skipped === null).map((s) => s.organizationId),
+        // Även när orderna misslyckades: anslutningen sparas före orderna (sync.ts). Också
+        // organisationer med Vndy (anslutningen står i source_machines som för Awish).
+        [
+          ...new Set([
+            ...result.sources.filter((s) => s.skipped === null).map((s) => s.organizationId),
+            ...(vndy ?? []).filter((r) => r.skipped === null).map((r) => r.organizationId),
+          ]),
+        ],
         {
           baseUrl: appBaseUrl(request),
           // "Slut i automat" direkt: organisationerna där ett fack just blev tomt i den här
@@ -217,6 +253,18 @@ export async function GET(request: Request): Promise<Response> {
       return { organizations: r.organizations, tried: r.tried, cleared: r.cleared };
     },
     { optional, log: "nya försök till Awish" },
+  );
+  // Sändningar till Vndy som inte gick fram (src/server/vndy/push.ts; bara med
+  // VNDY_PUSH_ENABLED=true): nytt försök med väntetid.
+  const vndyRetry = await step(
+    timings,
+    "vndyRetry",
+    () =>
+      retryPendingVndyPushes({
+        serviceDb: getServiceDb(),
+        deadlineAt: Math.min(Date.now() + VNDY_RETRY_BUDGET_MS, deadlineAt),
+      }),
+    { optional, log: "nya försök till Vndy" },
   );
   // Notis vid varje försäljning (src/server/sales-push/job.ts) till dem som har slagit på den:
   // nya köp i den här synken (och i en Synka nu sedan förra körningen). Det som inte hinns med
@@ -284,7 +332,18 @@ export async function GET(request: Request): Promise<Response> {
             new: (r.summary?.created ?? 0) + (r.summary?.replacedGap ?? 0),
           }))
         : null,
+      vndy: vndy
+        ? vndy.map((r) => ({
+            id: r.dataSourceId,
+            ok: r.ok,
+            skipped: r.skipped,
+            machines: r.machines,
+            fetched: r.fetched,
+            new: r.summary?.ordersCreated ?? 0,
+          }))
+        : null,
       pushRetry,
+      vndyRetry,
       watch,
       salePush,
       reminders,
@@ -297,6 +356,8 @@ export async function GET(request: Request): Promise<Response> {
       timings: {
         nayax: timings.nayax ?? null,
         nayaxLogin: timings.nayaxLogin ?? null,
+        vndy: timings.vndy ?? null,
+        vndyRetry: timings.vndyRetry ?? null,
         awish: timings.awish ?? null,
         watch: timings.watch ?? null,
         offlineAlerts: timings.offlineAlerts ?? null,

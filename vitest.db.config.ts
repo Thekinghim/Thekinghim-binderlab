@@ -34,6 +34,8 @@ export default defineConfig({
       // Aldrig riktiga Nayax: utan en låtsasserver går anropen till en stängd port.
       NAYAX_LYNX_BASE_URL: "http://127.0.0.1:9/operational",
       NAYAX_MOMA_BASE_URL: "http://127.0.0.1:9/moma",
+      // Aldrig riktiga Vndy (token kan ändra priser och saldo): stängd port utan låtsasserver.
+      VNDY_API_BASE_URL: "http://127.0.0.1:9/api/v1",
     },
   },
 });

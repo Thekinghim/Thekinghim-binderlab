@@ -1,0 +1,826 @@
+/**
+ * Vndy som datakälla (src/server/vndy, 20270105005000–5100) mot testdatabasen och låtsas-Vndy
+ * (src/server/vndy/testing/fake-vndy.ts på 127.0.0.1). Inga anrop till riktiga Vndy.
+ *
+ * - Token: i Vault, bara de fyra sista tecknen i config, bara ägare och admin, aldrig i ett fel.
+ * - Köpen: en order per pack, en gång per datakälla (samma körning igen ger inget nytt),
+ *   affärsdagen i organisationens tidszon, belopp i öre, gratis = 0 kr, väntande köp blir
+ *   order när de levererats, återbetalt efteråt räknas inte (testköp) men packet är borta.
+ * - Okopplad automat: orderna väntar och får automaten när den kopplas.
+ * - Facken: inventeringar med källan 'vndy', inga avdrag från lagret och inga saknade köp.
+ * - Sändningen: antalen skickas med det gamla värdet, 409 läses om och skickas igen, en saknad
+ *   adress väntar (och appens antal hålls kvar), nytt försök av cron, VNDY_PUSH_ENABLED (av som standard).
+ * - Varor: kopplas på namnet, ägarens val och "ny titel" ger orderna titeln.
+ * - RLS och demo.
+ */
+
+import { sql } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+import * as s from "../../src/db/schema";
+import { AuthorizationError, listOrganizationsFor } from "../../src/server/access";
+import type { Viewer } from "../../src/server/data/core/loaders";
+import { createVndyClient } from "../../src/server/vndy/client";
+import {
+  loadVndyPanelFor,
+  mapVndyProductFor,
+  saveVndyTokenFor,
+  testVndyConnectionFor,
+  VndySetupError,
+} from "../../src/server/vndy/manage";
+import {
+  dueVndyRetries,
+  pushStockToVndy,
+  retryPendingVndyPushes,
+} from "../../src/server/vndy/push";
+import { pollVndySource } from "../../src/server/vndy/sync";
+import { pushSavedMachines } from "../../src/server/awish/refill-followup";
+import { VNDY_MANUAL_MESSAGE } from "../../src/server/vndy/followup";
+import { startFakeVndy, type FakeVndy } from "../../src/server/vndy/testing/fake-vndy";
+
+import {
+  asPostgres,
+  asUser,
+  attempt,
+  createMember,
+  createOrg,
+  createUser,
+  db,
+  one,
+  rows,
+  type TestUser,
+} from "./helpers";
+
+vi.mock("server-only", () => ({}));
+
+/** Sändningen till Vndy är avstängd som standard; testerna av sändningen slår på den. */
+const PUSH_ON = { VNDY_PUSH_ENABLED: "true" };
+
+const TOKEN = `vndy_${"a1B2".repeat(10)}k9Zq`;
+
+async function viewerFor(u: TestUser, orgId: string): Promise<Viewer> {
+  const user = { userId: u.id, email: u.email };
+  const organization = (await listOrganizationsFor(user)).find((o) => o.id === orgId);
+  if (!organization) throw new Error("Saknar medlemskap");
+  return { user, organization };
+}
+
+const sec = (d: Date) => Math.floor(d.getTime() / 1000);
+
+/** Senaste 23:30 UTC som ligger minst en timme bakåt: affärsdagen i Sverige är dagen efter. */
+function lateEvening(now: Date): Date {
+  const d = new Date(now);
+  d.setUTCHours(23, 30, 0, 0);
+  while (d.getTime() > now.getTime() - 3_600_000) d.setUTCDate(d.getUTCDate() - 1);
+  return d;
+}
+
+interface Setup {
+  fake: FakeVndy;
+  owner: TestUser;
+  orgId: string;
+  machineId: string;
+  locationId: string;
+  titleA: string;
+  titleB: string;
+  sourceId: string;
+  viewer: () => Promise<Viewer>;
+  connect: (t: string) => ReturnType<typeof createVndyClient>;
+  poll: () => ReturnType<typeof pollVndySource>;
+}
+
+async function setup(opts: { demo?: boolean; code?: string } = {}): Promise<Setup> {
+  const fake = await startFakeVndy(TOKEN);
+  const owner = await createUser();
+  const orgId = await createOrg(owner);
+  await asPostgres((tx) =>
+    tx.execute(
+      sql`update public.organizations set timezone = 'Europe/Stockholm' where id = ${orgId}::uuid`,
+    ),
+  );
+  const [machine] = await asUser(owner, (tx) =>
+    tx
+      .insert(s.machines)
+      .values({
+        organizationId: orgId,
+        code: opts.code ?? "BL-001",
+        name: "Testbutiken",
+        activeFrom: "2026-01-01",
+      })
+      .returning(),
+  );
+  const [a, b] = await asUser(owner, (tx) =>
+    tx
+      .insert(s.titles)
+      .values([
+        { organizationId: orgId, name: "Vara A" },
+        { organizationId: orgId, name: "Vara B" },
+      ])
+      .returning(),
+  );
+  const locationId = (
+    await one<{ id: string }>(
+      db(),
+      sql`select id::text as id from public.stock_locations where machine_id = ${machine!.id}::uuid`,
+    )
+  ).id;
+  if (opts.demo) {
+    await asPostgres((tx) =>
+      tx.execute(sql`update public.organizations set is_demo = true where id = ${orgId}::uuid`),
+    );
+  }
+  const viewer = () => viewerFor(owner, orgId);
+  const connect = (t: string) => createVndyClient(t, { baseUrl: fake.baseUrl, timeoutMs: 5_000 });
+  const st: Setup = {
+    fake,
+    owner,
+    orgId,
+    machineId: machine!.id,
+    locationId,
+    titleA: a!.id,
+    titleB: b!.id,
+    sourceId: "",
+    viewer,
+    connect,
+    poll: () => pollVndySource({ db: db(), connect, env: PUSH_ON }, st.sourceId, { force: true }),
+  };
+  return st;
+}
+
+async function ordersOf(orgId: string) {
+  return rows<{
+    external_id: string;
+    title: string | null;
+    amount_ore: number;
+    business_date: string;
+    ordered_at: Date;
+    machine_id: string | null;
+    test: boolean;
+    sale_events: number;
+    payment_method: string | null;
+  }>(
+    db(),
+    sql`select o.external_id, t.name as title, o.amount_ore::int as amount_ore,
+               o.business_date::text as business_date, o.ordered_at, o.machine_id::text as machine_id,
+               o.test_purchase_at is not null as test, o.payment_method,
+               (select count(*)::int from public.stock_events e
+                 where e.organization_id = o.organization_id and e.order_id = o.id and e.kind = 'sale') as sale_events
+        from public.orders o
+        left join public.titles t on t.id = o.title_id
+        where o.organization_id = ${orgId}::uuid
+        order by o.external_id`,
+  );
+}
+
+async function level(st: Setup, titleId: string): Promise<number | null> {
+  const r = await rows<{ quantity: number }>(
+    db(),
+    sql`select quantity from public.stock_levels
+        where location_id = ${st.locationId}::uuid and title_id = ${titleId}::uuid`,
+  );
+  return r[0] ? Number(r[0].quantity) : null;
+}
+
+async function appEvent(st: Setup, titleId: string, kind: "refill" | "count", quantity: number) {
+  await asUser(st.owner, (tx) =>
+    tx.insert(s.stockEvents).values({
+      organizationId: st.orgId,
+      locationId: st.locationId,
+      titleId,
+      kind,
+      quantity,
+      performedBy: st.owner.id,
+    }),
+  );
+}
+
+const slotQty = (st: Setup, slotNo: number) =>
+  st.fake.slots.get("vm_test1")!.find((x) => x.slotNo === slotNo)!.quantity;
+
+describe("Vndy från token till order, saldo och sändning", () => {
+  let st: Setup;
+  const now = new Date();
+  const evening = lateEvening(now);
+  const t0 = sec(now) - 3 * 3600;
+
+  beforeAll(async () => {
+    st = await setup();
+    st.fake.machines.push({ id: "vm_test1", vmNumber: "1001" });
+    st.fake.slots.set("vm_test1", [
+      { slotNo: 1, quantity: 5, productId: "p_a", name: "Vara A", price: 7900 },
+      { slotNo: 2, quantity: 3, productId: "p_b", name: "Vara B", price: 12900 },
+      { slotNo: 3, quantity: 2, productId: "p_x", name: "Okänd sak", price: 4900 },
+    ]);
+    const item = (slotNo: number, productId: string, name: string, price: number, extra = {}) => ({
+      slotNo,
+      productId,
+      name,
+      price,
+      ...extra,
+    });
+    st.fake.transactions.set("vm_test1", [
+      // Sent på kvällen i UTC: affärsdagen i Sverige är dagen efter.
+      {
+        tradeNo: "quote_tz",
+        status: "DISPENSED",
+        createdAt: sec(evening) - 20,
+        completedAt: sec(evening),
+        totalAmount: 7900,
+        items: [item(1, "p_a", "Vara A", 7900)],
+      },
+      // Två pack med kampanjpris: två order, 120 kr var.
+      {
+        tradeNo: "quote_two",
+        status: "COMPLETED",
+        createdAt: t0,
+        completedAt: t0 + 15,
+        totalAmount: 24000,
+        discount: 1800,
+        items: [item(2, "p_b", "Vara B", 12900, { finalPrice: 12000, quantity: 2 })],
+      },
+      {
+        tradeNo: "quote_refunded",
+        status: "REFUNDED",
+        createdAt: t0 + 60,
+        totalAmount: 7900,
+        items: [item(1, "p_a", "Vara A", 7900)],
+      },
+      {
+        tradeNo: "quote_cancel",
+        status: "CANCELLED",
+        createdAt: t0 + 90,
+        totalAmount: 7900,
+        items: [item(1, "p_a", "Vara A", 7900)],
+      },
+      {
+        tradeNo: "quote_wait",
+        status: "PAY_PENDING",
+        createdAt: t0 + 120,
+        totalAmount: 7900,
+        items: [item(1, "p_a", "Vara A", 7900)],
+      },
+      {
+        tradeNo: "quote_free",
+        status: "FREE_VEND_DISPENSED",
+        paymentMethod: "free_vend",
+        createdAt: t0 + 180,
+        completedAt: t0 + 190,
+        totalAmount: 0,
+        items: [item(1, "p_a", "Vara A", 7900)],
+      },
+      {
+        tradeNo: "quote_unknown",
+        status: "DISPENSED",
+        createdAt: t0 + 240,
+        completedAt: t0 + 250,
+        totalAmount: 4900,
+        items: [item(3, "p_x", "Okänd sak", 4900)],
+      },
+    ]);
+  });
+  afterAll(async () => {
+    await st.fake.close();
+  });
+
+  it("token: bara ägare och admin, i Vault, bara de fyra sista tecknen syns", async () => {
+    const refiller = await createMember(st.orgId, "refiller");
+    const viewer = await createMember(st.orgId, "viewer");
+    for (const u of [refiller, viewer]) {
+      await expect(
+        saveVndyTokenFor(await viewerFor(u, st.orgId), { token: TOKEN }, { serviceDb: db() }),
+      ).rejects.toBeInstanceOf(AuthorizationError);
+    }
+    const { dataSourceId } = await saveVndyTokenFor(
+      await st.viewer(),
+      { token: TOKEN },
+      { serviceDb: db() },
+    );
+    st.sourceId = dataSourceId;
+    const ds = await one<{ config: string; secret_ref: string | null; status: string }>(
+      db(),
+      sql`select config::text as config, secret_ref, status::text as status
+          from public.data_sources where id = ${dataSourceId}::uuid`,
+    );
+    expect(ds.config).not.toContain(TOKEN);
+    expect(ds.config).toContain(TOKEN.slice(-4));
+    expect(ds.secret_ref).not.toBeNull();
+    expect(ds.status).toBe("active");
+    const panel = await loadVndyPanelFor(await st.viewer());
+    expect(panel.source?.tokenLast4).toBe(TOKEN.slice(-4));
+    expect(JSON.stringify(panel)).not.toContain(TOKEN);
+
+    // RPC:n direkt: påfyllaren nekas, och ett felaktigt värde syns inte i felet.
+    const denied = await asUser(refiller, (tx) =>
+      attempt(tx, (sp) =>
+        sp.execute(
+          sql`select public.vndy_save_token(${st.orgId}::uuid, ${dataSourceId}::uuid, ${TOKEN})`,
+        ),
+      ),
+    );
+    expect(denied.ok).toBe(false);
+    expect(denied.code).toBe("42501");
+    expect(denied.message).not.toContain(TOKEN);
+    const bad = await asUser(st.owner, (tx) =>
+      attempt(tx, (sp) =>
+        sp.execute(
+          sql`select public.vndy_save_token(${st.orgId}::uuid, ${dataSourceId}::uuid, ${"hemlig-utan-prefix-123"})`,
+        ),
+      ),
+    );
+    expect(bad.ok).toBe(false);
+    expect(bad.message).not.toContain("hemlig-utan-prefix-123");
+    // Läsaren av token finns bara för servern.
+    const read = await asUser(st.owner, (tx) =>
+      attempt(tx, (sp) => sp.execute(sql`select private.vndy_read_token(${dataSourceId}::uuid)`)),
+    );
+    expect(read.ok).toBe(false);
+  });
+
+  it("Testa anslutningen: bara GET, automaten hittas och får ett namn", async () => {
+    const r = await testVndyConnectionFor(await st.viewer(), {
+      serviceDb: db(),
+      connect: st.connect,
+    });
+    expect(r.clientName).toBe("Testkund AB");
+    expect(r.machines.map((m) => m.id)).toEqual(["vm_test1"]);
+    expect(r.missingScopes).toEqual([]);
+    expect(st.fake.calls.every((c) => c.method === "GET")).toBe(true);
+    const sm = await one<{ external_name: string; machine_id: string | null }>(
+      db(),
+      sql`select external_name, machine_id::text as machine_id from public.source_machines
+          where data_source_id = ${st.sourceId}::uuid and external_id = 'vm_test1'`,
+    );
+    expect(sm).toEqual({ external_name: "Vndy 1001", machine_id: null });
+  });
+
+  it("okopplad automat: köpen blir order utan automat, inget saldo", async () => {
+    const r = await st.poll();
+    expect(r.ok).toBe(true);
+    const orders = await ordersOf(st.orgId);
+    expect(orders.map((o) => o.external_id)).toEqual([
+      "quote_free:1:1",
+      "quote_two:1:1",
+      "quote_two:1:2",
+      "quote_tz:1:1",
+      "quote_unknown:1:1",
+    ]);
+    expect(orders.every((o) => o.machine_id === null && o.sale_events === 0)).toBe(true);
+    const events = await one<{ n: number }>(
+      db(),
+      sql`select count(*)::int as n from public.stock_events where organization_id = ${st.orgId}::uuid`,
+    );
+    expect(events.n).toBe(0);
+    // Alla köp hämtades med status=all.
+    const txCalls = st.fake.calls.filter((c) => c.path.endsWith("/transactions"));
+    expect(txCalls.length).toBeGreaterThan(0);
+    expect(txCalls.every((c) => c.query.status === "all")).toBe(true);
+  });
+
+  it("belopp i öre, gratis 0 kr, affärsdagen i Sverige, varor kopplade på namnet", async () => {
+    const byId = new Map((await ordersOf(st.orgId)).map((o) => [o.external_id, o]));
+    expect(byId.get("quote_two:1:1")).toMatchObject({ amount_ore: 12000, title: "Vara B" });
+    expect(byId.get("quote_two:1:2")).toMatchObject({ amount_ore: 12000, title: "Vara B" });
+    expect(byId.get("quote_free:1:1")).toMatchObject({ amount_ore: 0, title: "Vara A" });
+    expect(byId.get("quote_unknown:1:1")).toMatchObject({ amount_ore: 4900, title: null });
+    const tz = byId.get("quote_tz:1:1")!;
+    expect(new Date(tz.ordered_at).toISOString()).toBe(evening.toISOString());
+    const nextDay = new Date(evening.getTime() + 86_400_000).toISOString().slice(0, 10);
+    expect(tz.business_date).toBe(nextDay);
+    const tx = await rows<{ trade_no: string; outcome: string }>(
+      db(),
+      sql`select trade_no, outcome from public.vndy_transactions
+          where data_source_id = ${st.sourceId}::uuid order by trade_no`,
+    );
+    expect(Object.fromEntries(tx.map((t) => [t.trade_no, t.outcome]))).toEqual({
+      quote_cancel: "skipped",
+      quote_free: "imported",
+      // Återbetalt innan det lästes in: ingen order, markerat som återbetalt.
+      quote_refunded: "refunded",
+      quote_tz: "imported",
+      quote_two: "imported",
+      quote_unknown: "imported",
+      quote_wait: "pending",
+    });
+  });
+
+  it("samma köp igen ger inga nya order (en gång per datakälla)", async () => {
+    const before = (await ordersOf(st.orgId)).length;
+    await st.poll();
+    await st.poll();
+    expect((await ordersOf(st.orgId)).length).toBe(before);
+  });
+
+  it("kopplad automat: orderna får automaten, facken blir inventeringar utan avdrag", async () => {
+    // Påfyllaren får inte koppla; ägaren kopplar med vndy_link_machine (samma regel som
+    // "Ny automat hittad"). Samma koppling igen går bra, en annan automat inte.
+    const refiller = await createMember(st.orgId, "refiller");
+    const denied = await asUser(refiller, (tx) =>
+      attempt(tx, (sp) =>
+        sp.execute(
+          sql`select public.vndy_link_machine(${st.orgId}::uuid, 'vm_test1', ${st.machineId}::uuid)`,
+        ),
+      ),
+    );
+    expect(denied.code).toBe("42501");
+    for (let i = 0; i < 2; i += 1) {
+      const linkedId = await asUser(st.owner, (tx) =>
+        tx.execute(
+          sql`select public.vndy_link_machine(${st.orgId}::uuid, 'vm_test1', ${st.machineId}::uuid) as id`,
+        ),
+      );
+      expect(Array.from(linkedId)[0]).toMatchObject({ id: expect.any(String) });
+    }
+    const missing = await asUser(st.owner, (tx) =>
+      attempt(tx, (sp) =>
+        sp.execute(
+          sql`select public.vndy_link_machine(${st.orgId}::uuid, 'vm_finns_inte', ${st.machineId}::uuid)`,
+        ),
+      ),
+    );
+    expect(missing.code).toBe("P0002");
+    const linked = await ordersOf(st.orgId);
+    expect(linked.every((o) => o.machine_id === st.machineId)).toBe(true);
+    expect(linked.filter((o) => o.title !== null).every((o) => o.sale_events === 1)).toBe(true);
+
+    const r = await st.poll();
+    expect(r.ok).toBe(true);
+    expect(r.stock?.counts).toBeGreaterThan(0);
+    expect(await level(st, st.titleA)).toBe(5);
+    expect(await level(st, st.titleB)).toBe(3);
+
+    const events = await rows<{ kind: string; source: string | null; location_id: string }>(
+      db(),
+      sql`select kind::text as kind, source, location_id::text as location_id
+          from public.stock_events where organization_id = ${st.orgId}::uuid`,
+    );
+    // Bara automatens plats: inga avdrag från lagret.
+    expect(events.every((e) => e.location_id === st.locationId)).toBe(true);
+    expect(events.filter((e) => e.kind === "count").every((e) => e.source === "vndy")).toBe(true);
+    expect(new Set(events.map((e) => e.kind))).toEqual(new Set(["sale", "count"]));
+    // Inga saknade köp (inga preliminära order från saldot).
+    const gaps = await one<{ n: number }>(
+      db(),
+      sql`select count(*)::int as n from public.orders
+          where organization_id = ${st.orgId}::uuid and stock_gap_from is not null`,
+    );
+    expect(gaps.n).toBe(0);
+
+    // Samma antal igen: inga nya inventeringar.
+    const again = await st.poll();
+    expect(again.stock?.counts).toBe(0);
+  });
+
+  it("ett väntande köp blir order när det levererats", async () => {
+    const t = st.fake.transactions.get("vm_test1")!.find((x) => x.tradeNo === "quote_wait")!;
+    t.status = "DISPENSED";
+    t.completedAt = t.createdAt + 20;
+    await st.poll();
+    const o = (await ordersOf(st.orgId)).find((x) => x.external_id === "quote_wait:1:1");
+    expect(o).toMatchObject({ amount_ore: 7900, title: "Vara A", test: false, sale_events: 1 });
+  });
+
+  it("återbetalt efter inläsningen: räknas inte i intäkten, packet är fortfarande borta", async () => {
+    const t = st.fake.transactions.get("vm_test1")!.find((x) => x.tradeNo === "quote_wait")!;
+    t.status = "REFUNDED";
+    await st.poll();
+    const o = (await ordersOf(st.orgId)).find((x) => x.external_id === "quote_wait:1:1");
+    expect(o).toMatchObject({ test: true, sale_events: 1 });
+    const v = await one<{ outcome: string; refunded_at: Date | null }>(
+      db(),
+      sql`select outcome, refunded_at from public.vndy_transactions
+          where data_source_id = ${st.sourceId}::uuid and trade_no = 'quote_wait'`,
+    );
+    expect(v.outcome).toBe("refunded");
+    expect(v.refunded_at).not.toBeNull();
+  });
+
+  it("påfyllning i appen skickas till Vndy med det gamla antalet", async () => {
+    const calls = st.fake.calls.length;
+    await appEvent(st, st.titleA, "refill", 3);
+    expect(await level(st, st.titleA)).toBe(8);
+    const r = await pushStockToVndy(st.orgId, [st.machineId], {
+      serviceDb: db(),
+      connect: st.connect,
+      env: PUSH_ON,
+    });
+    expect(r.status).toBe("done");
+    expect(r.machines[0]).toMatchObject({
+      machineId: st.machineId,
+      status: "pushed",
+      slotsUpdated: 1,
+    });
+    expect(slotQty(st, 1)).toBe(8);
+    const writes = st.fake.calls.slice(calls).filter((c) => c.method !== "GET");
+    expect(writes).toEqual([
+      expect.objectContaining({
+        method: "PUT",
+        path: "/api/v1/machines/vm_test1/slots/1/stock",
+        body: { quantity: 8, expectedQuantity: 5 },
+      }),
+    ]);
+    const push = await one<{ status: string; slots_updated: number }>(
+      db(),
+      sql`select status, slots_updated from public.vndy_pushes
+          where organization_id = ${st.orgId}::uuid order by created_at desc limit 1`,
+    );
+    expect(push).toEqual({ status: "ok", slots_updated: 1 });
+    // Nästa läsning: samma antal, ingen ny inventering.
+    const again = await st.poll();
+    expect(again.stock?.counts).toBe(0);
+    expect(await level(st, st.titleA)).toBe(8);
+  });
+
+  it("ett köp mitt i sändningen (409): köpen och facken läses om, antalet stämmer", async () => {
+    // Vndys tider är hela sekunder: köpet ska ligga efter inventeringen från förra läsningen.
+    await new Promise((resolve) => setTimeout(resolve, 1_100));
+    const ordersBefore = (await ordersOf(st.orgId)).length;
+    await appEvent(st, st.titleA, "refill", 2);
+    expect(await level(st, st.titleA)).toBe(10);
+    st.fake.sellBeforeNextWrite = { machineId: "vm_test1", slotNo: 1 };
+    const r = await pushStockToVndy(st.orgId, [st.machineId], {
+      serviceDb: db(),
+      connect: st.connect,
+      env: PUSH_ON,
+    });
+    expect(r.machines[0]?.status).toBe("pushed");
+    // Köpet är en order och har dragits från saldot; facket fick saldot.
+    expect((await ordersOf(st.orgId)).length).toBe(ordersBefore + 1);
+    expect(await level(st, st.titleA)).toBe(9);
+    expect(slotQty(st, 1)).toBe(9);
+    const conflicts = st.fake.calls.filter((c) => c.method === "PUT").length;
+    expect(conflicts).toBeGreaterThanOrEqual(3);
+  });
+
+  it("saknad skrivadress: väntar, appens antal hålls kvar, cron försöker igen", async () => {
+    st.fake.writes = "missing";
+    await appEvent(st, st.titleB, "refill", 4);
+    expect(await level(st, st.titleB)).toBe(7);
+    const r = await pushStockToVndy(st.orgId, [st.machineId], {
+      serviceDb: db(),
+      connect: st.connect,
+      env: PUSH_ON,
+    });
+    expect(r.machines[0]).toMatchObject({ status: "error" });
+    expect(r.machines[0]?.error).not.toContain(TOKEN);
+    const failed = await one<{
+      status: string;
+      error_kind: string;
+      next_attempt_at: Date;
+      error: string;
+    }>(
+      db(),
+      sql`select status, error_kind, next_attempt_at, error from public.vndy_pushes
+          where organization_id = ${st.orgId}::uuid order by created_at desc limit 1`,
+    );
+    expect(failed.status).toBe("failed");
+    expect(failed.error_kind).toBe("not_supported");
+    expect(new Date(failed.next_attempt_at).getTime()).toBeGreaterThan(Date.now() + 50 * 60_000);
+    expect(slotQty(st, 2)).toBe(3);
+
+    // Vndys 3 skriver inte över appens 7 medan sändningen väntar.
+    const polled = await st.poll();
+    expect(polled.stock?.heldBack).toBeGreaterThan(0);
+    expect(await level(st, st.titleB)).toBe(7);
+
+    // Cron: inte än, men efter väntetiden.
+    expect((await dueVndyRetries(db(), new Date())).some((d) => d.machineId === st.machineId)).toBe(
+      false,
+    );
+    const later = new Date(Date.now() + 61 * 60_000);
+    expect((await dueVndyRetries(db(), later)).some((d) => d.machineId === st.machineId)).toBe(
+      true,
+    );
+    st.fake.writes = "ok";
+    const retried = await retryPendingVndyPushes({
+      serviceDb: db(),
+      connect: st.connect,
+      env: PUSH_ON,
+      now: () => later,
+      deadlineAt: Date.now() + 30_000,
+    });
+    expect(retried.tried).toBeGreaterThanOrEqual(1);
+    expect(retried.cleared).toBeGreaterThanOrEqual(1);
+    expect(slotQty(st, 2)).toBe(7);
+  });
+
+  it("Fyll på och Lager: Vndy-automaten går till Vndy, beskedet säger Vndy", async () => {
+    await appEvent(st, st.titleB, "refill", 1);
+    const pushAwish = vi.fn();
+    const v = await st.viewer();
+    const actor = { organizationId: st.orgId, user: v.user };
+    const r = await pushSavedMachines(actor, [st.machineId], {
+      serviceDb: db(),
+      push: pushAwish as never,
+      vndy: { connect: st.connect, env: PUSH_ON },
+    });
+    expect(pushAwish).not.toHaveBeenCalled();
+    expect(r?.state).toBe("sent");
+    expect(r?.message).toContain("Vndy");
+    expect(r?.message).not.toContain("Awish");
+    expect(slotQty(st, 2)).toBe(8);
+
+    await appEvent(st, st.titleB, "count", 6);
+    const after = await pushSavedMachines(actor, [st.machineId], {
+      serviceDb: db(),
+      push: pushAwish as never,
+      vndy: { connect: st.connect, env: PUSH_ON },
+    });
+    expect(after?.state).toBe("sent");
+    expect(slotQty(st, 2)).toBe(6);
+  });
+
+  it("standard (ingen VNDY_PUSH_ENABLED): inget skickas, beskedet säger det, Vndys antal gäller", async () => {
+    const calls = st.fake.calls.length;
+    await appEvent(st, st.titleB, "refill", 2);
+    expect(await level(st, st.titleB)).toBe(8);
+    const v = await st.viewer();
+    const pushAwish = vi.fn();
+    const r = await pushSavedMachines({ organizationId: st.orgId, user: v.user }, [st.machineId], {
+      serviceDb: db(),
+      push: pushAwish as never,
+      vndy: { connect: st.connect, env: {} },
+    });
+    expect(pushAwish).not.toHaveBeenCalled();
+    expect(r).toMatchObject({
+      state: "manual",
+      message: VNDY_MANUAL_MESSAGE,
+      manualMachineIds: [st.machineId],
+    });
+    expect(r?.message).not.toMatch(/skickat/i);
+    expect(st.fake.calls.slice(calls).filter((c) => c.method !== "GET")).toEqual([]);
+    expect(
+      (
+        await pushStockToVndy(st.orgId, [st.machineId], {
+          serviceDb: db(),
+          connect: st.connect,
+          env: {},
+        })
+      ).status,
+    ).toBe("off");
+    // Utan sändning hålls inget kvar: nästa läsning ger Vndys 6 (facit).
+    await pollVndySource({ db: db(), connect: st.connect, env: {} }, st.sourceId, { force: true });
+    expect(await level(st, st.titleB)).toBe(6);
+    expect(st.fake.calls.slice(calls).filter((c) => c.method !== "GET")).toEqual([]);
+  });
+
+  it("VNDY_PUSH_ENABLED=false: inget skickas", async () => {
+    const calls = st.fake.calls.length;
+    await appEvent(st, st.titleA, "refill", 1);
+    const r = await pushStockToVndy(st.orgId, [st.machineId], {
+      serviceDb: db(),
+      connect: st.connect,
+      env: { VNDY_PUSH_ENABLED: "false" },
+    });
+    expect(r.status).toBe("off");
+    expect(st.fake.calls.length).toBe(calls);
+  });
+
+  it("varor: ny titel med varans namn och ägarens val ger orderna titeln", async () => {
+    const v = await st.viewer();
+    const created = await mapVndyProductFor(
+      v,
+      { productId: "p_x", titleId: "new" },
+      { serviceDb: db() },
+    );
+    expect(created.retitled).toBe(1);
+    const o = (await ordersOf(st.orgId)).find((x) => x.external_id === "quote_unknown:1:1");
+    expect(o).toMatchObject({ title: "Okänd sak", sale_events: 1 });
+
+    // Ägaren väljer en annan titel för Vara B: orderna följer, och synken ändrar inte valet.
+    const other = await asUser(st.owner, (tx) =>
+      tx.insert(s.titles).values({ organizationId: st.orgId, name: "Vara B (box)" }).returning(),
+    );
+    const moved = await mapVndyProductFor(
+      v,
+      { productId: "p_b", titleId: other[0]!.id },
+      { serviceDb: db() },
+    );
+    expect(moved.retitled).toBe(2);
+    await st.poll();
+    const p = await one<{ title_id: string; match: string }>(
+      db(),
+      sql`select title_id::text as title_id, match from public.vndy_products
+          where data_source_id = ${st.sourceId}::uuid and product_id = 'p_b'`,
+    );
+    expect(p).toEqual({ title_id: other[0]!.id, match: "manual" });
+
+    const refiller = await createMember(st.orgId, "refiller");
+    await expect(
+      mapVndyProductFor(
+        await viewerFor(refiller, st.orgId),
+        { productId: "p_b", titleId: null },
+        { serviceDb: db() },
+      ),
+    ).rejects.toBeInstanceOf(AuthorizationError);
+  });
+
+  it("RLS: påfyllaren ser sändningarna men inga köp eller kronor; läsaren ser inget", async () => {
+    const refiller = await createMember(st.orgId, "refiller");
+    const viewer = await createMember(st.orgId, "viewer");
+    const outsider = await createUser();
+    const count = (u: TestUser, table: string) =>
+      asUser(u, (tx) =>
+        one<{ n: number }>(
+          tx,
+          sql`select count(*)::int as n from ${sql.raw(`public.${table}`)}
+              where organization_id = ${st.orgId}::uuid`,
+        ),
+      ).then((r) => r.n);
+    for (const table of [
+      "vndy_transactions",
+      "vndy_products",
+      "vndy_lanes",
+      "vndy_order_products",
+    ]) {
+      expect(await count(st.owner, table), table).toBeGreaterThan(0);
+      expect(await count(refiller, table), table).toBe(0);
+      expect(await count(viewer, table), table).toBe(0);
+      expect(await count(outsider, table), table).toBe(0);
+    }
+    expect(await count(refiller, "vndy_pushes")).toBeGreaterThan(0);
+    expect(await count(viewer, "vndy_pushes")).toBe(0);
+    expect(await count(outsider, "vndy_pushes")).toBe(0);
+    // Påfyllaren ser inte datakällan (config); ingen klient kan skriva köp eller order från Vndy.
+    expect(await count(refiller, "data_sources")).toBe(0);
+    const forged = await asUser(st.owner, (tx) =>
+      attempt(tx, (sp) =>
+        sp.execute(sql`insert into public.orders (organization_id, data_source_id, external_id,
+                         raw_title, ordered_at, amount_ore, source_hash)
+                       values (${st.orgId}::uuid, ${st.sourceId}::uuid, 'falsk:1:1', 'Vara A',
+                         now(), 7900, 'falsk')`),
+      ),
+    );
+    expect(forged.ok).toBe(false);
+    const forgedTx = await asUser(st.owner, (tx) =>
+      attempt(tx, (sp) =>
+        sp.execute(sql`update public.vndy_products set title_id = null, match = null
+                       where organization_id = ${st.orgId}::uuid`),
+      ),
+    );
+    expect(forgedTx.ok ? 0 : forgedTx.code).toBe("42501");
+  });
+});
+
+describe("token syns aldrig i fel", () => {
+  let st: Setup;
+  beforeAll(async () => {
+    st = await setup({ code: "BL-002" });
+    st.fake.machines.push({ id: "vm_test1", vmNumber: "1002" });
+  });
+  afterAll(async () => {
+    await st.fake.close();
+  });
+
+  it("fel token: 401 i läget, inte token; datakällan får status fel", async () => {
+    const wrong = `vndy_${"Zz9".repeat(14)}`;
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { dataSourceId } = await saveVndyTokenFor(
+        await st.viewer(),
+        { token: wrong },
+        { serviceDb: db() },
+      );
+      st.sourceId = dataSourceId;
+      const r = await st.poll();
+      expect(r.ok).toBe(false);
+      expect(r.message).toMatch(/401/);
+      expect(r.message).not.toContain(wrong);
+      await expect(
+        testVndyConnectionFor(await st.viewer(), { serviceDb: db(), connect: st.connect }),
+      ).rejects.toSatisfy((e: unknown) => !String((e as Error).message).includes(wrong));
+      const ds = await one<{ config: string; status: string }>(
+        db(),
+        sql`select config::text as config, status::text as status from public.data_sources
+            where id = ${dataSourceId}::uuid`,
+      );
+      expect(ds.config).not.toContain(wrong);
+      expect(ds.status).toBe("error");
+      for (const call of spy.mock.calls) expect(JSON.stringify(call)).not.toContain(wrong);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe("Vndy i en demo", () => {
+  let st: Setup;
+  beforeAll(async () => {
+    st = await setup({ demo: true, code: "BL-003" });
+  });
+  afterAll(async () => {
+    await st.fake.close();
+  });
+
+  it("ingen token och ingen datakälla", async () => {
+    await expect(
+      saveVndyTokenFor(await st.viewer(), { token: TOKEN }, { serviceDb: db() }),
+    ).rejects.toBeInstanceOf(VndySetupError);
+    const forged = await asPostgres((tx) =>
+      attempt(tx, (sp) =>
+        sp.execute(sql`insert into public.data_sources (organization_id, provider, name)
+                       values (${st.orgId}::uuid, 'vndy', 'Vndy')`),
+      ),
+    );
+    expect(forged.code).toBe("BL092");
+  });
+});

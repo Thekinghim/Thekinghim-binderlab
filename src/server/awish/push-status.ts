@@ -73,6 +73,8 @@ export function summariseAwishPush(
   pushed: WebPushResult,
   about?: readonly string[],
 ): AwishPushStatus | undefined {
+  // Plattformen i beskedet: Awish, eller Vndy för Vndy-automater (src/server/vndy/followup.ts).
+  const platform = pushed.platformName?.trim() || "Awish";
   if (pushed.status === "off") {
     // Push avstängd eller ingen inloggning: inget att visa i appen.
     return undefined;
@@ -96,7 +98,7 @@ export function summariseAwishPush(
       kind: "partial",
       // Felet kan sluta med punkt ("Försök igen om en stund."): ingen dubbel punkt. Samma
       // råd som rutan på automaten ("Appen försöker igen själv"), inte ett annat.
-      message: `Sparat i Binderlab. Till Awish gick det inte: ${(errors[0]?.error ?? "okänt fel").trim().replace(/[.!\s]+$/, "")}. Appen försöker igen själv.`,
+      message: `Sparat i Binderlab. Till ${platform} gick det inte: ${(errors[0]?.error ?? "okänt fel").trim().replace(/[.!\s]+$/, "")}. Appen försöker igen själv.`,
       failedMachineIds: failed,
       ...(updated.length > 0 ? { updatedMachineIds: updated } : {}),
     };
@@ -126,7 +128,7 @@ export function summariseAwishPush(
     return {
       state: "partial",
       kind: "notLinked",
-      message: "Sparat i Binderlab. Automaten är inte kopplad till Awish ännu.",
+      message: `Sparat i Binderlab. Automaten är inte kopplad till ${platform} ännu.`,
       ...others,
     };
   }
@@ -134,7 +136,7 @@ export function summariseAwishPush(
     return {
       state: "sent",
       kind: "alreadyRight",
-      message: "Sparat. Awish hade redan rätt antal.",
+      message: `Sparat. ${platform} hade redan rätt antal.`,
       ...others,
     };
   }
@@ -142,7 +144,7 @@ export function summariseAwishPush(
     state: "sent",
     kind: "sent",
     slots,
-    message: `Sparat och skickat till Awish (${slots} fack).`,
+    message: `Sparat och skickat till ${platform} (${slots} fack).`,
     ...others,
   };
 }

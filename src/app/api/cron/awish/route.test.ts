@@ -34,6 +34,13 @@ vi.mock("@/server/nayax/lynx-sync", () => ({
   pollAllNayaxSources: nayaxPoll,
   NAYAX_POLL_BUDGET_MS: 10_000,
 }));
+const vndyPoll = vi.fn(async (_deps: unknown) => [] as unknown[]);
+vi.mock("@/server/vndy/sync", () => ({
+  pollAllVndySources: vndyPoll,
+  VNDY_POLL_BUDGET_MS: 8_000,
+}));
+const vndyRetry = vi.fn(async (_deps: unknown) => ({ tried: 0, cleared: 0 }));
+vi.mock("@/server/vndy/push", () => ({ retryPendingVndyPushes: vndyRetry }));
 const campaigns = vi.fn(async () => ({ organizations: 1, shown: 2, failed: 0 }));
 vi.mock("@/server/campaigns/service", () => ({ publishAllDueCampaigns: campaigns }));
 const pushRetry = vi.fn(async (_db: unknown, _o: { deadline: number }) => ({
@@ -79,6 +86,8 @@ describe("/api/cron/awish", () => {
     campaigns.mockClear();
     pushRetry.mockClear();
     offline.mockClear();
+    vndyPoll.mockClear();
+    vndyRetry.mockClear();
     salePush.mockClear();
   });
 
@@ -121,7 +130,9 @@ describe("/api/cron/awish", () => {
       campaigns: { shown: 2, failed: 0 },
       nayax: [],
       nayaxLogin: [],
+      vndy: [],
       pushRetry: { organizations: 1, tried: 1, cleared: 1 },
+      vndyRetry: { tried: 0, cleared: 0 },
       watch: { raised: 0, resolved: 0 },
       salePush: { orders: 2, sent: 1 },
       reminders: { sent: 0, reminders: 0 },
@@ -129,6 +140,8 @@ describe("/api/cron/awish", () => {
       timings: {
         nayax: expect.any(Number),
         nayaxLogin: expect.any(Number),
+        vndy: expect.any(Number),
+        vndyRetry: expect.any(Number),
         awish: expect.any(Number),
         watch: expect.any(Number),
         offlineAlerts: expect.any(Number),
@@ -157,6 +170,39 @@ describe("/api/cron/awish", () => {
     } as never);
     await GET(req(`Bearer ${SECRET}`));
     expect(offline.mock.calls[0]?.[1]).toEqual(["org-2"]);
+  });
+
+  it("Vndy: hämtas i samma körning, och dess organisationer får offlinelarmet", async () => {
+    process.env.CRON_SECRET = SECRET;
+    vndyPoll.mockResolvedValueOnce([
+      {
+        organizationId: "org-v",
+        dataSourceId: "ds-v",
+        ok: true,
+        skipped: null,
+        machines: 1,
+        fetched: 3,
+        summary: null,
+      },
+      {
+        organizationId: "org-x",
+        dataSourceId: "ds-x",
+        ok: true,
+        skipped: "no_token",
+        machines: 0,
+        fetched: 0,
+        summary: null,
+      },
+    ]);
+    const res = await GET(req(`Bearer ${SECRET}`));
+    expect(res.status).toBe(200);
+    expect(vndyPoll).toHaveBeenCalledTimes(1);
+    expect(offline.mock.calls[0]?.[1]).toEqual(["org-1", "org-v"]);
+    // Vndy-hämtningen som kastar stoppar inte Awish-synken.
+    vndyPoll.mockRejectedValueOnce(new Error("nere"));
+    const again = await GET(req(`Bearer ${SECRET}`));
+    expect(again.status).toBe(200);
+    expect((await again.json()).vndy).toBeNull();
   });
 
   it("slut i automat: bara organisationer där ett fack just blev tomt utvärderas för lagret", async () => {

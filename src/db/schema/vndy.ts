@@ -1,0 +1,106 @@
+/**
+ * Drizzle-schema för Vndy (migreringen 20270105005100_vndy.sql). Re-exporteras från
+ * src/db/schema.ts. Skrivs bara av servern (src/server/vndy).
+ */
+
+import {
+  bigint,
+  boolean,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
+
+const stamps = () => ({
+  createdAt: ts("created_at").notNull().defaultNow(),
+  createdBy: uuid("created_by"),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+/** Vndys varor (product id) och titeln de räknas som. */
+export const vndyProducts = pgTable("vndy_products", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").notNull(),
+  dataSourceId: uuid("data_source_id").notNull(),
+  productId: text("product_id").notNull(),
+  name: text("name"),
+  category: text("category"),
+  priceOre: bigint("price_ore", { mode: "number" }),
+  titleId: uuid("title_id"),
+  /** auto (samma namn som en titel/alias) eller manual (vald av ägaren); null = ingen titel. */
+  match: text("match").$type<"auto" | "manual">(),
+  lastSeenAt: ts("last_seen_at").notNull().defaultNow(),
+  ...stamps(),
+});
+
+/** Ett köp från Vndy (tradeNo), en gång per datakälla. */
+export const vndyTransactions = pgTable("vndy_transactions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").notNull(),
+  dataSourceId: uuid("data_source_id").notNull(),
+  tradeNo: text("trade_no").notNull(),
+  sourceMachineId: uuid("source_machine_id").notNull(),
+  vndyStatus: text("vndy_status").notNull(),
+  paymentMethod: text("payment_method"),
+  createdAtSource: ts("created_at_source").notNull(),
+  completedAt: ts("completed_at"),
+  totalOre: bigint("total_ore", { mode: "number" }).notNull(),
+  items: jsonb("items").$type<unknown[]>().notNull().default([]),
+  outcome: text("outcome").$type<"pending" | "imported" | "skipped" | "refunded">().notNull(),
+  orders: integer("orders").notNull().default(0),
+  refundedAt: ts("refunded_at"),
+  refundOpen: boolean("refund_open").notNull().default(false),
+  importId: uuid("import_id"),
+  ...stamps(),
+});
+
+/** Varan och facket för varje order från Vndy (en order per pack). */
+export const vndyOrderProducts = pgTable("vndy_order_products", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").notNull(),
+  dataSourceId: uuid("data_source_id").notNull(),
+  orderId: uuid("order_id").notNull(),
+  transactionId: uuid("transaction_id").notNull(),
+  productId: text("product_id"),
+  slotNo: integer("slot_no"),
+  ...stamps(),
+});
+
+/** Vndys fack vid senaste läsningen. */
+export const vndyLanes = pgTable("vndy_lanes", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").notNull(),
+  dataSourceId: uuid("data_source_id").notNull(),
+  sourceMachineId: uuid("source_machine_id").notNull(),
+  slotNo: integer("slot_no").notNull(),
+  productId: text("product_id"),
+  name: text("name"),
+  quantity: integer("quantity").notNull(),
+  priceOre: bigint("price_ore", { mode: "number" }),
+  hidden: boolean("hidden").notNull().default(false),
+  available: boolean("available").notNull().default(true),
+  readAt: ts("read_at").notNull(),
+  ...stamps(),
+});
+
+/** Varje sändning av antal till Vndy (per automat). */
+export const vndyPushes = pgTable("vndy_pushes", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").notNull(),
+  dataSourceId: uuid("data_source_id").notNull(),
+  machineId: uuid("machine_id").notNull(),
+  status: text("status").$type<"ok" | "nothing" | "failed">().notNull(),
+  lanes: jsonb("lanes").$type<unknown[]>().notNull().default([]),
+  slotsUpdated: integer("slots_updated").notNull().default(0),
+  errorKind: text("error_kind"),
+  error: text("error"),
+  attempt: integer("attempt").notNull().default(1),
+  nextAttemptAt: ts("next_attempt_at"),
+  actorId: uuid("actor_id"),
+  ...stamps(),
+});

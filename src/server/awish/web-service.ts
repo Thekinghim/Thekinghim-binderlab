@@ -131,6 +131,11 @@ export interface WebPushResult {
   status: "off" | "done";
   reason?: "no_credentials" | "disabled" | "no_source";
   machines: MachinePushResult[];
+  /**
+   * Plattformen som fick antalen, för beskedet ("Awish" om utelämnad). Vndy-automater skickas
+   * till Vndy (src/server/vndy/followup.ts).
+   */
+  platformName?: string;
 }
 
 export interface WebPushDeps {

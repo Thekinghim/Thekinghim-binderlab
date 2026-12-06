@@ -557,6 +557,33 @@ export const ACTIONS: ActionSpec[] = [
     allowed: OP,
     args: () => [],
   },
+  // Datakällor → Vndy: token i Vault, test och hämta nu (bara GET mot en stängd port i
+  // testerna), och koppling av en vara till en titel.
+  {
+    module: "@/app/(app)/datakallor/vndy-actions",
+    name: "saveVndyToken",
+    allowed: OP,
+    args: () => [{ token: "vndy_rodteam0123456789abcdef" }],
+  },
+  {
+    module: "@/app/(app)/datakallor/vndy-actions",
+    name: "testVndyConnection",
+    allowed: OP,
+    readOnly: true,
+    args: () => [],
+  },
+  {
+    module: "@/app/(app)/datakallor/vndy-actions",
+    name: "pollVndyNow",
+    allowed: OP,
+    args: () => [],
+  },
+  {
+    module: "@/app/(app)/datakallor/vndy-actions",
+    name: "mapVndyProduct",
+    allowed: OP,
+    args: (c) => [{ productId: "prod_rodteam", titleId: c.A.titleId }],
+  },
   // Om Awish krånglar → "Testa reservvägen": läser facken via webbpanelen, sparar bara hälsan.
   {
     module: "@/app/(app)/datakallor/actions",

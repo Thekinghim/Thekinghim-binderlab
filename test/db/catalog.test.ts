@@ -170,6 +170,10 @@ const RPCS = [
   "undo_transfer",
   // Värde: antal uppgifter Binderlab gjort per månad (20261111000000_varde.sql, ägare, admin).
   "varde_automation_counts",
+  // Vndy: koppla Vndys automat till en automat (20270105005100_vndy.sql, ägare, admin).
+  "vndy_link_machine",
+  // Vndy: spara token i Vault (20270105005100_vndy.sql, ägare, admin).
+  "vndy_save_token",
 ];
 /**
  * RPC:er som kör med anroparens rättigheter (security invoker) i stället för definer.
@@ -331,6 +335,12 @@ describe("tabeller", () => {
         "todo_assignments",
         // Att göra: avbockade punkter (20261102113602_att_gora_todo_dismissals.sql).
         "todo_dismissals",
+        // Vndy: varor, köp, ordernas varor, fack och sändningar (20270105005100_vndy.sql).
+        "vndy_lanes",
+        "vndy_order_products",
+        "vndy_products",
+        "vndy_pushes",
+        "vndy_transactions",
         "voucher_deliveries",
         // Veckosammanfattning: det som skickades per person och vecka
         // (20261123000000_veckosammanfattning.sql).
@@ -668,6 +678,8 @@ describe("policyer", () => {
       "todo_assignments",
       // Fas 3 Att göra: bara avbockningar av lagerpunkter (refill:, stale-machine:), utan belopp.
       "todo_dismissals",
+      // Vndy: sändningarna av antal till Vndy (antal per fack, inga belopp).
+      "vndy_pushes",
     ]);
   });
 });
@@ -757,6 +769,8 @@ describe("anon", () => {
       undo_mystery_packing: sql`gen_random_uuid(), gen_random_uuid()`,
       undo_transfer: sql`gen_random_uuid(), gen_random_uuid()`,
       varde_automation_counts: sql`gen_random_uuid(), '2026-10-01'::date, '2026-10-31'::date`,
+      vndy_link_machine: sql`gen_random_uuid(), 'x', gen_random_uuid()`,
+      vndy_save_token: sql`gen_random_uuid(), gen_random_uuid(), 'x'`,
       // Runda 2, spår T1.
       awish_push_pending: sql`gen_random_uuid()`,
       awish_undo_pending: sql`gen_random_uuid()`,

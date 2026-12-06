@@ -91,7 +91,9 @@ export type DataSourceProvider =
   // Saknade köp räknade från Awish saldo (src/server/awish/stock-gap.ts). Ingen import.
   | "awish_stock_gap"
   // Köp från Nayax (kortläsaren) som Awish saknar (src/server/nayax). Egen inläsning.
-  | "nayax";
+  | "nayax"
+  // Vndys automater, köp och fack (src/server/vndy). Egen inläsning.
+  | "vndy";
 
 /** Indata till en adapter: alltid datakällans inställningar, plus adapterns egna. */
 export interface AdapterInput {

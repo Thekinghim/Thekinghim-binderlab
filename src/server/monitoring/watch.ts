@@ -42,6 +42,7 @@ import {
   type NayaxSourceFacts,
   type ReachMember,
   type SyncSourceFacts,
+  type VndySourceFacts,
   type WatchFacts,
   type WatchLine,
 } from "@/analytics/watch";
@@ -183,6 +184,37 @@ function later(a: string | null, b: string | null): string | null {
   if (!a) return b;
   if (!b) return a;
   return Date.parse(a) >= Date.parse(b) ? a : b;
+}
+
+/**
+ * Vndy-källorna med en sparad token och hur hämtningen går (data_sources.config.vndy, skrivs
+ * av src/server/vndy/sync.ts). Pausade och arkiverade källor räknas inte. Inga hemligheter.
+ */
+export async function loadVndyFacts(db: Db, orgId: string): Promise<VndySourceFacts[]> {
+  const found = Array.from(
+    await db.execute(
+      sql`select ds.id::text as id, ds.created_at, ds.config -> 'vndy' as vndy
+          from public.data_sources ds
+          where ds.organization_id = ${orgId}::uuid and ds.provider = 'vndy'
+            and ds.archived_at is null and ds.status <> 'paused' and ds.secret_ref is not null
+          order by ds.created_at`,
+    ),
+  ) as { id: string; created_at: unknown; vndy: unknown }[];
+  return found.map((r) => {
+    const v = (r.vndy && typeof r.vndy === "object" ? r.vndy : {}) as Record<string, unknown>;
+    const token = (v.token && typeof v.token === "object" ? v.token : {}) as Record<
+      string,
+      unknown
+    >;
+    return {
+      id: r.id,
+      createdAt: iso(r.created_at) ?? new Date(0).toISOString(),
+      savedAt: str(token.savedAt),
+      lastOkAt: str(v.lastOkAt),
+      lastErrorAt: str(v.lastErrorAt),
+      lastError: str(v.lastError)?.slice(0, 300) ?? null,
+    };
+  });
 }
 
 /**
@@ -381,7 +413,7 @@ export async function loadWatchFacts(
   // En demo skickar aldrig något och körs inte av larmjobbet: där finns inget att vakta.
   if (!org || org.is_demo) return null;
   const createdAt = iso(org.created_at) ?? new Date(0).toISOString();
-  const [members, works, sync, lastCall, awish, nayax, awishCron] = await Promise.all([
+  const [members, works, sync, lastCall, awish, nayax, awishCron, vndy] = await Promise.all([
     loadReachMembers(db, orgId),
     channelsWorking(env),
     loadSyncFacts(db, orgId),
@@ -391,6 +423,7 @@ export async function loadWatchFacts(
     safely("Nayax-hämtningen", () => loadNayaxFacts(db, orgId), []),
     // Schemat är gemensamt: bara en organisation med en Awish-källa har något att sakna.
     loadCronAnswers(db, "awish", AWISH_CRON_MAX_FAILURES),
+    safely("Vndy-hämtningen", () => loadVndyFacts(db, orgId), []),
   ]);
   return {
     timeZone: org.timezone,
@@ -405,6 +438,7 @@ export async function loadWatchFacts(
       alertRun: { lastRunAt: iso(org.alert_at), organizationCreatedAt: createdAt },
       awish,
       nayax,
+      vndy,
       awishCron: sync.length > 0 ? awishCron : [],
     },
   };
@@ -504,11 +538,13 @@ const SIBLINGS: Readonly<Record<string, string>> = {
 function recoveryTitle(key: string): string | null {
   if (key.startsWith("synk:")) return "Försäljningen hämtas från Awish igen";
   if (key.startsWith("nayax:")) return "Köpen hämtas från Nayax igen";
+  if (key.startsWith("vndy:")) return "Köpen hämtas från Vndy igen";
   return RECOVERY_TITLE[key] ?? null;
 }
 
 function recoveryLink(key: string): string {
   if (key.startsWith("nayax:")) return "/datakallor#nayax";
+  if (key.startsWith("vndy:")) return "/datakallor#vndy";
   if (key.startsWith("awish:push")) return "/fyll-pa";
   if (key === "schema:awish") return "/drift";
   return "/datakallor#awish-halsa";
@@ -641,6 +677,7 @@ export async function syncWatchAlerts(
         ...loaded.facts.sync.map((s) => `synk:${s.id}`),
         // Också Nayax-källor som har arkiverats, pausats eller fått token borttagen.
         ...(await openNayaxKeys(db, orgId)),
+        ...(await openWatchKeys(db, orgId, "vndy")),
       ]);
       // Det som inte längre vaktas (Nayax-källan arkiverad, pausad eller utan token och
       // inloggning; ingen Awish-källa kvar för schemat) har inte börjat fungera: stängs utan
@@ -648,8 +685,10 @@ export async function syncWatchAlerts(
       const watchedNayax = new Set(
         (loaded.facts.nayax ?? []).filter((n) => n.channels.length > 0).map((n) => `nayax:${n.id}`),
       );
+      const watchedVndy = new Set((loaded.facts.vndy ?? []).map((v) => `vndy:${v.id}`));
       const unwatched = (key: string) =>
         (key.startsWith("nayax:") && !watchedNayax.has(key)) ||
+        (key.startsWith("vndy:") && !watchedVndy.has(key)) ||
         (key === "schema:awish" && loaded.facts.sync.length === 0);
       for (const key of keys) {
         if (open.has(key)) continue;
@@ -666,6 +705,18 @@ export async function syncWatchAlerts(
     },
     { raised: 0, resolved: 0 },
   );
+}
+
+/** Öppna larm från vakten med ett prefix (`vndy:<källa>`). */
+async function openWatchKeys(db: Db, orgId: string, prefix: "vndy"): Promise<string[]> {
+  const found = Array.from(
+    await db.execute(
+      sql`select incident_key from public.alerts
+          where organization_id = ${orgId}::uuid and alert_group = 'system' and status = 'open'
+            and incident_key like ${`watch:${prefix}:%`}`,
+    ),
+  ) as { incident_key: string }[];
+  return found.map((r) => r.incident_key.slice("watch:".length));
 }
 
 /** Öppna Nayax-larm från vakten (`nayax:<källa>`). */
