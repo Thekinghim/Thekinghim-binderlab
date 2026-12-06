@@ -73,6 +73,7 @@ const RPCS = [
   // Awish webbpanel: e-post/lösenord till Vault och push på/av (ägare, admin).
   "awish_save_web_credentials",
   "awish_set_web_push",
+  "awish_undo_pending",
   "close_period",
   // Signering på plats: engångslänk till avtalets PDF (ägare, admin).
   "create_contract_signing_link",
@@ -758,6 +759,7 @@ describe("anon", () => {
       varde_automation_counts: sql`gen_random_uuid(), '2026-10-01'::date, '2026-10-31'::date`,
       // Runda 2, spår T1.
       awish_push_pending: sql`gen_random_uuid()`,
+      awish_undo_pending: sql`gen_random_uuid()`,
       preliminary_stock_gaps: sql`gen_random_uuid(), now()`,
     };
     const outcome = await asAnon((tx) =>
