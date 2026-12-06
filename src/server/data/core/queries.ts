@@ -11,6 +11,8 @@
 import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, sql, type SQL } from "drizzle-orm";
 
 import type { SignableContract } from "@/analytics/contracts";
+import type { SyncSourceFacts } from "@/analytics/watch";
+import { syncFactsOf, type SyncSourceRow } from "@/analytics/watch/data-status";
 import type { AlertRef, AnalyticsOrder, ReportDraftRef } from "@/analytics/todos";
 import type { Tx } from "@/db/client";
 import * as s from "@/db/schema";
@@ -868,6 +870,23 @@ export async function queryDataSources(tx: Tx, orgId: string): Promise<DataSourc
     sources: Number(r?.sources ?? 0),
     failing: Number(r?.failing ?? 0),
   };
+}
+
+/**
+ * De schemalagda Awish-källorna som vaktens fakta (samma urval som vakten: aktiva, med
+ * inloggning). Skalets synkläge räknas ur dem (src/analytics/watch/data-status.ts).
+ */
+export async function queryAwishSyncFacts(tx: Tx, orgId: string): Promise<SyncSourceFacts[]> {
+  const rows = Array.from(
+    await tx.execute(
+      sql`select ds.id::text as id, ds.name, ds.cursor, ds.created_at
+          from public.data_sources ds
+          where ds.organization_id = ${orgId}::uuid and ds.provider = 'awish_grpc'
+            and ds.archived_at is null and ds.status = 'active' and ds.secret_ref is not null
+          order by ds.created_at`,
+    ),
+  ) as SyncSourceRow[];
+  return rows.map(syncFactsOf);
 }
 
 export async function queryReportRecipients(tx: Tx, orgId: string) {

@@ -25,7 +25,6 @@ import {
   awishFreshnessText,
   awishStatusLines,
   machineAges,
-  machineAgeSummary,
   ordersBannerText,
   syncBroken,
   watchLines,
@@ -42,6 +41,7 @@ import {
   type WatchFacts,
   type WatchLine,
 } from "@/analytics/watch";
+import { syncFactsOf, type SyncSourceRow } from "@/analytics/watch/data-status";
 import { wallClockIn } from "@/components/shell/period-state";
 import { getServiceDb, type Db } from "@/db/client";
 import { formatDateTime, formatTime } from "@/lib/format";
@@ -101,22 +101,6 @@ export async function loadReachMembers(db: Db, orgId: string): Promise<ReachMemb
   }));
 }
 
-interface CursorState {
-  lastSuccessAt?: unknown;
-  failures?: unknown;
-  lastRun?: { at?: unknown; ok?: unknown; message?: unknown } | null;
-}
-
-function parseCursor(text: string | null): CursorState {
-  if (!text) return {};
-  try {
-    const v = JSON.parse(text) as unknown;
-    return v && typeof v === "object" ? (v as CursorState) : {};
-  } catch {
-    return {};
-  }
-}
-
 /** Awish-källorna som hämtas enligt schema: aktiva, med inloggning och minst en automat. */
 export async function loadSyncFacts(db: Db, orgId: string): Promise<SyncSourceFacts[]> {
   const rows = Array.from(
@@ -127,21 +111,8 @@ export async function loadSyncFacts(db: Db, orgId: string): Promise<SyncSourceFa
             and ds.archived_at is null and ds.status = 'active' and ds.secret_ref is not null
           order by ds.created_at`,
     ),
-  ) as { id: string; name: string | null; cursor: string | null; created_at: unknown }[];
-  return rows.map((r) => {
-    const c = parseCursor(r.cursor);
-    const run = c.lastRun ?? null;
-    const failed = run !== null && run.ok === false;
-    return {
-      id: r.id,
-      name: r.name || "Awish",
-      lastSuccessAt: typeof c.lastSuccessAt === "string" ? iso(c.lastSuccessAt) : null,
-      lastRunAt: run && typeof run.at === "string" ? iso(run.at) : null,
-      lastError: failed && typeof run.message === "string" ? run.message.slice(0, 200) : null,
-      failures: Number.isInteger(c.failures) ? Number(c.failures) : failed ? 1 : 0,
-      createdAt: iso(r.created_at) ?? new Date(0).toISOString(),
-    };
-  });
+  ) as SyncSourceRow[];
+  return rows.map(syncFactsOf);
 }
 
 /**
@@ -363,22 +334,6 @@ export async function loadMachineAges(
   );
 }
 
-/** Raden om datans ålder på Hem, för alla som ser Hem. null utan Awish-automater. */
-export async function loadMachineAgeFor(
-  viewer: Viewer,
-  now: Date = new Date(),
-): Promise<{ stale: boolean; text: string; ages: MachineAge[] } | null> {
-  return safely(
-    "datans ålder",
-    async () => {
-      const ages = await loadMachineAges(getServiceDb(), viewer.organization.id, now);
-      const summary = machineAgeSummary(ages);
-      return summary ? { ...summary, ages } : null;
-    },
-    null,
-  );
-}
-
 const WATCH_RULE =
   "Vakten: larmar när ett schemalagt jobb inte har körts i tid, när hämtningen från Awish står still, när varken Open API eller webbpanelen fungerar på en väg, eller när ingen nås av larmen. Stängs när det fungerar igen.";
 
@@ -555,6 +510,11 @@ export interface AwishFreshness {
   readonly banner: string | null;
   /** Vägar där reservvägen fungerar just nu (ingen push, bara en rad). */
   readonly status: readonly AwishStatusLine[];
+  /**
+   * När lagret i automaterna senast lästes från Awish (ISO; den automat som lästes längst
+   * sedan), för "Awish läst 14:50" på Lager och Automater. null utan Awish-automater.
+   */
+  readonly stockAt?: string | null;
 }
 
 /** "14:52" i dag, annars datum och tid (organisationens tidszon). */
@@ -624,6 +584,7 @@ export async function awishFreshnessFor(
     text: awishFreshnessText({ ordersAt, stockAt, stockVia }, clock),
     banner: broken ? ordersBannerText(broken.lastSuccessAt, clock) : null,
     status: awishStatusLines(awish, clock),
+    stockAt,
   };
 }
 

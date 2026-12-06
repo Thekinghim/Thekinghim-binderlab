@@ -833,7 +833,12 @@ describe("appHref", () => {
 });
 
 describe("homeStaleImport", () => {
-  const sync = (syncedAt: string | null) => ({ syncedAt, state: "ok" as const, sources: 1 });
+  type State = "ok" | "stale" | "failed";
+  const sync = (syncedAt: string | null, state: State = "stale") => ({
+    syncedAt,
+    state,
+    sources: 1,
+  });
   const TZ = "Europe/Stockholm";
 
   it("är null utan import eller utan synkinfo", () => {
@@ -841,8 +846,16 @@ describe("homeStaleImport", () => {
     expect(homeStaleImport(sync(null), TODAY, NOW, TZ)).toBeNull();
   });
 
-  it("är null när senaste importen är färsk (inom 26 h)", () => {
-    expect(homeStaleImport(sync("2026-11-01T08:00:00Z"), TODAY, NOW, TZ)).toBeNull();
+  it("följer skalets synkläge, inte en egen timgräns", () => {
+    // Två dagar gammal men läget säger ok (t.ex. bara uppladdade filer): ingen rad.
+    expect(homeStaleImport(sync("2026-10-31T08:00:00Z", "ok"), TODAY, NOW, TZ)).toBeNull();
+    // 45 min gammal och hämtningen står still: raden syns direkt.
+    expect(homeStaleImport(sync("2026-11-02T08:15:00Z"), TODAY, NOW, TZ)).toEqual({
+      date: "2026-11-02",
+    });
+    expect(homeStaleImport(sync("2026-11-02T08:15:00Z", "failed"), TODAY, NOW, TZ)).toEqual({
+      date: "2026-11-02",
+    });
   });
 
   it("ger affärsdagen för en gammal import", () => {
