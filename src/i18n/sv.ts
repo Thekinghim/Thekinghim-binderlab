@@ -123,7 +123,7 @@ export const sv = {
     seeList: "Se listan.",
     noConnection: "Ingen uppkoppling",
     tryWithNet: "Försök igen med nät.",
-    sendToAwish: "Skicka till Awish",
+    sendToAwish: "Antalet till automaten",
     rejectedTitle: "Sparades inte",
     rejectedLine: (n: number, title: string, place: string) => `${packs(n)} ${title} · ${place}`,
     unknownTitle: "okänd titel",

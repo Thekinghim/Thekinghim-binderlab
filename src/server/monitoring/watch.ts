@@ -205,6 +205,12 @@ export async function loadVndyFacts(db: Db, orgId: string): Promise<VndySourceFa
                       and m.archived_at is null
                      where p.organization_id = ds.organization_id and p.data_source_id = ds.id
                        and p.status = 'failed'
+                       -- Bara automater som fortfarande är kopplade till källan (en
+                       -- frånkopplad automat kan inte skickas, larmet skulle aldrig lösas).
+                       and exists (
+                             select 1 from public.source_machines sm
+                             where sm.organization_id = p.organization_id
+                               and sm.machine_id = p.machine_id and sm.data_source_id = ds.id)
                        and p.created_at > coalesce((
                              select max(q.created_at) from public.vndy_pushes q
                              where q.organization_id = p.organization_id

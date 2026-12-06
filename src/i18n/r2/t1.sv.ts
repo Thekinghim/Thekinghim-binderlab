@@ -48,21 +48,24 @@ export const t1 = {
         ? `Inga färdiga ${inPlace(place)}. Har du packat?`
         : `Bara ${f.int(n)} färdiga ${inPlace(place)}. Har du packat?`,
     mysteryFillBatch: (batch: number) => `Fyll på en omgång (${f.int(batch)}${NBSP}st)`,
-    /** Sändningen till Awish gick inte fram: raden på automaten tills den gått fram. */
-    awishPending: (machine: string) => `Awish fick inte antalen för ${machine}.`,
+    /**
+     * Sändningen till automaten (Awish eller Vndy) gick inte fram: raden på automaten tills den
+     * gått fram.
+     */
+    awishPending: (machine: string) => `${machine} fick inte de nya antalen.`,
     /** Flera automater väntar: högst tre koder skrivs ut, annars antalet. */
     awishPendingMany: (machines: readonly string[]) =>
       machines.length <= 3
-        ? `Awish fick inte antalen för ${machines.slice(0, -1).join(", ")} och ${machines.at(-1) ?? ""}.`
-        : `Awish fick inte antalen för ${f.int(machines.length)} automater.`,
+        ? `${machines.slice(0, -1).join(", ")} och ${machines.at(-1) ?? ""} fick inte de nya antalen.`
+        : `${f.int(machines.length)} automater fick inte de nya antalen.`,
     awishPendingHint: "Påfyllningen är sparad här. Appen försöker igen själv.",
     /** Varför Awish inte tog emot allt (raden på automaten): vad och vad man gör. */
     awishPendingWhy: (lines: string) =>
       `${lines}. Räkna om facket här, så skickar appen rätt antal.`,
     retry: "Försök igen",
     retrying: "Skickar…",
-    retrySent: (slots: number) => `Skickat till Awish (${f.int(slots)} fack).`,
-    retryNothing: "Awish har rätt antal nu.",
+    retrySent: (slots: number) => `Skickat till automaten (${f.int(slots)} fack).`,
+    retryNothing: "Automaten har rätt antal nu.",
     retryFailedTitle: "Det gick inte nu heller",
     retryFailedHint: "Försök igen om en stund. Påfyllningen ligger kvar här.",
   },

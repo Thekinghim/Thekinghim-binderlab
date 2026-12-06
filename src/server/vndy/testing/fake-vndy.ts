@@ -96,6 +96,11 @@ export interface FakeVndy {
   sellBeforeNextWrite: { machineId: string; slotNo: number; times?: number } | null;
   /** Nästa skrivning sparas men får aldrig något svar (anslutningen bryts, som en timeout). */
   dropNextWriteResponse: boolean;
+  /**
+   * Körs (en gång) strax innan nästa skrivning behandlas, t.ex. för att spara en ändring i
+   * appen mitt i en sändning.
+   */
+  beforeNextWrite: ((machineId: string, slotNo: number) => Promise<void> | void) | null;
   /** Skrivningar som faktiskt ändrade ett fack (inte upprepade nycklar eller nekade). */
   readonly appliedWrites: number;
   /** Skrivgränsen (Vndy: 30 per 60 s). */
@@ -190,6 +195,7 @@ export async function startFakeVndy(token: string): Promise<FakeVndy> {
     writes: "ok" as "ok" | "missing",
     sellBeforeNextWrite: null as { machineId: string; slotNo: number; times?: number } | null,
     dropNextWriteResponse: false,
+    beforeNextWrite: null as ((machineId: string, slotNo: number) => Promise<void> | void) | null,
     appliedWrites: 0,
     writeLimit: 30,
     writeTimes: [] as number[],
@@ -380,6 +386,11 @@ export async function startFakeVndy(token: string): Promise<FakeVndy> {
           send(400, { error: "expected_quantity_required", message: "Send expectedQuantity." });
           return;
         }
+        const hook = state.beforeNextWrite;
+        if (hook) {
+          state.beforeNextWrite = null;
+          await hook(machineId, slotNo);
+        }
         const sale = state.sellBeforeNextWrite;
         if (sale && sale.machineId === machineId && sale.slotNo === slotNo) {
           const left = (sale.times ?? 1) - 1;
@@ -480,6 +491,12 @@ export async function startFakeVndy(token: string): Promise<FakeVndy> {
     },
     set dropNextWriteResponse(v: boolean) {
       state.dropNextWriteResponse = v;
+    },
+    get beforeNextWrite() {
+      return state.beforeNextWrite;
+    },
+    set beforeNextWrite(v: ((machineId: string, slotNo: number) => Promise<void> | void) | null) {
+      state.beforeNextWrite = v;
     },
     get appliedWrites() {
       return state.appliedWrites;

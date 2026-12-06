@@ -14,8 +14,8 @@
  *   samma pack aldrig dras två gånger.
  * - Inga "saknade köp" från saldot: köpen kommer från Vndy (./import.ts läses före facken), så
  *   en minskning förklaras av köpen. Det som återstår blir en vanlig inventering.
- * - Ändrat i appen men inte framme i Vndy (påfyllning, inventering, svinn efter senaste
- *   lyckade sändningen, de senaste 24 timmarna): titeln inventeras inte, så att påfyllningen
+ * - Ändrat i appen men inte framme i Vndy (påfyllning, inventering, svinn eller ångra efter
+ *   planen i senaste lyckade sändningen, de senaste 24 timmarna): titeln inventeras inte, så att påfyllningen
  *   inte försvinner innan den fyllts i hos Vndy (eller sändningen gått fram, ./push.ts).
  *   Gick en sändning fram efter att läsningen började skrivs inget alls (läsningen är äldre
  *   än sändningen).
@@ -135,36 +135,63 @@ export async function machineLocation(tx: Tx, org: string, machineId: string): P
   return created.id;
 }
 
+/** En titels ändringar i appen som Vndy inte har fått. */
+export interface VndyUnsentChange {
+  /** Summan av ändringarna (påfyllning +, svinn och ångra −), utom inventeringar. */
+  readonly delta: number;
+  /** Minst en inventering: saldot (det räknade antalet) gäller som det är. */
+  readonly counted: boolean;
+}
+
 /**
- * Titlar som ändrats i appen men som Vndy inte har fått: en påfyllning, inventering, svinn
- * eller flytt (inte från Vndy, inte ett köp) efter titelns senaste inventering från Vndy och
- * efter automatens senaste lyckade sändning till Vndy, de senaste VNDY_HOLD_MS.
+ * Ändringar i appen som Vndy inte har fått, per titel: en påfyllning, inventering, svinn,
+ * ångra eller flytt (inte från Vndy, inte ett köp) efter titelns senaste inventering från
+ * Vndy och efter planen i automatens senaste lyckade sändning till Vndy, de senaste
+ * VNDY_HOLD_MS. "Efter planen": ett högre stock_events.seq än vndy_pushes.planned_seq (planen
+ * låser lagerplatsen, så inget kan sparas där medan den läses; ./push.ts). Äldre rader utan
+ * planned_seq: sparad efter sändningen (created_at).
  */
-export async function unsentVndyTitles(
+export async function unsentVndyChanges(
   tx: Tx | Db,
   input: { org: string; machineId: string; locationId: string; at: Date },
-): Promise<Set<string>> {
-  const rows = await query<{ title_id: string }>(
+): Promise<Map<string, VndyUnsentChange>> {
+  const rows = await query<{ title_id: string; delta: number; counted: boolean }>(
     tx,
     sql`with last_ok as (
-          select max(p.created_at) as at from public.vndy_pushes p
+          select max(p.planned_seq) as seq,
+                 max(p.created_at) filter (where p.planned_seq is null) as at
+          from public.vndy_pushes p
           where p.organization_id = ${input.org}::uuid and p.machine_id = ${input.machineId}::uuid
             and p.status in ('ok', 'nothing')
         )
-        select distinct e.title_id::text as title_id
+        select e.title_id::text as title_id,
+               coalesce(sum(e.quantity) filter (where e.kind <> 'count'), 0)::int as delta,
+               bool_or(e.kind = 'count') as counted
         from public.stock_events e
         where e.organization_id = ${input.org}::uuid and e.location_id = ${input.locationId}::uuid
           and e.source is null and e.kind <> 'sale'
           and e.created_at > ${input.at.toISOString()}::timestamptz - make_interval(secs => ${VNDY_HOLD_MS / 1000})
+          and e.seq > coalesce((select seq from last_ok), -1)
           and e.created_at > coalesce((select at from last_ok), '-infinity'::timestamptz)
           and not exists (
             select 1 from public.stock_events c
             where c.organization_id = e.organization_id and c.location_id = e.location_id
               and c.title_id = e.title_id and c.kind = 'count' and c.source = 'vndy'
               and (c.occurred_at, c.seq) > (e.occurred_at, e.seq)
-          )`,
+          )
+        group by e.title_id`,
   );
-  return new Set(rows.map((r) => r.title_id));
+  return new Map(
+    rows.map((r) => [r.title_id, { delta: Number(r.delta), counted: r.counted === true }]),
+  );
+}
+
+/** Titlarna i unsentVndyChanges: ändrade i appen, inte framme i Vndy än. */
+export async function unsentVndyTitles(
+  tx: Tx | Db,
+  input: { org: string; machineId: string; locationId: string; at: Date },
+): Promise<Set<string>> {
+  return new Set((await unsentVndyChanges(tx, input)).keys());
 }
 
 /**

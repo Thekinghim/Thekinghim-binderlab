@@ -39,7 +39,12 @@ import {
 } from "../../src/server/vndy/push";
 import { oldestPendingVndy } from "../../src/server/vndy/import";
 import { pollVndySource, VNDY_PENDING_MAX_S } from "../../src/server/vndy/sync";
-import { pushSavedMachines } from "../../src/server/awish/refill-followup";
+import {
+  markAwishMachinesPending,
+  pushSavedMachines,
+  pushVndyAfterChange,
+  recordUndoForAwish,
+} from "../../src/server/awish/refill-followup";
 import { loadVndyFacts } from "../../src/server/monitoring/watch";
 import { loadVndyUnmatchedFor } from "../../src/server/vndy/unmatched-notice";
 import { VNDY_MANUAL_MESSAGE } from "../../src/server/vndy/followup";
@@ -189,7 +194,12 @@ async function level(st: Setup, titleId: string): Promise<number | null> {
   return r[0] ? Number(r[0].quantity) : null;
 }
 
-async function appEvent(st: Setup, titleId: string, kind: "refill" | "count", quantity: number) {
+async function appEvent(
+  st: Setup,
+  titleId: string,
+  kind: "refill" | "count" | "waste" | "adjustment",
+  quantity: number,
+) {
   await asUser(st.owner, (tx) =>
     tx.insert(s.stockEvents).values({
       organizationId: st.orgId,
@@ -557,9 +567,11 @@ describe("Vndy från token till order, saldo och sändning", () => {
           where organization_id = ${st.orgId}::uuid order by created_at desc limit 1`,
     );
     expect(push).toEqual({ status: "ok", slots_updated: 1 });
-    // Nästa läsning: samma antal, ingen ny inventering.
+    // Nästa läsning: samma antal, ingen ny inventering och inget ur lagret.
+    const out = await warehouseOut(st);
     const again = await st.poll();
     expect(again.stock?.counts).toBe(0);
+    expect(await warehouseOut(st)).toBe(out);
     expect(await level(st, st.titleA)).toBe(8);
   });
 
@@ -660,7 +672,7 @@ describe("Vndy från token till order, saldo och sändning", () => {
     expect(slotQty(st, 1)).toBe(10);
   });
 
-  it("ett antal över 999 skickas aldrig: facket får 999", async () => {
+  it("ett antal över 999 skickas aldrig: titeln väntar med ett tydligt fel, saldot står kvar", async () => {
     const calls = st.fake.calls.length;
     await appEvent(st, st.titleA, "count", 1500);
     const r = await pushStockToVndy(st.orgId, [st.machineId], {
@@ -668,22 +680,29 @@ describe("Vndy från token till order, saldo och sändning", () => {
       connect: st.connect,
       env: PUSH_ON,
     });
-    expect(r.machines[0]?.status).toBe("pushed");
-    const puts = st.fake.calls.slice(calls).filter((c) => c.method === "PUT");
-    expect(puts.map((c) => c.body)).toEqual([{ quantity: 999, expectedQuantity: 10 }]);
-    expect(
-      st.fake.calls.every((c) => ((c.body as { quantity?: number })?.quantity ?? 0) <= 999),
-    ).toBe(true);
-    expect(slotQty(st, 1)).toBe(999);
-    // Tillbaka till ett vanligt antal (inventering): skickas som räknat.
+    expect(r.machines[0]?.status).toBe("error");
+    expect(r.machines[0]?.error).toMatch(/Vara A.*999/);
+    expect(st.fake.calls.slice(calls).filter((c) => c.method === "PUT")).toEqual([]);
+    expect(slotQty(st, 1)).toBe(10);
+    const failed = await one<{ status: string; error_kind: string }>(
+      db(),
+      sql`select status, error_kind from public.vndy_pushes
+          where organization_id = ${st.orgId}::uuid order by created_at desc limit 1`,
+    );
+    expect(failed).toEqual({ status: "failed", error_kind: "rejected" });
+    // Saldot (1500) skrivs inte över av Vndys 10 medan titeln väntar.
+    await st.poll();
+    expect(await level(st, st.titleA)).toBe(1500);
+    // Rättat i appen (inventering 10): Vndy har redan 10, inget skrivs och inget väntar.
     await appEvent(st, st.titleA, "count", 10);
-    await pushStockToVndy(st.orgId, [st.machineId], {
+    const fixed = await pushStockToVndy(st.orgId, [st.machineId], {
       serviceDb: db(),
       connect: st.connect,
       env: PUSH_ON,
     });
+    expect(fixed.machines[0]?.status).toBe("nothing");
     expect(slotQty(st, 1)).toBe(10);
-    expect(st.fake.calls.at(-1)!.body).toEqual({ quantity: 10, expectedQuantity: 999 });
+    expect(st.fake.calls.slice(calls).filter((c) => c.method === "PUT")).toEqual([]);
   });
 
   it("saknad skrivadress: väntar, appens antal hålls kvar, cron försöker igen", async () => {
@@ -1149,6 +1168,203 @@ describe("Vndy från token till order, saldo och sändning", () => {
     expect(st.fake.calls.some((c) => c.path === "/api/v1/machines/vm_sim/transactions")).toBe(
       false,
     );
+  });
+});
+
+describe("Sändningen till Vndy: aldrig dubbelt, aldrig borttappat", () => {
+  let st: Setup;
+  const deps = () => ({ serviceDb: db(), connect: st.connect, env: PUSH_ON });
+  const puts = (from: number) => st.fake.calls.slice(from).filter((c) => c.method === "PUT");
+
+  beforeAll(async () => {
+    st = await setup({ code: "BL-201" });
+    st.fake.machines.push({ id: "vm_test1", vmNumber: "2001" });
+    st.fake.slots.set("vm_test1", [
+      { slotNo: 1, quantity: 5, productId: "p_a", name: "Vara A", price: 7900 },
+      { slotNo: 2, quantity: 3, productId: "p_b", name: "Vara B", price: 12900 },
+    ]);
+    st.sourceId = (
+      await saveVndyTokenFor(await st.viewer(), { token: TOKEN }, { serviceDb: db() })
+    ).dataSourceId;
+    expect((await st.poll()).ok).toBe(true);
+    await asUser(st.owner, (tx) =>
+      tx.execute(
+        sql`select public.vndy_link_machine(${st.orgId}::uuid, 'vm_test1', ${st.machineId}::uuid)`,
+      ),
+    );
+    expect((await st.poll()).ok).toBe(true);
+    expect(await level(st, st.titleA)).toBe(5);
+    expect(await level(st, st.titleB)).toBe(3);
+    // Inventeringarna från Vndy ska ligga före ändringarna i testerna (hela sekunder).
+    await new Promise((resolve) => setTimeout(resolve, 1_100));
+  });
+  afterAll(async () => {
+    await st.fake.close();
+  });
+
+  it("bara titlar som ändrats i appen skrivs; en påfyllning i Vndy av en annan titel står kvar", async () => {
+    // Någon fyller på Vara B i Vndys egen admin (3 → 10), appen fyller på Vara A (+3).
+    st.fake.slots.get("vm_test1")!.find((x) => x.slotNo === 2)!.quantity = 10;
+    await appEvent(st, st.titleA, "refill", 3);
+    const calls = st.fake.calls.length;
+    const r = await pushStockToVndy(st.orgId, [st.machineId], deps());
+    expect(r.machines[0]).toMatchObject({ status: "pushed", slotsUpdated: 1 });
+    expect(puts(calls).map((c) => c.path)).toEqual(["/api/v1/machines/vm_test1/slots/1/stock"]);
+    expect(slotQty(st, 1)).toBe(8);
+    expect(slotQty(st, 2)).toBe(10);
+    // Nästa läsning tar in Vndys påfyllning av Vara B.
+    await st.poll();
+    expect(await level(st, st.titleB)).toBe(10);
+    expect(await level(st, st.titleA)).toBe(8);
+  });
+
+  it("två sändningar samtidigt: påfyllningen läggs till en gång", async () => {
+    await appEvent(st, st.titleA, "refill", 2);
+    expect(await level(st, st.titleA)).toBe(10);
+    const applied = st.fake.appliedWrites;
+    const [a, b] = await Promise.all([
+      pushStockToVndy(st.orgId, [st.machineId], deps()),
+      pushStockToVndy(st.orgId, [st.machineId], deps()),
+    ]);
+    expect([a.machines[0]?.status, b.machines[0]?.status].sort()).toEqual(["nothing", "pushed"]);
+    expect(st.fake.appliedWrites).toBe(applied + 1);
+    expect(slotQty(st, 1)).toBe(10);
+    expect(await level(st, st.titleA)).toBe(10);
+  });
+
+  it("en ändring som sparas mitt i sändningen hålls kvar och skickas sedan (cron)", async () => {
+    await appEvent(st, st.titleB, "refill", 1);
+    // Mitt i sändningen (före skrivningen av Vara B): en påfyllning av Vara A sparas.
+    st.fake.beforeNextWrite = () => appEvent(st, st.titleA, "refill", 1);
+    const calls = st.fake.calls.length;
+    const r = await pushStockToVndy(st.orgId, [st.machineId], deps());
+    expect(r.machines[0]).toMatchObject({ status: "pushed", slotsUpdated: 1 });
+    expect(puts(calls).map((c) => c.body)).toEqual([{ quantity: 11, expectedQuantity: 10 }]);
+    expect(await level(st, st.titleA)).toBe(11);
+    expect(slotQty(st, 1)).toBe(10);
+    // Vndys 10 skriver inte över appens 11 (påfyllningen är inte skickad).
+    const polled = await st.poll();
+    expect(polled.stock?.heldBack).toBeGreaterThan(0);
+    expect(await level(st, st.titleA)).toBe(11);
+    // Cron tar automaten (ingen sändning har planerats efter ändringen).
+    expect((await dueVndyRetries(db(), new Date())).some((d) => d.machineId === st.machineId)).toBe(
+      false,
+    );
+    const later = new Date(Date.now() + 3 * 60_000);
+    expect((await dueVndyRetries(db(), later)).some((d) => d.machineId === st.machineId)).toBe(
+      true,
+    );
+    const retried = await retryPendingVndyPushes({
+      ...deps(),
+      now: () => later,
+      deadlineAt: Date.now() + 30_000,
+    });
+    expect(retried).toMatchObject({ tried: 1, cleared: 1 });
+    expect(slotQty(st, 1)).toBe(11);
+    expect(slotQty(st, 2)).toBe(11);
+  });
+
+  it("inventering och ett köp under sändningen (409): det räknade antalet minus köpet", async () => {
+    await appEvent(st, st.titleA, "count", 7);
+    // Köpet ska ligga efter inventeringen (Vndys tider är hela sekunder).
+    await new Promise((resolve) => setTimeout(resolve, 1_100));
+    st.fake.sellBeforeNextWrite = { machineId: "vm_test1", slotNo: 1 };
+    const calls = st.fake.calls.length;
+    const r = await pushStockToVndy(st.orgId, [st.machineId], deps());
+    expect(r.machines[0]?.status).toBe("pushed");
+    expect(puts(calls).map((c) => c.body)).toEqual([
+      { quantity: 7, expectedQuantity: 11 },
+      { quantity: 6, expectedQuantity: 10 },
+    ]);
+    expect(await level(st, st.titleA)).toBe(6);
+    expect(slotQty(st, 1)).toBe(6);
+  });
+
+  it("svinn och ångra i en Vndy-automat sänker facket direkt", async () => {
+    const v = await st.viewer();
+    const actor = { organizationId: st.orgId, user: v.user };
+    await appEvent(st, st.titleB, "waste", -2);
+    expect(await level(st, st.titleB)).toBe(9);
+    const waste = await pushVndyAfterChange(actor, [st.machineId], {
+      serviceDb: db(),
+      vndy: { connect: st.connect, env: PUSH_ON },
+    });
+    expect(waste?.state).toBe("sent");
+    expect(slotQty(st, 2)).toBe(9);
+
+    // Ångra en påfyllning som redan skickats: Vndy får det lägre antalet.
+    await appEvent(st, st.titleB, "refill", 3);
+    await pushStockToVndy(st.orgId, [st.machineId], deps());
+    expect(slotQty(st, 2)).toBe(12);
+    await appEvent(st, st.titleB, "adjustment", -3);
+    const lines = await recordUndoForAwish(
+      actor,
+      [{ machineId: st.machineId, titleId: st.titleB, units: 3 }],
+      { serviceDb: db(), vndy: { connect: st.connect, env: PUSH_ON } },
+    );
+    expect(lines).toEqual([]);
+    expect(slotQty(st, 2)).toBe(9);
+    // Nästa läsning: ingen påfyllning enligt Vndy, inget ur lagret.
+    const out = await warehouseOut(st);
+    await st.poll();
+    expect(await level(st, st.titleB)).toBe(9);
+    expect(await warehouseOut(st)).toBe(out);
+  });
+
+  it("sparat men aldrig skickat (telefonen stängdes): automaten väntar och cron skickar", async () => {
+    const v = await st.viewer();
+    await appEvent(st, st.titleB, "refill", 2);
+    await markAwishMachinesPending({ organizationId: st.orgId, user: v.user }, [st.machineId], {
+      serviceDb: db(),
+      vndy: { env: PUSH_ON },
+    });
+    const pending = await one<{ status: string; error_kind: string }>(
+      db(),
+      sql`select status, error_kind from public.vndy_pushes
+          where organization_id = ${st.orgId}::uuid order by created_at desc limit 1`,
+    );
+    expect(pending).toEqual({ status: "failed", error_kind: "pending" });
+    const later = new Date(Date.now() + 3 * 60_000);
+    expect((await dueVndyRetries(db(), later)).some((d) => d.machineId === st.machineId)).toBe(
+      true,
+    );
+    const retried = await retryPendingVndyPushes({
+      ...deps(),
+      now: () => later,
+      deadlineAt: Date.now() + 30_000,
+    });
+    expect(retried).toMatchObject({ tried: 1, cleared: 1 });
+    expect(slotQty(st, 2)).toBe(11);
+  });
+
+  it("en sändning som inte gick fram syns i Fyll på för påfyllaren (vndy_push_pending)", async () => {
+    const refiller = await createMember(st.orgId, "refiller");
+    const pendingFor = async (u: TestUser) =>
+      (
+        await asUser(u, (tx) =>
+          tx.execute(
+            sql`select machine_id::text as machine_id from public.vndy_push_pending(${st.orgId}::uuid)`,
+          ),
+        )
+      ).map((r) => (r as { machine_id: string }).machine_id);
+    expect(await pendingFor(refiller)).toEqual([]);
+    st.fake.writes = "missing";
+    await appEvent(st, st.titleB, "refill", 1);
+    const r = await pushStockToVndy(st.orgId, [st.machineId], deps());
+    expect(r.machines[0]?.status).toBe("error");
+    expect(await pendingFor(refiller)).toEqual([st.machineId]);
+    // Läsaren får inget.
+    const viewer = await createMember(st.orgId, "viewer");
+    const denied = await asUser(viewer, (tx) =>
+      attempt(tx, (sp) =>
+        sp.execute(sql`select * from public.vndy_push_pending(${st.orgId}::uuid)`),
+      ),
+    );
+    expect(denied.code).toBe("42501");
+    st.fake.writes = "ok";
+    await pushStockToVndy(st.orgId, [st.machineId], deps());
+    expect(await pendingFor(refiller)).toEqual([]);
+    expect(slotQty(st, 2)).toBe(12);
   });
 });
 

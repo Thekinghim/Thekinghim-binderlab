@@ -34,9 +34,9 @@ export const b1 = {
     retried: "Skickas igen.",
   },
   awish: {
-    sending: "Skickar till Awish…",
-    unreached: "Kom inte fram till servern. Appen skickar till Awish senare.",
-    manual: "Sparat i Binderlab. Awish uppdateras inte automatiskt – säg till ägaren.",
+    sending: "Skickar till automaten…",
+    unreached: "Kom inte fram till servern. Appen skickar antalet senare.",
+    manual: "Sparat i Binderlab. Automaten uppdateras inte automatiskt – säg till ägaren.",
   },
 };
 

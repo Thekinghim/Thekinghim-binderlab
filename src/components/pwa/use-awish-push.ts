@@ -16,8 +16,8 @@ export type AwishPushLine =
   | { readonly state: "done"; readonly status: AwishPushStatus }
   | { readonly state: "unreached" };
 
-export const AWISH_SENDING = "Skickar till Awish…";
-export const AWISH_UNREACHED = "Kom inte fram till servern. Appen skickar till Awish senare.";
+export const AWISH_SENDING = "Skickar till automaten…";
+export const AWISH_UNREACHED = "Kom inte fram till servern. Appen skickar antalet senare.";
 
 /** Texten på raden. */
 export function awishLineText(line: AwishPushLine): string {

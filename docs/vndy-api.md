@@ -44,8 +44,8 @@ Vakten (`src/analytics/watch/vndy.ts`) larmar när hämtningen står still eller
 
 ## Sändning till Vndy: PÅ som standard
 
-Efter en påfyllning eller inventering i appen (Fyll på, Lager, Att göra, personalens /pafyll)
-skickas antalet i facken till Vndy (`src/server/vndy/push.ts`). Beskedet säger "Sparat och
+Efter en påfyllning, inventering, svinn eller ångra i appen (Fyll på, Lager, Att göra,
+personalens /pafyll) skickas antalet i facken till Vndy (`src/server/vndy/push.ts`). Beskedet säger "Sparat och
 skickat till Vndy (N fack)", eller att det inte gick fram och att appen försöker igen.
 `VNDY_PUSH_ENABLED=false` (eller `0`, `off`, `no`, `nej`) stänger av sändningen; då säger
 beskedet "Vndy uppdateras inte härifrån – fyll i antalet i Vndy också", och en påfyllning i
@@ -72,22 +72,37 @@ Idempotency-Key: <8–128 tecken av A–Z, a–z, 0–9, _ och ->
 - **Alltid jämför-och-sätt.** `expectedQuantity` skickas alltid. Token har också
   `lanes:overwrite` (skulle tillåta att utelämna det), men Binderlab skriver aldrig över utan
   jämförelse.
-- **Antalet kontrolleras före anropet**: heltal 0–999 (ett mål över 999 blir 999), annars skickas
-  inget.
+- **Antalet kontrolleras före anropet**: heltal 0–999, annars skickas inget. En titel vars mål
+  blir över 999 i ett fack skickas inte alls: automaten väntar (`rejected`, "Antalet för … blir
+  över 999 …") och saldot står kvar tills antalet rättats.
+- **En sändning i taget per automat** (lånet i `private.vndy_push_locks`, högst 10 min). En
+  andra sändning (Fyll på, Försök igen, cron) väntar upp till 15 s på den första; annars svarar
+  den "En annan sändning till Vndy pågår" och cron tar automaten strax.
+- **Bara det som ändrats i appen skrivs.** Planen tar bara titlar med ändringar i appen som
+  Vndy inte har fått (påfyllning, inventering, svinn, ångra; `unsentVndyChanges` i
+  `src/server/vndy/stock.ts`). En titel som bara ändrats hos Vndy (någon fyllde på i Vndys
+  egen admin) rörs aldrig; nästa läsning tar in den som vanligt. Planen låser automatens
+  lagerplats medan saldot läses och sparar den högsta händelsen (`vndy_pushes.planned_seq`):
+  en ändring som sparas medan sändningen pågår är inte skickad, hålls kvar och skickas i nästa
+  sändning.
+- **Målet per titel** (`vndyTitleTarget` i `src/server/vndy/plan.ts`), fördelat på titelns fack:
+  - inventering: det räknade antalet (saldot, med köp som lästs in efter inventeringen avdragna);
+  - annars Vndys antal nu + ändringarna i appen, minus det som redan skrivits för dem (i den här
+    sändningen och i sändningar som inte gick hela vägen), men aldrig förbi saldot och aldrig
+    åt andra hållet (en påfyllning sänker aldrig Vndy, svinn höjer aldrig). Ett köp som
+    Binderlab inte läst in än står därför kvar, och en påfyllning som redan finns i Vndy (en
+    samtidig sändning, en skrivning som gick fram utan svar, eller någon som också fyllt i den
+    i Vndy) läggs aldrig till en gång till.
 - **Idempotency-Key** är densamma för samma försök: sändningens id (raden i `vndy_pushes`),
   facket, det gamla och det nya antalet och försöket (`bl_<id>_<fack>_<från>_<till>_<försök>`).
   Svarar Vndy inte (timeout, bruten anslutning) skickas samma anrop med samma nyckel en gång
-  till: gick det första fram svarar Vndy samma 200 utan en andra skrivning. En skrivning som
-  aldrig bekräftades sparas med sin nyckel (`lanes[].key`, `unconfirmed`), och nästa sändning
-  använder samma nyckel för samma fack och antal. Ett nytt försök efter 409 får en ny nyckel.
+  till: gick det första fram svarar Vndy samma 200 utan en andra skrivning. En senare sändning
+  har alltid nya nycklar: den läser facken på nytt, och `expectedQuantity` stoppar en skrivning
+  som redan gått fram (en gammal nyckel skulle kunna ge ett gammalt 200 utan att något skrevs).
 - **409 (oftast ett köp under sändningen).** Köpen och facken läses om (köpet blir en order och
-  dras från saldot) och målet räknas om, en gång:
-  - påfyllning: Vndys antal nu + påfyllningen (skillnaden i planen). Köpet står kvar och
-    påfyllningen läggs bara till en gång;
-  - inventering: det räknade antalet (planen mot saldot, köp som lästs in efter inventeringen
-    avdragna), med Vndys antal nu som `expectedQuantity`.
-    Ett andra 409 lämnar automaten väntande ("Facket ändrades i Vndy igen under sändningen"),
-    och cron försöker igen om 5 minuter med en ny läsning.
+  dras från saldot) och planen görs om med samma regel (det som redan skrivits i sändningen är
+  avdraget), en gång, med nya nycklar. Ett andra 409 lämnar automaten väntande ("Facket ändrades
+  i Vndy igen under sändningen"), och cron försöker igen om 5 minuter med en ny läsning.
 - **Skrivgränsen** (30 per 60 s): klienten räknar skrivningarna (och läser `ratelimit-remaining`
   / `ratelimit-reset`) och slutar innan gränsen; cron delar en klient per token i hela körningen.
   Det som inte hinns med väntar till nästa försök.
@@ -96,15 +111,25 @@ Idempotency-Key: <8–128 tecken av A–Z, a–z, 0–9, _ och ->
 
 Utfallet sparas i `vndy_pushes` (facken från och till, inga kronor). Gick det inte fram försöker
 cron (`/api/cron/awish`) igen efter 5, 10, 20, 40 och 60 min (saknad adress, nekad behörighet
-eller nekat anrop: 60 min), högst ett dygn. Under tiden:
+eller nekat anrop: 60 min; efter 429 minst Vndys väntetid), högst ett dygn.
+
+En sparad påfyllning eller inventering markerar automaten som väntande direkt (`error_kind`
+`pending`, nytt försök om 2 min) innan appen skickar antalet i nästa anrop. Stängs telefonen
+före sändningen tar cron den. Cron tar också automater med ändringar som ingen sändning har
+planerats efter (äldre än 2 min), t.ex. om en annan sändning pågick. Svinn och ångra i en
+Vndy-automat skickas direkt (Vndy kan sänkas; annars skulle nästa läsning efter
+kvarhållningen räkna de gamla packen som en påfyllning och dra dem ur lagret). Under tiden:
 
 - påfyllningen hålls kvar i saldot: Vndys gamla antal skriver inte över den;
 - kortet Vndy under Datakällor visar "Väntar: antalet gick inte fram till Vndy …" per automat,
   med **Försök igen** (ägare och admin; `retryVndyPush`);
 - vakten larmar (`vndy:push:<källa>`, kritisk) när en automat har väntat i mer än 30 min, och
   larmet syns på Drift och i Att göra. Det stängs när sändningen gått fram;
-- Fyll på visar beskedet med Försök igen (samma väg, `retryAwishPush` går till Vndy för en
-  Vndy-automat).
+- Fyll på visar automaten som väntande (`public.vndy_push_pending`, ägare, admin och
+  påfyllare, som `awish_push_pending`; en färsk `pending`-rad visas inte de första 5 min) med
+  Försök igen. `retryAwishPush` går till Vndy för en Vndy-automat, och "försök alla" tar också
+  Vndy-automaterna. Texterna säger "automaten", inte Awish.
+- en automat som kopplats bort från källan räknas inte (vakten, kortet, Fyll på).
 
 Behörigheten `slots:write:stock` krävs när sändningen är påslagen (kortet säger till om den
 saknas).
@@ -127,8 +152,9 @@ Testerna går mot låtsas-Vndy (`src/server/vndy/testing/fake-vndy.ts`), aldrig 
 `vitest.db.config.ts` pekar `VNDY_API_BASE_URL` på en stängd port. Låtsas-Vndy följer
 skrivkontraktet ovan: nyckeln krävs (400), samma nyckel ger samma svar utan ny skrivning, 409
 `quantity_changed` med `currentQuantity`, 400 `invalid_quantity` och 30 skrivningar per 60 s.
-Den kan också spara en skrivning utan att svara (timeout) och göra ett köp just före en
-skrivning (409).
+Den kan också spara en skrivning utan att svara (timeout), göra ett köp just före en
+skrivning (409) och köra en funktion just före nästa skrivning (`beforeNextWrite`, t.ex. en
+påfyllning i appen mitt i en sändning).
 
 Miljön: `VNDY_API_BASE_URL` (bara tester och låtsasservern) och `VNDY_PUSH_ENABLED`
 (påslaget om inte `false`). De tidigare `VNDY_STOCK_WRITE_METHOD`, `VNDY_STOCK_WRITE_PATH` och

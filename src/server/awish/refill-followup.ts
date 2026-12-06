@@ -10,7 +10,8 @@
  * 2. Sändningen i ett eget anrop (pushSavedMachines), så att Klar svarar direkt och raden
  *    "Skickar till Awish…" sedan blir skickat eller inte.
  * 3. Ångra efter Klar (recordUndoForAwish): Awish kan bara höjas, så ångringen sparas
- *    ('awish_undo') och användaren får veta vad Awish fortfarande visar.
+ *    ('awish_undo') och användaren får veta vad Awish fortfarande visar. En Vndy-automat får
+ *    det lägre antalet direkt (pushVndyAfterChange), likaså efter svinn.
  *
  * Testbart utan Next (test/db/b1-pafyllning-awish.test.ts).
  */
@@ -30,7 +31,7 @@ import {
 } from "@/server/varde/log";
 
 import { pushSavedVndyMachines, vndyMachineIdSet } from "@/server/vndy/followup";
-import type { VndyPushDeps } from "@/server/vndy/push";
+import { markVndyMachinesPending, type VndyPushDeps } from "@/server/vndy/push";
 
 import { pushRefillToAwish, type RefillPushDeps } from "./control/refill-push";
 import { refillAwishStatus, type AwishPushStatus } from "./push-status";
@@ -80,12 +81,15 @@ async function awishMachines(
 
 /**
  * Sparat i Binderlab, inte skickat än: automater som läses från Awish väntar tills
- * sändningen gått fram. Demo och automater utan Awish markeras aldrig. Kastar aldrig.
+ * sändningen gått fram. Automater kopplade till Vndy får en väntande rad i vndy_pushes
+ * (src/server/vndy/push.ts markVndyMachinesPending), så att cron skickar antalet även om
+ * telefonen stängs före sändningen. Demo och automater utan Awish eller Vndy markeras aldrig.
+ * Kastar aldrig.
  */
 export async function markAwishMachinesPending(
   actor: FollowupActor,
   machineIds: readonly string[],
-  deps: Pick<FollowupDeps, "serviceDb"> = {},
+  deps: Pick<FollowupDeps, "serviceDb" | "vndy"> = {},
 ): Promise<void> {
   try {
     if (machineIds.length === 0) return;
@@ -93,8 +97,40 @@ export async function markAwishMachinesPending(
     const db = deps.serviceDb ?? getServiceDb();
     const ids = await awishMachines(db, actor.organizationId, machineIds);
     if (ids.length > 0) await markAwishPushesPending(db, actor.organizationId, ids);
+    await markVndyMachinesPending(db, actor.organizationId, machineIds, deps.vndy?.env);
   } catch (error) {
     console.error("Kunde inte markera påfyllningen som väntande på Awish.", error);
+  }
+}
+
+/**
+ * Svinn eller ångra i en Vndy-automat: antalet till Vndy direkt (en skrivning till Vndy kan
+ * både höja och sänka ett fack). Utan det skulle Vndy behålla de gamla packen, och nästa
+ * läsning efter kvarhållningen skulle räkna dem som en påfyllning och dra dem ur vårt lager.
+ * Bara Vndy-automater (Awish har egna regler för ångra). Kastar aldrig; gick det inte fram
+ * väntar automaten och cron försöker igen.
+ */
+export async function pushVndyAfterChange(
+  actor: FollowupActor,
+  machineIds: readonly string[],
+  deps: Pick<FollowupDeps, "serviceDb" | "vndy"> = {},
+): Promise<AwishPushStatus | undefined> {
+  try {
+    const ids = [...new Set(machineIds)].filter(Boolean);
+    if (ids.length === 0) return undefined;
+    if (await isDemoFor(actor.user, actor.organizationId)) return undefined;
+    const db = deps.serviceDb ?? getServiceDb();
+    const vndyIds = [...(await vndyMachineIdSet(db, actor.organizationId, ids))];
+    if (vndyIds.length === 0) return undefined;
+    await markVndyMachinesPending(db, actor.organizationId, vndyIds, deps.vndy?.env);
+    return await pushSavedVndyMachines(actor.organizationId, vndyIds, {
+      ...deps.vndy,
+      serviceDb: db,
+      actorId: actor.user.userId,
+    });
+  } catch (error) {
+    console.error("Kunde inte skicka ändringen till Vndy.", error);
+    return undefined;
   }
 }
 
@@ -264,11 +300,17 @@ export async function undoableSubmissions(
 export async function recordUndoForAwish(
   actor: FollowupActor,
   undone: ReadonlyArray<{ machineId: string; titleId: string; units: number }>,
-  deps: Pick<FollowupDeps, "serviceDb"> = {},
+  deps: Pick<FollowupDeps, "serviceDb" | "vndy"> = {},
 ): Promise<UndoAwishLine[]> {
   try {
     if (undone.length === 0) return [];
     if (await isDemoFor(actor.user, actor.organizationId)) return [];
+    // Vndy-automater: det lägre antalet skickas till Vndy (Vndy kan sänkas).
+    await pushVndyAfterChange(
+      actor,
+      undone.map((u) => u.machineId),
+      deps,
+    );
     const db = deps.serviceDb ?? getServiceDb();
     const synced = new Set(
       await awishMachines(

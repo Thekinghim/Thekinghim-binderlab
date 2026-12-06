@@ -16,7 +16,7 @@ import { FIELD_REFILL_ROLES } from "@/server/data/field-refills";
 import { isDemoFor } from "@/server/demo/guard";
 
 import { getServiceDb } from "@/db/client";
-import { pushStockToVndy, vndyMachinesOf } from "@/server/vndy/push";
+import { pendingVndyPushes, pushStockToVndy, vndyMachinesOf } from "@/server/vndy/push";
 
 import { pushRefillToAwish } from "./control/refill-push";
 import { summariseAwishPush, type AwishPushStatus } from "./push-status";
@@ -61,15 +61,31 @@ export async function retryAwishPushFor(
       };
     }
   }
+  // Alla som väntar (Fyll på öppnas, "Försök igen" för flera): också Vndy-automaterna.
+  let vndy: { awish?: AwishPushStatus; pending: string[] } = { pending: [] };
+  if (!machineId) {
+    const db = deps.serviceDb ?? getServiceDb();
+    const ids = (await pendingVndyPushes(db, orgId).catch(() => [])).map((p) => p.machineId);
+    if (ids.length > 0) {
+      const pushed = await pushStockToVndy(orgId, ids, {
+        serviceDb: db,
+        actorId: viewer.user.userId,
+      });
+      const failed = pushed.machines.filter((m) => m.status === "error").map((m) => m.machineId);
+      const summary = summariseAwishPush({ ...pushed, platformName: "Vndy" }, ids);
+      vndy = { ...(summary ? { awish: summary } : {}), pending: failed };
+    }
+  }
   // Samma väg som påfyllningen (webbpanelen, eller API:t om det valts under Datakällor).
   const out = await retryPendingAwishPushes(orgId, machineId ? [machineId] : null, {
     push: (org, ids, d) => pushRefillToAwish(org, ids, { ...d, actorId: viewer.user.userId }),
     ...deps,
   });
-  const awish = out.push ? summariseAwishPush(out.push) : undefined;
+  const awish = (out.push ? summariseAwishPush(out.push) : undefined) ?? vndy.awish;
+  const pending = [...new Set([...out.pending, ...vndy.pending])];
   return {
     ...(awish ? { awish } : {}),
-    pending: out.pending,
-    cleared: machineId ? !out.pending.includes(machineId) : out.pending.length === 0,
+    pending,
+    cleared: machineId ? !pending.includes(machineId) : pending.length === 0,
   };
 }

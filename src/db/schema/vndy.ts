@@ -106,5 +106,7 @@ export const vndyPushes = pgTable("vndy_pushes", {
   attempt: integer("attempt").notNull().default(1),
   nextAttemptAt: ts("next_attempt_at"),
   actorId: uuid("actor_id"),
+  /** Högsta händelsen i automatens lager när planen lästes (20270106000200_vndy_push_sakerhet.sql). */
+  plannedSeq: bigint("planned_seq", { mode: "number" }),
   ...stamps(),
 });

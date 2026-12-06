@@ -52,8 +52,8 @@ function maxOf(r: StaffFillData["rows"][number]): number {
 const STAFF_AWISH_TEXT: Record<StaffAwish, string> = {
   pushed: "Automaten är uppdaterad.",
   // Sändningen gick inte fram nu: den väntar och skickas igen av sig själv.
-  pending: "Sparat. Skickas till Awish automatiskt.",
-  manual: "Sparat i Binderlab. Awish uppdateras inte automatiskt – säg till ägaren.",
+  pending: "Sparat. Appen skickar antalet till automaten själv.",
+  manual: "Sparat i Binderlab. Automaten uppdateras inte automatiskt – säg till ägaren.",
   off: "Sparat.",
 };
 

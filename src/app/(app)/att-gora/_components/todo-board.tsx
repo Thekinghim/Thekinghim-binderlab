@@ -652,7 +652,7 @@ function RefillDialog({ action }: { action: RefillActionView }) {
       const machineIds = result.data?.awishMachineIds ?? [];
       toast({
         title: `Klart! ${formatInt(n)}${NBSP}pack ${n === 1 ? "påfyllt" : "påfyllda"}`,
-        description: `${action.titleName} i ${action.machineName}.${machineIds.length > 0 ? " Skickar till Awish…" : ""}`,
+        description: `${action.titleName} i ${action.machineName}.${machineIds.length > 0 ? " Skickar till automaten…" : ""}`,
         tone: "ok",
       });
       close();
@@ -660,7 +660,11 @@ function RefillDialog({ action }: { action: RefillActionView }) {
       // Beskedet kommer som en egen notis.
       void awish.push(machineIds).then((line) => {
         if (!line) return;
-        toast({ title: "Awish", description: awishLineText(line), tone: awishLineTone(line) });
+        toast({
+          title: "Automaten",
+          description: awishLineText(line),
+          tone: awishLineTone(line),
+        });
       });
     });
   };

@@ -16,6 +16,7 @@ import { ZodError } from "zod";
 import { AuthorizationError } from "@/server/access";
 import {
   markAwishMachinesPending,
+  pushVndyAfterChange,
   recordCountForAwish,
   undoAwishText,
 } from "@/server/awish/refill-followup";
@@ -119,12 +120,18 @@ export async function registerCount(raw: unknown): Promise<LagerActionResult> {
   }
 }
 
-/** Svinn i en automat (negativt antal, orsaken som anteckning). */
+/**
+ * Svinn i en automat (negativt antal, orsaken som anteckning). En Vndy-automat får det lägre
+ * antalet direkt (annars skulle Vndy behålla packen och nästa läsning räkna dem som påfyllda).
+ */
 export async function registerWaste(raw: unknown): Promise<LagerActionResult> {
   try {
     const viewer = await registrar();
     const input = wasteSchema.parse(raw);
     const data = await registerWasteFor(viewer, input);
+    await pushVndyAfterChange({ organizationId: viewer.organization.id, user: viewer.user }, [
+      input.machineId,
+    ]);
     await revalidateAppData();
     return { ok: true, data };
   } catch (error) {

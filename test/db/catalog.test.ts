@@ -172,6 +172,9 @@ const RPCS = [
   "varde_automation_counts",
   // Vndy: koppla Vndys automat till en automat (20270105005100_vndy.sql, ägare, admin).
   "vndy_link_machine",
+  // Vndy: automater som väntar på en sändning till Vndy (20270106000200_vndy_push_sakerhet.sql;
+  // ägare, admin, påfyllare).
+  "vndy_push_pending",
   // Vndy: spara token i Vault (20270105005100_vndy.sql, ägare, admin).
   "vndy_save_token",
 ];
@@ -768,6 +771,7 @@ describe("anon", () => {
       undo_transfer: sql`gen_random_uuid(), gen_random_uuid()`,
       varde_automation_counts: sql`gen_random_uuid(), '2026-10-01'::date, '2026-10-31'::date`,
       vndy_link_machine: sql`gen_random_uuid(), 'x', gen_random_uuid()`,
+      vndy_push_pending: sql`gen_random_uuid()`,
       vndy_save_token: sql`gen_random_uuid(), gen_random_uuid(), 'x'`,
       // Runda 2, spår T1.
       awish_push_pending: sql`gen_random_uuid()`,

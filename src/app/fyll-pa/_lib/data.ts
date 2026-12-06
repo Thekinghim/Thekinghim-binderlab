@@ -95,11 +95,17 @@ export interface FillStore {
   readonly power: { readonly off: string; readonly on: string } | null;
 }
 
-/** Automaterna som väntar på Awish (public.awish_push_pending, som användaren). */
+/**
+ * Automaterna som väntar på Awish eller Vndy (public.awish_push_pending och
+ * public.vndy_push_pending, som användaren): sändningen av antalet har inte gått fram.
+ */
 async function queryAwishPending(tx: Tx, orgId: string): Promise<Record<string, string>> {
   const result = await tx.execute(
     sql`select machine_id::text as machine_id, failed_at
-        from public.awish_push_pending(${orgId}::uuid)`,
+        from public.awish_push_pending(${orgId}::uuid)
+        union all
+        select machine_id::text as machine_id, failed_at
+        from public.vndy_push_pending(${orgId}::uuid)`,
   );
   const out: Record<string, string> = {};
   for (const r of Array.from(result) as { machine_id: string; failed_at: Date | string }[]) {

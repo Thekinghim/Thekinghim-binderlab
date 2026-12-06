@@ -19,9 +19,9 @@ const {
 } = await import("./client");
 const { classifyVndyStatus, splitOre, vndyPaymentMethod, vndySaleUnits } = await import("./parse");
 const NO_PARTIAL = { unitsDelivered: null, deliveredAny: null } as const;
-const { planLaneTargets } = await import("./plan");
+const { planLaneTargets, planVndyWrites, vndyTitleTarget } = await import("./plan");
 const { vndyPushEnabled } = await import("./push-flag");
-const { rewritesAfterConflict, vndyRetryDelayMs, vndyWriteKey } = await import("./push");
+const { vndyRetryDelayMs, vndyWriteKey } = await import("./push");
 const { startFakeVndy } = await import("./testing/fake-vndy");
 const { summariseAwishPush } = await import("@/server/awish/push-status");
 
@@ -277,65 +277,64 @@ describe("fördelning på fack", () => {
   });
 });
 
-describe("efter ett 409 (köp under sändningen)", () => {
-  const slot = (slotNo: number, quantity: number) => ({
-    slotNo,
-    available: true,
-    quantity,
-    quantityKnown: true,
-    productId: `p${slotNo}`,
-    name: null,
-    category: null,
-    priceOre: null,
-    hidden: false,
+describe("målet i Vndy (bara ändringar i appen, aldrig två gånger)", () => {
+  const refill = (delta: number) => ({ delta, counted: false });
+
+  it("påfyllning: Vndys antal nu + påfyllningen", () => {
+    expect(vndyTitleTarget({ current: 5, level: 8, change: refill(3), applied: 0 })).toBe(8);
   });
 
-  it("påfyllning: Vndys antal nu + påfyllningen (köpet står kvar, påfyllningen en gång)", () => {
-    // Planen: 5 → 8 (påfyllt 3). Ett köp i Vndy: 4. Nytt mål 7, från 4.
-    expect(
-      rewritesAfterConflict({
-        remaining: [{ slotNo: 1, titleId: "a", from: 5, to: 8 }],
-        slots: [slot(1, 4)],
-        laneTitles: new Map([[1, "a"]]),
-        freshPlan: [{ slotNo: 1, titleId: "a", from: 4, to: 8 }],
-        kinds: new Map([["a", "refill"]]),
-        done: new Set(),
-      }),
-    ).toEqual([{ slotNo: 1, titleId: "a", from: 4, to: 7 }]);
+  it("ett köp som inte lästs in än står kvar (Vndy redan lägre)", () => {
+    // Saldot 8 (köpet saknas), Vndy 4 efter köpet: 4 + 3 = 7.
+    expect(vndyTitleTarget({ current: 4, level: 8, change: refill(3), applied: 0 })).toBe(7);
   });
 
-  it("inventering: det räknade antalet (planen mot saldot), med Vndys antal nu som det gamla", () => {
-    expect(
-      rewritesAfterConflict({
-        remaining: [{ slotNo: 2, titleId: "b", from: 9, to: 6 }],
-        slots: [slot(2, 8)],
-        laneTitles: new Map([[2, "b"]]),
-        freshPlan: [{ slotNo: 2, titleId: "b", from: 8, to: 6 }],
-        kinds: new Map([["b", "count"]]),
-        done: new Set(),
-      }),
-    ).toEqual([{ slotNo: 2, titleId: "b", from: 8, to: 6 }]);
+  it("en påfyllning som redan finns i Vndy läggs inte till igen", () => {
+    // Samtidig sändning eller ifylld i Vndy: Vndy 8 = saldot. Aldrig 11.
+    expect(vndyTitleTarget({ current: 8, level: 8, change: refill(3), applied: 0 })).toBe(8);
+    // Redan skrivet i en tidigare sändning (applied): ingen ny skrivning.
+    expect(vndyTitleTarget({ current: 8, level: 9, change: refill(3), applied: 3 })).toBe(8);
   });
 
-  it("skrivna fack, fack med en annan titel och mål över 999 rörs inte fel", () => {
+  it("aldrig åt andra hållet: en påfyllning sänker aldrig Vndy, svinn höjer aldrig", () => {
+    expect(vndyTitleTarget({ current: 12, level: 8, change: refill(3), applied: 0 })).toBe(12);
+    expect(vndyTitleTarget({ current: 3, level: 6, change: refill(-2), applied: 0 })).toBe(3);
+    // Ångra efter en skickad påfyllning: Vndy 8 → 5.
+    expect(vndyTitleTarget({ current: 8, level: 5, change: refill(-3), applied: 0 })).toBe(5);
+  });
+
+  it("inventering: det räknade antalet (saldot)", () => {
     expect(
-      rewritesAfterConflict({
-        remaining: [
-          { slotNo: 1, titleId: "a", from: 1, to: 3 },
-          { slotNo: 2, titleId: "a", from: 1, to: 3 },
-          { slotNo: 3, titleId: "a", from: 990, to: 999 },
-        ],
-        slots: [slot(1, 0), slot(2, 0), slot(3, 995)],
-        laneTitles: new Map([
-          [1, "a"],
-          [2, "x"],
-          [3, "a"],
-        ]),
-        freshPlan: [],
-        kinds: new Map(),
-        done: new Set([1]),
-      }),
-    ).toEqual([{ slotNo: 3, titleId: "a", from: 995, to: 999 }]);
+      vndyTitleTarget({ current: 9, level: 6, change: { delta: 0, counted: true }, applied: 0 }),
+    ).toBe(6);
+    expect(
+      vndyTitleTarget({ current: 2, level: 6, change: { delta: 0, counted: true }, applied: 0 }),
+    ).toBe(6);
+  });
+
+  it("planen: bara ändrade titlar skrivs, och en titel över 999 skickas inte alls", () => {
+    const lanes = [
+      { slotNo: 1, titleId: "a", quantity: 2 },
+      { slotNo: 2, titleId: "b", quantity: 4 },
+      { slotNo: 3, titleId: "c", quantity: 990 },
+    ];
+    const plan = planVndyWrites({
+      lanes,
+      // b skiljer sig från Vndy men ändrades inte i appen: rörs inte.
+      levels: new Map([
+        ["a", 5],
+        ["b", 9],
+        ["c", 1200],
+      ]),
+      changes: new Map([
+        ["a", refill(3)],
+        ["c", refill(210)],
+      ]),
+      applied: new Map(),
+      maxQuantity: 999,
+    });
+    expect(plan.writes).toEqual([{ slotNo: 1, titleId: "a", from: 2, to: 5 }]);
+    expect(plan.overMax).toEqual(["c"]);
   });
 
   it("nyckeln: samma försök samma nyckel, nytt försök ny, alltid Vndys format", () => {
@@ -368,6 +367,8 @@ describe("flaggan och nya försök", () => {
     expect(vndyRetryDelayMs(1, "not_supported")).toBe(60 * 60_000);
     // Vndy nekade anropet (400): samma anrop skickas aldrig om, en ny plan om en timme.
     expect(vndyRetryDelayMs(1, "rejected")).toBe(60 * 60_000);
+    // Sparat, inte skickat än: cron tar det om två minuter.
+    expect(vndyRetryDelayMs(1, "pending")).toBe(2 * 60_000);
   });
 });
 
