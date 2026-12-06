@@ -25,7 +25,7 @@ import { priceOn, type IsoDate, type PurchasePrice } from "@/domain";
 import { formatDateTime, formatInt, formatTime, MINUS, NBSP } from "@/lib/format";
 
 import { WAREHOUSE_LOW_DAYS, type StockStatus, type WarehouseRow } from "../../lager/_lib/types";
-import { AWISH_REFILL_NOTE_PREFIX } from "@/server/awish/refill-deduction";
+import { AWISH_REFILL_NOTE_PREFIX, VNDY_REFILL_NOTE_PREFIX } from "@/server/awish/refill-deduction";
 
 import {
   factLine,
@@ -372,8 +372,11 @@ function describeChangeAt(
   if (e.kind === "receipt") {
     return { text: `${signed(e.quantity)} inköp`, when, delta: e.quantity, automatic: false };
   }
-  if (e.kind === "adjustment" && note.startsWith(AWISH_REFILL_NOTE_PREFIX)) {
-    const place = refillPlace(note.slice(AWISH_REFILL_NOTE_PREFIX.length), machines);
+  const autoPrefix = [AWISH_REFILL_NOTE_PREFIX, VNDY_REFILL_NOTE_PREFIX].find((p) =>
+    note.startsWith(p),
+  );
+  if (e.kind === "adjustment" && autoPrefix) {
+    const place = refillPlace(note.slice(autoPrefix.length), machines);
     return {
       text: `${signed(e.quantity)} påfyllning ${place}`,
       when,

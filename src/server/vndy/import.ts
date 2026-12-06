@@ -11,6 +11,11 @@
  *   som får automaten när den kopplas (t50_backfill_orders). Ett köp som återbetalas efter att
  *   orderna räknats markeras som testköp (räknas inte i intäkten; packet lämnades ut och dras
  *   ur lagret ändå). Ligger orderna i en stängd månad ändras inget: köpet visas i kortet.
+ * - NEEDS_REFUND med unitsDelivered: orderna gäller de utlämnade packen (delivered_units);
+ *   återbetalningen efteråt gäller resten, så orderna står kvar. Utan unitsDelivered väntar
+ *   köpet (visas i kortet). Ett köp som väntat längre än 30 dagar blir 'stale' och läses inte om.
+ * - Betalsättet "simulated" (testköp i Vndy): orderna markeras som testköp (räknas inte i
+ *   intäkten; packet lämnades ut och dras ur lagret).
  */
 
 import "server-only";
@@ -25,6 +30,9 @@ import { saveConnectivity, type FetchedMachine } from "@/server/awish/sync";
 import type { VndyMachine, VndySlot, VndyTransaction } from "./client";
 import {
   classifyVndyStatus,
+  isNeedsRefund,
+  isSimulatedPayment,
+  vndyDeliveredPart,
   vndyPaymentMethod,
   vndySaleUnits,
   VNDY_UNKNOWN_PRODUCT,
@@ -280,6 +288,10 @@ export interface VndyImportSummary {
   refundOpen: number;
   /** Köp som väntar på slutstatus. */
   pending: number;
+  /** NEEDS_REFUND utan unitsDelivered (väntar; den utlämnade delen är okänd). */
+  needsRefund: number;
+  /** Order från testköp (betalsättet "simulated"), markerade som testköp. */
+  testOrders: number;
   importId: string | null;
 }
 
@@ -292,14 +304,31 @@ export function emptyImportSummary(): VndyImportSummary {
     refunded: 0,
     refundOpen: 0,
     pending: 0,
+    needsRefund: 0,
+    testOrders: 0,
     importId: null,
   };
 }
 
+/** Lägger ihop två sammanfattningar (sidor och automater). */
+export function addImportSummary(total: VndyImportSummary, s: VndyImportSummary): void {
+  total.transactions += s.transactions;
+  total.ordersCreated += s.ordersCreated;
+  total.ordersOre += s.ordersOre;
+  total.untitled += s.untitled;
+  total.refunded += s.refunded;
+  total.refundOpen += s.refundOpen;
+  total.pending += s.pending;
+  total.needsRefund += s.needsRefund;
+  total.testOrders += s.testOrders;
+  total.importId = s.importId ?? total.importId;
+}
+
 interface StoredTx extends Record<string, unknown> {
   id: string;
-  outcome: "pending" | "imported" | "skipped" | "refunded";
+  outcome: "pending" | "imported" | "skipped" | "refunded" | "stale";
   vndy_status: string;
+  delivered_units: number | null;
 }
 
 /**
@@ -381,16 +410,24 @@ export async function importVndyTransactions(
               where vndy_transactions.vndy_status is distinct from excluded.vndy_status
                  or vndy_transactions.completed_at is distinct from excluded.completed_at
                  or vndy_transactions.total_ore is distinct from excluded.total_ore
-            returning id::text as id, outcome, vndy_status`,
+            returning id::text as id, outcome, vndy_status, delivered_units`,
       );
       // Ingen ändring hos Vndy: inget att göra (samma köp igen).
       if (!stored) continue;
+      const delivered = cls === "sale" || cls === "free";
+      // NEEDS_REFUND: pack som lämnades ut (null = inte NEEDS_REFUND eller okänt).
+      const partial = vndyDeliveredPart(t);
 
       if (
-        (stored.outcome === "pending" || stored.outcome === "skipped") &&
-        (cls === "sale" || cls === "free")
+        ((stored.outcome === "pending" ||
+          stored.outcome === "skipped" ||
+          stored.outcome === "stale") &&
+          (delivered || (partial !== null && partial > 0))) ||
+        // Bara en del räknades (NEEDS_REFUND), nu levererat helt: resten av packen.
+        (stored.outcome === "imported" && stored.delivered_units !== null && delivered)
       ) {
         const units = vndySaleUnits(t);
+        const simulated = isSimulatedPayment(t);
         const imp = await ensureImport();
         let created = 0;
         for (const u of units) {
@@ -415,6 +452,14 @@ export async function importVndyTransactions(
                 values (${org}::uuid, ${sourceId}::uuid, ${order.id}::uuid, ${stored.id}::uuid,
                         ${u.productId}, ${u.slotNo})`,
           );
+          if (simulated) {
+            // Testköp i Vndy: räknas inte i intäkten; försäljningshändelsen (lagret) står kvar.
+            await tx.execute(
+              sql`update public.orders set test_purchase_at = clock_timestamp()
+                  where organization_id = ${org}::uuid and id = ${order.id}::uuid`,
+            );
+            summary.testOrders += 1;
+          }
           created += 1;
           summary.ordersCreated += 1;
           summary.ordersOre += u.amountOre;
@@ -422,7 +467,20 @@ export async function importVndyTransactions(
         }
         await tx.execute(
           sql`update public.vndy_transactions
-              set outcome = 'imported', orders = orders + ${created}, import_id = ${imp}::uuid
+              set outcome = 'imported', orders = orders + ${created}, import_id = ${imp}::uuid,
+                  delivered_units = ${delivered ? null : partial}::int
+              where organization_id = ${org}::uuid and id = ${stored.id}::uuid`,
+        );
+        continue;
+      }
+
+      if (stored.outcome === "imported" && stored.delivered_units !== null && cls === "refund") {
+        // Bara den utlämnade delen räknades (NEEDS_REFUND): återbetalningen gäller resten,
+        // orderna för de utlämnade packen står kvar.
+        await tx.execute(
+          sql`update public.vndy_transactions
+              set outcome = 'refunded', refunded_at = coalesce(refunded_at, clock_timestamp()),
+                  refund_open = false
               where organization_id = ${org}::uuid and id = ${stored.id}::uuid`,
         );
         continue;
@@ -462,11 +520,24 @@ export async function importVndyTransactions(
         continue;
       }
 
-      if (stored.outcome === "pending") {
+      if (stored.outcome === "pending" || stored.outcome === "stale") {
         const next =
-          cls === "refund" ? "refunded" : cls === "none" ? "skipped" : ("pending" as const);
+          cls === "refund"
+            ? "refunded"
+            : cls === "none" || partial === 0
+              ? // Avbrutet, eller NEEDS_REFUND där inget pack lämnades ut.
+                "skipped"
+              : ("pending" as const);
         if (next === "pending") {
           summary.pending += 1;
+          if (isNeedsRefund(t.status)) summary.needsRefund += 1;
+          if (stored.outcome === "stale") {
+            // Vndy visar köpet igen (ny status, fortfarande inte klar): läses om igen.
+            await tx.execute(
+              sql`update public.vndy_transactions set outcome = 'pending'
+                  where organization_id = ${org}::uuid and id = ${stored.id}::uuid`,
+            );
+          }
           continue;
         }
         await tx.execute(
@@ -493,17 +564,28 @@ export async function importVndyTransactions(
   });
 }
 
-/** Köp som väntar på slutstatus (det äldsta), för att läsa om dem. */
+/**
+ * Köp som väntar på slutstatus (det äldsta inom `maxAgeS` sekunder), för att läsa om dem.
+ * Köp som väntat längre blir 'stale' (läses inte om; kortet visar dem), så att ett köp som
+ * aldrig blir klart inte håller kvar ett 30 dagar långt fönster för alltid.
+ */
 export async function oldestPendingVndy(
   db: Db,
   org: string,
   sourceMachineId: string,
+  input: { now: Date; maxAgeS: number },
 ): Promise<Date | null> {
+  const cutoff = new Date(input.now.getTime() - input.maxAgeS * 1000).toISOString();
+  await db.execute(
+    sql`update public.vndy_transactions set outcome = 'stale'
+        where organization_id = ${org}::uuid and source_machine_id = ${sourceMachineId}::uuid
+          and outcome = 'pending' and created_at_source <= ${cutoff}::timestamptz`,
+  );
   const [row] = await query<{ at: Date | string | null }>(
     db,
     sql`select min(created_at_source) as at from public.vndy_transactions
         where organization_id = ${org}::uuid and source_machine_id = ${sourceMachineId}::uuid
-          and outcome = 'pending'`,
+          and outcome = 'pending' and created_at_source > ${cutoff}::timestamptz`,
   );
   if (!row?.at) return null;
   const d = row.at instanceof Date ? row.at : new Date(row.at);

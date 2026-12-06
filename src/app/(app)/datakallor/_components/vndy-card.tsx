@@ -212,10 +212,25 @@ export function VndyCard({
                 : `Token sparad${source?.tokenLast4 ? ` (…${source.tokenLast4})` : ""}, inte hämtat än`}
         </Row>
         {source && source.transactions > 0 ? (
-          <Row status={source.untitledOrders > 0 || source.refundOpen > 0 ? "warning" : "ok"}>
+          <Row
+            status={
+              source.untitledOrders > 0 ||
+              source.refundOpen > 0 ||
+              source.needsRefund > 0 ||
+              source.stale > 0
+                ? "warning"
+                : "ok"
+            }
+          >
             {plural(source.transactions, "köp inläst", "köp inlästa")}
             {source.latestSaleAt ? `, senaste ${when(source.latestSaleAt)}` : ""}
             {source.pending > 0 ? ` · ${formatInt(source.pending)} väntar på Vndy` : ""}
+            {source.needsRefund > 0
+              ? ` · ${formatInt(source.needsRefund)} ska återbetalas (okänt hur många pack som lämnades ut, kontrollera i Vndy)`
+              : ""}
+            {source.stale > 0
+              ? ` · ${formatInt(source.stale)} fick aldrig slutstatus på 30 dagar (räknas inte, kontrollera i Vndy)`
+              : ""}
             {source.untitledOrders > 0
               ? ` · ${formatInt(source.untitledOrders)} utan titel (koppla varorna nedan)`
               : ""}
@@ -232,7 +247,7 @@ export function VndyCard({
         {source && !source.pushEnabled ? (
           <Row status="neutral">
             Appen skriver inte till Vndy. Fyll i påfyllningar i Vndy också: Vndys antal i facken
-            gäller och läses var femte minut.
+            läses var femte minut. En påfyllning som bara görs i Vndy dras ur lagret som för Awish.
           </Row>
         ) : null}
       </div>

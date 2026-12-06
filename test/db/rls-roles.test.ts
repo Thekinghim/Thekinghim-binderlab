@@ -119,8 +119,8 @@ const VIEWER_OWN_ROWS_ONLY = [
   "awish_api_state",
   // Nayax: köpen från kortläsaren (avstämningen), bara ägare och admin.
   "nayax_transactions",
-  // Vndy: varor, köp, fack och sändningar, bara ägare och admin (påfyllaren ser sändningarna,
-  // antal utan belopp; vndy.test.ts testar rollerna med rader).
+  // Vndy: varor, köp, fack och sändningar, bara ägare och admin (vndy.test.ts testar rollerna
+  // med rader).
   "vndy_lanes",
   "vndy_order_products",
   "vndy_products",

@@ -24,6 +24,7 @@ import type { Db } from "@/db/client";
 
 import { VndyError, type VndyApi, type VndyDiagnostics, type VndyMachine } from "./client";
 import {
+  addImportSummary,
   emptyImportSummary,
   importVndyTransactions,
   oldestPendingVndy,
@@ -132,7 +133,10 @@ export async function syncVndyMachineTransactions(
     since = 0;
   } else {
     since = Math.max(0, Math.min(watermark, nowS) - VNDY_TRAILING_S);
-    const pending = await oldestPendingVndy(deps.db, source.organization_id, sm.id);
+    const pending = await oldestPendingVndy(deps.db, source.organization_id, sm.id, {
+      now: now(),
+      maxAgeS: VNDY_PENDING_MAX_S,
+    });
     if (pending) {
       const p = Math.floor(pending.getTime() / 1000);
       since = Math.min(since, Math.max(p, nowS - VNDY_PENDING_MAX_S));
@@ -154,14 +158,7 @@ export async function syncVndyMachineTransactions(
       sourceMachine: sm,
       transactions: [...res.transactions].reverse(),
     });
-    total.transactions += s.transactions;
-    total.ordersCreated += s.ordersCreated;
-    total.ordersOre += s.ordersOre;
-    total.untitled += s.untitled;
-    total.refunded += s.refunded;
-    total.refundOpen += s.refundOpen;
-    total.pending += s.pending;
-    total.importId = s.importId ?? total.importId;
+    addImportSummary(total, s);
     before = res.nextBefore;
     if (!before || res.transactions.length === 0) {
       complete = true;
@@ -262,24 +259,24 @@ export async function pollVndySource(
     const stock = { counts: 0, heldBack: 0, unmappedSlots: 0 };
     let fetched = 0;
     let complete = true;
+    let done = 0;
     for (const m of machines) {
-      if (deps.deadlineAt !== undefined && now().getTime() > deps.deadlineAt) {
+      // Minst en automat per körning, även när tiden redan är slut (annars blir det aldrig klart).
+      if (done > 0 && deps.deadlineAt !== undefined && now().getTime() > deps.deadlineAt) {
         complete = false;
         break;
       }
       const sm = sms.get(m.id);
       if (!sm) continue;
-      const tx = await syncVndyMachineTransactions(deps, source, sm, api);
-      fetched += tx.fetched;
-      if (!tx.complete) complete = false;
-      summary.transactions += tx.summary.transactions;
-      summary.ordersCreated += tx.summary.ordersCreated;
-      summary.ordersOre += tx.summary.ordersOre;
-      summary.untitled += tx.summary.untitled;
-      summary.refunded += tx.summary.refunded;
-      summary.refundOpen += tx.summary.refundOpen;
-      summary.pending += tx.summary.pending;
+      done += 1;
       const patch: Record<string, unknown> = { info: machineInfo(m) };
+      // En simulerad automat (Vndys testautomat): inga köp (inga order, ingen intäkt).
+      if (!m.isSimulated) {
+        const tx = await syncVndyMachineTransactions(deps, source, sm, api);
+        fetched += tx.fetched;
+        if (!tx.complete) complete = false;
+        addImportSummary(summary, tx.summary);
+      }
       // Facken och hälsan: bara kopplade automater (annars inga anrop i onödan). Facken sparas
       // ändå för en okopplad automat vid "Testa anslutningen" (varorna att koppla).
       if (sm.machineId) {
@@ -292,7 +289,10 @@ export async function pollVndySource(
           slots,
           at: now(),
           readStartedAt,
-          holdUnsent: vndyPushEnabled(env),
+          // Ändringar i appen som Vndy inte visar än hålls kvar (även utan sändning: personalen
+          // fyller i antalet i Vndy också), så att påfyllningen inte räknas bort och sedan
+          // dras ur lagret en gång till.
+          holdUnsent: true,
         });
         stock.counts += s.counts;
         stock.heldBack += s.heldBack;
@@ -380,6 +380,7 @@ export async function pollAllVndySources(deps: VndyPollDeps): Promise<VndyPollRe
   const results: VndyPollResult[] = [];
   for (const s of sources) {
     if (
+      results.length > 0 &&
       deps.deadlineAt !== undefined &&
       (deps.now ?? (() => new Date()))().getTime() > deps.deadlineAt
     ) {

@@ -66,3 +66,11 @@ export function awishRefillNote(code: string, place: string): string {
   const where = place.trim();
   return `${AWISH_REFILL_NOTE_PREFIX}${code}${where ? ` ${where}` : ""}`.slice(0, 500);
 }
+
+/** Samma uttag när Vndy visar påfyllningen (src/server/vndy/stock.ts): "Vndy-påfyllning BL-002 …". */
+export const VNDY_REFILL_NOTE_PREFIX = "Vndy-påfyllning ";
+
+export function vndyRefillNote(code: string, place: string): string {
+  const where = place.trim();
+  return `${VNDY_REFILL_NOTE_PREFIX}${code}${where ? ` ${where}` : ""}`.slice(0, 500);
+}

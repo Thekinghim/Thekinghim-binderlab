@@ -11,12 +11,14 @@ const {
   cleanVndyText,
   createVndyClient,
   parseMachines,
+  parseSlots,
   parseTransactionPage,
   vndyTime,
   vndyWriteConfigFromEnv,
   VndyError,
 } = await import("./client");
 const { classifyVndyStatus, splitOre, vndyPaymentMethod, vndySaleUnits } = await import("./parse");
+const NO_PARTIAL = { unitsDelivered: null, deliveredAny: null } as const;
 const { planLaneTargets } = await import("./plan");
 const { vndyPushEnabled } = await import("./push-flag");
 const { vndyRetryDelayMs } = await import("./push");
@@ -57,6 +59,7 @@ describe("öre och pack", () => {
       createdAt: at(1_765_000_000),
       completedAt: at(1_765_000_020),
       totalOre: 20000,
+      ...NO_PARTIAL,
       items: [
         {
           slotNo: 1,
@@ -92,6 +95,7 @@ describe("öre och pack", () => {
       createdAt: at(1_765_000_000),
       completedAt: null,
       totalOre: 7900,
+      ...NO_PARTIAL,
       items: [
         {
           slotNo: 1,
@@ -116,6 +120,41 @@ describe("öre och pack", () => {
     );
     expect(vndyPaymentMethod({ status: "FREE_VEND_DISPENSED", paymentMethod: "terminal" })).toMatch(
       /Gratis/,
+    );
+  });
+
+  it("NEEDS_REFUND: den utlämnade delen blir order (unitsDelivered); okänt väntar", () => {
+    const tx = {
+      tradeNo: "q",
+      status: "NEEDS_REFUND",
+      paymentMethod: "terminal",
+      createdAt: at(1_765_000_000),
+      completedAt: null,
+      totalOre: 15000,
+      deliveredAny: true,
+      items: [
+        {
+          slotNo: 1,
+          productId: "p",
+          name: "V",
+          category: null,
+          priceOre: 5000,
+          finalPriceOre: 5000,
+          quantity: 3,
+        },
+      ],
+    };
+    const units = vndySaleUnits({ ...tx, unitsDelivered: 2 });
+    expect(units.map((u) => [u.externalId, u.amountOre])).toEqual([
+      ["q:1:1", 5000],
+      ["q:1:2", 5000],
+    ]);
+    expect(vndySaleUnits({ ...tx, unitsDelivered: 0 })).toEqual([]);
+    expect(vndySaleUnits({ ...tx, unitsDelivered: null })).toEqual([]);
+    // Fler än i köpet: högst alla pack.
+    expect(vndySaleUnits({ ...tx, unitsDelivered: 9 })).toHaveLength(3);
+    expect(vndyPaymentMethod({ status: "DISPENSED", paymentMethod: "simulated" })).toBe(
+      "Testköp (Vndy)",
     );
   });
 
@@ -163,6 +202,41 @@ describe("tolkningen", () => {
     });
     expect(page.nextBefore).toBe("1700000000,quote_9");
     expect(page.transactions[0]).toMatchObject({ tradeNo: "quote_9", totalOre: 7900 });
+  });
+
+  it("fack utan antal räknas inte som 0; pack 0 är inget pack, saknat antal är ett", () => {
+    const slots = parseSlots({
+      slots: [
+        { slotNo: 1, quantity: 4, productId: "p" },
+        { slotNo: 2, quantity: null, productId: "p" },
+        { slotNo: 3, productId: "p" },
+        { slotNo: 4, quantity: 0, productId: "p" },
+      ],
+    });
+    expect(slots.map((x) => [x.slotNo, x.quantity, x.quantityKnown])).toEqual([
+      [1, 4, true],
+      [2, 0, false],
+      [3, 0, false],
+      [4, 0, true],
+    ]);
+    const page = parseTransactionPage({
+      transactions: [
+        {
+          tradeNo: "q",
+          status: "NEEDS_REFUND",
+          createdAt: 1_700_000_000,
+          totalAmount: 0,
+          unitsDelivered: 1,
+          deliveredAny: true,
+          items: [
+            { slotNo: 1, productId: "p", price: 1, quantity: 0 },
+            { slotNo: 2, productId: "p", price: 1 },
+          ],
+        },
+      ],
+    });
+    expect(page.transactions[0]!.items.map((i) => i.quantity)).toEqual([0, 1]);
+    expect(page.transactions[0]).toMatchObject({ unitsDelivered: 1, deliveredAny: true });
   });
 
   it("text från Vndy visas aldrig med något som liknar en token", () => {

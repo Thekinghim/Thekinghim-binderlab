@@ -145,7 +145,9 @@ export async function GET(request: Request): Promise<Response> {
     { log: "Nayax-inloggningen" },
   );
   // Vndy (automater, köp, fack och hälsa från Vndys API, docs/vndy-api.md): bara källor med en
-  // sparad token, efter Nayax med en egen del av tiden. Ett fel stoppar inte Awish-synken.
+  // sparad token, efter Nayax med en egen del av tiden räknad från nu (en långsam Nayax tar
+  // inte Vndys tid), inom körningens gräns. Minst en automat per källa läses alltid. Ett fel
+  // stoppar inte Awish-synken.
   const vndy = await step(
     timings,
     "vndy",
@@ -154,7 +156,7 @@ export async function GET(request: Request): Promise<Response> {
         db,
         deadlineAt: Math.min(
           Date.now() + VNDY_POLL_BUDGET_MS,
-          startedAt + NAYAX_POLL_BUDGET_MS + VNDY_POLL_BUDGET_MS,
+          startedAt + AWISH_CRON_DEADLINE_MS - WATCH_RESERVE_MS - AWISH_MIN_BUDGET_MS,
         ),
       }),
     { log: "Vndy-hämtningen" },

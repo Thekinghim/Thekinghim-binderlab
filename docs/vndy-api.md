@@ -21,8 +21,23 @@ fil) och `20270105005100_vndy.sql` (tabeller, RLS, Vault, RPC:er). Båda får k�
 Köpen: `status=all`, `since=` och sidor med `before=nextBefore`. Varje köp (tradeNo) sparas en
 gång per datakälla och varje pack blir en order (`tradeNo:slotNo:n`). De senaste 48 timmarna
 läses om varje körning, eftersom Vndy ändrar status efteråt. `DISPENSED` och `COMPLETED` är
-köp (`NEEDS_REFUND` delvis), `CANCELLED`, `REFUNDED`, `CHARGE_VOIDED` och `PAY_PENDING` är det
-inte. Belopp i öre, tider i sekunder sedan 1970.
+köp, `CANCELLED`, `REFUNDED`, `CHARGE_VOIDED` och `PAY_PENDING` är det inte. Belopp i öre, tider
+i sekunder sedan 1970.
+
+- `NEEDS_REFUND`: med `unitsDelivered` blir de utlämnade packen order (de första packen,
+  beloppet fördelat efter styckpriset; `vndy_transactions.delivered_units`). Återbetalningen
+  efteråt gäller resten, så orderna står kvar. Utan `unitsDelivered` väntar köpet och kortet
+  visar det ("ska återbetalas").
+- Ett köp som väntar läses om högst 30 dagar; sedan blir det `stale` (syns i kortet).
+- Betalsättet `simulated` (testköp i Vndy) blir order markerade som testköp (ingen intäkt,
+  packet dras ur saldot). En automat med `isSimulated` läses utan köp.
+- Den första läsningen hämtar hela historiken. Installationens testköp har normalt
+  betalsättet `simulated`; andra köp före kopplingen räknas som vanliga köp.
+
+Facken: ett tomt svar (för en automat som hade fack) eller ett fack utan antal räknas inte;
+inget räknas ner till 0. Påfyllning bara i Vndy (Vndy högre än saldot) blir en inventering och
+dras ur automatens "Fylls på från" som för Awish (noteringen "Vndy-påfyllning …"). En ändring
+i appen hålls kvar (högst 24 h) tills Vndy visar den, så att samma pack inte dras två gånger.
 
 Synken körs i `/api/cron/awish` (pg_cron var femte minut) efter Nayax, med en egen tidsgräns.
 Vakten (`src/analytics/watch/vndy.ts`) larmar när hämtningen står still eller svarar med fel.
@@ -35,7 +50,8 @@ dokumenterad. Därför skickar appen ingenting till Vndy om inte `VNDY_PUSH_ENAB
 
 - Påfyllning och inventering sparas i Binderlab; beskedet säger "Vndy uppdateras inte
   härifrån – fyll i antalet i Vndy också". Inget påstår att något skickades.
-- Vndys antal i facken är facit och läses var femte minut.
+- Vndys antal i facken läses var femte minut. En påfyllning i appen hålls kvar tills den
+  fyllts i hos Vndy (högst 24 timmar), sedan gäller Vndys antal.
 - Behörigheten `slots:write:stock` krävs inte.
 
 Påslaget (efter att Vndy bekräftat kroppen) kan skrivvägen ställas in med
@@ -50,6 +66,8 @@ Påslaget (efter att Vndy bekräftat kroppen) kan skrivvägen ställas in med
 - `public.vndy_link_machine(p_organization_id uuid, p_vndy_machine_id text, p_machine_id uuid)`:
   ägare och admin kopplar Vndys automat till en automat i Binderlab (en gång, aldrig om).
   Samma koppling går också med "Ny automat hittad" (Datakällor, Att göra).
+- Tabellerna (`vndy_products`, `vndy_transactions`, `vndy_order_products`, `vndy_lanes`,
+  `vndy_pushes`) läses bara av ägare och admin; servern skriver med systemrollen.
 
 ## Tester
 

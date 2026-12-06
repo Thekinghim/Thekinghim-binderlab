@@ -6,15 +6,22 @@
  * - Varan → titel via vndy_products (./import.ts). Fack med en vara utan titel räknas inte.
  * - Per titel skrivs en inventering (stock_events kind 'count', source 'vndy') när Vndys antal
  *   skiljer sig från saldot, eller när titeln aldrig har inventerats i automaten.
- * - Ingen påhittad påfyllning: är Vndy högre än saldot (någon fyllde på utan att registrera
- *   det i appen) blir det bara en inventering. Inget dras ur vårt lager (till skillnad från
- *   Awish-påfyllningen). Ökningen räknas i sammanfattningen.
+ * - Påfyllning enligt Vndy, som för Awish (../awish/refill-deduction.ts): är Vndy högre än
+ *   saldot (någon fyllde på i Vndy utan att registrera det i appen) blir det en inventering,
+ *   och ökningen dras ur automatens "Fylls på från" (annars standardlagret) med noteringen
+ *   "Vndy-påfyllning …". Inte vid automatens första läsning eller titelns första saldo.
+ *   En påfyllning som registrerats i appen hålls kvar (nedan) tills Vndy visar den, så att
+ *   samma pack aldrig dras två gånger.
  * - Inga "saknade köp" från saldot: köpen kommer från Vndy (./import.ts läses före facken), så
  *   en minskning förklaras av köpen. Det som återstår blir en vanlig inventering.
  * - Ändrat i appen men inte framme i Vndy (påfyllning, inventering, svinn efter senaste
  *   lyckade sändningen, de senaste 24 timmarna): titeln inventeras inte, så att påfyllningen
- *   inte försvinner innan sändningen gått fram (./push.ts försöker igen). Gick en sändning
- *   fram efter att läsningen började skrivs inget alls (läsningen är äldre än sändningen).
+ *   inte försvinner innan den fyllts i hos Vndy (eller sändningen gått fram, ./push.ts).
+ *   Gick en sändning fram efter att läsningen började skrivs inget alls (läsningen är äldre
+ *   än sändningen).
+ * - Ett svar utan fack (för en automat som hade fack förra gången) går inte att lita på:
+ *   inget skrivs (som för Awish). Ett fack utan antal räknas inte: titeln i facket inventeras
+ *   inte, och ingen titel räknas ner till 0.
  * - En titel med saldo i automaten som inget fack har inventeras till 0, men bara när varje
  *   fack med pack har en titel (annars kan packen stå i ett fack utan titel).
  * - stock_locations.awish_synced_at och awish_fill (pack per titel, fack och tomma fack;
@@ -28,6 +35,7 @@ import { sql } from "drizzle-orm";
 
 import type { Db, Tx } from "@/db/client";
 import { commonSalePrice } from "@/domain";
+import { refillDeductions, vndyRefillNote } from "@/server/awish/refill-deduction";
 import { writeMachineSalePrices } from "@/server/purchasing/customer-target";
 
 import type { VndySlot } from "./client";
@@ -46,7 +54,11 @@ export interface VndyStockResult {
   readonly unmappedSlots: number;
   /** Pack som Vndy visade utöver saldot (påfyllt utan registrering i appen). */
   readonly increases: number;
-  /** Läsningen var äldre än en sändning till Vndy: inget skrevs. */
+  /** Pack som drogs ur vårt lager (påfyllning enligt Vndy). */
+  readonly warehouseOut: number;
+  /** Fack utan antal i svaret (räknas inte). */
+  readonly unknownSlots: number;
+  /** Läsningen var äldre än en sändning till Vndy, eller tom: inget skrevs. */
   readonly stale: boolean;
 }
 
@@ -62,20 +74,26 @@ export async function saveVndyLanes(
   },
 ): Promise<void> {
   const { org, sourceId, sourceMachineId } = input;
-  const payload = input.slots.map((s) => ({
-    slot_no: s.slotNo,
-    product_id: s.productId,
-    name: s.name,
-    quantity: s.quantity,
-    price_ore: s.priceOre,
-    hidden: s.hidden,
-    available: s.available,
-  }));
+  // Ett tomt svar ersätter inte förra läsningen (inte att lita på, se applyVndyStock).
+  if (input.slots.length === 0) return;
+  const keep = input.slots.map((s) => s.slotNo);
+  // Ett fack utan antal behåller förra läsningens rad.
+  const payload = input.slots
+    .filter((s) => s.quantityKnown)
+    .map((s) => ({
+      slot_no: s.slotNo,
+      product_id: s.productId,
+      name: s.name,
+      quantity: s.quantity,
+      price_ore: s.priceOre,
+      hidden: s.hidden,
+      available: s.available,
+    }));
   await tx.execute(
     sql`delete from public.vndy_lanes
         where organization_id = ${org}::uuid and source_machine_id = ${sourceMachineId}::uuid
-          and slot_no not in (select (e->>'slot_no')::int
-                              from jsonb_array_elements(${JSON.stringify(payload)}::jsonb) e)`,
+          and slot_no not in (select (e #>> '{}')::int
+                              from jsonb_array_elements(${JSON.stringify(keep)}::jsonb) e)`,
   );
   if (payload.length === 0) return;
   await tx.execute(
@@ -173,10 +191,23 @@ export async function applyVndyStock(
     heldBack: 0,
     unmappedSlots: 0,
     increases: 0,
+    warehouseOut: 0,
+    unknownSlots: 0,
     stale: false,
   };
   return db.transaction(async (tx) => {
     await lockVndySource(tx, sourceId);
+    if (input.slots.length === 0) {
+      // Tomt svar: hade automaten fack förra gången är svaret inte att lita på (som Awish).
+      // Inget skrivs, inget räknas ner till 0; nästa läsning tar det.
+      const [had] = await query<{ n: number }>(
+        tx,
+        sql`select count(*)::int as n from public.vndy_lanes
+            where organization_id = ${org}::uuid
+              and source_machine_id = ${input.sourceMachineId}::uuid`,
+      );
+      if (Number(had?.n ?? 0) > 0 || input.machineId) return { ...empty, stale: true };
+    }
     await saveVndyLanes(tx, {
       org,
       sourceId,
@@ -186,9 +217,17 @@ export async function applyVndyStock(
     });
     const titles = await ensureVndyProducts(tx, org, sourceId, productsInSlots(input.slots));
     const unmappedSlots = input.slots.filter(
-      (s) => s.quantity > 0 && (!s.productId || !titles.get(s.productId)),
+      (s) => s.quantityKnown && s.quantity > 0 && (!s.productId || !titles.get(s.productId)),
     ).length;
-    if (!input.machineId) return { ...empty, unmappedSlots };
+    const unknown = input.slots.filter((s) => !s.quantityKnown);
+    // Titlar i ett fack utan antal: inventeras inte (antalet är okänt).
+    const unknownTitles = new Set(
+      unknown.flatMap((s) => {
+        const t = s.productId ? titles.get(s.productId) : null;
+        return t ? [t] : [];
+      }),
+    );
+    if (!input.machineId) return { ...empty, unmappedSlots, unknownSlots: unknown.length };
     const machineId = input.machineId;
     const readStartedAt = input.readStartedAt ?? input.at;
 
@@ -200,14 +239,34 @@ export async function applyVndyStock(
           where organization_id = ${org}::uuid and machine_id = ${machineId}::uuid
             and status = 'ok' and created_at > ${readStartedAt.toISOString()}::timestamptz`,
     );
-    if (Number(newer?.n ?? 0) > 0) return { ...empty, unmappedSlots, stale: true };
+    if (Number(newer?.n ?? 0) > 0) {
+      return { ...empty, unmappedSlots, unknownSlots: unknown.length, stale: true };
+    }
 
     const locationId = await machineLocation(tx, org, machineId);
+    const [loc] = await query<{ synced: unknown; code: string; place: string }>(
+      tx,
+      sql`select sl.awish_synced_at as synced, m.code,
+                 coalesce((
+                   select st.name from public.machine_placements p
+                   join public.stores st on st.organization_id = p.organization_id and st.id = p.store_id
+                   where p.organization_id = m.organization_id and p.machine_id = m.id
+                     and p.valid_from <= (${input.at.toISOString()}::timestamptz at time zone o.timezone)::date
+                     and (p.valid_to is null
+                          or p.valid_to >= (${input.at.toISOString()}::timestamptz at time zone o.timezone)::date)
+                   order by p.valid_from desc limit 1
+                 ), m.name) as place
+          from public.stock_locations sl
+          join public.machines m on m.organization_id = sl.organization_id and m.id = sl.machine_id
+          join public.organizations o on o.id = sl.organization_id
+          where sl.organization_id = ${org}::uuid and sl.id = ${locationId}::uuid`,
+    );
+    const syncedBefore = loc?.synced !== null && loc?.synced !== undefined;
     const wanted = new Map<string, { units: number; lanes: number; empty: number }>();
     const prices = new Map<string, number[]>();
     for (const s of input.slots) {
       const titleId = s.productId ? titles.get(s.productId) : null;
-      if (!titleId) continue;
+      if (!titleId || !s.quantityKnown) continue;
       const w = wanted.get(titleId) ?? { units: 0, lanes: 0, empty: 0 };
       w.units += s.quantity;
       w.lanes += 1;
@@ -232,25 +291,61 @@ export async function applyVndyStock(
     const counts: { title_id: string; quantity: number }[] = [];
     let heldBack = 0;
     let increases = 0;
+    // Titlarna som inventeras nu (Vndys antal, inte kvarhållna, antalet känt).
+    const countedNow = new Map<string, number>();
     for (const [titleId, w] of wanted) {
+      if (unknownTitles.has(titleId)) continue;
       const l = level.get(titleId);
       const counted = l !== undefined && l.last_counted_at !== null;
-      if (counted && Number(l.quantity) === w.units) continue;
+      if (counted && Number(l.quantity) === w.units) {
+        // Vndy visar nu det som ändrades i appen (antalet ifyllt i Vndy): en inventering med
+        // samma antal avslutar kvarhållningen, så att nästa ändring i Vndy räknas direkt.
+        if (held.has(titleId)) counts.push({ title_id: titleId, quantity: w.units });
+        continue;
+      }
       if (held.has(titleId)) {
         heldBack += 1;
         continue;
       }
       if (counted && w.units > Number(l.quantity)) increases += w.units - Number(l.quantity);
       counts.push({ title_id: titleId, quantity: w.units });
+      countedNow.set(titleId, w.units);
     }
     // Saldo för en titel som inget fack har: den finns inte i automaten (bara när varje fack
-    // med pack har en titel).
-    if (unmappedSlots === 0) {
+    // med pack har en titel och varje fack har ett antal).
+    if (unmappedSlots === 0 && unknown.length === 0) {
       for (const l of levels) {
         if (wanted.has(l.title_id) || held.has(l.title_id)) continue;
         if (Number(l.quantity) !== 0 || l.last_counted_at === null) {
           counts.push({ title_id: l.title_id, quantity: 0 });
         }
+      }
+    }
+    // Påfyllning enligt Vndy: ökningen dras ur vårt lager (samma regel som Awish). Bara titlar
+    // som inventeras nu (en kvarhållen påfyllning från appen har redan dragits).
+    const deductions = refillDeductions({
+      syncedBefore,
+      levels: new Map(
+        levels.map((l) => [
+          l.title_id,
+          { quantity: Number(l.quantity), counted: l.last_counted_at !== null },
+        ]),
+      ),
+      awish: countedNow,
+    });
+    const central =
+      deductions.length > 0
+        ? ((
+            await query<{ id: string | null }>(
+              tx,
+              sql`select private.refill_source_for(${org}::uuid, ${machineId}::uuid)::text as id`,
+            )
+          )[0]?.id ?? null)
+        : null;
+    if (central) {
+      // Samma lås som register_refill, i titelordning.
+      for (const d of deductions) {
+        await tx.execute(sql`select private.lock_own_stock(${org}::uuid, ${d.titleId}::uuid)`);
       }
     }
     if (counts.length > 0) {
@@ -262,6 +357,19 @@ export async function applyVndyStock(
             from jsonb_to_recordset(${JSON.stringify(counts)}::jsonb)
               as r(title_id uuid, quantity integer)`,
       );
+    }
+    let warehouseOut = 0;
+    if (central && deductions.length > 0) {
+      await tx.execute(
+        sql`insert into public.stock_events
+              (organization_id, location_id, title_id, kind, quantity, occurred_at, performed_by, source, note)
+            select ${org}::uuid, ${central}::uuid, r.title_id, 'adjustment', -r.quantity,
+                   ${input.at.toISOString()}::timestamptz, null, 'vndy',
+                   ${vndyRefillNote(loc?.code ?? "", loc?.place ?? "")}
+            from jsonb_to_recordset(${JSON.stringify(deductions.map((d) => ({ title_id: d.titleId, quantity: d.quantity })))}::jsonb)
+              as r(title_id uuid, quantity integer)`,
+      );
+      warehouseOut = deductions.reduce((sum, d) => sum + d.quantity, 0);
     }
 
     // Målandelen: priset per titel i automaten.
@@ -295,6 +403,14 @@ export async function applyVndyStock(
               )}::jsonb
           where organization_id = ${org}::uuid and id = ${locationId}::uuid`,
     );
-    return { counts: counts.length, heldBack, unmappedSlots, increases, stale: false };
+    return {
+      counts: counts.length,
+      heldBack,
+      unmappedSlots,
+      increases,
+      warehouseOut,
+      unknownSlots: unknown.length,
+      stale: false,
+    };
   });
 }

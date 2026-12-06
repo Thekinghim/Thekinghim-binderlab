@@ -71,7 +71,10 @@ export interface VndyMachine {
 export interface VndySlot {
   readonly slotNo: number;
   readonly available: boolean;
+  /** Antalet i facket (0 när Vndy inte skickade något antal, se `quantityKnown`). */
   readonly quantity: number;
+  /** Falskt när Vndy saknade antal för facket: facket räknas inte (inget gissas till 0). */
+  readonly quantityKnown: boolean;
   readonly productId: string | null;
   readonly name: string | null;
   readonly category: string | null;
@@ -89,6 +92,7 @@ export interface VndyItem {
   readonly priceOre: number | null;
   /** Styckpriset efter kampanj i öre. */
   readonly finalPriceOre: number | null;
+  /** Pack av varan (0 = inget pack, varan räknas inte; saknas fältet räknas 1). */
   readonly quantity: number;
 }
 
@@ -101,6 +105,13 @@ export interface VndyTransaction {
   /** Efter rabatt, i öre. */
   readonly totalOre: number;
   readonly items: VndyItem[];
+  /**
+   * NEEDS_REFUND: pack som lämnades ut (Vndys unitsDelivered). null = okänt (fältet saknas):
+   * köpet väntar på slutstatus.
+   */
+  readonly unitsDelivered: number | null;
+  /** Vndys deliveredAny (null = saknas). */
+  readonly deliveredAny: boolean | null;
 }
 
 export interface VndyIssue {
@@ -274,6 +285,7 @@ export function parseSlots(body: unknown): VndySlot[] {
         slotNo,
         available: s.available !== false,
         quantity: quantity !== null && quantity > 0 ? Math.min(quantity, 100_000) : 0,
+        quantityKnown: quantity !== null,
         productId: text(s.productId, 120),
         name: text(s.name),
         category: text(s.category, 120),
@@ -308,7 +320,8 @@ export function parseTransactionPage(body: unknown): VndyTransactionPage {
         items: items.flatMap((rawItem): VndyItem[] => {
           const i = record(rawItem);
           if (!i) return [];
-          const q = int(i.quantity);
+          // Saknas antalet är det ett pack; 0 (eller negativt) är inget pack.
+          const q = i.quantity === undefined || i.quantity === null ? 1 : int(i.quantity);
           return [
             {
               slotNo: int(i.slotNo),
@@ -317,10 +330,15 @@ export function parseTransactionPage(body: unknown): VndyTransactionPage {
               category: text(i.category, 120),
               priceOre: ore(i.price),
               finalPriceOre: ore(i.finalPrice),
-              quantity: q !== null && q > 0 ? Math.min(q, 1000) : 1,
+              quantity: q !== null && q > 0 ? Math.min(q, 1000) : 0,
             },
           ];
         }),
+        unitsDelivered: (() => {
+          const n = int(t.unitsDelivered);
+          return n !== null && n >= 0 ? Math.min(n, 100_000) : null;
+        })(),
+        deliveredAny: bool(t.deliveredAny),
       },
     ];
   });

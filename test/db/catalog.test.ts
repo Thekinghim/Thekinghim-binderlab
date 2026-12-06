@@ -678,8 +678,6 @@ describe("policyer", () => {
       "todo_assignments",
       // Fas 3 Att göra: bara avbockningar av lagerpunkter (refill:, stale-machine:), utan belopp.
       "todo_dismissals",
-      // Vndy: sändningarna av antal till Vndy (antal per fack, inga belopp).
-      "vndy_pushes",
     ]);
   });
 });

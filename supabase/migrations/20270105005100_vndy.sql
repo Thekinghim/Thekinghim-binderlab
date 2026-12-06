@@ -86,9 +86,11 @@ create table if not exists public.vndy_transactions (
   total_ore bigint not null check (total_ore between 0 and 100000000),
   items jsonb not null default '[]'::jsonb check (jsonb_typeof(items) = 'array'),
   outcome text not null default 'pending' check (
-    outcome in ('pending', 'imported', 'skipped', 'refunded')
+    outcome in ('pending', 'imported', 'skipped', 'refunded', 'stale')
   ),
   orders integer not null default 0 check (orders >= 0),
+  -- NEEDS_REFUND: pack som lämnades ut (orderna gäller bara dem). null = hela köpet.
+  delivered_units integer check (delivered_units is null or delivered_units >= 0),
   refunded_at timestamptz,
   -- Återbetalt efter att orderna räknats, men orderna ligger i en stängd månad: ägaren tittar.
   refund_open boolean not null default false,
@@ -107,7 +109,7 @@ create table if not exists public.vndy_transactions (
 );
 
 comment on table public.vndy_transactions is
-  'Köp från Vndy, ett per tradeNo och datakälla. outcome: pending (väntar på slutstatus), imported (order skapade), skipped (inget köp), refunded (återbetalt).';
+  'Köp från Vndy, ett per tradeNo och datakälla. outcome: pending (väntar på slutstatus), imported (order skapade; delivered_units satt = bara den utlämnade delen av NEEDS_REFUND), skipped (inget köp), refunded (återbetalt), stale (väntade längre än 30 dagar, läses inte om; visas i kortet).';
 
 create index if not exists vndy_transactions_pending_idx on public.vndy_transactions (organization_id, data_source_id)
   where outcome = 'pending';
@@ -253,9 +255,10 @@ create policy vndy_lanes_select on public.vndy_lanes
   using (organization_id = any (array(select private.orgs_with_role('owner', 'admin'))));
 -- Sändningarna har inga kronor: påfyllaren ser om antalen kom fram.
 drop policy if exists vndy_pushes_select on public.vndy_pushes;
+-- Bara ägare och admin (servern läser sändningarna med systemrollen; påfyllaren behöver dem inte).
 create policy vndy_pushes_select on public.vndy_pushes
   for select to authenticated
-  using (organization_id = any (array(select private.orgs_with_role('owner', 'admin', 'refiller'))));
+  using (organization_id = any (array(select private.orgs_with_role('owner', 'admin'))));
 
 -- -----------------------------------------------------------------------------
 -- Insert: order från saldot, Nayax och Vndy skapas bara av servern.
@@ -310,7 +313,8 @@ end
 $$;
 
 -- -----------------------------------------------------------------------------
--- Inventeringar från Vndys fack: stock_events.source 'vndy' (bara kind 'count').
+-- Inventeringar från Vndys fack: stock_events.source 'vndy' (count, och adjustment < 0 = påfyllning
+-- enligt Vndy ur vårt lager, som Awish).
 -- -----------------------------------------------------------------------------
 alter table public.stock_events
   drop constraint if exists stock_events_source_check,
@@ -318,11 +322,11 @@ alter table public.stock_events
     check (
       source is null
       or (source = 'awish' and (kind = 'count' or (kind = 'adjustment' and quantity < 0)))
-      or (source = 'vndy' and kind = 'count')
+      or (source = 'vndy' and (kind = 'count' or (kind = 'adjustment' and quantity < 0)))
     );
 
 comment on column public.stock_events.source is
-  'Inventeringens källa: null = registrerad i Binderlab, ''awish'' = Awish-synken (count, eller adjustment = Awish-påfyllning ur vårt lager), ''vndy'' = Vndys fack (count).';
+  'Inventeringens källa: null = registrerad i Binderlab, ''awish'' = Awish-synken (count, eller adjustment = Awish-påfyllning ur vårt lager), ''vndy'' = Vndys fack (count, eller adjustment = Vndy-påfyllning ur vårt lager).';
 
 -- -----------------------------------------------------------------------------
 -- Token för Vndy (Vault). Samma mönster som nayax_save_token.

@@ -51,8 +51,12 @@ export const vndyTransactions = pgTable("vndy_transactions", {
   completedAt: ts("completed_at"),
   totalOre: bigint("total_ore", { mode: "number" }).notNull(),
   items: jsonb("items").$type<unknown[]>().notNull().default([]),
-  outcome: text("outcome").$type<"pending" | "imported" | "skipped" | "refunded">().notNull(),
+  outcome: text("outcome")
+    .$type<"pending" | "imported" | "skipped" | "refunded" | "stale">()
+    .notNull(),
   orders: integer("orders").notNull().default(0),
+  /** NEEDS_REFUND: pack som lämnades ut (orderna gäller bara dem). null = hela köpet. */
+  deliveredUnits: integer("delivered_units"),
   refundedAt: ts("refunded_at"),
   refundOpen: boolean("refund_open").notNull().default(false),
   importId: uuid("import_id"),

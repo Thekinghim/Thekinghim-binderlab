@@ -22,11 +22,13 @@ export interface FakeVndyMachine {
   connected?: boolean;
   lastSeen?: number;
   vmNumber?: string | null;
+  isSimulated?: boolean;
 }
 
 export interface FakeVndySlot {
   slotNo: number;
-  quantity: number;
+  /** null: Vndy skickar inget antal för facket. */
+  quantity: number | null;
   productId: string | null;
   name: string | null;
   category?: string | null;
@@ -54,6 +56,9 @@ export interface FakeVndyTransaction {
   totalAmount: number;
   discount?: number;
   items: FakeVndyItem[];
+  /** NEEDS_REFUND (admin-fälten): pack som lämnades ut. */
+  unitsDelivered?: number;
+  deliveredAny?: boolean;
 }
 
 export interface FakeVndyCall {
@@ -137,6 +142,8 @@ function txJson(t: FakeVndyTransaction) {
       campaignId: null,
     })),
     campaignIds: [],
+    ...(t.unitsDelivered !== undefined ? { unitsDelivered: t.unitsDelivered } : {}),
+    ...(t.deliveredAny !== undefined ? { deliveredAny: t.deliveredAny } : {}),
   };
 }
 
@@ -214,7 +221,7 @@ export async function startFakeVndy(token: string): Promise<FakeVndy> {
             connected: m.connected ?? true,
             productCount: (state.slots.get(m.id) ?? []).length,
             lastSeen: m.lastSeen ?? Math.floor(Date.now() / 1000),
-            isSimulated: false,
+            isSimulated: m.isSimulated ?? false,
             temperature1: null,
             temperature2: null,
             crmUnitId: null,
@@ -309,7 +316,7 @@ export async function startFakeVndy(token: string): Promise<FakeVndy> {
           state.sellBeforeNextWrite.slotNo === slotNo
         ) {
           state.sellBeforeNextWrite = null;
-          slot.quantity = Math.max(0, slot.quantity - 1);
+          slot.quantity = Math.max(0, (slot.quantity ?? 0) - 1);
           // Köpet syns också bland köpen (som hos Vndy).
           const at = Math.floor(Date.now() / 1000);
           const list = state.transactions.get(machineId) ?? [];

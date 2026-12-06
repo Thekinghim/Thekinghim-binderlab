@@ -7,8 +7,12 @@
  *   efter kampanj (finalPrice, annars price). Summan blir alltid totalAmount.
  * - Tiden: när köpet avslutades (completedAt), annars när det skapades (createdAt). Vndys
  *   tider är sekunder i UTC; affärsdagen räknas i organisationens tidszon av databasen.
- * - Bara levererade köp räknas (DISPENSED, COMPLETED, och FREE_VEND_DISPENSED för 0 kr).
- *   Köp som väntar (betalning, utlämning, återbetalning) läses om tills de är klara.
+ * - Bara levererade köp räknas (DISPENSED, COMPLETED, och FREE_VEND_DISPENSED för 0 kr), och
+ *   den utlämnade delen av NEEDS_REFUND när Vndy skickar unitsDelivered (de första packen i
+ *   varornas ordning, beloppet som för hela köpet fördelat efter styckpriset). Utan
+ *   unitsDelivered väntar NEEDS_REFUND på slutstatus. Köp som väntar (betalning, utlämning,
+ *   återbetalning) läses om tills de är klara.
+ * - Betalsättet "simulated" (testköp i Vndy) blir order markerade som testköp (./import.ts).
  */
 
 import type { VndyTransaction } from "./client";
@@ -86,10 +90,34 @@ export function splitOre(total: number, weights: readonly number[]): number[] {
   return floors;
 }
 
-/** Orderna (en per pack) för ett levererat köp. Tom lista för allt annat. */
+/** NEEDS_REFUND: återbetalning väntar, en del kan ha lämnats ut. */
+export function isNeedsRefund(status: string): boolean {
+  return status.trim().toUpperCase() === "NEEDS_REFUND";
+}
+
+/**
+ * Pack som lämnades ut i ett NEEDS_REFUND-köp (Vndys unitsDelivered, högst packen i köpet).
+ * null = inte NEEDS_REFUND, eller okänt (fältet saknas).
+ */
+export function vndyDeliveredPart(tx: VndyTransaction): number | null {
+  if (!isNeedsRefund(tx.status) || tx.unitsDelivered === null) return null;
+  const all = tx.items.reduce((sum, i) => sum + i.quantity, 0);
+  return Math.min(tx.unitsDelivered, all);
+}
+
+/** Betalsättet "simulated": ett testköp i Vndy (ingen riktig intäkt). */
+export function isSimulatedPayment(tx: Pick<VndyTransaction, "paymentMethod">): boolean {
+  return (tx.paymentMethod ?? "").trim().toLowerCase() === "simulated";
+}
+
+/**
+ * Orderna (en per pack) för ett levererat köp, och för den utlämnade delen av NEEDS_REFUND
+ * (de första `unitsDelivered` packen). Tom lista för allt annat.
+ */
 export function vndySaleUnits(tx: VndyTransaction): VndySaleUnit[] {
   const cls = classifyVndyStatus(tx.status);
-  if (cls !== "sale" && cls !== "free") return [];
+  const partial = vndyDeliveredPart(tx);
+  if (cls !== "sale" && cls !== "free" && partial === null) return [];
   const orderedAt = tx.completedAt ?? tx.createdAt;
   const units: Omit<VndySaleUnit, "amountOre">[] = [];
   const weights: number[] = [];
@@ -108,7 +136,8 @@ export function vndySaleUnits(tx: VndyTransaction): VndySaleUnit[] {
   });
   if (units.length === 0) return [];
   const amounts = cls === "free" ? units.map(() => 0) : splitOre(tx.totalOre, weights);
-  return units.map((u, i) => ({ ...u, amountOre: amounts[i] ?? 0 }));
+  const all = units.map((u, i) => ({ ...u, amountOre: amounts[i] ?? 0 }));
+  return partial === null ? all : all.slice(0, partial);
 }
 
 /** Betalsättet som det visas i Order. */
@@ -124,8 +153,10 @@ export function vndyPaymentMethod(tx: Pick<VndyTransaction, "status" | "paymentM
           ? "Kontant"
           : m === "bankid"
             ? "BankID"
-            : m === ""
-              ? "Okänt"
-              : m;
+            : m === "simulated"
+              ? "Testköp"
+              : m === ""
+                ? "Okänt"
+                : m;
   return `${label} (Vndy)`.slice(0, 60);
 }

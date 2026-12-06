@@ -143,6 +143,10 @@ export interface VndyPanelData {
     titles: { id: string; name: string }[];
     transactions: number;
     pending: number;
+    /** Väntande NEEDS_REFUND utan unitsDelivered (den utlämnade delen är okänd). */
+    needsRefund: number;
+    /** Köp som väntade längre än 30 dagar och inte läses om. */
+    stale: number;
     refundOpen: number;
     untitledOrders: number;
     latestSaleAt: string | null;
@@ -164,6 +168,12 @@ export async function loadVndyPanelFor(
                  (select count(*) from public.vndy_transactions v
                    where v.organization_id = ds.organization_id and v.data_source_id = ds.id
                      and v.outcome = 'pending')::int as pending,
+                 (select count(*) from public.vndy_transactions v
+                   where v.organization_id = ds.organization_id and v.data_source_id = ds.id
+                     and v.outcome = 'pending' and v.vndy_status = 'NEEDS_REFUND')::int as needs_refund,
+                 (select count(*) from public.vndy_transactions v
+                   where v.organization_id = ds.organization_id and v.data_source_id = ds.id
+                     and v.outcome = 'stale')::int as stale,
                  (select count(*) from public.vndy_transactions v
                    where v.organization_id = ds.organization_id and v.data_source_id = ds.id
                      and v.refund_open)::int as refund_open,
@@ -308,6 +318,8 @@ export async function loadVndyPanelFor(
         titles: titles.map((t) => ({ id: String(t.id), name: String(t.name) })),
         transactions: Number(row.total ?? 0),
         pending: Number(row.pending ?? 0),
+        needsRefund: Number(row.needs_refund ?? 0),
+        stale: Number(row.stale ?? 0),
         refundOpen: Number(row.refund_open ?? 0),
         untitledOrders: Number(row.untitled ?? 0),
         latestSaleAt: iso(row.latest_sale_at),

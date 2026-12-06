@@ -123,6 +123,10 @@ async function planFor(
     at: Date;
   },
 ): Promise<{ writes: LaneWrite[]; titlesWithoutSlot: string[] }> {
+  // Ett tomt svar eller ett fack utan antal: planen skulle bygga på gissade antal. Försöker igen.
+  if (input.slots.length === 0 || input.slots.some((s) => !s.quantityKnown)) {
+    throw new VndyError("format", "Vndy svarade utan antal i facken. Försöker igen senare.");
+  }
   return db.transaction(async (tx) => {
     await lockVndySource(tx, input.source.id);
     await saveVndyLanes(tx, {
