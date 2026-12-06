@@ -2168,6 +2168,43 @@
   line-height: 1.4;
 }
 
+/* Perioden under marginalen (periodvalet sparas per webbläsare: syns direkt vid talet). */
+.hem2 .hh-k .p {
+  display: block;
+  margin-top: 1px;
+  overflow: hidden;
+  color: var(--v2-faint);
+  font-size: var(--v2-t-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Före andel / Efter andel och butikernas andel i kronor: överst i raden (order), över hela
+   bredden. Står sist i koden så att talens :nth-child inte rubbas. */
+.hem2 .hh-andel {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  order: -1;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--v2-line2);
+}
+.hem2 .hh-andel-top {
+  display: none;
+}
+@media (max-width: 900px) {
+  .hem2 .hh-andel-top {
+    display: flex;
+    margin-top: 12px;
+  }
+}
+.hem2 .hh-andel-kr {
+  color: var(--v2-mute);
+  font-size: var(--v2-t-xs);
+  font-variant-numeric: tabular-nums;
+}
+
 /* Målet nått! (engångs) */
 .hh-cele {
   width: min(340px, calc(100vw - 56px));

@@ -24,6 +24,7 @@ import { requireUser } from "@/server/session";
 import { AppUpdate } from "@/components/pwa/app-update";
 import { liveBuildId } from "@/server/build-id";
 import { AppFrameRoot } from "@/components/shell/frame-root";
+import { StoreShareSync } from "@/components/shell/store-share-sync";
 
 import { DailyBrief } from "./_hem/brief/lazy";
 import { AppFrame } from "./app-frame";
@@ -143,6 +144,8 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       >
         {children}
       </AppFrame>
+      {/* Vyknappen "Visa butikernas andel": kakan följer personens sparade val (alla enheter). */}
+      <StoreShareSync saved={ctx.canSeeEconomy ? ctx.storeShareView : undefined} />
       {/* Dagens brief: rutan första gången appen öppnas varje dag (hämtas efter laddningen). */}
       <DailyBrief userKey={`${ctx.user.id}:${ctx.organization.id}`} timeZone={ctx.timeZone} />
     </AppFrameRoot>

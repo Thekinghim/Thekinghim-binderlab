@@ -24,7 +24,10 @@ import { cache } from "react";
 import type { SettlementRef, TodoItem } from "@/analytics/todos";
 import { deniedHref, routeById, type RouteId } from "@/components/shell/nav";
 import {
+  resolveStoreShareView,
   STORE_SHARE_HEADER,
+  STORE_SHARE_URL_HEADER,
+  type StoreShareSource,
   VMB_HEADER,
   type SearchParamsInput,
 } from "@/components/shell/period-state";
@@ -259,18 +262,40 @@ export const requestVmbView = cache(async (): Promise<boolean> => {
 });
 
 /**
- * Vyknappen "Visa butikernas andel" i förfrågan: proxyn sätter headern från ?andel=1 eller
- * från kakan som knappen sparar (src/proxy.ts), så att alla laddare i förfrågan räknar vår
- * vinst likadant: före butikernas andel som standard, efter den med knappen. Utan förfrågan
- * (tester, cron): av.
+ * Vyknappen "Visa butikernas andel" i förfrågan, och varifrån läget kommer. Ordningen
+ * (resolveStoreShareView): adressens eget val (?andel=1/0, som proxyn skickar i
+ * STORE_SHARE_URL_HEADER), sedan personens sparade val (profiles.store_share_view, samma på
+ * datorn och telefonen), sedan kakan som knappen skrev i webbläsaren (STORE_SHARE_HEADER),
+ * sist av. `saved` = det sparade valet (null = inget, eller en roll utan ekonomi).
+ * Utan förfrågan (tester, cron): av.
  */
-export const requestStoreShareView = cache(async (): Promise<boolean> => {
-  try {
-    return (await headers()).get(STORE_SHARE_HEADER) === "1";
-  } catch {
-    return false;
-  }
-});
+export const requestStoreShareState = cache(
+  async (): Promise<{ on: boolean; source: StoreShareSource; saved: boolean | null }> => {
+    let h: Headers;
+    try {
+      h = await headers();
+    } catch {
+      return { on: false, source: "default", saved: null };
+    }
+    const urlValue = h.get(STORE_SHARE_URL_HEADER);
+    const url = urlValue === "1" ? true : urlValue === "0" ? false : null;
+    // Personens val ur profilen (läst med kontexten, en gång per förfrågan). Inte inloggad
+    // eller utan organisation: inget sparat val.
+    const ctx = await loadOptionalContextIfSignedIn();
+    const saved = ctx?.storeShareView ?? null;
+    const view = resolveStoreShareView({ url, saved, cookie: h.get(STORE_SHARE_HEADER) === "1" });
+    return { ...view, saved };
+  },
+);
+
+/**
+ * Vyknappen "Visa butikernas andel" i förfrågan (requestStoreShareState), så att alla
+ * laddare i förfrågan räknar vår vinst likadant: före butikernas andel som standard, efter
+ * den med knappen. Följer personens sparade val på alla enheter. Utan förfrågan: av.
+ */
+export const requestStoreShareView = cache(
+  async (): Promise<boolean> => (await requestStoreShareState()).on,
+);
 
 const loadDomainInputCached = cache(
   async (

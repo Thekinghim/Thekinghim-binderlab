@@ -1,7 +1,15 @@
 "use client";
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import {
+  startTransition,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
+
 import {
   carriedQuery,
   describePeriod,
@@ -14,6 +22,7 @@ import {
   periodQuery,
   withPeriodHref,
   STORE_SHARE_COOKIE,
+  STORE_SHARE_PARAM,
   VMB_PARAM,
   withPeriod,
   withScope,
@@ -198,16 +207,35 @@ export function writeStoreShareCookie(on: boolean): void {
   }
 }
 
+/** Är kakan med vyknappens val på ("1") i den här webbläsaren? */
+export function readStoreShareCookie(): boolean {
+  try {
+    return document.cookie.split(/;\s*/).includes(`${STORE_SHARE_COOKIE}=1`);
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Vyknappen "Visa butikernas andel". `serverOn` är förfrågans läge (?andel=1 eller kakan,
- * requestStoreShareView), samma som siffrorna på sidan räknades med. Knappen sparar valet i
- * kakan och sätter ?andel=1 (av: tar bort parametern), så att servern räknar om sidan.
+ * Vyknappen "Visa butikernas andel" (Före andel / Efter andel). `serverOn` är förfrågans
+ * läge (requestStoreShareState: adressen, personens sparade val eller kakan), samma som
+ * siffrorna på sidan räknades med.
+ *
+ * Ett klick sparar valet på personen (`save`, saveStoreShareView), så att datorn och telefonen
+ * visar samma tal, skriver kakan (snabb kopia) och räknar om sidan. En ?andel i adressen
+ * tas bort, annars skulle länken gå före valet. Går valet inte att spara gäller det ändå
+ * den här sidan (?andel=1, som förut).
  */
-export function useStoreShareView(serverOn: boolean): {
+export function useStoreShareView(
+  serverOn: boolean,
+  /** Sparar valet på personen (server action; skickas in, så att den här filen är ren klientkod). */
+  save: (input: { on: boolean }) => Promise<{ ok: boolean }>,
+): {
   on: boolean;
   setOn: (on: boolean) => void;
 } {
   const [sp, replace] = useQuery();
+  const router = useRouter();
   // Visas direkt vid klick, tills servern har räknat om sidan med det nya läget.
   const [pending, setPending] = useState<boolean | null>(null);
   if (pending !== null && pending === serverOn) setPending(null);
@@ -216,9 +244,21 @@ export function useStoreShareView(serverOn: boolean): {
     (next: boolean) => {
       writeStoreShareCookie(next);
       setPending(next);
-      replace(withStoreShareView(sp, next));
+      void save({ on: next })
+        .catch(() => ({ ok: false as const }))
+        .then((saved) => {
+          if (!saved.ok) {
+            replace(withStoreShareView(sp, next));
+          } else if (sp.has(STORE_SHARE_PARAM)) {
+            const q = new URLSearchParams(sp);
+            q.delete(STORE_SHARE_PARAM);
+            replace(q);
+          } else {
+            startTransition(() => router.refresh());
+          }
+        });
     },
-    [replace, sp],
+    [replace, router, save, sp],
   );
   return { on, setOn };
 }

@@ -8,7 +8,7 @@
  */
 
 import Link from "next/link";
-import type { CSSProperties } from "react";
+import { Suspense, type CSSProperties } from "react";
 
 import { DeltaBadge, deltaText } from "@/components/v2/badge";
 import { ButtonLink } from "@/components/v2/button";
@@ -18,13 +18,14 @@ import { ProgressRing, RingKey } from "@/components/v2/progress-ring";
 import { cn } from "@/lib/cn";
 import { formatInt, NBSP } from "@/lib/format";
 import { OUR_PART_LABEL } from "@/lib/store-share";
-import type { SearchParamsInput } from "@/components/shell/period-state";
+import { parseScope, type SearchParamsInput } from "@/components/shell/period-state";
+import { StoreShareSegment } from "@/components/shell/store-share-toggle";
 import type { KpiBandTile } from "@/server/data/v2/analytics/kpi-band";
-import { loadContext } from "@/server/data/core";
+import { loadContext, requestStoreShareState } from "@/server/data/core";
 
 import { GoalCelebration, HeroIntro, KpiRow } from "./hero-client";
 import { loadGoalCelebration, loadHemHero, type HeroGoal, type HeroSpark } from "./hero-data";
-import { celebrateKey, marginPercent, sparkGeometry } from "./hero-model";
+import { celebrateKey, marginPercent, sparkGeometry, storeShareLine } from "./hero-model";
 
 const krInt = (ore: number) => formatInt(Math.round(ore / 100));
 const kr = (ore: number) => `${krInt(ore)}${NBSP}kr`;
@@ -193,7 +194,7 @@ function compactValue(t: KpiBandTile): string {
   return formatInt(v);
 }
 
-function CompactKpi({ t }: { t: KpiBandTile }) {
+function CompactKpi({ t, period = null }: { t: KpiBandTile; period?: string | null }) {
   const d = t.deltaBp;
   const rounded = d === null ? 0 : t.deltaUnit === "pe" ? Math.round(d / 10) : Math.round(d / 100);
   const tone = d === null || rounded === 0 || t.neutral ? "eq" : d > 0 ? "up" : "dn";
@@ -205,13 +206,22 @@ function CompactKpi({ t }: { t: KpiBandTile }) {
   // Kompakt: en förändring som avrundas till 0 visas inte (talet står ändå).
   const showDelta = d !== null && rounded !== 0;
   return (
-    <Link prefetch={false} href={t.href} className="hh-k" title={t.compare ?? undefined}>
+    <Link
+      prefetch={false}
+      href={t.href}
+      className="hh-k"
+      title={t.compare ?? undefined}
+      data-kpi={t.id}
+    >
       <span className="l">{t.label}</span>
       <span className="v">
         {compactValue(t)}
         {showDelta ? <span className={cn("d", tone)}>{deltaText(d, t.deltaUnit)}</span> : null}
         {note ? <span className="d eq">{note}</span> : null}
       </span>
+      {/* Perioden vid marginalen: periodvalet sparas per webbläsare (en arbetsdag), så två
+          enheter kan visa olika perioder. Då syns det direkt vid talet. */}
+      {period ? <span className="p">{period}</span> : null}
     </Link>
   );
 }
@@ -221,8 +231,32 @@ function CompactKpi({ t }: { t: KpiBandTile }) {
 /* ------------------------------------------------------------------ */
 
 export async function HemHero({ sp }: { sp: SearchParamsInput }) {
-  const [h, ctx] = await Promise.all([loadHemHero(sp), loadContext()]);
+  const [h, ctx, share] = await Promise.all([
+    loadHemHero(sp),
+    loadContext(),
+    requestStoreShareState(),
+  ]);
   if (!h) return null;
+  // Före andel / Efter andel vid talen (samma val som på Lönsamhet, sparat på personen). Med
+  // vald butik eller ägare dras andelen alltid, och utan andel i perioden behövs ingen knapp.
+  const scope = parseScope(sp);
+  const fixedShare = Boolean(scope.butik || scope.agare) && !scope.automat;
+  const segment = h.hasStoreShare && !fixedShare;
+  const shareHead =
+    segment || h.storeShareOre !== null ? (
+      <>
+        {segment ? (
+          <Suspense fallback={null}>
+            <StoreShareSegment on={share.on} />
+          </Suspense>
+        ) : null}
+        {h.storeShareOre !== null ? (
+          <span className="hh-andel-kr" data-testid="hem-store-share">
+            {storeShareLine(h.storeShareOre, h.periodName)}
+          </span>
+        ) : null}
+      </>
+    ) : null;
   const goal = h.goal;
   const cele = goal ? await loadGoalCelebration(goal) : null;
   const p = h.profit;
@@ -258,6 +292,15 @@ export async function HemHero({ sp }: { sp: SearchParamsInput }) {
                 {signedKr(p.deltaOre)}
                 <span className="vs"> {p.compareText}</span>
               </span>
+            </div>
+          ) : null}
+          {/* Telefonen: knappen direkt under vinsten (nyckeltalen ligger längre ned där). På
+              datorn står den bara i raden med nyckeltalen (hem.css). */}
+          {segment ? (
+            <div className="hh-andel-top">
+              <Suspense fallback={null}>
+                <StoreShareSegment on={share.on} />
+              </Suspense>
             </div>
           ) : null}
           {h.spark ? <HeroSparkline spark={h.spark} /> : null}
@@ -319,9 +362,14 @@ export async function HemHero({ sp }: { sp: SearchParamsInput }) {
       </Card>
 
       {h.kpis.length > 0 ? (
-        <KpiRow count={h.kpis.length} label="Nyckeltal för perioden" note={h.kpiNote}>
+        <KpiRow
+          count={h.kpis.length}
+          label="Nyckeltal för perioden"
+          note={h.kpiNote}
+          head={shareHead}
+        >
           {h.kpis.map((t) => (
-            <CompactKpi key={t.id} t={t} />
+            <CompactKpi key={t.id} t={t} period={t.id === "margin" ? h.periodName : null} />
           ))}
         </KpiRow>
       ) : null}

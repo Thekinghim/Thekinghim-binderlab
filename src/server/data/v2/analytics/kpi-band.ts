@@ -6,8 +6,8 @@
  *   Vinst/automat/dag · Lagervärde (mot förra veckan)
  *
  * Med vyknappen "Visa butikernas andel" på heter vinsten "Vår del" och marginalen "Marginal
- * efter andel" (hemShareLabels): knappen sparas per webbläsare, så två enheter kan visa olika
- * tal, och etiketten måste säga vilket.
+ * efter andel" (hemShareLabels), så att etiketten alltid säger vilket tal det är. Valet sparas
+ * på personen och gäller på alla enheter (requestStoreShareState).
  *
  * Med perioden "I dag" blir de två första "Vinst i dag" och "Vinst 30 d" (som prototypen).
  *
@@ -268,8 +268,8 @@ export async function loadKpiBand(sp: SearchParamsInput): Promise<KpiBandTile[] 
   const pq = periodQuery(sp);
   const lp = (extra: string) => `/pengar${extra || pq}`;
 
-  // Vinsten och marginalen heter efter vyknappen "Visa butikernas andel" (kakan per
-  // webbläsare): "Vår del" och "Marginal efter andel" när andelen är dragen, som på Lönsamhet.
+  // Vinsten och marginalen heter efter vyknappen "Visa butikernas andel" (personens val):
+  // "Vår del" och "Marginal efter andel" när andelen är dragen, som på Lönsamhet.
   const labels = hemShareLabels(home.model.showStoreShare);
 
   // Vinsten: utan order i perioden 0 kr (inte "–").

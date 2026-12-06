@@ -18,8 +18,10 @@ import {
   parseVmbView,
   periodCookieFromUrl,
   periodRedirect,
+  readStoreShareParam,
   STORE_SHARE_COOKIE,
   STORE_SHARE_HEADER,
+  STORE_SHARE_URL_HEADER,
   storeShareViewOf,
   VMB_HEADER,
 } from "@/components/shell/period-state";
@@ -33,8 +35,9 @@ let reportedEnvError = false;
 /**
  * Skickar förfrågan vidare med vyknapparna som headers, så att serverns laddare läser samma
  * val som URL:en: "Med VMB" (?vmb=1, requestVmbView) och "Visa butikernas andel" (?andel=1
- * eller kakan som knappen sparar, requestStoreShareView i src/server/data/core). En header
- * från klienten skrivs alltid över.
+ * eller kakan som knappen sparar, requestStoreShareView i src/server/data/core), och
+ * adressens eget val för sig (STORE_SHARE_URL_HEADER: då går det före personens sparade val).
+ * En header från klienten skrivs alltid över.
  */
 function forward(request: NextRequest): NextResponse {
   const headers = new Headers(request.headers);
@@ -46,6 +49,10 @@ function forward(request: NextRequest): NextResponse {
   if (storeShareViewOf(sp, request.cookies.get(STORE_SHARE_COOKIE)?.value)) {
     headers.set(STORE_SHARE_HEADER, "1");
   } else headers.delete(STORE_SHARE_HEADER);
+  // Adressens eget val (?andel=1/0) för sig: utan det går personens sparade val före kakan.
+  const fromUrl = readStoreShareParam(sp);
+  if (fromUrl === null) headers.delete(STORE_SHARE_URL_HEADER);
+  else headers.set(STORE_SHARE_URL_HEADER, fromUrl ? "1" : "0");
   return NextResponse.next({ request: { headers } });
 }
 

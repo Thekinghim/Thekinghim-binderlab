@@ -59,10 +59,15 @@ vi.mock("@/server/session", async () => {
   };
 });
 
-// Vyknappen "Visa butikernas andel": headern som proxyn sätter från ?andel=1 eller kakan.
-const view = vi.hoisted(() => ({ andel: false }));
+// Vyknappen "Visa butikernas andel": headern som proxyn sätter från ?andel=1 eller kakan, och
+// adressens eget val (?andel=1/0) för sig (`url`, null = ingen ?andel i adressen).
+const view = vi.hoisted(() => ({ andel: false, url: null as boolean | null }));
 vi.mock("next/headers", () => ({
-  headers: async () => new Headers(view.andel ? { "x-binderlab-andel": "1" } : {}),
+  headers: async () =>
+    new Headers({
+      ...(view.andel ? { "x-binderlab-andel": "1" } : {}),
+      ...(view.url === null ? {} : { "x-binderlab-andel-url": view.url ? "1" : "0" }),
+    }),
   cookies: async () => ({ get: () => undefined, getAll: () => [], set: () => {} }),
 }));
 
@@ -110,10 +115,16 @@ import { listOrganizationsFor, withUserDbFor } from "@/server/access";
 import { toolContextFor } from "@/server/assistant/service";
 import { keyMetricsTool } from "@/server/assistant/tools/economy";
 import { loadProfitAdjustmentsFor } from "@/server/data/adjustments";
-import { loadDomainInput, loadPeriod, requireRoute } from "@/server/data/core";
+import {
+  loadDomainInput,
+  loadPeriod,
+  requestStoreShareState,
+  requireRoute,
+} from "@/server/data/core";
 import { loadKpiBand } from "@/server/data/v2/analytics/kpi-band";
 import { loadMoneyResult, loadMoneyWaterfall } from "@/server/data/v2/analytics/result";
 import { computeSettlementsTx } from "@/server/settlements/live";
+import { loadStoreShareChoiceFor, saveStoreShareChoiceFor } from "@/server/store-share/pref";
 import { runSeed } from "@/seed/run-seed";
 
 import { db, one, rows, uniqueSuffix } from "./helpers";
@@ -130,6 +141,8 @@ const REFUND_ORE = 14_900;
 
 let orgId: string;
 let owner: { user: SessionUser; organization: OrganizationMembership };
+/** Delägaren med rollen läsare (viewer). */
+let partner: { user: SessionUser; organization: OrganizationMembership };
 const storeIds = new Map<string, string>();
 const machineIds = new Map<string, string>();
 
@@ -270,6 +283,13 @@ beforeAll(async () => {
   const org = (await listOrganizationsFor(ownerUser)).find((o) => o.id === orgId);
   if (!org) throw new Error("Saknar medlemskap");
   owner = { user: ownerUser, organization: org };
+  const partnerUser = {
+    userId: seeded.users.partner,
+    email: `andel-delagare-${suffix}@test.binderlab.se`,
+  };
+  const partnerOrg = (await listOrganizationsFor(partnerUser)).find((o) => o.id === orgId);
+  if (!partnerOrg) throw new Error("Saknar medlemskap");
+  partner = { user: partnerUser, organization: partnerOrg };
 
   for (const r of await rows<{ id: string; name: string }>(
     db(),
@@ -326,6 +346,7 @@ afterAll(() => {
   vi.useRealTimers();
   session.current = null;
   view.andel = false;
+  view.url = null;
 });
 
 describe("butikernas andel: samma regel på alla sidor (seedad databas, fyra sorters avtal)", () => {
@@ -628,7 +649,7 @@ describe("butikernas andel: samma regel på alla sidor (seedad databas, fyra sor
         // Vinsten heter som på Lönsamhet: "Vår del" efter andelen.
         expect(result!.profitLabel, mode).toBe(on ? "Vår del" : "Vinst");
         expect(hero!.profit?.label, mode).toBe(on ? "Vår del" : "Vinst");
-        // Fotnoten säger att talen är efter andelen och att valet gäller i webbläsaren.
+        // Fotnoten säger att talen är efter andelen (Efter andel är valt).
         if (on) expect(hero!.kpiNote, mode).toMatch(/efter butikernas andel/);
         else expect(hero!.kpiNote ?? "", mode).not.toMatch(/andel/);
         // Pengar (dit nyckeltalen länkar): samma marginal, samma etikett, och vattenfallets
@@ -686,5 +707,115 @@ describe("butikernas andel: samma regel på alla sidor (seedad databas, fyra sor
       expect(goal(store, "store")).toBeLessThan(goal(off, "store"));
       view.andel = false;
     });
+  });
+});
+
+describe("vyknappen följer personen: datorn och telefonen visar samma marginal", () => {
+  /**
+   * En "enhet" = en webbläsare: `cookie` är kakan binderlab-andel (datorn hade den på,
+   * telefonen inte). Ingen ?andel i adressen. Hem läses med samma laddare som sidan.
+   */
+  async function device(cookie: boolean) {
+    view.andel = cookie;
+    view.url = null;
+    const band = await loadKpiBand(SEED);
+    const hero = await loadHemHero(SEED);
+    const result = await loadResultCard(SEED);
+    return {
+      state: await requestStoreShareState(),
+      margin: band!.find((t) => t.id === "margin")!,
+      compact: hero!.kpis.find((t) => t.id === "margin")!,
+      result: result!,
+      hero: hero!,
+    };
+  }
+
+  it("ägaren väljer på en enhet och den andra visar samma tal (före och efter andelen)", async () => {
+    await asOwner(async () => {
+      try {
+        const before = (await lonsamhet(withToggle(SEED, false))).model.bridge;
+        const after = (await lonsamhet(withToggle(SEED, true))).model.bridge;
+        expect(after.marginBp).toBeLessThan(before.marginBp!);
+
+        // Utan sparat val: kakan avgör, och datorn och telefonen visar olika tal (felet).
+        expect(await loadStoreShareChoiceFor(owner)).toBeNull();
+        expect((await device(true)).margin.value).toBe(after.marginBp);
+        expect((await device(false)).margin.value).toBe(before.marginBp);
+
+        // "Före andel" på telefonen: sparas på ägaren. Datorn (kakan kvar på) visar samma.
+        expect(await saveStoreShareChoiceFor(owner, false)).toEqual({ ok: true, on: false });
+        for (const cookie of [false, true]) {
+          const d = await device(cookie);
+          const where = cookie ? "datorn" : "telefonen";
+          expect(d.state, where).toEqual({ on: false, source: "profile", saved: false });
+          expect(d.margin.value, where).toBe(before.marginBp);
+          expect(d.margin.label, where).toBe("Vår marginal");
+          expect(d.compact.value, where).toBe(before.marginBp);
+          expect(d.result.marginBp, where).toBe(before.marginBp);
+        }
+
+        // "Efter andel" på datorn: telefonen (utan kaka) visar marginalen efter andelen.
+        expect(await saveStoreShareChoiceFor(owner, true)).toEqual({ ok: true, on: true });
+        for (const cookie of [false, true]) {
+          const d = await device(cookie);
+          const where = cookie ? "datorn" : "telefonen";
+          expect(d.state.on, where).toBe(true);
+          expect(d.margin.value, where).toBe(after.marginBp);
+          expect(d.margin.label, where).toBe("Marginal efter andel");
+          expect(d.compact.value, where).toBe(after.marginBp);
+          expect(d.result.marginLabel, where).toBe("Marginal efter andel");
+        }
+
+        // En delad länk med ?andel=0 visar det länken säger (adressen går först).
+        view.url = false;
+        expect(await requestStoreShareState()).toEqual({
+          on: false,
+          source: "url",
+          saved: true,
+        });
+        expect((await loadKpiBand(SEED))!.find((t) => t.id === "margin")!.value).toBe(
+          before.marginBp,
+        );
+      } finally {
+        // Övriga tester styr läget med headern: inget sparat val kvar.
+        await db().execute(
+          sql`update public.profiles set store_share_view = null
+               where organization_id = ${orgId}::uuid`,
+        );
+        view.andel = false;
+        view.url = null;
+      }
+    });
+  });
+
+  it("butikernas andel i kronor på Hem: ägaren ser den, läsaren får knappen men inga kronor", async () => {
+    await asOwner(async () => {
+      const bridge = (await lonsamhet(withToggle(SEED, false))).model.bridge;
+      expect(bridge.compensationOre).toBeGreaterThan(0);
+      for (const cookie of [false, true]) {
+        const d = await device(cookie);
+        // Samma belopp i båda lägena: andelen för perioden, som Lönsamhets vattenfall.
+        expect(d.hero.storeShareOre).toBe(bridge.compensationOre);
+        expect(d.hero.hasStoreShare).toBe(true);
+      }
+    });
+    session.current = partner;
+    try {
+      view.andel = false;
+      const hero = await loadHemHero(SEED);
+      expect(hero!.hasStoreShare).toBe(true);
+      expect(hero!.storeShareOre).toBeNull();
+      // Läsaren väljer själv (samma regel som knappen på Lönsamhet), bara för sig.
+      expect(await saveStoreShareChoiceFor(partner, true)).toEqual({ ok: true, on: true });
+      expect(await loadStoreShareChoiceFor(partner)).toBe(true);
+      session.current = owner;
+      expect(await loadStoreShareChoiceFor(owner)).toBeNull();
+    } finally {
+      await db().execute(
+        sql`update public.profiles set store_share_view = null
+             where organization_id = ${orgId}::uuid`,
+      );
+      session.current = null;
+    }
   });
 });
