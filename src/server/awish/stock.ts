@@ -276,10 +276,13 @@ export async function unsentRefillTitles(
  * inte har lästs än, och när ordern kommer är skillnaden hel igen.
  *
  * Visar Awish inte fler pack än saldot slutar ångringen vänta, men bara när orderna är lästa
- * i samma körning (`ordersComplete`, synken). Annars (Uppdatera i Fyll på) kan det vara köp
- * vars order inte har kommit in: titeln får då ingen inventering (`skip`) och nästa synk
- * avgör.
+ * i samma körning (`ordersComplete`, synken) eller ångringen är äldre än
+ * UNDO_SETTLE_WITHOUT_ORDERS_MS (orderna har inte gått att läsa på länge). Annars (Uppdatera
+ * i Fyll på) kan det vara köp vars order inte har kommit in: titeln får då ingen inventering
+ * (`skip`) och nästa synk avgör.
  */
+export const UNDO_SETTLE_WITHOUT_ORDERS_MS = 60 * 60_000;
+
 export async function settleAwishUndos(
   tx: Tx | Db,
   input: {
@@ -287,6 +290,8 @@ export async function settleAwishUndos(
     machineId: string;
     syncedBefore: boolean;
     ordersComplete: boolean;
+    /** När facken lästes. */
+    at: Date;
     wanted: ReadonlyMap<string, { units: number }>;
     level: ReadonlyMap<string, { quantity: number; last_counted_at: unknown }>;
   },
@@ -297,13 +302,14 @@ export async function settleAwishUndos(
   const pending = await pendingAwishUndos(tx, input.org, input.machineId);
   if (pending.size === 0) return { held, skip };
   const cleared: string[] = [];
-  for (const [titleId, undone] of pending) {
+  for (const [titleId, { units: undone, lastAt }] of pending) {
     const w = input.wanted.get(titleId);
     const l = input.level.get(titleId);
     const extra =
       w && l && l.last_counted_at !== null ? w.units - Math.max(0, Number(l.quantity)) : 0;
     if (extra <= 0) {
-      if (input.ordersComplete) cleared.push(titleId);
+      const old = input.at.getTime() - lastAt.getTime() > UNDO_SETTLE_WITHOUT_ORDERS_MS;
+      if (input.ordersComplete || old) cleared.push(titleId);
       else skip.add(titleId);
       continue;
     }
@@ -533,6 +539,7 @@ export async function applyMachineStock(
       machineId: input.machineId,
       syncedBefore: location.synced !== null && location.synced !== undefined,
       ordersComplete: input.detectGaps === true,
+      at: input.at,
       wanted,
       level,
     });

@@ -220,6 +220,12 @@ export async function recordAwishUndo(
   }
 }
 
+/** Ångrade pack som Awish ännu visar för en titel, och när den senaste ångringen sparades. */
+export interface PendingUndo {
+  readonly units: number;
+  readonly lastAt: Date;
+}
+
 /**
  * Ångrade pack som Awish ännu visar, per titel i automaten: summan av 'awish_undo' efter
  * titelns senaste 'awish_undo_cleared'. Tom när inget väntar.
@@ -228,10 +234,11 @@ export async function pendingAwishUndos(
   db: Db | Tx,
   organizationId: string,
   machineId: string,
-): Promise<Map<string, number>> {
+): Promise<Map<string, PendingUndo>> {
   const rows = Array.from(
     await db.execute(sql`
-      select a.title_id::text as title_id, sum(a.units)::int as units
+      select a.title_id::text as title_id, sum(a.units)::int as units,
+             max(a.occurred_at) as last_at
       from public.automation_log a
       where a.organization_id = ${organizationId}::uuid
         and a.machine_id = ${machineId}::uuid
@@ -243,9 +250,13 @@ export async function pendingAwishUndos(
             and c.title_id = a.title_id and c.kind = 'awish_undo_cleared'
             and c.occurred_at >= a.occurred_at)
       group by a.title_id`),
-  ) as Array<{ title_id: string; units: number | string }>;
-  const out = new Map<string, number>();
-  for (const r of rows) if (Number(r.units) > 0) out.set(r.title_id, Number(r.units));
+  ) as Array<{ title_id: string; units: number | string; last_at: unknown }>;
+  const out = new Map<string, PendingUndo>();
+  for (const r of rows) {
+    if (Number(r.units) <= 0) continue;
+    const lastAt = r.last_at instanceof Date ? r.last_at : new Date(String(r.last_at));
+    out.set(r.title_id, { units: Number(r.units), lastAt });
+  }
   return out;
 }
 

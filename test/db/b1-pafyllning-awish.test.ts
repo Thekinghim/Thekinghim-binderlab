@@ -108,13 +108,13 @@ const inAwish = (machineId: string) => fake.state.products[EXT[machineId]!]![0]!
 const awishRead = (
   machineId: string,
   units = inAwish(machineId),
-  opts: { ordersComplete?: boolean } = {},
+  opts: { ordersComplete?: boolean; at?: Date } = {},
 ) =>
   applyMachineStock(db(), {
     organizationId: orgId,
     dataSourceId: sourceId,
     machineId,
-    at: new Date(),
+    at: opts.at ?? new Date(),
     // Synken var femte minut läser orderna först (detectGaps); Uppdatera i Fyll på gör det inte.
     ...(opts.ordersComplete ? { detectGaps: true } : {}),
     products: [
@@ -515,6 +515,21 @@ describe("Ångrat pack och ett köp som Awish visar före orderna", () => {
     // Awish visar fortfarande ett pack för mycket: ångringen väntar.
     expect((await logKinds(mLagOne)).filter((k) => k.startsWith("awish_undo"))).toEqual([
       "awish_undo",
+    ]);
+  });
+
+  it("utan lästa order stängs en gammal ångring ändå (orderna har felat länge)", async () => {
+    // Ägaren rättar facket i Awish (3 = saldot). Uppdatera nu: titeln väntar på synken.
+    fake.state.products["1005"]![0]!.currentInventory = 3;
+    await awishRead(mLagOne);
+    expect((await logKinds(mLagOne)).filter((k) => k.startsWith("awish_undo"))).toEqual([
+      "awish_undo",
+    ]);
+    // Två timmar senare, orderna går fortfarande inte att läsa: ångringen stängs.
+    await awishRead(mLagOne, 3, { at: new Date(Date.now() + 2 * 3600_000) });
+    expect((await logKinds(mLagOne)).filter((k) => k.startsWith("awish_undo"))).toEqual([
+      "awish_undo",
+      "awish_undo_cleared",
     ]);
   });
 });
