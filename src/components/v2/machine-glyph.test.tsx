@@ -1,16 +1,19 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { machineLookOf } from "@/lib/machine-look";
+import { MACHINE_LOOK_LABEL, MACHINE_LOOKS, machineLookOf } from "@/lib/machine-look";
 
 import { MachineGlyph } from "./machine-glyph";
 import {
   cellOf,
   glyphAriaLabel,
   glyphStatusOf,
+  glyphViewWidth,
   glyphWidth,
   screenGrid,
   slotsFromFill,
+  VNDY_LANE_COUNT,
+  vndyLanes,
   type GlyphSlot,
 } from "./machine-glyph-model";
 
@@ -60,8 +63,8 @@ describe("slotsFromFill", () => {
       (id) => names.get(id),
     );
     expect(out).toEqual([
-      { title: "Prismatic Evolutions", fill: 0.5, empty: false },
-      { title: "Black Bolt", fill: 0.25, empty: true },
+      { title: "Prismatic Evolutions", fill: 0.5, empty: false, lanes: 2, emptyLanes: 0 },
+      { title: "Black Bolt", fill: 0.25, empty: true, lanes: 2, emptyLanes: 1 },
     ]);
   });
   it("kapacitet 0 = okänd fyllnad, inga pack = tom", () => {
@@ -69,7 +72,9 @@ describe("slotsFromFill", () => {
       slotsFromFill([{ title_id: "t1", units: 0, capacity: 0, channels: 1, empty: 0 }], (id) =>
         names.get(id),
       ),
-    ).toEqual([{ title: "Prismatic Evolutions", fill: null, empty: true }]);
+    ).toEqual([
+      { title: "Prismatic Evolutions", fill: null, empty: true, lanes: 1, emptyLanes: 1 },
+    ]);
     expect(slotsFromFill(null, () => "x")).toEqual([]);
   });
 });
@@ -114,6 +119,9 @@ describe("glyphAriaLabel", () => {
     expect(glyphAriaLabel({ look: "gul", status: "offline", slots: [slot("A", 0)] })).toBe(
       "Gul automat. Offline.",
     );
+    expect(glyphAriaLabel({ look: "vndy", status: "ok", name: "BL-005" })).toBe(
+      "BL-005, glasfront-automat med 60 fack. I drift.",
+    );
   });
 });
 
@@ -122,6 +130,56 @@ describe("machineLookOf", () => {
     expect(machineLookOf(null)).toBe("stjarnor");
     expect(machineLookOf("lila")).toBe("stjarnor");
     expect(machineLookOf("gul")).toBe("gul");
+    expect(machineLookOf("vndy")).toBe("vndy");
+  });
+  it("tre utseenden med svenska etiketter", () => {
+    expect(MACHINE_LOOKS).toEqual(["stjarnor", "gul", "vndy"]);
+    expect(MACHINE_LOOK_LABEL.vndy).toBe("Vndy, glasfront (60 fack)");
+  });
+});
+
+describe("glyphWidth", () => {
+  it("kioskerna 100 : 280, Vndy 196 : 280", () => {
+    expect(glyphViewWidth("stjarnor")).toBe(100);
+    expect(glyphViewWidth("vndy")).toBe(196);
+    expect(glyphWidth("xl")).toBe(86);
+    expect(glyphWidth("xl", "gul")).toBe(86);
+    expect(glyphWidth("xl", "vndy")).toBe(168);
+    expect(glyphWidth("s", "vndy")).toBe(28);
+  });
+});
+
+describe("vndyLanes", () => {
+  it("fyller facken i titlarnas ordning, tomma fack sist per titel", () => {
+    const lanes = vndyLanes([
+      { title: "A", fill: null, lanes: 3 },
+      { title: "B", fill: null, empty: true, lanes: 2, emptyLanes: 1 },
+      { title: "C", fill: 0, lanes: 2 },
+    ]);
+    expect(lanes).toHaveLength(VNDY_LANE_COUNT);
+    expect(lanes.slice(0, 7).map((l) => l && `${l.title}${l.empty ? "-" : "+"}`)).toEqual([
+      "A+",
+      "A+",
+      "A+",
+      "B+",
+      "B-",
+      "C-",
+      "C-",
+    ]);
+    expect(lanes[7]).toBeNull();
+  });
+  it("facknummer placerar titeln i just de facken; resten fyller lediga fack", () => {
+    const lanes = vndyLanes([
+      { title: "A", fill: 0.2 },
+      { title: "B", fill: 0.9, slotNos: [1, 60, 99] },
+    ]);
+    expect(lanes[0]).toMatchObject({ title: "B", empty: false, tone: "ok" });
+    expect(lanes[59]).toMatchObject({ title: "B" });
+    expect(lanes[1]).toMatchObject({ title: "A", tone: "low" });
+  });
+  it("fler fack än 60 ritas inte, inga titlar = bara spiraler", () => {
+    expect(vndyLanes([{ title: "A", fill: null, lanes: 80 }]).every((l) => l !== null)).toBe(true);
+    expect(vndyLanes(undefined).every((l) => l === null)).toBe(true);
   });
 });
 
@@ -144,6 +202,34 @@ describe("MachineGlyph", () => {
     expect(
       renderToStaticMarkup(<MachineGlyph size="xl" status="offline" slots={slots} />),
     ).not.toContain("/packs/");
+  });
+  it("Vndy: bred, packen i facken bakom glaset, inte på skärmen", () => {
+    const slots: GlyphSlot[] = [
+      { title: "Prismatic Evolutions", fill: null, lanes: 3 },
+      { title: "Black Bolt", fill: 0, empty: true, lanes: 2 },
+    ];
+    const html = renderToStaticMarkup(
+      <MachineGlyph look="vndy" size="xl" slots={slots} name="BL-005" />,
+    );
+    expect(html).toContain('data-look="vndy"');
+    expect(html).toContain('viewBox="0 0 196 280"');
+    expect(html).toContain(`width="${glyphWidth("xl", "vndy")}"`);
+    expect(html).toContain("PUSH");
+    expect(html).toContain("binder");
+    expect(html.match(/\/packs\/prismatic-evolutions\.webp/g)).toHaveLength(3);
+    expect(html).not.toContain("black-bolt.webp");
+    expect(html).toContain(
+      'aria-label="BL-005, glasfront-automat med 60 fack. I drift. 2 titlar, 1 tom."',
+    );
+    // Små storlekar: inga packbilder, inget ordmärke.
+    const tiny = renderToStaticMarkup(<MachineGlyph look="vndy" size="s" slots={slots} />);
+    expect(tiny).not.toContain("/packs/");
+    expect(tiny).not.toContain("PUSH");
+  });
+  it("Vndy offline: släckt skärm med wifi-av", () => {
+    const html = renderToStaticMarkup(<MachineGlyph look="vndy" size="l" status="offline" />);
+    expect(html).toContain('data-status="offline"');
+    expect(html).toContain("#E22C38");
   });
   it("dekorativ = dold för skärmläsare", () => {
     const html = renderToStaticMarkup(<MachineGlyph size="xs" decorative />);

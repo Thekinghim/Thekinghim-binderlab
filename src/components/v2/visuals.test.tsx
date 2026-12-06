@@ -136,6 +136,13 @@ describe("MachineThumb", () => {
     expect(gul).not.toContain('data-look="stjarnor"');
   });
 
+  it("Vndy-automaten får en bredare ruta (data-look på rutan och bilden)", () => {
+    const html = renderToStaticMarkup(<MachineThumb size="md" look="vndy" />);
+    expect(html).toContain('class="v2-mthumb md" data-look="vndy"');
+    expect(html).toContain('viewBox="0 0 196 280"');
+    expect(html).not.toContain("<image");
+  });
+
   it("väljer bildens detaljnivå efter storleken (inga packbilder i små)", () => {
     const sizes = { xs: "xs", sm: "s", md: "s", lg: "m" } as const;
     for (const [thumb, glyph] of Object.entries(sizes)) {

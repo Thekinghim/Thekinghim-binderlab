@@ -3554,6 +3554,10 @@
   .v2-mthumb.lg {
     --h: 96px;
   }
+  /* Vndy-automaten är bredare (196 : 280). */
+  .v2-mthumb[data-look="vndy"] {
+    width: calc(var(--h) * 196 / 280);
+  }
   .v2-mthumb svg {
     width: 100%;
     height: 100%;
@@ -3599,5 +3603,10 @@
     display: inline-block;
     flex: none;
     vertical-align: middle;
+  }
+  /* Den breda Vndy-automaten krymper hellre än att gå utanför sin ruta (smala telefoner). */
+  .v2-mglyph[data-look="vndy"] {
+    max-width: 100%;
+    height: auto;
   }
 }

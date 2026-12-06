@@ -24,6 +24,9 @@ export interface PortalScreenSlot {
   /** 0–1, eller null när kapaciteten är okänd. */
   readonly fill: number | null;
   readonly empty: boolean;
+  /** Antal fack för titeln och tomma av dem (Vndy-bilden ritar facken). */
+  readonly lanes?: number;
+  readonly emptyLanes?: number;
 }
 
 export type PortalScreenStatus = "ok" | "refill" | "empty";
@@ -73,7 +76,10 @@ export function portalScreenOf(input: {
   let capacity = 0;
   let channels = 0;
   let empty = 0;
-  const byTitle = new Map<string, { units: number; capacity: number; empty: boolean }>();
+  const byTitle = new Map<
+    string,
+    { units: number; capacity: number; empty: boolean; lanes: number; emptyLanes: number }
+  >();
   for (const r of rows) {
     const u = Math.max(0, Math.trunc(Number(r.units) || 0));
     const c = Math.max(0, Math.trunc(Number(r.capacity) || 0));
@@ -90,12 +96,16 @@ export function portalScreenOf(input: {
       units: (prev?.units ?? 0) + u,
       capacity: (prev?.capacity ?? 0) + c,
       empty: (prev?.empty ?? false) || e > 0 || u <= 0,
+      lanes: (prev?.lanes ?? 0) + Math.max(1, ch),
+      emptyLanes: (prev?.emptyLanes ?? 0) + (u <= 0 ? Math.max(1, ch) : e),
     });
   }
   const slots: PortalScreenSlot[] = [...byTitle].map(([title, s]) => ({
     title,
     fill: s.capacity > 0 ? Math.min(1, s.units / s.capacity) : null,
     empty: s.empty || s.units <= 0,
+    lanes: s.lanes,
+    emptyLanes: s.units <= 0 ? s.lanes : Math.min(s.lanes, s.emptyLanes),
   }));
   const status: PortalScreenStatus =
     units <= 0

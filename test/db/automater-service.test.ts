@@ -278,6 +278,16 @@ describe("redigera", () => {
       activeFrom: "2025-01-01",
     });
     expect((await machine(F.machineId)).appearance).toBe("gul");
+    // Vndy-automaten (glasfront, 20270106000000_utseende_vndy.sql).
+    expect(
+      await updateMachineFor(owner, {
+        machineId: F.machineId,
+        name: "Automat Ett",
+        activeFrom: "2025-01-01",
+        appearance: "vndy",
+      }),
+    ).toEqual({ ok: true });
+    expect((await machine(F.machineId)).appearance).toBe("vndy");
     const bad = await updateMachineFor(owner, {
       machineId: F.machineId,
       name: "Automat Ett",

@@ -7,11 +7,15 @@ import { PACK_IMAGES, packInitials, packKey } from "@/lib/pack-image";
 import {
   GLYPH_HEIGHT,
   GLYPH_VIEW_H,
-  GLYPH_VIEW_W,
   glyphAriaLabel,
+  glyphViewWidth,
   glyphWidth,
   isTinyGlyph,
   screenGrid,
+  VNDY_LANES_PER_SHELF,
+  VNDY_SHELVES,
+  vndyLanes,
+  type LaneCell,
   type GlyphSize,
   type GlyphSlot,
   type GlyphStatus,
@@ -28,6 +32,10 @@ export { glyphStatusOf, slotsFromFill } from "./machine-glyph-model";
  *   look="stjarnor"  svart med silverkant, gula stjärnor, blå och gula strålar från skärmen,
  *                    ordmärket "binderlab" ovanför skärmen (de flesta butiker)
  *   look="gul"       gul, svart skärm, två fyllda paneler med rund läsare, vit blixt på skåpet
+ *   look="vndy"      Vndys breda spiralautomat (196 × 280): glasdörr med 6 × 10 fack och
+ *                    PUSH-lucka till vänster, svart sidopanel med skärm, lås och kortläsare till
+ *                    höger. Vår dekor: ordmärket ovanför skärmen, gula stjärnor och strålar.
+ *                    Packen syns i facken (tomt fack = grått med röd kant); skärmen visar läget.
  *
  * Läget visas på skärmen: packbilderna (fack ur Awish) med fyllnadsstapel, tomt fack = grått
  * med röd kant, offline = släckt skärm med wifi-av, fyll på = orange prick, tom = röd prick.
@@ -56,17 +64,18 @@ export function MachineGlyph({
 }) {
   const kind: MachineLook = look ?? DEFAULT_MACHINE_LOOK;
   const height = GLYPH_HEIGHT[size];
-  const width = glyphWidth(size);
+  const width = glyphWidth(size, kind);
+  const viewW = glyphViewWidth(kind);
   const tiny = isTinyGlyph(size);
   // Ritenheter per skärmpixel: linjer hålls minst en pixel breda i alla storlekar.
   const px = GLYPH_VIEW_H / height;
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const label = glyphAriaLabel({ look: kind, status, slots, name });
-  const screen = kind === "gul" ? GUL_SCREEN : STAR_SCREEN;
+  const screen = kind === "gul" ? GUL_SCREEN : kind === "vndy" ? VNDY_SCREEN : STAR_SCREEN;
 
   return (
     <svg
-      viewBox={`0 0 ${GLYPH_VIEW_W} ${GLYPH_VIEW_H}`}
+      viewBox={`0 0 ${viewW} ${GLYPH_VIEW_H}`}
       width={width}
       height={height}
       className={cn("v2-mglyph", className)}
@@ -79,9 +88,11 @@ export function MachineGlyph({
       focusable="false"
     >
       {decorative ? null : <title>{label}</title>}
-      <Base look={kind} px={px} tiny={tiny} />
+      {kind === "vndy" ? null : <Base look={kind} px={px} tiny={tiny} />}
       {kind === "gul" ? (
         <GulBody uid={uid} px={px} tiny={tiny} size={size} />
+      ) : kind === "vndy" ? (
+        <VndyBody uid={uid} px={px} tiny={tiny} size={size} status={status} slots={slots} />
       ) : (
         <StarBody uid={uid} px={px} tiny={tiny} size={size} />
       )}
@@ -90,7 +101,8 @@ export function MachineGlyph({
         rect={screen}
         look={kind}
         status={status}
-        slots={slots}
+        // Vndy: packen syns i facken bakom glaset, skärmen visar bara läget.
+        slots={kind === "vndy" ? undefined : slots}
         size={size}
         px={px}
         tiny={tiny}
@@ -595,6 +607,494 @@ function GulBody({
           <rect x={87.8} y={148} width={2.6} height={4} rx={1} />
         </g>
       ) : null}
+    </g>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Vndy: bred spiralautomat med glasfront (viewBox 196 × 280, mätt ur Vndys foto 770 × 1100)
+// ---------------------------------------------------------------------------
+
+/** Vänstra skåpet med glasdörren och högra sidopanelen. */
+const VNDY_CAB: Box = { x: 1, y: 4, w: 138.5, h: 268 };
+const VNDY_SIDE: Box = { x: 140.5, y: 4, w: 54.5, h: 268 };
+/** Glasdörrens silverram och glaset innanför. */
+const VNDY_FRAME: Box = { x: 10, y: 15, w: 122, h: 192 };
+const VNDY_GLASS: Box = { x: 12.6, y: 17.6, w: 116.8, h: 186.8 };
+/** Hyllorna: facken och de vita nummerlisterna. */
+const VNDY_SHELF_X = 17;
+const VNDY_SHELF_W = 108;
+const VNDY_SHELF_TOP = 21;
+const VNDY_ROW_H = 30.2;
+const VNDY_STRIP_H = 3.6;
+const VNDY_DRAWER: Box = { x: 36, y: 221, w: 68, h: 29 };
+const VNDY_SCREEN: Box = { x: 148.5, y: 49, w: 38.5, h: 78 };
+const VNDY_BEZEL: Box = { x: 145.5, y: 45.5, w: 44.5, h: 85 };
+
+// Vår stjärndekor på sidopanelen och under glaset (x, y, radie).
+const VNDY_STARS: readonly (readonly [number, number, number])[] = [
+  [146, 11, 2.2],
+  [190, 13, 1.8],
+  [192, 140, 1.6],
+  [146, 190, 2.6],
+  [160, 198, 1.6],
+  [184, 194, 2.2],
+  [151, 212, 1.8],
+  [176, 210, 3.2],
+  [190, 226, 1.6],
+  [160, 228, 2.6],
+  [146, 238, 1.4],
+  [182, 246, 2],
+  [148, 262, 2.4],
+  [180, 266, 1.6],
+  [190, 258, 2.8],
+  [8, 214, 2.6],
+  [22, 226, 1.8],
+  [12, 244, 3.2],
+  [26, 258, 2],
+  [6, 264, 1.4],
+  [118, 214, 2.4],
+  [128, 230, 3.2],
+  [114, 246, 1.8],
+  [130, 258, 2.2],
+  [112, 266, 1.4],
+  [70, 262, 1.6],
+  [50, 260, 1.2],
+  [92, 262, 1.4],
+];
+// Små storlekar: några stora stjärnor (bara de syns).
+const VNDY_TINY_STARS: readonly (readonly [number, number, number])[] = [
+  [168, 200, 11],
+  [160, 250, 8],
+  [18, 240, 11],
+  [122, 240, 10],
+];
+// Strålarna: från skärmen på sidopanelen och från luckan under glaset (grader, bredd, färg).
+const VNDY_SIDE_RAYS: readonly (readonly [number, number, "b" | "y"])[] = [
+  [-60, 5, "y"],
+  [-110, 2, "b"],
+  [-20, 2, "b"],
+  [20, 1.6, "b"],
+  [60, 2.2, "b"],
+  [96, 5.5, "y"],
+  [124, 2, "b"],
+  [160, 1.6, "b"],
+  [200, 2, "b"],
+];
+const VNDY_FRONT_RAYS: readonly (readonly [number, number, "b" | "y"])[] = [
+  [-160, 5, "y"],
+  [-24, 5, "y"],
+  [-176, 2, "b"],
+  [-6, 2, "b"],
+  [190, 2.4, "b"],
+  [10, 1.6, "b"],
+];
+
+function VndyBody({
+  uid,
+  px,
+  tiny,
+  size,
+  status,
+  slots,
+}: {
+  uid: string;
+  px: number;
+  tiny: boolean;
+  size: GlyphSize;
+  status: GlyphStatus;
+  slots: readonly GlyphSlot[] | undefined;
+}) {
+  const A = VNDY_CAB;
+  const P = VNDY_SIDE;
+  const F = VNDY_FRAME;
+  const G = VNDY_GLASS;
+  const D = VNDY_DRAWER;
+  const B = VNDY_BEZEL;
+  const edge = Math.max(0.8, px);
+  const thin = Math.max(0.5, 0.6 * px);
+  const offline = status === "offline";
+  const sideClip = `${uid}-vs`;
+  const frontClip = `${uid}-vf`;
+  const glassShade = `${uid}-vg`;
+  const scx = VNDY_SCREEN.x + VNDY_SCREEN.w / 2;
+  const scy = VNDY_SCREEN.y + VNDY_SCREEN.h / 2;
+  const sideRays = tiny
+    ? VNDY_SIDE_RAYS.filter(([, , c]) => c === "y").map(([d, w, c]) => [d, w * 1.6, c] as const)
+    : VNDY_SIDE_RAYS;
+  const frontRays = tiny ? VNDY_FRONT_RAYS.filter(([, , c]) => c === "y") : VNDY_FRONT_RAYS;
+  const stars = tiny ? VNDY_TINY_STARS : VNDY_STARS;
+  return (
+    <g>
+      <defs>
+        <clipPath id={sideClip}>
+          <rect x={P.x} y={P.y} width={P.w} height={P.h} rx={2.5} />
+        </clipPath>
+        <clipPath id={frontClip}>
+          <rect x={A.x} y={F.y + F.h} width={A.w} height={A.y + A.h - F.y - F.h} />
+        </clipPath>
+        <linearGradient id={glassShade} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#FFFFFF" stopOpacity={0.1} />
+          <stop offset="0.45" stopColor="#FFFFFF" stopOpacity={0.02} />
+          <stop offset="1" stopColor="#FFFFFF" stopOpacity={0} />
+        </linearGradient>
+      </defs>
+
+      {/* Fötterna */}
+      {[10, 186].map((cx) => (
+        <rect
+          key={cx}
+          x={cx - (tiny ? 5 : 3.5)}
+          y={271}
+          width={tiny ? 10 : 7}
+          height={tiny ? 8 : 6}
+          rx={1}
+          fill={C.wheel}
+        />
+      ))}
+
+      {/* Skåpet och sidopanelen (svarta, med skarv emellan) */}
+      <rect
+        x={A.x}
+        y={A.y}
+        width={A.w}
+        height={A.h}
+        rx={2.5}
+        fill={C.black}
+        stroke={C.blackEdge}
+        strokeWidth={edge}
+      />
+      <rect
+        x={P.x}
+        y={P.y}
+        width={P.w}
+        height={P.h}
+        rx={2.5}
+        fill={C.black}
+        stroke={C.blackEdge}
+        strokeWidth={edge}
+      />
+
+      {/* Vår dekor: strålar och stjärnor på sidopanelen och under glaset */}
+      <g clipPath={`url(#${sideClip})`}>
+        {sideRays.map(([deg, spread, c]) => (
+          <path
+            key={`s${deg}`}
+            d={rayPath(scx, scy, deg, spread)}
+            fill={c === "y" ? C.rayYellow : C.ray}
+          />
+        ))}
+        {stars
+          .filter(([x]) => x > P.x)
+          .map(([x, y, r]) => (
+            <path key={`ss${x}-${y}`} d={starPath(x, y, r, (y * 3) % 30)} fill={C.star} />
+          ))}
+      </g>
+      <g clipPath={`url(#${frontClip})`}>
+        {frontRays.map(([deg, spread, c]) => (
+          <path
+            key={`f${deg}`}
+            d={rayPath(D.x + D.w / 2, D.y + D.h / 2, deg, spread)}
+            fill={c === "y" ? C.rayYellow : C.ray}
+          />
+        ))}
+        {stars
+          .filter(([x]) => x < A.x + A.w)
+          .map(([x, y, r]) => (
+            <path key={`fs${x}-${y}`} d={starPath(x, y, r, (x * 7) % 30)} fill={C.star} />
+          ))}
+      </g>
+
+      {/* Glasdörren: silverram, glaset och facken */}
+      <rect
+        x={F.x}
+        y={F.y}
+        width={F.w}
+        height={F.h}
+        rx={1.5}
+        fill={C.trimShade}
+        stroke={C.trim}
+        strokeWidth={Math.max(1, 0.8 * px)}
+      />
+      <rect
+        x={G.x}
+        y={G.y}
+        width={G.w}
+        height={G.h}
+        fill={offline ? "#08080A" : "#17181D"}
+        stroke="#050506"
+        strokeWidth={thin}
+      />
+      <Lanes px={px} tiny={tiny} size={size} offline={offline} slots={slots} />
+      <rect x={G.x} y={G.y} width={G.w} height={G.h} fill={`url(#${glassShade})`} />
+
+      {/* PUSH och luckan */}
+      {tiny ? null : (
+        <text
+          x={D.x + D.w / 2}
+          y={D.y - 3.2}
+          textAnchor="middle"
+          fontSize={6.4}
+          fontWeight={700}
+          letterSpacing={0.9}
+          fill="#F4F4F6"
+          style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}
+        >
+          PUSH
+        </text>
+      )}
+      <rect
+        x={D.x}
+        y={D.y}
+        width={D.w}
+        height={D.h}
+        rx={1}
+        fill="#0B0B0D"
+        stroke={tiny ? "#2C2C31" : "#3A3A41"}
+        strokeWidth={Math.max(0.8, 0.8 * px)}
+      />
+      {tiny ? null : (
+        <g>
+          <rect
+            x={D.x + 4}
+            y={D.y + 4}
+            width={D.w - 8}
+            height={D.h - 8}
+            fill="#050506"
+            stroke="#26262B"
+            strokeWidth={thin}
+          />
+          <path
+            d={`M${D.x + D.w / 2 - 7} ${D.y - 0.4}L${D.x + D.w / 2 + 7} ${D.y - 0.4}L${D.x + D.w / 2 + 5} ${D.y + 1.4}L${D.x + D.w / 2 - 5} ${D.y + 1.4}Z`}
+            fill={C.trim}
+          />
+        </g>
+      )}
+
+      {/* Sidopanelen: kamera, ordmärket, skärmens ram, lås, knappar och kortläsare */}
+      <rect
+        x={B.x}
+        y={B.y}
+        width={B.w}
+        height={B.h}
+        rx={1.5}
+        fill="#050506"
+        stroke={tiny ? "none" : "#3A3A41"}
+        strokeWidth={thin}
+      />
+      {tiny ? null : (
+        <g>
+          <circle cx={168} cy={18.5} r={2.3} fill="#0B0B0D" stroke="#4B4B52" strokeWidth={thin} />
+          {size === "m" ? (
+            <rect x={154} y={28} width={28} height={5} rx={1} fill="#F4F4F6" />
+          ) : (
+            <text
+              x={168}
+              y={34}
+              textAnchor="middle"
+              fontSize={8.4}
+              fontWeight={700}
+              letterSpacing={-0.3}
+              style={{
+                fontFamily:
+                  'var(--font-google-sans), "Google Sans", system-ui, -apple-system, sans-serif',
+              }}
+            >
+              <tspan fill="#FFFFFF">binder</tspan>
+              <tspan fill={C.brandBlue}>lab</tspan>
+            </text>
+          )}
+          <rect
+            x={163}
+            y={37.6}
+            width={10}
+            height={3.6}
+            rx={1.8}
+            fill="#0B0B0D"
+            stroke="#4B4B52"
+            strokeWidth={thin}
+          />
+          {/* Låset */}
+          <rect x={144.6} y={142} width={4.6} height={9} rx={0.6} fill={C.trim} />
+          <rect x={146.2} y={144.6} width={1.4} height={3.6} rx={0.5} fill="#5A5A61" />
+          {/* Kortläsaren och knapparna */}
+          <g fill="#141417" stroke="#4B4B52" strokeWidth={thin}>
+            <rect x={174.5} y={145.5} width={11.5} height={15.5} rx={0.8} />
+            <rect x={174.5} y={164.5} width={11.5} height={14} rx={0.8} />
+            <circle cx={154} cy={171} r={3.9} />
+            <circle cx={164.4} cy={171} r={3.9} />
+            <rect x={153} y={243.5} width={18} height={15.5} rx={0.6} />
+          </g>
+          <path d="M150 184.5H187" stroke="#2C2C31" strokeWidth={thin} />
+        </g>
+      )}
+    </g>
+  );
+}
+
+/** Facken bakom glaset: hyllorna, spiralerna och packen (packbilder från m). */
+function Lanes({
+  px,
+  tiny,
+  size,
+  offline,
+  slots,
+}: {
+  px: number;
+  tiny: boolean;
+  size: GlyphSize;
+  offline: boolean;
+  slots: readonly GlyphSlot[] | undefined;
+}) {
+  const laneW = VNDY_SHELF_W / VNDY_LANES_PER_SHELF;
+  const shelves = Array.from({ length: VNDY_SHELVES }, (_, i) => i);
+  const stripY = (row: number) => VNDY_SHELF_TOP + row * VNDY_ROW_H + VNDY_ROW_H - VNDY_STRIP_H;
+  if (tiny) {
+    // Bara hyllkanterna: glaset med sex ljusa streck.
+    return (
+      <g>
+        {shelves.map((row) => (
+          <rect
+            key={row}
+            x={VNDY_SHELF_X}
+            y={stripY(row)}
+            width={VNDY_SHELF_W}
+            height={Math.max(VNDY_STRIP_H, 1.2 * px)}
+            fill={offline ? "#5A5A61" : "#C9CBD0"}
+          />
+        ))}
+      </g>
+    );
+  }
+  const lanes = vndyLanes(slots);
+  const big = size === "l" || size === "xl";
+  const coil = offline ? "#4B4B52" : "#8E9199";
+  return (
+    <g>
+      {/* Facken: packen står i spiralerna ovanför nummerlisten */}
+      <g opacity={offline ? 0.55 : 1}>
+        {lanes.map((lane, i) => {
+          const row = Math.floor(i / VNDY_LANES_PER_SHELF);
+          const col = i % VNDY_LANES_PER_SHELF;
+          const x = VNDY_SHELF_X + col * laneW;
+          const floor = stripY(row);
+          return (
+            <Lane key={i} lane={lane} x={x} w={laneW} floor={floor} big={big} px={px} coil={coil} />
+          );
+        })}
+      </g>
+      {/* Nummerlisterna (vita) med fackens streck */}
+      {shelves.map((row) => (
+        <g key={row}>
+          <rect
+            x={VNDY_SHELF_X - 1}
+            y={stripY(row)}
+            width={VNDY_SHELF_W + 2}
+            height={VNDY_STRIP_H}
+            fill={offline ? "#8E9199" : "#E9EAEE"}
+          />
+          {Array.from({ length: VNDY_LANES_PER_SHELF }, (_, col) => {
+            const lane = lanes[row * VNDY_LANES_PER_SHELF + col];
+            const x = VNDY_SHELF_X + col * laneW;
+            // Snart slut: orange på listen under facket. Annars fackets nummerstreck (l, xl).
+            if (lane?.tone === "low" && !offline) {
+              return (
+                <rect
+                  key={col}
+                  x={x + 0.8}
+                  y={stripY(row)}
+                  width={laneW - 1.6}
+                  height={VNDY_STRIP_H}
+                  fill={C.refill}
+                />
+              );
+            }
+            return big ? (
+              <rect
+                key={col}
+                x={x + laneW / 2 - 1.3}
+                y={stripY(row) + 1.2}
+                width={2.6}
+                height={1.2}
+                fill="#2C2C31"
+              />
+            ) : null;
+          })}
+        </g>
+      ))}
+    </g>
+  );
+}
+
+function Lane({
+  lane,
+  x,
+  w,
+  floor,
+  big,
+  px,
+  coil,
+}: {
+  lane: LaneCell | null;
+  x: number;
+  w: number;
+  floor: number;
+  big: boolean;
+  px: number;
+  coil: string;
+}) {
+  const packW = w - 2;
+  const key = lane ? packKey(lane.title) : null;
+  const [iw, ih] = key ? PACK_IMAGES[key] : [131, 240];
+  const packH = Math.min(VNDY_ROW_H - VNDY_STRIP_H - 6, packW * (ih / iw));
+  const px0 = x + 1;
+  const py0 = floor - packH - 1;
+  const spiral = big ? (
+    <ellipse
+      cx={x + w / 2}
+      cy={floor - 3.2}
+      rx={w / 2 - 0.9}
+      ry={2.6}
+      fill="none"
+      stroke={coil}
+      strokeWidth={Math.max(0.45, 0.5 * px)}
+    />
+  ) : null;
+  if (!lane) return spiral;
+  if (lane.empty) {
+    // Tomt fack: grå skugga av packet med röd kant.
+    return (
+      <g>
+        <rect x={px0} y={py0} width={packW} height={packH} rx={0.6} fill="#3A3A41" opacity={0.6} />
+        <rect
+          x={px0 - 0.2}
+          y={py0 - 0.2}
+          width={packW + 0.4}
+          height={packH + 0.4}
+          rx={0.8}
+          fill="none"
+          stroke={C.crit}
+          strokeWidth={Math.max(0.9, 0.9 * px)}
+        />
+        {spiral}
+      </g>
+    );
+  }
+  return (
+    <g>
+      {key ? (
+        <image
+          href={`/packs/${key}.webp`}
+          x={px0}
+          y={py0}
+          width={packW}
+          height={packH}
+          preserveAspectRatio="xMidYMid meet"
+        />
+      ) : (
+        <rect x={px0} y={py0} width={packW} height={packH} rx={0.6} fill="#7C86AD" />
+      )}
+      {spiral}
     </g>
   );
 }

@@ -115,7 +115,9 @@ describe("machineCardsOf", () => {
         ],
       ]),
     );
-    expect(card!.slots).toEqual([{ title: "Black Bolt", fill: 0, empty: true }]);
+    expect(card!.slots).toEqual([
+      { title: "Black Bolt", fill: 0, empty: true, lanes: 1, emptyLanes: 1 },
+    ]);
     // Tomt fack som listan inte tar med (t.ex. slut i vårt lager): raden säger platsen.
     expect(card!.lines).toEqual([
       { titleId: "t", name: "Black Bolt", onHand: 0, take: 10, target: 10, kind: "room" },

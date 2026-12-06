@@ -784,6 +784,12 @@
     aspect-ratio: 100 / 280;
     margin: 0 96px;
   }
+  /* Vndy-automaten är bred (196 : 280): lägre, och etiketterna får plats bredvid. */
+  .pt-sp-glyph[data-look="vndy"] {
+    height: 240px;
+    aspect-ratio: 196 / 280;
+    margin: 0 96px 0 64px;
+  }
   .pt-sp-glyph svg {
     display: block;
     width: 100%;
@@ -1196,6 +1202,10 @@
     .pt-sp-glyph {
       height: 260px;
       margin: 0 92px;
+    }
+    .pt-sp-glyph[data-look="vndy"] {
+      height: 180px;
+      margin: 0 92px 0 52px;
     }
     .pt-sp-sel {
       align-items: center;

@@ -345,8 +345,9 @@ export const machines = pgTable("machines", {
   /** Vem som fyller på (20261104170000_managerpaket_ansvar.sql). null = Båda. */
   responsibleUserId: uuid("responsible_user_id"),
   /**
-   * Utseende (20261227200000_automat_utseende.sql): 'stjarnor' (svart med stjärnor) eller
-   * 'gul'. null = 'stjarnor'. Bara för bilden av automaten (MachineGlyph).
+   * Utseende (20261227200000_automat_utseende.sql, 20270106000000_utseende_vndy.sql):
+   * 'stjarnor' (svart med stjärnor), 'gul' eller 'vndy' (glasfront, 60 fack). null = 'stjarnor'.
+   * Bara för bilden av automaten (MachineGlyph).
    */
   appearance: text("appearance").default("stjarnor"),
   ...stamps(),

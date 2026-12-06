@@ -189,10 +189,10 @@ describe("glyphSlotsOf", () => {
       slot({ name: "D", channels: ["D1"], units: 4, slots: 2, empty: 1 }),
     ]);
     expect(out).toEqual([
-      { title: "A", fill: 0.8, empty: false },
-      { title: "B", fill: 0, empty: true },
-      { title: "C", fill: null, empty: false },
-      { title: "D", fill: 0.4, empty: true },
+      { title: "A", fill: 0.8, empty: false, lanes: 1, emptyLanes: 0 },
+      { title: "B", fill: 0, empty: true, lanes: 1, emptyLanes: 1 },
+      { title: "C", fill: null, empty: false, lanes: 1, emptyLanes: 0 },
+      { title: "D", fill: 0.4, empty: true, lanes: 2, emptyLanes: 1 },
     ]);
   });
 

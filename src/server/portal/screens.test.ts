@@ -25,6 +25,7 @@ describe("portalScreenOf", () => {
   it("utseendet ur databasen, okänt blir stjärnor", () => {
     expect(portalScreenOf({ ...base, appearance: "gul", fill: [] }).look).toBe("gul");
     expect(portalScreenOf({ ...base, appearance: "rosa", fill: [] }).look).toBe("stjarnor");
+    expect(portalScreenOf({ ...base, appearance: "vndy", fill: [] }).look).toBe("vndy");
   });
 
   it("fyllnad per titel, tomma fack och fack med pack", () => {
@@ -34,9 +35,9 @@ describe("portalScreenOf", () => {
       fill: [row("a", 8, 10), row("b", 0, 10, 1, 1), row("c", 9, 10, 2, 0)],
     });
     expect(s.slots).toEqual([
-      { title: "Prismatic Evolutions", fill: 0.8, empty: false },
-      { title: "Surging Sparks", fill: 0, empty: true },
-      { title: "Black Bolt", fill: 0.9, empty: false },
+      { title: "Prismatic Evolutions", fill: 0.8, empty: false, lanes: 1, emptyLanes: 0 },
+      { title: "Surging Sparks", fill: 0, empty: true, lanes: 1, emptyLanes: 1 },
+      { title: "Black Bolt", fill: 0.9, empty: false, lanes: 2, emptyLanes: 0 },
     ]);
     expect(s.channels).toBe(4);
     expect(s.channelsWithPacks).toBe(3);

@@ -1,11 +1,12 @@
 import { cn } from "@/lib/cn";
-import type { MachineLook } from "@/lib/machine-look";
+import { DEFAULT_MACHINE_LOOK, type MachineLook } from "@/lib/machine-look";
 
 import { MachineGlyph, type GlyphSize } from "./machine-glyph";
 
 /**
  * Automatens bild i listor och kort: den riktiga automaten (MachineGlyph) med automatens eget
- * utseende (machines.appearance): svart med stjärnor eller gul. Utan `look` = svart med stjärnor.
+ * utseende (machines.appearance): svart med stjärnor, gul eller Vndy (bred, glasfront). Utan
+ * `look` = svart med stjärnor. Rutans bredd följer utseendet (data-look, Vndy är bredare).
  *
  * Dekor: automatens namn står alltid bredvid, så bilden är aria-hidden.
  * Storlekar (höjd): xs 26 (listrader), sm 40, md 64 (kort), lg 96 (butikskortets huvud).
@@ -38,7 +39,11 @@ export function MachineThumb({
   className?: string;
 }) {
   return (
-    <span aria-hidden="true" className={cn("v2-mthumb", size, className)}>
+    <span
+      aria-hidden="true"
+      className={cn("v2-mthumb", size, className)}
+      data-look={look ?? DEFAULT_MACHINE_LOOK}
+    >
       <MachineGlyph decorative look={look} size={GLYPH_SIZE[size]} />
     </span>
   );

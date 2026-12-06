@@ -6,6 +6,7 @@ import { useId, useState, useTransition } from "react";
 import { Icon } from "@/components/ui/icon";
 import { Button } from "@/components/v2/button";
 import { MachineGlyph } from "@/components/v2/machine-glyph";
+import { GLYPH_VIEW_H, glyphViewWidth } from "@/components/v2/machine-glyph-model";
 import { cn } from "@/lib/cn";
 import type { MachineLook } from "@/lib/machine-look";
 import { reportFault, type PortalActionResult } from "@/server/portal/actions";
@@ -32,8 +33,8 @@ export type FaultMachine = {
 type Spot = { x: number; y: number; w: number; h: number; side: "l" | "r" };
 
 /**
- * Var på automaten delarna sitter, i ritenheter (MachineGlyph, viewBox 100 × 280).
- * Automaterna har inga synliga fack: man trycker på skärmen, betalningen eller luckan.
+ * Var på automaten delarna sitter, i ritenheter (MachineGlyph, viewBox 100 × 280; Vndy
+ * 196 × 280). Man trycker på skärmen, betalningen eller luckan (Vndy: PUSH-luckan).
  */
 const HOTSPOTS: Record<MachineLook, Record<MachinePart, Spot>> = {
   stjarnor: {
@@ -45,6 +46,11 @@ const HOTSPOTS: Record<MachineLook, Record<MachinePart, Spot>> = {
     screen: { x: 25, y: 15, w: 50, h: 92, side: "r" },
     hatch: { x: 16, y: 113, w: 30, h: 33, side: "l" },
     payment: { x: 46, y: 113, w: 38, h: 33, side: "r" },
+  },
+  vndy: {
+    screen: { x: 145, y: 45, w: 46, h: 86, side: "r" },
+    hatch: { x: 34, y: 210, w: 72, h: 42, side: "l" },
+    payment: { x: 150, y: 140, w: 38, h: 42, side: "r" },
   },
 };
 
@@ -258,6 +264,7 @@ function MachinePicker({
   onPart: (p: MachinePart) => void;
 }) {
   const spots = HOTSPOTS[machine.look];
+  const viewW = glyphViewWidth(machine.look);
   return (
     <div className="pt-slotpick">
       <div className="pt-sp-glyph" data-look={machine.look}>
@@ -279,10 +286,10 @@ function MachinePicker({
               aria-pressed={part === p}
               onClick={() => onPart(p)}
               style={{
-                left: `${s.x}%`,
-                top: `${(s.y / 280) * 100}%`,
-                width: `${s.w}%`,
-                height: `${(s.h / 280) * 100}%`,
+                left: `${(s.x / viewW) * 100}%`,
+                top: `${(s.y / GLYPH_VIEW_H) * 100}%`,
+                width: `${(s.w / viewW) * 100}%`,
+                height: `${(s.h / GLYPH_VIEW_H) * 100}%`,
               }}
             >
               <span className="pill">{PART_LABEL[p]}</span>

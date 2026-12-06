@@ -6,21 +6,33 @@
  * så lagret visas PÅ skärmen: ett litet rutnät med automatens packbilder (Awish-facken) och
  * en fyllnadsstapel under varje. Tomt fack = grå bild med röd kant. Offline = släckt skärm.
  * I de minsta storlekarna (≤ 40 px) är skärmen bara en färg.
+ *
+ * Vndy-automaten (look "vndy") är bred (196 : 280) med glasfront: packen syns i facken bakom
+ * glaset (6 hyllor × 10 fack), så där visas lagret i facken och skärmen visar bara läget.
  */
 
 import type { AwishFillRow, FleetStatus } from "@/analytics/fleet-status";
-import { MACHINE_LOOK_LABEL, type MachineLook } from "@/lib/machine-look";
+import { DEFAULT_MACHINE_LOOK, MACHINE_LOOK_LABEL, type MachineLook } from "@/lib/machine-look";
 
-/** Höjd i px. Bredden följer kioskens form (100 : 280). */
+/** Höjd i px. Bredden följer automatens form (kioskerna 100 : 280, Vndy 196 : 280). */
 export const GLYPH_HEIGHT = { xs: 28, s: 40, m: 96, l: 160, xl: 240 } as const;
 export type GlyphSize = keyof typeof GLYPH_HEIGHT;
 
-/** Ritytans mått (viewBox). */
+/** Ritytans mått (viewBox) för kioskerna. Höjden är densamma för alla utseenden. */
 export const GLYPH_VIEW_W = 100;
 export const GLYPH_VIEW_H = 280;
 
-export function glyphWidth(size: GlyphSize): number {
-  return Math.round((GLYPH_HEIGHT[size] * GLYPH_VIEW_W) / GLYPH_VIEW_H);
+/** Vndy-automaten: 770 × 1100 i fotot → 196 × 280. */
+export const VNDY_VIEW_W = 196;
+
+/** Ritytans bredd för utseendet (höjden är alltid GLYPH_VIEW_H). */
+export function glyphViewWidth(look: MachineLook = DEFAULT_MACHINE_LOOK): number {
+  return look === "vndy" ? VNDY_VIEW_W : GLYPH_VIEW_W;
+}
+
+/** Bildens bredd i px för storleken och utseendet. */
+export function glyphWidth(size: GlyphSize, look: MachineLook = DEFAULT_MACHINE_LOOK): number {
+  return Math.round((GLYPH_HEIGHT[size] * glyphViewWidth(look)) / GLYPH_VIEW_H);
 }
 
 /** Så små att skärmen bara är en färg (inga packbilder, inget ordmärke). */
@@ -38,6 +50,12 @@ export interface GlyphSlot {
   readonly fill: number | null;
   /** Minst ett tomt fack för titeln. */
   readonly empty?: boolean;
+  /** Antal fack (kanaler) titeln står i. Saknas = ett. Bara Vndy-bilden ritar facken. */
+  readonly lanes?: number;
+  /** Tomma fack av dem. Saknas = ett om titeln är tom (alla om fyllnaden är 0). */
+  readonly emptyLanes?: number;
+  /** Facknummer (1–60) när de är kända: titeln ritas i just de facken (Vndy). */
+  readonly slotNos?: readonly number[];
 }
 
 /** Flottans läge → bildens läge. Startklar, ström av, tom snart och i drift = ok. */
@@ -69,7 +87,14 @@ export function slotsFromFill(
     const title = titleName(r.title_id)?.trim();
     if (!title) continue;
     const fill = r.capacity > 0 ? clamp01(r.units / r.capacity) : null;
-    out.push({ title, fill, empty: r.empty > 0 || r.units <= 0 });
+    const lanes = Math.max(1, Math.trunc(Number(r.channels) || 1));
+    out.push({
+      title,
+      fill,
+      empty: r.empty > 0 || r.units <= 0,
+      lanes,
+      emptyLanes: r.units <= 0 ? lanes : Math.min(lanes, Math.max(0, Math.trunc(r.empty || 0))),
+    });
   }
   return out;
 }
@@ -139,6 +164,67 @@ export function screenGrid(size: GlyphSize, slots: readonly GlyphSlot[] | undefi
   return { cols, rows, cells: shown, more };
 }
 
+/** Vndy-automatens fack: 6 hyllor × 10 fack, numrerade 1–60 uppifrån, vänster till höger. */
+export const VNDY_SHELVES = 6;
+export const VNDY_LANES_PER_SHELF = 10;
+export const VNDY_LANE_COUNT = VNDY_SHELVES * VNDY_LANES_PER_SHELF;
+
+/** Ett fack bakom glaset: titelns pack och fyllnadens ton. */
+export interface LaneCell {
+  readonly title: string;
+  /** Tomt fack: grått med röd kant. */
+  readonly empty: boolean;
+  readonly tone: CellTone;
+}
+
+/**
+ * Titlarna → Vndy-automatens 60 fack (index 0 = fack 01). Med facknummer (slotNos) hamnar
+ * titeln i just de facken; annars fylls facken i titlarnas ordning, `lanes` fack per titel
+ * (de tomma sist). Fack utan titel (dolda breda fack, oanvända) = null: tom spiral.
+ * Titlar som inte får plats ritas inte.
+ */
+export function vndyLanes(slots: readonly GlyphSlot[] | undefined): (LaneCell | null)[] {
+  const out: (LaneCell | null)[] = Array.from({ length: VNDY_LANE_COUNT }, () => null);
+  const placed: { slot: GlyphSlot; cell: ScreenCell }[] = [];
+  // Först titlarna med kända facknummer, så att resten fyller de lediga facken.
+  for (const slot of slots ?? []) {
+    const cell = cellOf(slot);
+    const nos = (slot.slotNos ?? []).filter(
+      (n) => Number.isInteger(n) && n >= 1 && n <= VNDY_LANE_COUNT,
+    );
+    if (nos.length === 0) {
+      placed.push({ slot, cell });
+      continue;
+    }
+    const empties = emptyLaneCount(slot, cell, nos.length);
+    nos.forEach((n, i) => {
+      out[n - 1] = laneOf(cell, i >= nos.length - empties);
+    });
+  }
+  let next = 0;
+  for (const { slot, cell } of placed) {
+    const n = Math.max(1, Math.trunc(slot.lanes ?? 1));
+    const empties = emptyLaneCount(slot, cell, n);
+    for (let i = 0; i < n; i++) {
+      while (next < VNDY_LANE_COUNT && out[next] !== null) next++;
+      if (next >= VNDY_LANE_COUNT) return out;
+      out[next] = laneOf(cell, i >= n - empties);
+    }
+  }
+  return out;
+}
+
+function emptyLaneCount(slot: GlyphSlot, cell: ScreenCell, lanes: number): number {
+  if (!cell.empty) return 0;
+  if (slot.emptyLanes !== undefined)
+    return Math.max(0, Math.min(lanes, Math.trunc(slot.emptyLanes)));
+  return slot.fill === 0 ? lanes : 1;
+}
+
+function laneOf(cell: ScreenCell, empty: boolean): LaneCell {
+  return { title: cell.title, empty, tone: empty ? "empty" : cell.tone };
+}
+
 const STATUS_TEXT: Readonly<Record<GlyphStatus, string>> = {
   ok: "I drift",
   refill: "Behöver fyllas på",
@@ -150,6 +236,12 @@ export function glyphStatusText(status: GlyphStatus): string {
   return STATUS_TEXT[status];
 }
 
+const LOOK_TEXT: Readonly<Record<MachineLook, string>> = {
+  stjarnor: "svart automat med stjärnor",
+  gul: "gul automat",
+  vndy: "glasfront-automat med 60 fack",
+};
+
 /**
  * Skärmläsarens text: "BL-001, gul automat. Behöver fyllas på. 6 fack, 2 tomma."
  * Utan namn: "Automat, svart med stjärnor. I drift."
@@ -160,7 +252,7 @@ export function glyphAriaLabel(input: {
   readonly slots?: readonly GlyphSlot[];
   readonly name?: string | null;
 }): string {
-  const lookText = input.look === "gul" ? "gul automat" : "svart automat med stjärnor";
+  const lookText = LOOK_TEXT[input.look] ?? LOOK_TEXT[DEFAULT_MACHINE_LOOK];
   const head = input.name?.trim() ? `${input.name.trim()}, ${lookText}` : capitalize(lookText);
   const parts = [`${head}.`, `${STATUS_TEXT[input.status]}.`];
   const slots = input.slots ?? [];

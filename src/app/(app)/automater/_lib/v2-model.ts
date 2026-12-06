@@ -316,14 +316,21 @@ export function orderSlots(slots: readonly AutoSlot[]): AutoSlot[] {
 
 /**
  * Facken som automatens skärm (MachineGlyph): kanalordning, fyllnad = pack ÷ kapacitet
- * (null utan Awish-läsning), tom när titeln har ett tomt fack eller inga pack.
+ * (null utan Awish-läsning), tom när titeln har ett tomt fack eller inga pack. Antalet fack
+ * följer med (Vndy-bilden ritar facken bakom glaset).
  */
 export function glyphSlotsOf(slots: readonly AutoSlot[]): GlyphSlot[] {
-  return orderSlots(slots).map((s) => ({
-    title: s.name,
-    fill: s.capacity ? Math.max(0, Math.min(1, s.units / s.capacity)) : null,
-    empty: s.units <= 0 || s.empty > 0,
-  }));
+  return orderSlots(slots).map((s) => {
+    const lanes = Math.max(1, s.slots);
+    return {
+      title: s.name,
+      fill: s.capacity ? Math.max(0, Math.min(1, s.units / s.capacity)) : null,
+      empty: s.units <= 0 || s.empty > 0,
+      // Antal fack och tomma fack: Vndy-bilden ritar titeln i så många fack.
+      lanes,
+      emptyLanes: s.units <= 0 ? lanes : Math.min(lanes, Math.max(0, s.empty)),
+    };
+  });
 }
 
 /** Titlar med tomma fack (eller inga pack). */
