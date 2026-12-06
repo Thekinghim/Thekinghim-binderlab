@@ -211,6 +211,26 @@ describe("den samlade butiksrapporten är ett dokument", () => {
     expect(text).not.toMatch(/33 %|uppgjort|styckkostnad|inköpspris|mål /i);
   });
 
+  it("en butik med detaljer: avsnittet fortsätter på nästa ark med butikens namn, utan ny rubrik", () => {
+    const g = group();
+    const withDetails: GroupSnapshot = {
+      ...g,
+      stores: g.stores.map((x, i) =>
+        i === 1 ? { ...x, report: { ...x.report, details: true } } : x,
+      ),
+    };
+    const out = renderToStaticMarkup(<StoreGroupReportDocument snapshot={withDetails} />);
+    const t = visibleText(out);
+    expect(count(out, /class="bl-sheet"/)).toBe(5);
+    expect(count(out, /data-report-header/)).toBe(1);
+    // "Er ersättning för …" bara som rapportens rubrik, också i en butik med detaljer.
+    expect(count(t, "Er ersättning för")).toBe(1);
+    // Arket där Mobilias avsnitt fortsätter säger vilken butik det gäller, utan ny h2.
+    const sheets = t.split(/Sida \d av 5/);
+    expect(sheets[3]).toContain("Butik 2 av 3 · Mobilia, fortsättning");
+    expect(count(out, /<h2[^>]*>(?:<[^>]+>)*Butik 2 av 3/)).toBe(1);
+  });
+
   it("ReportView väljer samma dokument", () => {
     const view = renderToStaticMarkup(<ReportView snapshot={snap} />);
     expect(count(view, /data-report-header/)).toBe(1);

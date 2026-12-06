@@ -925,4 +925,20 @@ describe("eget datum över två månader med vinstdelning (ägarens fall)", () =
     expect(splitPeriodTable({ ...c, splits: [a!, { ...b!, pending: true }] })).toBeNull();
     expect(splitPeriodTable({ ...c, splits: [a!, b!, b!] })).toBeNull();
   });
+  it("rapportens period (samlad rapport): två avtalsdelar i samma månad behåller sina egna dagar", () => {
+    const c = build(OWNER).report.compensation;
+    const [a, b] = c.splits;
+    // Avtalet ändrades mitt i november (t.ex. hyra tillkom) med samma andel: två delar i samma
+    // månad. Kolumnerna får inte båda heta efter rapportens dagar i november.
+    const sameMonth = {
+      ...c,
+      splits: [
+        { ...a!, range: { start: "2026-11-10", end: "2026-11-15" } },
+        { ...b!, range: { start: "2026-11-16", end: "2026-11-25" } },
+      ],
+    };
+    const table = splitPeriodTable(sameMonth, { start: "2026-11-10", end: "2026-11-25" })!;
+    expect(table.periods.map((p) => p.label)).toEqual(["10–15 nov.", "16–25 nov."]);
+    expect(table.notes).toEqual([]);
+  });
 });

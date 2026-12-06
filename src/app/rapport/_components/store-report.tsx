@@ -277,8 +277,13 @@ export function splitPeriodTable(
   // Året står i rapportens rubrik: kolumnerna heter "14–31 okt." och "1–14 nov.".
   const sameYear = splits.every((x) => x.range.end.slice(0, 4) === first.range.start.slice(0, 4));
   // Kolumnens dagar: avtalets, eller med `period` rapportens dagar i avtalsdelens månad.
+  // Bara när varje avtalsdel har sin egen månad: två delar i samma månad (avtalet ändrades
+  // mitt i månaden) behåller sina egna dagar, annars fick båda kolumnerna samma rubrik.
+  const months = splits.map((x) => monthOf(x.range.start));
+  const ownMonths = splits.every((x) => monthOf(x.range.end) === monthOf(x.range.start));
+  const widen = period !== undefined && ownMonths && new Set(months).size === splits.length;
   const columnRange = (x: (typeof splits)[number]) => {
-    if (!period) return x.range;
+    if (!period || !widen) return x.range;
     const month = monthOf(x.range.start);
     const start = period.start > `${month}-01` ? period.start : `${month}-01`;
     const end = period.end < monthEnd(month) ? period.end : monthEnd(month);
@@ -786,7 +791,8 @@ function storeReportParts({
       index={1}
       eyebrow="Ersättning"
       title={
-        view.details
+        // I ett avsnitt står ersättningen redan under avsnittets rubrik.
+        view.details && !section
           ? `Er ersättning för ${name}: ${kronor(r.compensation.totalOre)}.`
           : "Så räknas ersättningen."
       }
@@ -1050,6 +1056,12 @@ function storeReportParts({
       </ReportPage>,
 
       <ReportPage key={`${key}-2`} className="gap-[8mm]">
+        {section ? (
+          // Avsnittet fortsätter: vilken butik arket gäller, utan en ny rubrik.
+          <p className="border-t-[1.5px] border-fg pt-[3mm] text-[12px] leading-[17px] text-muted">
+            {`Butik ${section.index} av ${section.count} · ${snapshot.store.name}, fortsättning`}
+          </p>
+        ) : null}
         <ReportSection
           as={sectionTag}
           index={3}
