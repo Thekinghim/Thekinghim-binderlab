@@ -4,6 +4,8 @@
  * titlar (merge_titles), per roll.
  */
 
+import { randomUUID } from "node:crypto";
+
 import { sql } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 
@@ -372,7 +374,11 @@ describe("registerRefillFor", () => {
       quantity: 8,
       fromWarehouse: true,
     });
-    expect(result).toEqual({ ok: true, data: { quantity: 8 } });
+    // Automaten vars antal ska till Awish (nästa anrop, pushRefillsToAwish).
+    expect(result).toEqual({
+      ok: true,
+      data: { quantity: 8, duplicate: false, awishMachineIds: [fx.machineId] },
+    });
     expect(await stockOf(fx.machineLocationId, fx.titleId)).toBe(machineBefore + 8);
     expect(await stockOf(fx.centralLocationId, fx.titleId)).toBe(centralBefore - 8);
 
@@ -383,6 +389,24 @@ describe("registerRefillFor", () => {
     );
     expect(events.map((e) => e.kind).sort()).toEqual(["adjustment", "refill"]);
     expect((await loadTodosFor(refiller, NOW)).some((t) => t.kind === "refill")).toBe(false);
+  });
+
+  it("samma påfyllning igen (svaret försvann på telefonen) blir ingen ny lagerhändelse", async () => {
+    const machineBefore = await stockOf(fx.machineLocationId, fx.titleId);
+    const centralBefore = await stockOf(fx.centralLocationId, fx.titleId);
+    const input = {
+      machineId: fx.machineId,
+      titleId: fx.titleId,
+      quantity: 2,
+      fromWarehouse: true,
+      clientId: randomUUID(),
+    };
+    const first = await registerRefillFor(refiller, input);
+    const again = await registerRefillFor(refiller, input);
+    expect(first).toMatchObject({ ok: true, data: { duplicate: false } });
+    expect(again).toMatchObject({ ok: true, data: { duplicate: true } });
+    expect(await stockOf(fx.machineLocationId, fx.titleId)).toBe(machineBefore + 2);
+    expect(await stockOf(fx.centralLocationId, fx.titleId)).toBe(centralBefore - 2);
   });
 });
 

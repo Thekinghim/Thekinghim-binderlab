@@ -416,9 +416,17 @@ function ReceiptBody({
   const items = r?.items ?? [];
   return (
     <div className="fl-rc" role="status" aria-live="polite">
-      <span className="sr-only">{t.fill.doneTitle(done.packs)}</span>
+      <span className="sr-only">
+        {done.queued ? t.r2.b1.queue.queuedTitle(done.packs) : t.fill.doneTitle(done.packs)}
+      </span>
       <DrawnCheck size={56} />
-      {title(r ? `${r.name} påfylld` : t.fill.doneTitle(done.packs))}
+      {title(
+        done.queued
+          ? t.r2.b1.queue.queuedTitle(done.packs)
+          : r
+            ? `${r.name} påfylld`
+            : t.fill.doneTitle(done.packs),
+      )}
       {r?.place ? <p className="rc-s">{r.place}</p> : null}
       {items.length > 0 ? (
         <ul className="rc-packs" aria-label="Påfyllt">
@@ -456,8 +464,15 @@ function ReceiptBody({
           </>
         ) : null}
       </p>
-      {done.offline || done.left ? (
-        <p className="rc-left">{done.offline ? t.fill.doneOffline : done.left}</p>
+      {done.queued || done.offline || done.left ? (
+        <p className="rc-left" data-queued={done.queued ? "" : undefined}>
+          {done.queued ?? (done.offline ? t.fill.doneOffline : done.left)}
+        </p>
+      ) : null}
+      {done.awish ? (
+        <p className="rc-left" data-awish-line>
+          {done.awish}
+        </p>
       ) : null}
       {done.restart ? (
         // Butiken stänger av strömmen på natten: skärmen läser antalen när den startar.
@@ -690,7 +705,9 @@ export function DoneRow({
           {[
             clock ? `Klar ${clock}` : null,
             status ? `+${formatInt(done.packs)}${NBSP}pack` : null,
-            status && done.offline ? t.fill.doneOffline : null,
+            status && done.queued ? done.queued : null,
+            status && !done.queued && done.offline ? t.fill.doneOffline : null,
+            status && done.awish ? done.awish : null,
           ]
             .filter(Boolean)
             .join(" · ")}

@@ -27,6 +27,13 @@ export interface Done {
    * Saknas i en bekräftelse från en äldre version: då visas bara "Klart! N pack påfyllda".
    */
   readonly receipt?: DoneReceipt;
+  /**
+   * Inte bekräftat av servern än (I kö): varför, i stället för "Sparat i telefonen …".
+   * Saknas = sparat (eller `offline`).
+   */
+  readonly queued?: string;
+  /** Raden om Awish: "Skickar till Awish…", sedan beskedet. Saknas = inget att säga. */
+  readonly awish?: string;
 }
 
 /** Kvittot efter Klar (V2). Bara antal, aldrig belopp. */

@@ -744,6 +744,13 @@ export const ACTIONS: ActionSpec[] = [
       ],
     ],
   },
+  // Sändningen till Awish efter Klar (batch 1): bara automater i den aktiva organisationen
+  {
+    module: "@/app/(app)/drift/actions",
+    name: "pushRefillsToAwish",
+    allowed: FIELD,
+    args: (c) => [[c.A.machineId]],
+  },
   // Effekt
   {
     module: "@/app/(app)/effekt/actions",

@@ -18,6 +18,7 @@ import type { TodoItem } from "@/analytics/todos";
 import type { MemberRole } from "@/db/schema";
 import { AuthorizationError, requireRoleFor, withUserDbFor } from "@/server/access";
 import type { ActionResult } from "@/server/auth/flows";
+import { markAwishMachinesPending } from "@/server/awish/refill-followup";
 import { loadTodosFor, type Viewer } from "@/server/data/core/loaders";
 import { dbErrorMessage, pgErrorOf } from "@/server/errors";
 
@@ -61,6 +62,8 @@ const refillInput = z.object({
   quantity: z.coerce.number().int().min(1).max(10_000),
   fromWarehouse: z.boolean(),
   note: z.string().max(500).optional(),
+  /** Dialogens id (register_refill_once): samma påfyllning två gånger blir en. */
+  clientId: uuid.optional(),
 });
 
 const mergeInput = z.object({ fromTitleId: uuid, intoTitleId: uuid });
@@ -218,28 +221,43 @@ export async function loadDismissedFor(
 
 /**
  * Registrerar en påfyllning (stock_events 'refill' i automaten, och uttag ur
- * centrallagret om packen tas därifrån) via RPC:n register_refill.
+ * centrallagret om packen tas därifrån). Med `clientId` via register_refill_once: samma
+ * id igen (svaret försvann på telefonen) ger ingen ny påfyllning. `awishMachineIds`:
+ * automaten vars antal ska till Awish (nästa anrop, pushRefillsToAwish). Den väntar på
+ * Awish tills dess.
  */
 export async function registerRefillFor(
   viewer: Viewer,
   raw: unknown,
-): Promise<ActionResult<{ quantity: number }>> {
+): Promise<ActionResult<{ quantity: number; duplicate: boolean; awishMachineIds: string[] }>> {
   const parsed = refillInput.safeParse(raw);
   if (!parsed.success) {
     const quantityIssue = parsed.error.issues.some((i) => i.path[0] === "quantity");
     return { ok: false, error: quantityIssue ? TODO_MESSAGES.quantity : TODO_MESSAGES.invalid };
   }
-  const { machineId, titleId, quantity, fromWarehouse, note } = parsed.data;
+  const { machineId, titleId, quantity, fromWarehouse, note, clientId } = parsed.data;
   return guard(async () => {
     await requireRoleFor(viewer.user, viewer.organization.id, REFILL_ROLES);
-    await withUserDbFor(viewer.user, (tx) =>
-      tx.execute(sql`
-        select public.register_refill(
-          ${viewer.organization.id}::uuid, ${machineId}::uuid, ${titleId}::uuid,
-          ${quantity}::integer, ${fromWarehouse}::boolean, null::timestamptz,
-          ${note?.trim() || null}::text)`),
-    );
-    return { ok: true, data: { quantity } };
+    const duplicate = await withUserDbFor(viewer.user, async (tx) => {
+      if (!clientId) {
+        await tx.execute(sql`
+          select public.register_refill(
+            ${viewer.organization.id}::uuid, ${machineId}::uuid, ${titleId}::uuid,
+            ${quantity}::integer, ${fromWarehouse}::boolean, null::timestamptz,
+            ${note?.trim() || null}::text)`);
+        return false;
+      }
+      const rows = await tx.execute(sql`
+        select duplicate from public.register_refill_once(
+          ${viewer.organization.id}::uuid, ${clientId}::uuid, ${machineId}::uuid,
+          ${titleId}::uuid, ${quantity}::integer, ${fromWarehouse}::boolean,
+          null::timestamptz, ${note?.trim() || null}::text, null::uuid)`);
+      return (Array.from(rows)[0] as { duplicate?: boolean } | undefined)?.duplicate === true;
+    });
+    await markAwishMachinesPending({ organizationId: viewer.organization.id, user: viewer.user }, [
+      machineId,
+    ]);
+    return { ok: true, data: { quantity, duplicate, awishMachineIds: [machineId] } };
   });
 }
 

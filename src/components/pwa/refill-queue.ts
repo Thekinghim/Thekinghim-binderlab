@@ -23,6 +23,11 @@ export interface QueuedRefill {
   readonly status: "queued" | "rejected";
   readonly error?: string;
   readonly attempts: number;
+  /**
+   * Tillfälligt fel (tidsgräns, bruten anslutning): skickas igen tidigast då (ms sedan 1970).
+   * Saknas = direkt.
+   */
+  readonly retryAt?: number;
 }
 
 const DB_NAME = "binderlab-falt";

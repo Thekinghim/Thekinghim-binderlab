@@ -17,6 +17,7 @@ import { sql } from "drizzle-orm";
 import { z } from "zod";
 
 import { requireRoleFor, withUserDbFor, type SessionUser } from "@/server/access";
+import { safeErrorForLog } from "@/server/errors";
 import type { Viewer } from "@/server/data/core/loaders";
 
 /** Rollerna som registrerar påfyllningar (samma som register_refill). */
@@ -38,8 +39,28 @@ const refillItem = z.object({
 
 export interface RefillSyncResult {
   readonly clientId: string;
-  readonly status: "saved" | "duplicate" | "rejected";
+  /**
+   * "retry": ett tillfälligt fel (tidsgräns, bruten anslutning). Inget sparades; påfyllningen
+   * ligger kvar i kön och skickas igen. "rejected": databasen sa nej (för lite i lagret,
+   * stängd månad, behörighet): ett nytt försök ger samma svar.
+   */
+  readonly status: "saved" | "duplicate" | "rejected" | "retry";
   readonly error?: string;
+}
+
+/** Texten för ett tillfälligt fel (påfyllningen ligger kvar och skickas igen). */
+export const RETRY_MESSAGE = "Kunde inte sparas just nu. Appen försöker igen själv.";
+
+/**
+ * Tillfälligt fel: ingen felkod från databasen (tidsgräns i poolen, bruten anslutning), eller
+ * en kod för anslutning (08), resurser (53), avbrott och tidsgräns (57) eller en krock mellan
+ * transaktioner (40). Allt annat från databasen är ett svar som inte ändras av ett nytt försök.
+ */
+export function isTransientDbError(error: unknown): boolean {
+  const e = error as { code?: unknown; cause?: { code?: unknown } } | null;
+  const code = e?.code ?? e?.cause?.code;
+  if (typeof code !== "string" || !/^[0-9A-Z]{5}$/.test(code)) return true;
+  return /^(08|53|57|40)/.test(code);
 }
 
 function pgMessage(error: unknown): string | null {
@@ -102,10 +123,16 @@ export async function saveRefillItems(
       results.push({ clientId: it.clientId, status: row?.duplicate ? "duplicate" : "saved" });
       if (!row?.duplicate) savedMachines.add(it.machineId);
     } catch (error) {
+      const known = pgMessage(error);
+      if (known === null && isTransientDbError(error)) {
+        console.error("[påfyllning] tillfälligt fel, försöks igen:", safeErrorForLog(error));
+        results.push({ clientId: it.clientId, status: "retry", error: RETRY_MESSAGE });
+        continue;
+      }
       results.push({
         clientId: it.clientId,
         status: "rejected",
-        error: pgMessage(error) ?? "Påfyllningen kunde inte sparas. Försök igen.",
+        error: known ?? "Påfyllningen kunde inte sparas. Säg till ägaren.",
       });
     }
   }

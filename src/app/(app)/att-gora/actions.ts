@@ -59,7 +59,8 @@ export async function registerRefill(input: {
   quantity: number;
   fromWarehouse: boolean;
   note?: string;
-}): Promise<ActionResult<{ quantity: number }>> {
+  clientId?: string;
+}): Promise<ActionResult<{ quantity: number; duplicate: boolean; awishMachineIds: string[] }>> {
   return run((viewer) => registerRefillFor(viewer, input));
 }
 

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -15,7 +16,8 @@ import {
 
 import { newClientId, type QueuedRefill } from "@/components/pwa/refill-queue";
 import { useUnsavedInput } from "@/components/pwa/unsaved-input";
-import { useRefillQueue } from "@/components/pwa/use-refill-queue";
+import { useRefillQueue, type SyncOutcome } from "@/components/pwa/use-refill-queue";
+import { reachOr } from "@/lib/reach-action";
 import { PlaceButtons } from "@/components/stock/place-buttons";
 import { pickPlace } from "@/components/stock/place-text";
 import { PreliminaryBadge } from "@/components/stock/preliminary-badge";
@@ -39,7 +41,7 @@ import { packMystery } from "@/app/(app)/vart-lager/mystery/actions";
 import { refreshFill, retryAwishPush } from "../actions";
 import { saveFillReturn } from "@/lib/fill-return";
 
-import { bringStore, useBring, useDone, type Done } from "../_lib/done-store";
+import { bringStore, doneStore, useBring, useDone, type Done } from "../_lib/done-store";
 import {
   applyAdjustments,
   chooseSource,
@@ -175,6 +177,8 @@ function awishText(t: Messages, status: AwishPushStatus): string {
       return t.fill.awishAlreadyRight;
     case "notLinked":
       return t.fill.awishNotLinked;
+    case "manual":
+      return t.r2.b1.awish.manual;
     case "partial":
       return t.fill.awishPartial(status.message);
     case "notSent":
@@ -417,6 +421,115 @@ export function FillApp({
     },
   });
 
+  // Andra steget efter Klar (och Räkna om): antalet till Awish i ett eget anrop, så att Klar
+  // svarar direkt. Raden "Skickar till Awish…" står på automaten (och i kvittot) tills svaret
+  // kommer; utan svar väntar automaten på servern och det automatiska försöket tar den.
+  const [awishSending, setAwishSending] = useState<ReadonlySet<string>>(() => new Set());
+  const { pushAwish } = q;
+  const sendToAwish = useCallback(
+    async (machineIds: readonly string[], receiptIds?: readonly string[]) => {
+      const ids = [...new Set(machineIds)];
+      if (ids.length === 0) return;
+      const setReceipt = (text: string | undefined, restart = false) => {
+        const cur = doneStore.read(scope);
+        if (!cur || !receiptIds || !receiptIds.some((id) => cur.clientIds.includes(id))) return;
+        doneStore.write(scope, { ...cur, awish: text, ...(restart ? { restart } : {}) });
+      };
+      setAwishSending((prev) => new Set([...prev, ...ids]));
+      setReceipt(t.r2.b1.awish.sending);
+      try {
+        const res = await pushAwish(ids);
+        if (res === "unreached") {
+          setReceipt(t.r2.b1.awish.unreached);
+          toast({
+            title: t.fill.sendToAwish,
+            description: t.r2.b1.awish.unreached,
+            tone: "neutral",
+          });
+        } else {
+          setReceipt(
+            res ? awishText(t, res) : undefined,
+            needsRestartReminder(res, ids, data.restartAfterPush),
+          );
+          reportAwish(res, ids);
+        }
+      } finally {
+        setAwishSending((prev) => new Set([...prev].filter((id) => !ids.includes(id))));
+        router.refresh();
+      }
+    },
+    [pushAwish, reportAwish, router, scope, t, toast, data.restartAfterPush],
+  );
+  // Utan IndexedDB: Klar behåller påfyllningarna (samma klient-id) tills servern svarat, så
+  // att ett nytt tryck efter ett svar som försvann inte blir dubbelt (som packIds).
+  const klarItems = useRef<{ key: string; items: QueuedRefill[] } | null>(null);
+  const warnedNoQueue = useRef(false);
+
+  /** Svaret efter Försök igen eller Spara utan uttag: samma besked som efter Klar. */
+  const afterResend = useCallback(
+    (out: SyncOutcome, okTitle: string) => {
+      if (out.saved.length > 0) {
+        rememberSaved(out.saved);
+        toast({ title: okTitle, tone: "ok" });
+        void sendToAwish(out.awishMachineIds);
+        router.refresh();
+      } else if (out.rejected.length > 0) {
+        toast({
+          title: t.fill.notSavedTitle,
+          description: out.rejected[0]?.error
+            ? t.serverError(out.rejected[0].error)
+            : t.fill.seeList,
+          tone: "critical",
+        });
+      } else if (out.auth) {
+        toast({
+          title: t.r2.b1.queue.loginLink,
+          description: t.r2.b1.queue.queuedLogin,
+          tone: "critical",
+        });
+      } else if (out.offline) {
+        toast({
+          title: t.fill.noConnection,
+          description: t.r2.b1.queue.queuedOffline,
+          tone: "neutral",
+        });
+      } else if (out.serverError || out.retry.length > 0) {
+        toast({
+          title: t.r2.b1.queue.retried,
+          description: t.r2.b1.queue.queuedRetry,
+          tone: "neutral",
+        });
+      }
+    },
+    [rememberSaved, router, sendToAwish, t, toast],
+  );
+  /** "Spara utan uttag": samma påfyllning utan uttag ur vårt lager (nytt id). */
+  const saveDirect = useCallback(
+    async (item: QueuedRefill) => {
+      await q.remove(item.clientId);
+      const out = await q.enqueue([
+        {
+          ...item,
+          clientId: newClientId(),
+          fromWarehouse: false,
+          status: "queued",
+          attempts: 0,
+          error: undefined,
+          retryAt: undefined,
+        },
+      ]);
+      afterResend(out, t.fill.savedDirect);
+    },
+    [afterResend, q, t],
+  );
+  /** "Försök igen" på en avvisad påfyllning: samma id, tillbaka i kön och skicka. */
+  const retryRejected = useCallback(
+    async (item: QueuedRefill) => {
+      afterResend(await q.retry(item.clientId), t.r2.b1.queue.retried);
+    },
+    [afterResend, q, t],
+  );
+
   const pendingRef = useRef(pendingPush);
   useEffect(() => {
     pendingRef.current = pendingPush;
@@ -524,8 +637,35 @@ export function FillApp({
     const lines = machines.map((m) => pushWhy[m.id]).filter((x): x is string => !!x);
     return lines.length > 0 ? lines.join(" ") : undefined;
   };
-  const pendingLine = (m: { id: string; code: string }) =>
-    pendingPush.has(m.id) ? (
+  /** Ångrat (eller räknat färre), men Awish visar fortfarande packen: rätta facket i Awish. */
+  const undoLine = (m: { id: string }) => {
+    const text = data.awishUndo?.[m.id];
+    return text ? (
+      <p
+        role="status"
+        data-awish-undo
+        className="rounded-md border border-signal-line bg-surface p-3 text-md text-signal-fg"
+      >
+        {t.serverError(text)}
+      </p>
+    ) : null;
+  };
+  const pendingLine = (m: { id: string; code: string }) => (
+    <>
+      {sendingOrPendingLine(m)}
+      {undoLine(m)}
+    </>
+  );
+  const sendingOrPendingLine = (m: { id: string; code: string }) =>
+    awishSending.has(m.id) ? (
+      <p
+        role="status"
+        data-awish-line="sending"
+        className="rounded-md border border-line bg-surface p-3 text-md text-muted"
+      >
+        {t.r2.b1.awish.sending}
+      </p>
+    ) : pendingPush.has(m.id) ? (
       <AwishPendingLine
         title={t.r2.t1.fill.awishPending(m.code)}
         detail={pushWhy[m.id]}
@@ -563,16 +703,13 @@ export function FillApp({
       const out = await syncQueue();
       if (out.saved.length > 0) {
         onQueueSaved(out.saved);
-        reportAwish(
-          out.awish,
-          out.saved.map((i) => i.machineId),
-        );
+        void sendToAwish(out.awishMachineIds);
       }
     } catch {
       // Kön ligger kvar och skickas nästa gång.
     }
     startRefresh(() => router.refresh());
-  }, [onQueueSaved, reportAwish, router, syncQueue]);
+  }, [onQueueSaved, router, sendToAwish, syncQueue]);
   // Appen öppnas igen (synlig, fokus, bfcache, nät tillbaka): hämta om, högst var 30:e s.
   useFreshData({ renderedAt, refresh: () => void reloadData() });
 
@@ -610,7 +747,32 @@ export function FillApp({
       <span className="lbl">{busy ? t.fill.refreshing : t.fill.refresh}</span>
     </Button>
   );
-  const noticeLine = notice ? <NoticeLine notice={notice} /> : null;
+  // Inloggningen har gått ut: kön ligger kvar, och det är inte "Inget nät".
+  const queuedCount = q.queue.filter((i) => i.status === "queued").length;
+  const loginLine = q.needsLogin ? (
+    <div
+      role="alert"
+      data-login-again
+      className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-md border border-signal-line bg-surface p-3"
+    >
+      <p className="min-w-0 flex-1 basis-48 text-md font-medium text-signal-fg">
+        {t.r2.b1.queue.loginAgain(Math.max(1, queuedCount))}
+      </p>
+      <a
+        href={`/logga-in?next=${encodeURIComponent(BASE)}`}
+        className="inline-flex min-h-11 shrink-0 items-center rounded-md border border-line-strong bg-raised px-4 text-md font-medium text-fg"
+      >
+        {t.r2.b1.queue.loginLink}
+      </a>
+    </div>
+  ) : null;
+  const noticeLine =
+    notice || loginLine ? (
+      <>
+        {loginLine}
+        {notice ? <NoticeLine notice={notice} /> : null}
+      </>
+    ) : null;
 
   /** Ångra en påfyllning (bekräftelsen, eller Ångra i notisen i V2). */
   const undoDone = async (d: Done) => {
@@ -619,11 +781,12 @@ export function FillApp({
     for (const i of queued) await q.remove(i.clientId);
     const queuedIds = new Set(queued.map((i) => i.clientId));
     const sent = d.clientIds.filter((id) => !queuedIds.has(id));
+    let undoNote: string | undefined;
     if (sent.length > 0) {
-      const res = await undoRefills(sent).catch(() => ({
-        ok: false as const,
-        error: t.common.offlineRetry,
-      }));
+      const res = await reachOr(
+        () => undoRefills(sent),
+        (error) => ({ ok: false as const, error }),
+      );
       if (!res.ok) {
         toast({
           title: t.fill.undoFailed,
@@ -632,13 +795,19 @@ export function FillApp({
         });
         return;
       }
+      undoNote = res.awishNote;
     }
     setSaved((prev) => ({
       base: prev.base,
       items: prev.items.filter((i) => !("clientId" in i) || !ids.has((i as QueuedRefill).clientId)),
     }));
     setDone(null);
-    toast({ title: t.fill.undone(d.packs), tone: "neutral" });
+    // Awish kan bara höjas: har Awish redan fått antalet säger notisen vad som ska rättas.
+    toast({
+      title: t.fill.undone(d.packs),
+      ...(undoNote ? { description: t.serverError(undoNote) } : {}),
+      tone: undoNote ? "critical" : "neutral",
+    });
     router.refresh();
   };
 
@@ -846,13 +1015,23 @@ export function FillApp({
             </>
           }
           onBack={() => (route ? router.push("/rutt") : go(BASE))}
-          onCounted={(titleId, value) => {
+          onCounted={(titleId, value, after) => {
             setCounted((prev) => {
               const map = new Map(prev.base === data ? prev.map : []);
               map.set(pairKey(selected.id, titleId), value);
               return { base: data, map };
             });
-            router.refresh();
+            // Räknat färre än Awish visar: en sändning kan bara höja facket, så säg vad som
+            // ska rättas i Awish. Räknat fler: antalet skickas (raden "Skickar till Awish…").
+            if (after.awishNote) {
+              toast({
+                title: t.fill.sendToAwish,
+                description: t.serverError(after.awishNote),
+                tone: "neutral",
+              });
+            }
+            if (after.awishMachineIds.length > 0) void sendToAwish(after.awishMachineIds);
+            else router.refresh();
           }}
           onDone={async (lines) => {
             const now = new Date().toISOString();
@@ -891,8 +1070,21 @@ export function FillApp({
               go(BASE);
               return;
             }
+            // Samma Klar igen utan säkert svar (svaret försvann): samma påfyllningar, samma id.
+            const klarKey = [
+              selected.id,
+              source ?? "",
+              ...items.map((i) => `${i.titleId}:${i.quantity}:${i.fromWarehouse ? 1 : 0}`),
+            ].join("|");
+            if (klarItems.current?.key === klarKey) {
+              items.splice(0, items.length, ...klarItems.current.items);
+            } else {
+              klarItems.current = { key: klarKey, items: [...items] };
+            }
             const out = await q.enqueue(items);
             if (source) setLastSource(source);
+            const unsure = out.offline || out.serverError || out.auth || out.retry.length > 0;
+            if (!unsure) klarItems.current = null;
             if (out.rejected.length > 0) {
               toast({
                 title: t.fill.notSavedTitle,
@@ -901,23 +1093,40 @@ export function FillApp({
                   : t.fill.seeList,
                 tone: "critical",
               });
-            } else if (out.offline && !q.persistent) {
+            } else if (unsure && !q.persistent) {
+              // Utan kö i telefonen: inget kvitto. Nästa Klar skickar samma påfyllningar igen.
+              const first = !warnedNoQueue.current;
+              warnedNoQueue.current = true;
               toast({
-                title: t.fill.noConnection,
-                description: t.fill.tryWithNet,
+                title: out.auth ? t.r2.b1.queue.loginLink : t.fill.noConnection,
+                description: out.auth
+                  ? t.r2.b1.queue.loginAgain(items.length)
+                  : first
+                    ? t.r2.b1.queue.noBrowserQueue
+                    : t.fill.tryWithNet,
                 tone: "critical",
               });
               return;
             } else {
               const rejectedIds = new Set(out.rejected.map((r) => r.clientId));
               const routeNext = stopIndex >= 0 ? (stops[stopIndex + 1] ?? null) : null;
-              const doneAt = Date.now();
+              const doneAt = Date.parse(now);
               const d: Done = {
                 packs,
                 left: source ? t.fill.leftAt(Math.max(0, homeLeft), placeName(source)) : "",
                 offline: out.offline,
                 clientIds: items.map((i) => i.clientId).filter((id) => !rejectedIds.has(id)),
-                restart: needsRestartReminder(out.awish, [selected.id], data.restartAfterPush),
+                // Inte bekräftat än: "I kö" i stället för "Klart!".
+                ...(out.auth
+                  ? { queued: t.r2.b1.queue.queuedLogin }
+                  : out.offline
+                    ? { queued: t.r2.b1.queue.queuedOffline }
+                    : out.serverError
+                      ? { queued: t.r2.b1.queue.queuedServer }
+                      : out.retry.length > 0
+                        ? { queued: t.r2.b1.queue.queuedRetry }
+                        : {}),
+                ...(out.awishMachineIds.length > 0 ? { awish: t.r2.b1.awish.sending } : {}),
                 receipt: {
                   machineId: selected.id,
                   name: selected.name || selected.code,
@@ -936,16 +1145,16 @@ export function FillApp({
                   onRoute: routeNext !== null,
                 },
               };
-              // V2, öppnad från Hem/Automater: tillbaka dit när allt sparades och Awish fick
-              // antalen (annars behövs beskedet här, t.ex. omstarten eller "Försök igen").
+              // V2, öppnad från Hem/Automater: tillbaka dit när allt sparades och inget ska till
+              // Awish (annars behövs beskedet här: "Skickar till Awish…", omstarten eller
+              // "Försök igen").
               const savedIds = new Set(out.saved.map((i) => i.clientId));
               if (
                 returnTo &&
                 !simple &&
                 stopIndex < 0 &&
-                !out.offline &&
-                !d.restart &&
-                (!out.awish || out.awish.state === "sent") &&
+                !unsure &&
+                out.awishMachineIds.length === 0 &&
                 items.every((i) => savedIds.has(i.clientId)) &&
                 saveFillReturn({
                   title: t.fill.doneTitle(packs),
@@ -970,7 +1179,9 @@ export function FillApp({
               if (!simple && (phone || ahead)) setReceiptOpen(true);
             }
             if (out.saved.length > 0) rememberSaved(out.saved);
-            reportAwish(out.awish, [selected.id]);
+            // Andra steget: antalet till Awish (svaret på Klar väntar aldrig på Awish).
+            const receiptIds = items.map((i) => i.clientId);
+            void sendToAwish(out.awishMachineIds, receiptIds);
             // Ruttläget: nästa stopp direkt; sista stoppet (eller vanligt läge) tillbaka till listan.
             // Bekräftelsen syns direkt, sedan hämtas datan om för den adressen.
             const nextStop = stopIndex >= 0 ? stops[stopIndex + 1] : undefined;
@@ -1104,28 +1315,17 @@ export function FillApp({
           ) : null}
         </section>
         {awishLine}
+        {visible
+          .filter((m) => !(waitingShown.length === 1 && waitingShown[0]!.id === m.id))
+          .map((m) => (
+            <Fragment key={m.id}>{undoLine(m)}</Fragment>
+          ))}
         {rejected.length > 0 ? (
           <RejectedList
             items={rejected}
             names={view.machines}
-            onRetryDirect={async (item) => {
-              await q.remove(item.clientId);
-              const out = await q.enqueue([
-                {
-                  ...item,
-                  clientId: newClientId(),
-                  fromWarehouse: false,
-                  status: "queued",
-                  attempts: 0,
-                  error: undefined,
-                },
-              ]);
-              if (out.saved.length > 0) {
-                rememberSaved(out.saved);
-                toast({ title: t.fill.savedDirect, tone: "ok" });
-                router.refresh();
-              }
-            }}
+            onRetryDirect={saveDirect}
+            onRetry={retryRejected}
             onRemove={(item) => void q.remove(item.clientId)}
           />
         ) : null}
@@ -1308,24 +1508,8 @@ export function FillApp({
         <RejectedList
           items={rejected}
           names={view.machines}
-          onRetryDirect={async (item) => {
-            await q.remove(item.clientId);
-            const out = await q.enqueue([
-              {
-                ...item,
-                clientId: newClientId(),
-                fromWarehouse: false,
-                status: "queued",
-                attempts: 0,
-                error: undefined,
-              },
-            ]);
-            if (out.saved.length > 0) {
-              rememberSaved(out.saved);
-              toast({ title: t.fill.savedDirect, tone: "ok" });
-              router.refresh();
-            }
-          }}
+          onRetryDirect={saveDirect}
+          onRetry={retryRejected}
           onRemove={(item) => void q.remove(item.clientId)}
         />
       ) : null}
@@ -1571,10 +1755,17 @@ function DoneBanner({
           <Icon name="check" size={22} />
         </span>
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className="text-lg font-medium text-fg">{t.fill.doneTitle(done.packs)}</span>
-          <span className="text-sm text-muted">
-            {done.offline ? t.fill.doneOffline : done.left}
+          <span className="text-lg font-medium text-fg">
+            {done.queued ? t.r2.b1.queue.queuedTitle(done.packs) : t.fill.doneTitle(done.packs)}
           </span>
+          <span className="text-sm text-muted">
+            {done.queued ?? (done.offline ? t.fill.doneOffline : done.left)}
+          </span>
+          {done.awish ? (
+            <span className="text-sm text-muted" data-awish-line>
+              {done.awish}
+            </span>
+          ) : null}
         </span>
         <button
           type="button"
@@ -1751,7 +1942,11 @@ function MachineScreen({
   notice?: ReactNode;
   onBack: () => void;
   onDone: (lines: Line[]) => Promise<void>;
-  onCounted: (titleId: string, value: number) => void;
+  onCounted: (
+    titleId: string,
+    value: number,
+    after: { awishMachineIds: readonly string[]; awishNote?: string },
+  ) => void;
 }) {
   const toast = useToast();
   const t = useT();
@@ -1891,13 +2086,17 @@ function MachineScreen({
       });
       return;
     }
-    const res = await registerCount({
-      location: "machine",
-      machineId: m.id,
-      titleId: r.titleId,
-      counted: value,
-      note: "Räkna om (Fyll på)",
-    }).catch(() => ({ ok: false as const, error: t.common.offline }));
+    const res = await reachOr(
+      () =>
+        registerCount({
+          location: "machine",
+          machineId: m.id,
+          titleId: r.titleId,
+          counted: value,
+          note: "Räkna om (Fyll på)",
+        }),
+      (error) => ({ ok: false as const, error }),
+    );
     if (!res.ok) {
       toast({
         title: t.fill.countFailed,
@@ -1907,7 +2106,10 @@ function MachineScreen({
       return;
     }
     setCounting(null);
-    onCounted(r.titleId, value);
+    onCounted(r.titleId, value, {
+      awishMachineIds: res.awishMachineIds ?? [],
+      ...(res.awishNote ? { awishNote: res.awishNote } : {}),
+    });
     // Ett valt fack fylls till det som får plats efter räkningen; ett som inte är valt står
     // kvar på 0 (allt börjar på 0).
     const next = qtyAfterCount(r, value);
@@ -2548,16 +2750,31 @@ function RejectedList({
   items,
   names,
   onRetryDirect,
+  onRetry,
   onRemove,
 }: {
   items: QueuedRefill[];
   names: readonly FillMachine[];
   onRetryDirect: (item: QueuedRefill) => Promise<void>;
+  onRetry: (item: QueuedRefill) => Promise<void>;
   onRemove: (item: QueuedRefill) => void;
 }) {
   const t = useT();
   const place = new Map(names.map((m) => [m.id, m.place]));
   const title = new Map(names.flatMap((m) => m.rows.map((r) => [r.titleId, r.name] as const)));
+  // En knapp i taget per påfyllning (dubbeltryck skickar inte två gånger).
+  const [busy, setBusy] = useState<string | null>(null);
+  // "Ta bort" frågar först: påfyllningen räknas då inte alls.
+  const [asking, setAsking] = useState<string | null>(null);
+  const run = async (item: QueuedRefill, fn: (item: QueuedRefill) => Promise<void>) => {
+    if (busy) return;
+    setBusy(item.clientId);
+    try {
+      await fn(item);
+    } finally {
+      setBusy(null);
+    }
+  };
   return (
     <section
       aria-label={t.fill.rejectedTitle}
@@ -2566,7 +2783,7 @@ function RejectedList({
       <p className="label text-signal-fg">{t.fill.rejectedTitle}</p>
       <ul className="flex flex-col gap-3">
         {items.map((item) => (
-          <li key={item.clientId} className="flex flex-col gap-2">
+          <li key={item.clientId} className="flex flex-col gap-2" data-rejected={item.clientId}>
             <p className="text-md text-fg">
               {t.fill.rejectedLine(
                 item.quantity,
@@ -2575,24 +2792,59 @@ function RejectedList({
               )}
             </p>
             {item.error ? <p className="text-sm text-muted">{t.serverError(item.error)}</p> : null}
-            <div className="flex flex-wrap gap-2">
-              {item.fromWarehouse ? (
+            {asking === item.clientId ? (
+              <div className="flex flex-wrap items-center gap-2" role="group">
+                <p className="w-full text-md text-fg">{t.r2.b1.queue.removeAsk}</p>
                 <button
                   type="button"
-                  onClick={() => void onRetryDirect(item)}
-                  className="min-h-11 rounded-sm border border-line-strong bg-surface px-3 text-md text-fg"
+                  onClick={() => {
+                    setAsking(null);
+                    onRemove(item);
+                  }}
+                  className="min-h-11 rounded-sm border border-signal-line bg-surface px-3 text-md text-signal-fg"
                 >
-                  {t.fill.saveDirect}
+                  {t.r2.b1.queue.removeYes}
                 </button>
-              ) : null}
-              <button
-                type="button"
-                onClick={() => onRemove(item)}
-                className="min-h-11 px-3 text-md text-subtle hover:text-fg"
-              >
-                {t.common.remove}
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => setAsking(null)}
+                  className="min-h-11 px-3 text-md text-subtle hover:text-fg"
+                >
+                  {t.r2.b1.queue.removeNo}
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  aria-busy={busy === item.clientId}
+                  onClick={() => void run(item, onRetry)}
+                  className="min-h-11 rounded-sm border border-line-strong bg-surface px-3 text-md font-medium text-fg disabled:text-disabled"
+                >
+                  {t.r2.b1.queue.retry}
+                </button>
+                {item.fromWarehouse ? (
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    aria-busy={busy === item.clientId}
+                    onClick={() => void run(item, onRetryDirect)}
+                    className="min-h-11 rounded-sm border border-line-strong bg-surface px-3 text-md text-fg disabled:text-disabled"
+                  >
+                    {busy === item.clientId ? t.common.saving : t.fill.saveDirect}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={() => setAsking(item.clientId)}
+                  className="min-h-11 px-3 text-md text-subtle hover:text-fg disabled:text-disabled"
+                >
+                  {t.r2.b1.queue.remove}
+                </button>
+              </div>
+            )}
           </li>
         ))}
       </ul>

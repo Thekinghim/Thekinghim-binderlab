@@ -14,6 +14,11 @@ import { unstable_rethrow } from "next/navigation";
 import { ZodError } from "zod";
 
 import { AuthorizationError } from "@/server/access";
+import {
+  markAwishMachinesPending,
+  recordCountForAwish,
+  undoAwishText,
+} from "@/server/awish/refill-followup";
 import { requireContextRole, revalidateAppData } from "@/server/data/core";
 import { dbErrorMessage } from "@/server/errors";
 
@@ -30,7 +35,18 @@ import { alertSchema, countSchema, refillSchema, wasteSchema } from "./_lib/sche
 import { setSlotAlertFor, SLOT_ALERT_ROLES } from "@/server/data/core/slot-alerts";
 
 export type LagerActionResult =
-  | { ok: true; data: RegisterResult; error?: undefined }
+  | {
+      ok: true;
+      data: RegisterResult;
+      error?: undefined;
+      /**
+       * Automaten vars antal ska till Awish (pushRefillsToAwish i nästa anrop, så att
+       * dialogen inte väntar på Awish). Saknas för lager och svinn.
+       */
+      awishMachineIds?: string[];
+      /** "Awish visar fortfarande 10 … – rätta facket i Awish." (räknat färre än Awish). */
+      awishNote?: string;
+    }
   | { ok: false; error: string; data?: undefined };
 
 function failure(error: unknown): { ok: false; error: string } {
@@ -50,27 +66,54 @@ async function registrar() {
   return currentViewer();
 }
 
-/** Påfyllning i en automat. Drar samma antal ur centrallagret om fromWarehouse. */
+/**
+ * Påfyllning i en automat. Drar samma antal ur centrallagret om fromWarehouse. Med
+ * `clientId` (dialogens id) blir samma påfyllning två gånger en. Automaten väntar sedan på
+ * Awish tills klienten skickat antalet (pushRefillsToAwish), eller det automatiska försöket.
+ */
 export async function registerRefill(raw: unknown): Promise<LagerActionResult> {
   try {
     const viewer = await registrar();
     const input = refillSchema.parse(raw);
     const data = await registerRefillFor(viewer, input);
+    const actor = { organizationId: viewer.organization.id, user: viewer.user };
+    await markAwishMachinesPending(actor, [input.machineId]);
     await revalidateAppData();
-    return { ok: true, data };
+    return { ok: true, data, awishMachineIds: [input.machineId] };
   } catch (error) {
     return failure(error);
   }
 }
 
-/** Inventering i en automat eller i centrallagret. */
+/**
+ * Inventering i en automat eller i centrallagret. I en automat ska antalet till Awish
+ * (räknat fler: sändningen höjer facket; räknat färre: Awish kan bara rättas för hand).
+ */
 export async function registerCount(raw: unknown): Promise<LagerActionResult> {
   try {
     const viewer = await registrar();
     const input = countSchema.parse(raw);
     const data = await registerCountFor(viewer, input);
+    if (input.location !== "machine") {
+      await revalidateAppData();
+      return { ok: true, data };
+    }
+    const actor = { organizationId: viewer.organization.id, user: viewer.user };
+    const lines = await recordCountForAwish(actor, {
+      machineId: input.machineId,
+      titleId: input.titleId,
+      previous: data.previous,
+      counted: input.counted,
+    });
+    await markAwishMachinesPending(actor, [input.machineId]);
     await revalidateAppData();
-    return { ok: true, data };
+    const awishNote = undoAwishText(lines);
+    return {
+      ok: true,
+      data,
+      awishMachineIds: [input.machineId],
+      ...(awishNote ? { awishNote } : {}),
+    };
   } catch (error) {
     return failure(error);
   }
