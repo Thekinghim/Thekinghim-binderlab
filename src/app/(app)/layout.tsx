@@ -98,6 +98,8 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   // Räknaren vid Rutt: stoppen i dagens rutt (samma laddare som Hem och Rutt, strömmar in).
   const routeCount = routeById("rutt").roles.includes(ctx.role) ? countRouteStops() : undefined;
   const [master, sync, dataStart, machineCounts] = await shellP;
+  // När synkläget lästes: sidans ögonblicksbild (ShellSyncSnapshot) vinner när den är senare.
+  const syncCheckedAt = new Date().toISOString();
   const buildId = await liveBuildId();
   const head = await headers();
   // Telefonen: ingen sidomeny i första svaret (v2.css döljer den ändå under 900 px).
@@ -136,6 +138,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         routeCount={routeCount}
         syncedAt={sync?.fetchedAt ?? sync?.syncedAt ?? undefined}
         syncState={sync?.state}
+        syncCheckedAt={syncCheckedAt}
         stores={stores}
         owners={owners}
         machines={machines}

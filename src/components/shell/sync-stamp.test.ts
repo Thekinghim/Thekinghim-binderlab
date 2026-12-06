@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { syncLabel, syncStamp } from "./sync-stamp";
+import { newerSync, syncLabel, syncStamp } from "./sync-stamp";
 
 const TZ = "Europe/Stockholm";
 // 12:00 i Stockholm (CET, UTC+1).
@@ -51,5 +51,32 @@ describe("syncLabel", () => {
     });
     expect(syncLabel(undefined, null, NOW, TZ).text).toBe("Inget hämtat än");
     expect(syncLabel("no-orders", null, NOW, TZ).text).toBe("Ansluten · inga order än");
+  });
+});
+
+describe("newerSync: skalet följer sidan efter en klientnavigering", () => {
+  const layout = {
+    syncedAt: "2026-12-06T10:58:00Z",
+    syncState: "ok" as const,
+    checkedAt: "2026-12-06T11:00:00Z",
+  };
+
+  it("en senare ögonblicksbild från sidan vinner (skalet ritas inte om vid navigering)", () => {
+    const live = {
+      syncedAt: "2026-12-06T10:58:00Z",
+      syncState: "stale" as const,
+      checkedAt: "2026-12-06T11:40:00Z",
+    };
+    expect(newerSync(layout, live)).toEqual(live);
+  });
+
+  it("en äldre ögonblicksbild ändrar inget (skalet har ritats om efter den)", () => {
+    const live = {
+      syncedAt: "2026-12-06T09:00:00Z",
+      syncState: "stale" as const,
+      checkedAt: "2026-12-06T10:00:00Z",
+    };
+    expect(newerSync(layout, live)).toEqual(layout);
+    expect(newerSync(layout, null)).toEqual(layout);
   });
 });

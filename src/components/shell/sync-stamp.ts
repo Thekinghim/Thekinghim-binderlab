@@ -59,3 +59,27 @@ export function syncLabel(
       };
   }
 }
+
+/** Synkläget som skalet visar, med när servern läste det (ISO). */
+export interface SyncSnapshot {
+  readonly syncedAt?: string;
+  readonly syncState?: SyncState;
+  /** När servern läste läget (ISO); den senaste ögonblicksbilden vinner. */
+  readonly checkedAt?: string;
+}
+
+/**
+ * Den senast lästa av skalets läge och sidans ögonblicksbild. Skalet (layouten) ritas inte om
+ * när man byter sida i appen, så utan sidans ögonblicksbild kunde chipet säga "Uppdaterad
+ * 10:58" medan sidans banner sa att Awish står still.
+ */
+export function newerSync<T extends SyncSnapshot>(shell: T, live: SyncSnapshot | null): T {
+  if (!live?.checkedAt) return shell;
+  if (shell.checkedAt && shell.checkedAt >= live.checkedAt) return shell;
+  return {
+    ...shell,
+    syncedAt: live.syncedAt,
+    syncState: live.syncState,
+    checkedAt: live.checkedAt,
+  };
+}

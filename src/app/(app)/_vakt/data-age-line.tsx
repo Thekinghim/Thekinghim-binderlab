@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { cache } from "react";
 
-import { requireViewer } from "@/server/data/core";
+import { loadSyncInfo, requireViewer } from "@/server/data/core";
 import { STOCK_CRITICAL_MINUTES, stockToneOf } from "@/analytics/watch/data-status";
 import { syncStamp } from "@/components/shell/sync-stamp";
 import { StatusGlyph } from "@/components/ui/status-tag";
+import { ShellSyncSnapshot } from "@/components/v2/shell/shell-context";
 import { loadAwishFreshnessFor } from "@/server/monitoring/watch";
 
 /**
@@ -46,20 +47,35 @@ export async function AwishFreshnessLine({ className }: { className?: string }) 
  * ägare och admin. Ingenting när allt fungerar; ett fel döljer bannern.
  */
 export async function AwishOrdersBanner({ className }: { className?: string }) {
-  const f = await loadAwishFreshness().catch(() => null);
-  if (!f?.banner) return null;
+  const [f, sync] = await Promise.all([
+    loadAwishFreshness().catch(() => null),
+    loadSyncInfo().catch(() => null),
+  ]);
+  // Skalet (sidhuvudet, chipet, punkten på Mer) ritas inte om när man byter sida i appen: samma
+  // läsning som bannern går dit, så att de aldrig säger olika saker på samma skärm.
+  const snapshot = sync ? (
+    <ShellSyncSnapshot
+      syncedAt={(sync.fetchedAt ?? sync.syncedAt) || undefined}
+      syncState={sync.state}
+      checkedAt={new Date().toISOString()}
+    />
+  ) : null;
+  if (!f?.banner) return snapshot;
   return (
-    <p className={className} data-awish-banner>
-      <Link
-        prefetch={false}
-        href="/datakallor#ladda-upp"
-        role="alert"
-        className="inline-flex min-h-11 w-full items-center gap-2.5 rounded-sm border border-signal-line bg-surface px-4 py-2.5 text-base text-fg hover:bg-hover"
-      >
-        <span aria-hidden className="inline-block size-2 shrink-0 bg-signal" />
-        {f.banner}
-      </Link>
-    </p>
+    <>
+      {snapshot}
+      <p className={className} data-awish-banner>
+        <Link
+          prefetch={false}
+          href="/datakallor#ladda-upp"
+          role="alert"
+          className="inline-flex min-h-11 w-full items-center gap-2.5 rounded-sm border border-signal-line bg-surface px-4 py-2.5 text-base text-fg hover:bg-hover"
+        >
+          <span aria-hidden className="inline-block size-2 shrink-0 bg-signal" />
+          {f.banner}
+        </Link>
+      </p>
+    </>
   );
 }
 

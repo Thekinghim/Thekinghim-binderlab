@@ -51,6 +51,7 @@ export function AppFrame({
   routeCount,
   syncedAt,
   syncState,
+  syncCheckedAt,
   stores,
   owners = [],
   machines,
@@ -69,6 +70,8 @@ export function AppFrame({
   routeCount?: TodoCountSource;
   syncedAt?: string;
   syncState?: SyncState;
+  /** När servern läste synkläget (ISO). */
+  syncCheckedAt?: string;
   stores: ShellStore[];
   /** Butiksägare med flera butiker: val i filtret (?agare=). */
   owners?: ShellOwner[];
@@ -135,6 +138,7 @@ export function AppFrame({
           routeCount={routeCount}
           syncedAt={syncedAt}
           syncState={syncState}
+          syncCheckedAt={syncCheckedAt}
           stores={stores}
           machines={machines}
           earliest={earliest}
