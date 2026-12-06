@@ -1133,6 +1133,109 @@ describe("Vndys varunamn: automatisk titel och Att göra", () => {
     expect((await products()).p_151).toEqual(["151 Booster", "manual"]);
     expect(await loadVndyUnmatchedFor(v)).toBe(1);
   });
+
+  it("Koppla inte: en fel automatisk titel kommer inte tillbaka och räknas inte i Att göra", async () => {
+    const v = await st.viewer();
+    expect((await products()).p_pe).toEqual(["Prismatic Evolution", "auto"]);
+    const none = await mapVndyProductFor(
+      v,
+      { productId: "p_pe", titleId: "none" },
+      { serviceDb: db() },
+    );
+    expect(none).toEqual({ titleId: null, retitled: 0, ignored: true });
+    expect((await st.poll()).ok).toBe(true);
+    expect((await products()).p_pe).toEqual([null, "none"]);
+    // p_etb är kvar; p_pe räknas inte.
+    expect(await loadVndyUnmatchedFor(v)).toBe(1);
+    // ETB: inte ett pack (Koppla inte) – raden försvinner.
+    await mapVndyProductFor(v, { productId: "p_etb", titleId: "none" }, { serviceDb: db() });
+    expect(await loadVndyUnmatchedFor(v)).toBe(0);
+    const panel = await loadVndyPanelFor(v);
+    expect(panel.source?.products.find((p) => p.productId === "p_etb")).toMatchObject({
+      titleId: null,
+      match: "none",
+      inLane: true,
+    });
+    // "Ingen titel än" (null): tillbaka till automatiskt på namnet.
+    await mapVndyProductFor(v, { productId: "p_pe", titleId: null }, { serviceDb: db() });
+    expect((await products()).p_pe).toEqual([null, null]);
+    expect((await st.poll()).ok).toBe(true);
+    expect((await products()).p_pe).toEqual(["Prismatic Evolution", "auto"]);
+    // Databasen tillåter inte 'none' med en titel.
+    await expect(
+      db().execute(
+        sql`update public.vndy_products set match = 'none'
+            where data_source_id = ${st.sourceId}::uuid and product_id = 'p_pe'`,
+      ),
+    ).rejects.toThrow();
+  });
+
+  it("arkiverad datakälla, arkiverad eller frånkopplad automat: ingen rad på Att göra", async () => {
+    const v = await st.viewer();
+    await mapVndyProductFor(v, { productId: "p_etb", titleId: null }, { serviceDb: db() });
+    expect(await loadVndyUnmatchedFor(v)).toBe(1);
+    const inLane = async () =>
+      (await loadVndyPanelFor(v)).source?.products.find((p) => p.productId === "p_etb")?.inLane;
+    expect(await inLane()).toBe(true);
+
+    await db().execute(
+      sql`update public.machines set archived_at = now() where id = ${st.machineId}::uuid`,
+    );
+    expect(await loadVndyUnmatchedFor(v)).toBe(0);
+    expect(await inLane()).toBe(false);
+    await db().execute(
+      sql`update public.machines set archived_at = null where id = ${st.machineId}::uuid`,
+    );
+    expect(await loadVndyUnmatchedFor(v)).toBe(1);
+
+    await db().execute(
+      sql`update public.source_machines set machine_id = null
+          where data_source_id = ${st.sourceId}::uuid and external_id = 'vm_match'`,
+    );
+    expect(await loadVndyUnmatchedFor(v)).toBe(0);
+    await db().execute(
+      sql`update public.source_machines set machine_id = ${st.machineId}::uuid
+          where data_source_id = ${st.sourceId}::uuid and external_id = 'vm_match'`,
+    );
+    expect(await loadVndyUnmatchedFor(v)).toBe(1);
+
+    await db().execute(
+      sql`update public.data_sources set archived_at = now() where id = ${st.sourceId}::uuid`,
+    );
+    expect(await loadVndyUnmatchedFor(v)).toBe(0);
+    await db().execute(
+      sql`update public.data_sources set archived_at = null where id = ${st.sourceId}::uuid`,
+    );
+    expect(await loadVndyUnmatchedFor(v)).toBe(1);
+  });
+
+  it("RLS: påfyllaren läser inga fack eller varor (Att göra-raden bygger på RLS)", async () => {
+    const refiller = await createMember(st.orgId, "refiller");
+    const seen = await asUser(refiller, async (tx) => ({
+      lanes: Array.from(
+        await tx.execute(
+          sql`select 1 from public.vndy_lanes where organization_id = ${st.orgId}::uuid`,
+        ),
+      ).length,
+      products: Array.from(
+        await tx.execute(
+          sql`select 1 from public.vndy_products where organization_id = ${st.orgId}::uuid`,
+        ),
+      ).length,
+    }));
+    expect(seen).toEqual({ lanes: 0, products: 0 });
+    // Ägaren ser dem (frågan är inte tom av andra skäl).
+    const owner = await asUser(
+      st.owner,
+      async (tx) =>
+        Array.from(
+          await tx.execute(
+            sql`select 1 from public.vndy_lanes where organization_id = ${st.orgId}::uuid`,
+          ),
+        ).length,
+    );
+    expect(owner).toBeGreaterThan(0);
+  });
 });
 
 describe("Vndy i en demo", () => {

@@ -30,6 +30,12 @@ function Row({ status, children }: { status: Status; children: React.ReactNode }
 
 const NEW_TITLE = "__ny";
 const NO_TITLE = "";
+const IGNORE = "__koppla-inte";
+
+/** Varan saknar titel och ägaren har inte valt "Koppla inte". */
+function needsTitle(p: VndyProductPanel): boolean {
+  return !p.titleId && p.match !== "none";
+}
 
 function machineStatus(m: VndyMachinePanel): Status {
   if (m.connected === false) return "offline";
@@ -96,24 +102,28 @@ function ProductRow({
   p: VndyProductPanel;
   titles: ReadonlyArray<{ id: string; name: string }>;
   disabled: boolean;
-  onMap: (productId: string, titleId: string | null | "new") => void;
+  onMap: (productId: string, titleId: string | null | "new" | "none") => void;
 }) {
   const label = `${p.name ?? p.productId}${p.priceOre !== null ? ` · ${kr(p.priceOre)}` : ""}`;
-  const hint = !p.titleId
-    ? [
-        "Ingen titel",
-        p.inLane ? "ligger i ett fack (räknas inte i saldot)" : null,
-        p.untitledOrders > 0
-          ? `${plural(p.untitledOrders, "köp väntar", "köp väntar")} på titeln`
-          : null,
-      ]
-        .filter(Boolean)
-        .join(" · ") + " – välj en"
-    : p.match === "manual"
-      ? "Vald av er"
-      : "Automatiskt på namnet – välj en annan om den är fel";
+  const hint =
+    p.match === "none"
+      ? "Kopplas inte (ingen titel, räknas inte i saldot eller i Att göra)"
+      : !p.titleId
+        ? [
+            "Ingen titel",
+            p.inLane ? "ligger i ett fack (räknas inte i saldot)" : null,
+            p.untitledOrders > 0
+              ? `${plural(p.untitledOrders, "köp väntar", "köp väntar")} på titeln`
+              : null,
+          ]
+            .filter(Boolean)
+            .join(" · ") + " – välj en"
+        : p.match === "manual"
+          ? "Vald av er"
+          : "Automatiskt på namnet – välj en annan, eller ”Koppla inte” om den är fel";
   const options = [
-    { value: NO_TITLE, label: "Ingen titel (koppla på namnet)" },
+    { value: NO_TITLE, label: "Ingen titel än (koppla automatiskt på namnet)" },
+    { value: IGNORE, label: "Koppla inte (fel titel, eller inte ett kort)" },
     ...(p.name ? [{ value: NEW_TITLE, label: `Ny titel: ${p.name}` }] : []),
     ...titles.map((t) => ({ value: t.id, label: t.name })),
   ];
@@ -122,11 +132,14 @@ function ProductRow({
       label={label}
       hint={hint}
       options={options}
-      value={p.titleId ?? NO_TITLE}
+      value={p.match === "none" ? IGNORE : (p.titleId ?? NO_TITLE)}
       disabled={disabled}
       onChange={(e) => {
         const v = e.target.value;
-        onMap(p.productId, v === NO_TITLE ? null : v === NEW_TITLE ? "new" : v);
+        onMap(
+          p.productId,
+          v === NO_TITLE ? null : v === IGNORE ? "none" : v === NEW_TITLE ? "new" : v,
+        );
       }}
     />
   );
@@ -155,6 +168,10 @@ export function VndyCard({
   const [pending, start] = useTransition();
   const [busy, setBusy] = useState<string | null>(null);
   const [token, setToken] = useState("");
+  // Listan öppnas när en vara saknar titel, men stängs inte av sig själv när den sista får en.
+  const [productsOpen, setProductsOpen] = useState(
+    () => data.source?.products.some(needsTitle) ?? false,
+  );
 
   if (demo) {
     return (
@@ -195,7 +212,17 @@ export function VndyCard({
       : source?.lastOkAt
         ? "ok"
         : "neutral";
-  const unmappedProducts = source?.products.filter((p) => !p.titleId).length ?? 0;
+  const unmappedProducts = source?.products.filter(needsTitle).length ?? 0;
+  // Samma tal som Att göra: varor utan titel i facken i kopplade automater.
+  const unmappedInLanes = source?.products.filter((p) => needsTitle(p) && p.inLane).length ?? 0;
+  const unmappedSummary =
+    unmappedInLanes > 0
+      ? ` · ${formatInt(unmappedInLanes)} i facken utan titel${
+          unmappedProducts > unmappedInLanes ? ` (${formatInt(unmappedProducts)} totalt)` : ""
+        }`
+      : unmappedProducts > 0
+        ? ` · ${formatInt(unmappedProducts)} utan titel`
+        : "";
 
   return (
     <Panel className="flex flex-col gap-4" id="vndy">
@@ -354,16 +381,23 @@ export function VndyCard({
       {newMachines}
 
       {source && source.products.length > 0 ? (
-        <details className="flex flex-col gap-2" open={unmappedProducts > 0} id="vndy-varor">
+        <details
+          className="flex flex-col gap-2"
+          open={productsOpen}
+          onToggle={(e) => setProductsOpen(e.currentTarget.open)}
+          id="vndy-varor"
+        >
           <summary className="cursor-pointer text-sm text-muted hover:text-fg">
             Varor och titlar
-            {unmappedProducts > 0 ? ` · ${formatInt(unmappedProducts)} utan titel` : ""}
+            {unmappedSummary}
           </summary>
           <p className="mt-2 text-xs text-subtle">
             Varorna kopplas automatiskt till titeln med samma namn, också utan ”Booster Pack” och
             med små stavfel när bara en titel passar (bundle, ETB och tin kopplas aldrig). Välj
             titel för varorna som saknar en; köpen för varan får titeln (inte i stängda månader) och
-            facken räknas i saldot.
+            facken räknas i saldot. Är en automatisk titel fel, eller är varan inte ett kort
+            (dryck), välj ”Koppla inte”: då kopplas den aldrig automatiskt och syns inte i Att göra.
+            Köp som redan fått titeln behåller den.
           </p>
           <div className="mt-2 flex flex-col gap-3">
             {source.products.map((p) => (
@@ -378,8 +412,9 @@ export function VndyCard({
                     if (!r.ok) return { ok: false, message: r.error };
                     return {
                       ok: true,
-                      message:
-                        r.data.titleId === null
+                      message: r.data.ignored
+                        ? "Sparat. Varan kopplas inte."
+                        : r.data.titleId === null
                           ? "Kopplingen borttagen. Varan kopplas på namnet igen."
                           : r.data.retitled > 0
                             ? `Sparat. ${plural(r.data.retitled, "order fick", "order fick")} titeln.`

@@ -6,7 +6,13 @@
 
 import { describe, expect, it } from "vitest";
 
-import { levenshtein, matchVndyProductName, vndyNameKey, type VndyTitleCandidate } from "./match";
+import {
+  levenshtein,
+  matchVndyProductName,
+  nearByWords,
+  vndyNameKey,
+  type VndyTitleCandidate,
+} from "./match";
 
 const TITLE_NAMES = [
   "30th Celebration",
@@ -194,5 +200,89 @@ describe("matchVndyProductName: Vndys katalog mot titlarna", () => {
       { titleId: "bundle", names: ["Surging Sparks Booster Bundle"] },
     ];
     expect(match("Surging Sparks Booster", titles)).toBeNull();
+  });
+});
+
+describe("granskningens rättningar", () => {
+  it("två språk i namnet ger ingen titel", () => {
+    const titles: VndyTitleCandidate[] = [
+      { titleId: "en", names: ["Surging Sparks"] },
+      { titleId: "jp", names: ["Surging Sparks Japanese"] },
+      { titleId: "cn", names: ["Surging Sparks Chinese"] },
+    ];
+    expect(vndyNameKey("Surging Sparks Booster Japanska Chinese").langConflict).toBe(true);
+    expect(match("Surging Sparks Booster Japanska Chinese", titles)).toBeNull();
+    expect(match("Surging Sparks Booster Japanese Chinese", titles)).toBeNull();
+    expect(match("Surging Sparks Booster Japanska", titles)).toBe("jp");
+    expect(match("Surging Sparks Booster Kinesisk", titles)).toBe("cn");
+    // Samma språk två gånger är inget problem.
+    expect(match("Surging Sparks JP Booster Japanska", titles)).toBe("jp");
+  });
+
+  it("ett extra ord med en bokstav kopplas aldrig (V, X)", () => {
+    expect(match("Paldean Fates V Booster")).toBeNull();
+    expect(match("Paldean Fates X Booster")).toBeNull();
+    const xy: VndyTitleCandidate[] = [{ titleId: "x", names: ["Pokemon X"] }];
+    expect(match("Pokemon Y Booster", xy)).toBeNull();
+    expect(match("Pokemon X Booster", xy)).toBe("x");
+  });
+
+  it("stavfel jämförs ord för ord", () => {
+    expect(nearByWords("destined rival", "destin rival")).toBe(true);
+    expect(nearByWords("paldean fates v", "paldean fates")).toBe(false);
+    expect(nearByWords("pokemon y", "pokemon x")).toBe(false);
+    expect(nearByWords("stellar crowd", "stellar crown")).toBe(true);
+    // Fel i två ord, tre totalt: för mycket.
+    expect(nearByWords("paldaen faets", "paldean fates")).toBe(false);
+    // Ett kort ord (under sex tecken) tål ett fel, inte två.
+    expect(nearByWords("surging sprak", "surging spark")).toBe(false);
+    expect(nearByWords("surging sparc", "surging spark")).toBe(true);
+    expect(match("Paldean Gates Booster")).toBe("Paldean Fates");
+  });
+
+  it("ordningstal är inte flera pack, men 10st och 3 st är det", () => {
+    expect(vndyNameKey("1st Edition Booster").multi).toBe(false);
+    expect(vndyNameKey("21st Anniversary Booster").multi).toBe(false);
+    expect(vndyNameKey("Booster 10st").multi).toBe(true);
+    expect(vndyNameKey("Booster 11st").multi).toBe(true);
+    expect(vndyNameKey("Booster 3 st").multi).toBe(true);
+    expect(vndyNameKey("Booster 3-st").multi).toBe(true);
+    expect(match("1st Edition Booster", [{ titleId: "e", names: ["1st Edition"] }])).toBe("e");
+  });
+
+  it("kr och en är vanliga ord, inte språk", () => {
+    expect(vndyNameKey("Surging Sparks 59 kr")).toMatchObject({
+      lang: "",
+      key: "surging sparks 59 kr",
+    });
+    expect(vndyNameKey("En Surging Sparks").lang).toBe("");
+    expect(match("Surging Sparks Booster Kr")).toBeNull();
+  });
+
+  it("plural packs och boosterpacks tas inte bort (kan vara flera pack)", () => {
+    expect(vndyNameKey("Paldean Fates Packs").key).toBe("paldean fates packs");
+    expect(vndyNameKey("Paldean Fates Boosterpacks").key).toBe("paldean fates boosterpacks");
+    expect(match("Paldean Fates Packs")).toBeNull();
+    expect(match("Paldean Fates Boosterpacks")).toBeNull();
+  });
+
+  it("accenter tas bara bort på latinska bokstäver (kana ändras inte)", () => {
+    expect(vndyNameKey("Pokémon 151").key).toBe("pokemon 151");
+    expect(vndyNameKey("ポケモンカード").key).toBe("ポケモンカード");
+    const kana: VndyTitleCandidate[] = [{ titleId: "ho", names: ["ホケモンカード"] }];
+    expect(match("ポケモンカード", kana)).toBeNull();
+  });
+
+  it("språket i titelns serie gäller när namnet inte har något", () => {
+    const titles: VndyTitleCandidate[] = [
+      { titleId: "jp", names: ["Terastal Festival"], series: "Japanska" },
+    ];
+    expect(match("Terastal Festival Booster", titles)).toBeNull();
+    expect(match("Terastal Festival Booster JP", titles)).toBe("jp");
+    // Språket i namnet går före serien.
+    const both: VndyTitleCandidate[] = [
+      { titleId: "en", names: ["Terastal Festival"], series: "Scarlet & Violet" },
+    ];
+    expect(match("Terastal Festival Booster", both)).toBe("en");
   });
 });

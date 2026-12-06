@@ -237,6 +237,9 @@ async function autoMatchProducts(
           from input i
           left join public.title_aliases a
             on a.organization_id = ${org}::uuid and a.alias_normalized = i.normalized
+           and exists (select 1 from public.titles ta
+                       where ta.organization_id = a.organization_id and ta.id = a.title_id
+                         and ta.archived_at is null and ta.merged_into_id is null)
           left join public.titles t
             on a.title_id is null and t.organization_id = ${org}::uuid
            and t.archived_at is null and t.merged_into_id is null
@@ -262,9 +265,9 @@ async function autoMatchProducts(
   if (open.length === 0) return matched;
   // Aktiva titlar med namn och alias (ett alias till en arkiverad eller sammanslagen titel
   // räknas inte: den titeln ska inte få nya kopplingar).
-  const candidates = await query<{ title_id: string; names: string[] }>(
+  const candidates = await query<{ title_id: string; names: string[]; series: string | null }>(
     tx,
-    sql`select t.id::text as title_id,
+    sql`select t.id::text as title_id, t.series,
                array_prepend(t.name, coalesce(array_agg(a.alias order by a.alias)
                                                filter (where a.alias is not null), '{}')) as names
         from public.titles t
@@ -272,12 +275,13 @@ async function autoMatchProducts(
           on a.organization_id = t.organization_id and a.title_id = t.id
         where t.organization_id = ${org}::uuid and t.archived_at is null
           and t.merged_into_id is null
-        group by t.id, t.name`,
+        group by t.id, t.name, t.series`,
   );
   if (candidates.length === 0) return matched;
   const titles: VndyTitleCandidate[] = candidates.map((c) => ({
     titleId: c.title_id,
     names: c.names,
+    series: c.series,
   }));
   const fuzzy = open.flatMap((p) => {
     const titleId = matchVndyProductName(p.name, titles);

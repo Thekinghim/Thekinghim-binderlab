@@ -51,8 +51,16 @@ export const saveVndyTokenSchema = z.object({
 
 export const mapVndyProductSchema = z.object({
   productId: z.string().trim().min(1).max(200),
-  /** En titel, "new" (ny titel med varans namn) eller null (ta bort kopplingen). */
-  titleId: z.union([z.string().uuid("Välj en titel."), z.literal("new"), z.null()]),
+  /**
+   * En titel, "new" (ny titel med varans namn), "none" (koppla inte: ingen titel, kopplas
+   * aldrig automatiskt och räknas inte i Att göra) eller null (ingen titel, koppla på namnet).
+   */
+  titleId: z.union([
+    z.string().uuid("Välj en titel."),
+    z.literal("new"),
+    z.literal("none"),
+    z.null(),
+  ]),
 });
 
 export interface VndyDeps {
@@ -119,7 +127,8 @@ export interface VndyProductPanel {
   readonly priceOre: number | null;
   readonly titleId: string | null;
   readonly titleName: string | null;
-  readonly match: "auto" | "manual" | null;
+  /** none = ägaren valde att inte koppla varan (ingen titel, inte ett kort). */
+  readonly match: "auto" | "manual" | "none" | null;
   /** Order från Vndy utan titel (väntar på kopplingen). */
   readonly untitledOrders: number;
   /** Varan ligger i ett fack (inte dolt) i en kopplad automat: utan titel räknas facket inte. */
@@ -276,13 +285,16 @@ export async function loadVndyPanelFor(
                  exists (select 1 from public.vndy_lanes l
                    join public.source_machines sm
                      on sm.organization_id = l.organization_id and sm.id = l.source_machine_id
+                   join public.machines m
+                     on m.organization_id = sm.organization_id and m.id = sm.machine_id
+                    and m.archived_at is null
                    where l.organization_id = p.organization_id and l.data_source_id = p.data_source_id
                      and l.product_id = p.product_id and not l.hidden
                      and sm.machine_id is not null) as in_lane
           from public.vndy_products p
           left join public.titles t on t.organization_id = p.organization_id and t.id = p.title_id
           where p.organization_id = ${org}::uuid and p.data_source_id = ${id}::uuid
-          order by (p.title_id is null) desc, in_lane desc, lower(coalesce(p.name, p.product_id))`,
+          order by (p.title_id is null and p.match is distinct from 'none') desc, in_lane desc, lower(coalesce(p.name, p.product_id))`,
     );
     const products: VndyProductPanel[] = productRows.map((r) => ({
       productId: String(r.product_id),
@@ -290,7 +302,7 @@ export async function loadVndyPanelFor(
       priceOre: r.price_ore === null ? null : Number(r.price_ore),
       titleId: str(r.title_id),
       titleName: str(r.title_name),
-      match: r.match === "auto" || r.match === "manual" ? r.match : null,
+      match: r.match === "auto" || r.match === "manual" || r.match === "none" ? r.match : null,
       untitledOrders: Number(r.untitled ?? 0),
       inLane: r.in_lane === true,
     }));
@@ -402,14 +414,16 @@ export async function pollVndyNowFor(viewer: Viewer, deps: VndyDeps = {}): Promi
 
 /**
  * Ägarens val för en vara: en titel (kopplingen blir "manual" och följer inte namnet), en ny
- * titel med varans namn, eller ingen (tillbaka till automatiskt på namnet). Orderna för varan
- * får titeln, utom i stängda månader. Svarar antalet order som fick titeln.
+ * titel med varans namn, "koppla inte" (match = 'none': ingen titel och ingen automatisk
+ * koppling igen, t.ex. en fel automatisk koppling eller en dryck) eller ingen (null: tillbaka
+ * till automatiskt på namnet). Orderna för varan får titeln, utom i stängda månader; order som
+ * redan fått en titel behåller den när kopplingen tas bort. Svarar antalet order som fick titeln.
  */
 export async function mapVndyProductFor(
   viewer: Viewer,
   input: z.infer<typeof mapVndyProductSchema>,
   deps: VndyDeps = {},
-): Promise<{ titleId: string | null; retitled: number }> {
+): Promise<{ titleId: string | null; retitled: number; ignored: boolean }> {
   await requireVndyOperator(viewer);
   const org = viewer.organization.id;
   const sourceId = await operatorSourceId(viewer);
@@ -447,7 +461,7 @@ export async function mapVndyProductFor(
         if (!existing) throw new VndySetupError("Titeln kunde inte skapas. Välj en i listan.");
         titleId = existing.id;
       }
-    } else if (input.titleId) {
+    } else if (input.titleId && input.titleId !== "none") {
       const [title] = await query<{ id: string }>(
         tx,
         sql`select id::text as id from public.titles
@@ -461,7 +475,7 @@ export async function mapVndyProductFor(
     await tx.execute(
       sql`update public.vndy_products
           set title_id = ${titleId}::uuid,
-              match = ${titleId === null ? null : "manual"}
+              match = ${titleId !== null ? "manual" : input.titleId === "none" ? "none" : null}
           where organization_id = ${org}::uuid and data_source_id = ${sourceId}::uuid
             and product_id = ${input.productId}`,
     );
@@ -475,6 +489,6 @@ export async function mapVndyProductFor(
             titleId,
             override: true,
           });
-    return { titleId, retitled };
+    return { titleId, retitled, ignored: titleId === null && input.titleId === "none" };
   });
 }

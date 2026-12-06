@@ -3,7 +3,9 @@
 /**
  * Server actions för kortet "Vndy" under Datakällor: spara token, testa anslutningen, hämta
  * nu och koppla en vara till en titel. Bara ägare och admin (både här och i tjänsten), aldrig
- * i en demo. Ett lyckat anrop som ändrar siffror räknar om sidorna (revalidateSettlementData).
+ * i en demo. Ett lyckat anrop som ändrar siffror räknar om sidorna (revalidateSettlementData);
+ * en koppling gör det alltid, också utan köp, eftersom Att göra och Hem räknar varorna utan
+ * titel i facken.
  */
 
 import { unstable_rethrow } from "next/navigation";
@@ -102,12 +104,12 @@ export async function pollVndyNow(): Promise<
 
 export async function mapVndyProduct(
   raw: unknown,
-): Promise<ActionResult<{ titleId: string | null; retitled: number }>> {
+): Promise<ActionResult<{ titleId: string | null; retitled: number; ignored: boolean }>> {
   try {
     const viewer = await operator();
     const input = mapVndyProductSchema.parse(raw);
     const data = await mapVndyProductFor(viewer, input);
-    if (data.retitled > 0) await revalidateSettlementData();
+    await revalidateSettlementData();
     return { ok: true, data };
   } catch (error) {
     return failure(error);

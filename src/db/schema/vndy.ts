@@ -33,7 +33,7 @@ export const vndyProducts = pgTable("vndy_products", {
   priceOre: bigint("price_ore", { mode: "number" }),
   titleId: uuid("title_id"),
   /** auto (samma namn som en titel/alias) eller manual (vald av ägaren); null = ingen titel. */
-  match: text("match").$type<"auto" | "manual">(),
+  match: text("match").$type<"auto" | "manual" | "none">(),
   lastSeenAt: ts("last_seen_at").notNull().defaultNow(),
   ...stamps(),
 });
