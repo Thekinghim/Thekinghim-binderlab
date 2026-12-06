@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  AWISH_PUSH_AUTO_RETRY_HOURS,
   awishErrorText,
   awishFreshnessText,
   awishLines,
@@ -297,5 +298,69 @@ describe("automater som inte läses fast lagret fungerar", () => {
 describe("429 från webbpanelen", () => {
   it("på enkel svenska", () => {
     expect(awishErrorText("rate_limited")).toBe("Awish tar inte emot fler anrop just nu");
+  });
+});
+
+describe("påfyllningar som Binderlab har slutat försöka med (äldre än ett dygn)", () => {
+  it("raden byter nyckel och säger att Binderlab har slutat försöka", () => {
+    const day = AWISH_PUSH_AUTO_RETRY_HOURS * 60;
+    const [line] = awishLines(
+      facts([], { pendingMachines: 1, oldestAt: ago(day + 1), pendingSince: [ago(day + 1)] }),
+      NOW,
+      when,
+    );
+    expect(line).toMatchObject({
+      key: "awish:push-stopped",
+      level: "critical",
+      title: "Påfyllningen i en automat har inte nått Awish på över ett dygn",
+      href: "/fyll-pa",
+    });
+    expect(line!.detail).toContain("Binderlab har slutat försöka själv");
+    expect(line!.detail).not.toContain("försöker igen själv");
+  });
+
+  it("strax under ett dygn: den vanliga raden, som lovar nya försök", () => {
+    const [line] = awishLines(
+      facts([], { pendingMachines: 1, oldestAt: ago(23 * 60), pendingSince: [ago(23 * 60)] }),
+      NOW,
+      when,
+    );
+    expect(line?.key).toBe("awish:push");
+    expect(line!.detail).toContain("Binderlab försöker igen själv");
+  });
+
+  it("några stoppade och några som fortfarande försöks: båda delarna sägs", () => {
+    const lines = awishLines(
+      facts([], {
+        pendingMachines: 3,
+        oldestAt: ago(30 * 60),
+        pendingSince: [ago(30 * 60), ago(26 * 60), ago(90)],
+      }),
+      NOW,
+      when,
+    );
+    expect(lines.map((l) => l.key)).toEqual(["awish:push-stopped"]);
+    expect(lines[0]!.title).toBe(
+      "Påfyllningarna i 2 automater har inte nått Awish på över ett dygn",
+    );
+    expect(lines[0]!.detail).toContain("En automat till väntar kortare tid");
+  });
+});
+
+describe("påfyllningar som aldrig skickas till Awish (inte kopplad, sändningen avstängd)", () => {
+  it("senaste dygnet: en varning till ägaren", () => {
+    const [line] = awishLines({ ...facts([]), manualAt: [ago(30)] }, NOW, when);
+    expect(line).toMatchObject({
+      key: "awish:manual",
+      level: "warning",
+      title: "Påfyllningen i en automat nådde inte Awish",
+    });
+    expect(line!.detail).toContain("Skriv antalet i Awish");
+    const [two] = awishLines({ ...facts([]), manualAt: [ago(30), ago(600)] }, NOW, when);
+    expect(two!.title).toBe("Påfyllningarna i 2 automater nådde inte Awish");
+  });
+
+  it("äldre än ett dygn: ingen rad", () => {
+    expect(awishLines({ ...facts([]), manualAt: [ago(25 * 60)] }, NOW, when)).toEqual([]);
   });
 });

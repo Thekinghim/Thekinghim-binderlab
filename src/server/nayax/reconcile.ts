@@ -851,7 +851,10 @@ export const NAYAX_FRESH_MS = 10 * 60_000;
 
 /**
  * Täcker Nayax automaten just nu? Då skapas inga preliminära order från saldot: köpen kommer
- * från Nayax (en minskning utan köp blir en vanlig inventering).
+ * från Nayax (en minskning utan köp blir en vanlig inventering). Per automat: automatens köp
+ * hämtades inom NAYAX_FRESH_MS (config.nayax.<lynx|login>.fetchedAt, lynx-sync.ts), eller hela
+ * källan hämtades (lastOkAt). En körning som tidsgränsen kortade täcker alltså de automater
+ * den hann med, och bara dem.
  */
 export async function nayaxCoversMachine(
   tx: Tx,
@@ -869,11 +872,15 @@ export async function nayaxCoversMachine(
             and ds.archived_at is null and ds.status <> 'paused'
             and (
               (ds.secret_ref is not null
-               and (ds.config #>> '{nayax,lynx,lastOkAt}')::timestamptz
+               and greatest(
+                     (ds.config #>> '{nayax,lynx,lastOkAt}')::timestamptz,
+                     (ds.config #> '{nayax,lynx,fetchedAt}' ->> sm.external_id)::timestamptz)
                    >= ${at.toISOString()}::timestamptz - ${`${NAYAX_FRESH_MS / 1000} seconds`}::interval)
               -- Nayax-inloggningen (login-sync.ts), så länge den inte är stoppad.
               or (coalesce(ds.config #>> '{nayax,login,halted}', 'false') = 'false'
-                  and (ds.config #>> '{nayax,login,lastOkAt}')::timestamptz
+                  and greatest(
+                        (ds.config #>> '{nayax,login,lastOkAt}')::timestamptz,
+                        (ds.config #> '{nayax,login,fetchedAt}' ->> sm.external_id)::timestamptz)
                       >= ${at.toISOString()}::timestamptz - ${`${NAYAX_FRESH_MS / 1000} seconds`}::interval)
             )
         ) as ok`,

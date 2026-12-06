@@ -6,8 +6,9 @@
  *                            när inget schemalagt jobb körs.
  *   syncWatchAlerts(db, …)   samma rader som larm (public.alerts, nyckel `watch:<rad>`):
  *                            skapas när raden finns, stängs när den är borta. Anropas av de
- *                            jobb som går (Awish-synken var femte minut, larmjobbet varje
- *                            dygn), så ett jobb som har stannat larmas av ett annat.
+ *                            jobb som går (Awish-synken var femte minut, vakten var 15:e
+ *                            minut från GitHub Actions, larmjobbet varje dygn), så ett jobb
+ *                            som har stannat larmas av ett annat.
  *
  * Läses som systemroll med organisationen ur en kontrollerad session eller ett systemjobb,
  * aldrig ur indata: vem som nås av larm kräver andras prenumerationer och enheter, som
@@ -21,6 +22,7 @@ import { sql } from "drizzle-orm";
 import { cache } from "react";
 
 import {
+  AWISH_CRON_MAX_FAILURES,
   AWISH_WATCH_KEYS,
   awishFreshnessText,
   awishStatusLines,
@@ -36,6 +38,8 @@ import {
   type ChannelsWorking,
   type CronAnswer,
   type MachineAge,
+  type NayaxChannelFacts,
+  type NayaxSourceFacts,
   type ReachMember,
   type SyncSourceFacts,
   type WatchFacts,
@@ -116,36 +120,126 @@ export async function loadSyncFacts(db: Db, orgId: string): Promise<SyncSourceFa
 }
 
 /**
- * Senaste anropet från pg_cron till jobbet och svaret (private.cron_calls). Bara anrop som
- * är äldre än tolv minuter: ett anrop får ta fem minuter, och svaret läses vid nästa tick.
- * null utan tabellen eller utan anrop (lokalt och i tester finns inget pg_cron).
+ * De senaste anropen från pg_cron till jobbet och svaren (private.cron_calls), nyast först.
+ * Bara anrop som är äldre än tolv minuter (ett anrop får ta fem minuter, och svaret läses vid
+ * nästa tick), och anrop som aldrig gick iväg (adress eller hemlighet saknas: raden har
+ * felet direkt, 20270105004100_b4_cron_call_orsak.sql). Tomt utan tabellen eller utan anrop
+ * (lokalt och i tester finns inget pg_cron).
  */
-export async function loadCronAnswer(db: Db, job: string): Promise<CronAnswer | null> {
+export async function loadCronAnswers(db: Db, job: string, limit: number): Promise<CronAnswer[]> {
   return safely(
     "schemats svar",
     async () => {
       const [exists] = Array.from(
         await db.execute(sql`select to_regclass('private.cron_calls') is not null as ok`),
       ) as { ok: boolean }[];
-      if (!exists?.ok) return null;
-      const [row] = Array.from(
+      if (!exists?.ok) return [];
+      const found = Array.from(
         await db.execute(
-          sql`select called_at, status_code, coalesce(timed_out, false) as timed_out
+          sql`select called_at, status_code, coalesce(timed_out, false) as timed_out,
+                     request_id is not null as sent, error
               from private.cron_calls
-              where job = ${job} and called_at < now() - interval '12 minutes'
-              order by called_at desc limit 1`,
+              where job = ${job}
+                and (called_at < now() - interval '12 minutes'
+                     or (request_id is null and error is not null))
+              order by called_at desc, id desc limit ${limit}`,
         ),
-      ) as { called_at: unknown; status_code: number | null; timed_out: boolean }[];
-      const calledAt = row ? iso(row.called_at) : null;
-      if (!row || !calledAt) return null;
-      return {
-        calledAt,
-        statusCode: row.status_code === null ? null : Number(row.status_code),
-        timedOut: Boolean(row.timed_out),
-      };
+      ) as {
+        called_at: unknown;
+        status_code: number | null;
+        timed_out: boolean;
+        sent: boolean;
+        error: string | null;
+      }[];
+      return found.flatMap((row) => {
+        const calledAt = iso(row.called_at);
+        if (!calledAt) return [];
+        return [
+          {
+            calledAt,
+            statusCode: row.status_code === null ? null : Number(row.status_code),
+            timedOut: Boolean(row.timed_out),
+            ...(row.sent ? {} : { sent: false }),
+            error: row.error ? row.error.slice(0, 200) : null,
+          },
+        ];
+      });
     },
-    null,
+    [],
   );
+}
+
+/** Senaste anropet från pg_cron till jobbet och svaret, null utan anrop. */
+export async function loadCronAnswer(db: Db, job: string): Promise<CronAnswer | null> {
+  return (await loadCronAnswers(db, job, 1))[0] ?? null;
+}
+
+function str(v: unknown): string | null {
+  return typeof v === "string" && v !== "" ? v : null;
+}
+
+/** Den senare av två tider (ISO), null när båda saknas. */
+function later(a: string | null, b: string | null): string | null {
+  if (!a) return b;
+  if (!b) return a;
+  return Date.parse(a) >= Date.parse(b) ? a : b;
+}
+
+/**
+ * Nayax-källorna med en sparad token (Lynx) eller inloggning, och hur hämtningen går
+ * (data_sources.config.nayax, skrivs av lynx-sync.ts och login-sync.ts). Pausade och
+ * arkiverade källor räknas inte. Inga hemligheter läses.
+ */
+export async function loadNayaxFacts(db: Db, orgId: string): Promise<NayaxSourceFacts[]> {
+  const found = Array.from(
+    await db.execute(
+      sql`select ds.id::text as id, ds.created_at, ds.secret_ref is not null as has_token,
+                 ds.config -> 'nayax' as nayax
+          from public.data_sources ds
+          where ds.organization_id = ${orgId}::uuid and ds.provider = 'nayax'
+            and ds.archived_at is null and ds.status <> 'paused'
+          order by ds.created_at`,
+    ),
+  ) as { id: string; created_at: unknown; has_token: boolean; nayax: unknown }[];
+  return found.map((r) => {
+    const nayax = (r.nayax && typeof r.nayax === "object" ? r.nayax : {}) as Record<
+      string,
+      Record<string, unknown> | undefined
+    >;
+    const channels: NayaxChannelFacts[] = [];
+    if (r.has_token) {
+      const l = nayax.lynx ?? {};
+      channels.push({
+        kind: "lynx",
+        savedAt: str(nayax.token?.savedAt),
+        // En hämtning som tidsgränsen kortade är också ett svar från Nayax.
+        lastOkAt: later(str(l.lastOkAt), str(l.lastPartialAt)),
+        lastErrorAt: str(l.lastErrorAt),
+        lastError: str(l.lastError)?.slice(0, 300) ?? null,
+        halted: false,
+        haltedReason: null,
+        tested: true,
+      });
+    }
+    const login = nayax.login ?? {};
+    if (str(login.username)) {
+      channels.push({
+        kind: "login",
+        savedAt: str(login.savedAt),
+        lastOkAt: later(str(login.lastOkAt), str(login.lastPartialAt)),
+        lastErrorAt: str(login.lastErrorAt),
+        lastError: str(login.lastError)?.slice(0, 300) ?? null,
+        halted: login.halted === true,
+        haltedReason: str(login.haltedReason)?.slice(0, 300) ?? null,
+        tested: login.lastSignInOk === true,
+      });
+    }
+    return {
+      id: r.id,
+      createdAt: iso(r.created_at) ?? new Date(0).toISOString(),
+      channels,
+    };
+  });
 }
 
 /**
@@ -186,7 +280,8 @@ export async function loadAwishWatchFacts(db: Db, orgId: string): Promise<AwishW
   // public.awish_push_pending), utan arkiverade.
   const [push] = Array.from(
     await db.execute(
-      sql`select count(*)::int as pending, min(l.occurred_at) as oldest
+      sql`select count(*)::int as pending, min(l.occurred_at) as oldest,
+                 coalesce(json_agg(l.occurred_at order by l.occurred_at), '[]'::json) as since
           from (
             select distinct on (a.machine_id) a.machine_id, a.kind, a.occurred_at
             from public.automation_log a
@@ -197,7 +292,26 @@ export async function loadAwishWatchFacts(db: Db, orgId: string): Promise<AwishW
           join public.machines m on m.organization_id = ${orgId}::uuid and m.id = l.machine_id
           where l.kind = 'awish_push_failed' and m.archived_at is null`,
     ),
-  ) as { pending: number; oldest: unknown }[];
+  ) as { pending: number; oldest: unknown; since: unknown }[];
+  // Påfyllningar som inget skickar till Awish (batch 1 loggar 'awish_push_manual'): senaste per
+  // automat det senaste dygnet, utan automater som har fått en lyckad sändning efteråt (också
+  // ett nytt försök som gick fram, 'awish_push_cleared').
+  const manual = Array.from(
+    await db.execute(
+      sql`select max(a.occurred_at) as at
+          from public.automation_log a
+          join public.machines m on m.organization_id = a.organization_id and m.id = a.machine_id
+          where a.organization_id = ${orgId}::uuid and a.kind = 'awish_push_manual'
+            and a.machine_id is not null and m.archived_at is null
+            and a.occurred_at > now() - interval '2 days'
+            and not exists (
+              select 1 from public.automation_log p
+              where p.organization_id = a.organization_id and p.machine_id = a.machine_id
+                and p.kind in ('awish_push', 'awish_push_cleared')
+                and p.occurred_at > a.occurred_at)
+          group by a.machine_id`,
+    ),
+  ) as { at: unknown }[];
   // Kopplade automater vars fack inte har lästs på 30 min (en automat kan fela medan de andra
   // läses: då ser vägen frisk ut). Arkiverade och pausade källor räknas inte.
   const linked = Array.from(
@@ -222,7 +336,18 @@ export async function loadAwishWatchFacts(db: Db, orgId: string): Promise<AwishW
   ) as { read_at: unknown; linked_at: unknown }[];
   return {
     paths,
-    push: { pendingMachines: Number(push?.pending ?? 0), oldestAt: iso(push?.oldest ?? null) },
+    push: {
+      pendingMachines: Number(push?.pending ?? 0),
+      oldestAt: iso(push?.oldest ?? null),
+      pendingSince: (Array.isArray(push?.since) ? (push.since as unknown[]) : []).flatMap((v) => {
+        const t = iso(v);
+        return t ? [t] : [];
+      }),
+    },
+    manualAt: manual.flatMap((r) => {
+      const t = iso(r.at);
+      return t ? [t] : [];
+    }),
     linkedStock: linked.flatMap((r) => {
       const linkedAt = iso(r.linked_at);
       return linkedAt ? [{ readAt: iso(r.read_at), linkedAt }] : [];
@@ -256,13 +381,16 @@ export async function loadWatchFacts(
   // En demo skickar aldrig något och körs inte av larmjobbet: där finns inget att vakta.
   if (!org || org.is_demo) return null;
   const createdAt = iso(org.created_at) ?? new Date(0).toISOString();
-  const [members, works, sync, lastCall, awish] = await Promise.all([
+  const [members, works, sync, lastCall, awish, nayax, awishCron] = await Promise.all([
     loadReachMembers(db, orgId),
     channelsWorking(env),
     loadSyncFacts(db, orgId),
     loadCronAnswer(db, "kontroll"),
     // Ett fel i hälsan stoppar inte resten av vakten.
     safely("Awish-hälsan", () => loadAwishWatchFacts(db, orgId), null),
+    safely("Nayax-hämtningen", () => loadNayaxFacts(db, orgId), []),
+    // Schemat är gemensamt: bara en organisation med en Awish-källa har något att sakna.
+    loadCronAnswers(db, "awish", AWISH_CRON_MAX_FAILURES),
   ]);
   return {
     timeZone: org.timezone,
@@ -276,6 +404,8 @@ export async function loadWatchFacts(
       sync,
       alertRun: { lastRunAt: iso(org.alert_at), organizationCreatedAt: createdAt },
       awish,
+      nayax,
+      awishCron: sync.length > 0 ? awishCron : [],
     },
   };
 }
@@ -335,31 +465,74 @@ export async function loadMachineAges(
 }
 
 const WATCH_RULE =
-  "Vakten: larmar när ett schemalagt jobb inte har körts i tid, när hämtningen från Awish står still, när varken Open API eller webbpanelen fungerar på en väg, eller när ingen nås av larmen. Stängs när det fungerar igen.";
+  "Vakten: larmar när ett schemalagt jobb inte har körts i tid, när hämtningen från Awish eller Nayax står still, när varken Open API eller webbpanelen fungerar på en väg, när påfyllningar inte når Awish, eller när ingen nås av larmen. Stängs när det fungerar igen.";
 
 /** Nycklarna vakten kan larma med (utom per källa, som har källans id i nyckeln). */
-const FIXED_KEYS = ["larm-nar-ingen", "kontroll", "larmjobb", ...AWISH_WATCH_KEYS] as const;
+const FIXED_KEYS = [
+  "larm-nar-ingen",
+  "kontroll",
+  "larmjobb",
+  "schema:awish",
+  ...AWISH_WATCH_KEYS,
+] as const;
+
+/** Vägarna i public.awish_path_health som har en larmtid (alerted_at). */
+const AWISH_HEALTH_KEYS: ReadonlySet<string> = new Set([
+  "awish:stock",
+  "awish:machines",
+  "awish:push",
+]);
 
 /** Beskedet när en Awish-väg fungerar igen (en push, se resolveWithRecovery). */
 const RECOVERY_TITLE: Readonly<Record<string, string>> = {
   "awish:stock": "Lagret läses från Awish igen",
   "awish:machines": "Automaternas status kommer från Awish igen",
   "awish:push": "Alla påfyllningar har nått Awish",
+  "awish:push-stopped": "Alla påfyllningar har nått Awish",
+  "schema:awish": "Schemat hämtar från Awish igen",
+};
+
+/**
+ * Raderna som säger samma sak med olika ord (påfyllningar som väntar kortare eller längre än
+ * ett dygn): stängs den ena medan den andra är öppen har inget löst sig, så inget besked.
+ */
+const SIBLINGS: Readonly<Record<string, string>> = {
+  "awish:push": "awish:push-stopped",
+  "awish:push-stopped": "awish:push",
 };
 
 function recoveryTitle(key: string): string | null {
   if (key.startsWith("synk:")) return "Försäljningen hämtas från Awish igen";
+  if (key.startsWith("nayax:")) return "Köpen hämtas från Nayax igen";
   return RECOVERY_TITLE[key] ?? null;
+}
+
+function recoveryLink(key: string): string {
+  if (key.startsWith("nayax:")) return "/datakallor#nayax";
+  if (key.startsWith("awish:push")) return "/fyll-pa";
+  if (key === "schema:awish") return "/drift";
+  return "/datakallor#awish-halsa";
 }
 
 /**
  * Stänger larmet och skickar EN push om att det fungerar igen, till ägare och admin, om
  * larmet hade aviserats (samma regel som larmjobbet: inget "löst" om inget sades). Bara för
- * Awish-raderna; de andra stängs tyst som förut. Ger antalet stängda.
+ * Awish-, Nayax- och schemaraderna; de andra stängs tyst som förut. `quiet` stänger utan
+ * besked. Ger antalet stängda.
  */
-async function resolveWithRecovery(db: Db, orgId: string, key: string, now: Date): Promise<number> {
-  const title = recoveryTitle(key);
-  if (!title) return resolveSystemAlert(db, orgId, `watch:${key}`, now);
+async function resolveWithRecovery(
+  db: Db,
+  orgId: string,
+  key: string,
+  now: Date,
+  quiet = false,
+): Promise<number> {
+  const title = quiet ? null : recoveryTitle(key);
+  if (!title) {
+    const n = await resolveSystemAlert(db, orgId, `watch:${key}`, now);
+    if (AWISH_HEALTH_KEYS.has(key)) await markAwishAlerted(db, orgId, key, null);
+    return n;
+  }
   const closed = Array.from(
     await db.execute(
       sql`update public.alerts
@@ -384,9 +557,11 @@ async function resolveWithRecovery(db: Db, orgId: string, key: string, now: Date
             // Samma allvar som larmet: den som fick larmet får också beskedet.
             severity: c.severity,
             title,
-            detail: "Det fungerar igen. Binderlab har hämtat det som saknades.",
+            detail: key.startsWith("awish:push")
+              ? "Påfyllningarna är skickade till Awish."
+              : "Det fungerar igen. Binderlab har hämtat det som saknades.",
             rule: WATCH_RULE,
-            link: "/datakallor#awish-halsa",
+            link: recoveryLink(key),
             now,
           },
           { reason: "resolved", roles: ["owner", "admin"] },
@@ -394,7 +569,7 @@ async function resolveWithRecovery(db: Db, orgId: string, key: string, now: Date
       0,
     );
   }
-  if (key.startsWith("awish:")) await markAwishAlerted(db, orgId, key, null);
+  if (AWISH_HEALTH_KEYS.has(key)) await markAwishAlerted(db, orgId, key, null);
   return closed.length;
 }
 
@@ -447,7 +622,7 @@ export async function syncWatchAlerts(
       let raised = 0;
       let resolved = 0;
       for (const line of lines) {
-        if (line.key.startsWith("awish:")) await markAwishAlerted(db, orgId, line.key, now);
+        if (AWISH_HEALTH_KEYS.has(line.key)) await markAwishAlerted(db, orgId, line.key, now);
         await raiseAndNotify(db, {
           organizationId: orgId,
           kind: "job_failed",
@@ -461,15 +636,48 @@ export async function syncWatchAlerts(
         });
         raised += 1;
       }
-      const keys = [...FIXED_KEYS, ...loaded.facts.sync.map((s) => `synk:${s.id}`)];
+      const keys = new Set<string>([
+        ...FIXED_KEYS,
+        ...loaded.facts.sync.map((s) => `synk:${s.id}`),
+        // Också Nayax-källor som har arkiverats, pausats eller fått token borttagen.
+        ...(await openNayaxKeys(db, orgId)),
+      ]);
+      // Det som inte längre vaktas (Nayax-källan arkiverad, pausad eller utan token och
+      // inloggning; ingen Awish-källa kvar för schemat) har inte börjat fungera: stängs utan
+      // besked.
+      const watchedNayax = new Set(
+        (loaded.facts.nayax ?? []).filter((n) => n.channels.length > 0).map((n) => `nayax:${n.id}`),
+      );
+      const unwatched = (key: string) =>
+        (key.startsWith("nayax:") && !watchedNayax.has(key)) ||
+        (key === "schema:awish" && loaded.facts.sync.length === 0);
       for (const key of keys) {
         if (open.has(key)) continue;
-        resolved += await resolveWithRecovery(db, orgId, key, now);
+        const sibling = SIBLINGS[key];
+        resolved += await resolveWithRecovery(
+          db,
+          orgId,
+          key,
+          now,
+          (sibling !== undefined && open.has(sibling)) || unwatched(key),
+        );
       }
       return { raised, resolved };
     },
     { raised: 0, resolved: 0 },
   );
+}
+
+/** Öppna Nayax-larm från vakten (`nayax:<källa>`). */
+async function openNayaxKeys(db: Db, orgId: string): Promise<string[]> {
+  const found = Array.from(
+    await db.execute(
+      sql`select incident_key from public.alerts
+          where organization_id = ${orgId}::uuid and alert_group = 'system' and status = 'open'
+            and incident_key like 'watch:nayax:%'`,
+    ),
+  ) as { incident_key: string }[];
+  return found.map((r) => r.incident_key.slice("watch:".length));
 }
 
 /** Vakten för alla organisationer som inte är arkiverade eller demos. Kastar inte. */

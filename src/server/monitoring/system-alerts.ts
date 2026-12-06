@@ -4,6 +4,8 @@
  *
  * - `raiseSystemAlert` skapar incidenten, eller räknar upp den öppna med samma nyckel
  *   (högst en öppen per nyckel: unikt index alerts_open_key_uq).
+ * - `systemNotifyReason` säger om den ska aviseras: ny, högre allvar, eller en påminnelse
+ *   var sjätte timme för kritiska som inte är kvitterade.
  * - `resolveSystemAlert` stänger den när samma sak lyckas.
  *
  * Skrivs som systemroll (getServiceDb): användare får bara kvittera larm (RLS), och felet ska
@@ -60,6 +62,50 @@ export interface SystemAlertResult {
   readonly id: string;
   /** true = ny incident, false = samma öppna incident har setts igen. */
   readonly created: boolean;
+  /** Allvaret före den här uppdateringen (null för en ny incident). */
+  readonly previousSeverity: AlertSeverity | null;
+  /** Allvaret i senaste aviseringen (null = inget har aviserats). */
+  readonly notifiedSeverity: AlertSeverity | null;
+  /** Senaste aviseringen (ISO), null = ingen. */
+  readonly lastNotifiedAt: string | null;
+  /** Kvitterat (ISO), null = inte kvitterat. */
+  readonly acknowledgedAt: string | null;
+}
+
+/** Varför en incident aviseras: ny, högre allvar än senast, eller en påminnelse. */
+export type SystemNotifyReason = "new" | "escalated" | "reminder";
+
+/** Öppna kritiska systemlarm påminns så här ofta (utanför de tysta timmarna). */
+export const SYSTEM_REMINDER_HOURS = 6;
+
+const RANK: Record<AlertSeverity, number> = { info: 0, warning: 1, critical: 2 };
+
+/**
+ * Ska incidenten aviseras nu? Ny: alltid. Högre allvar än förut eller än senaste aviseringen:
+ * 'escalated' (en varning som blir kritisk når också den som bara vill ha kritiska). Kritisk,
+ * inte kvitterad och aviserad för minst SYSTEM_REMINDER_HOURS sedan: 'reminder'. Annars null.
+ */
+export function systemNotifyReason(
+  alert: Pick<
+    SystemAlertResult,
+    "created" | "previousSeverity" | "notifiedSeverity" | "lastNotifiedAt" | "acknowledgedAt"
+  >,
+  severity: AlertSeverity,
+  now: Date,
+): SystemNotifyReason | null {
+  if (alert.created) return "new";
+  // Jämför med det som aviserades; har inget aviserats (ingen ville ha det allvaret) med det
+  // allvar incidenten hade, så att fladder kritisk → varning → kritisk inte larmar igen.
+  // Inget läge före alls: en annan körning skapade incidenten i samma ögonblick (CTE:n såg den
+  // inte), och den körningen aviserar den.
+  const reference = alert.notifiedSeverity ?? alert.previousSeverity;
+  if (reference === null) return null;
+  if (RANK[severity] > RANK[reference]) return "escalated";
+  if (severity !== "critical" || alert.acknowledgedAt !== null) return null;
+  if (alert.lastNotifiedAt === null || alert.notifiedSeverity === null) return null;
+  const last = Date.parse(alert.lastNotifiedAt);
+  if (!Number.isFinite(last)) return null;
+  return now.getTime() - last >= SYSTEM_REMINDER_HOURS * 3_600_000 ? "reminder" : null;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -119,8 +165,22 @@ export async function raiseSystemAlert(
   validate(input.organizationId, input.key);
   const at = (input.now ?? new Date()).toISOString();
   const evidence = JSON.stringify(evidenceOf(input));
+  // prev: samma öppna incident före uppdateringen (CTE:n ser läget före satsen).
   const rows = Array.from(
-    await db.execute<{ id: string; created: boolean }>(sql`
+    await db.execute<{
+      id: string;
+      created: boolean;
+      previous_severity: AlertSeverity | null;
+      notified_severity: AlertSeverity | null;
+      last_notified_at: unknown;
+      acknowledged_at: unknown;
+    }>(sql`
+      with prev as (
+        select p.id, p.severity, p.notified_severity, p.last_notified_at, p.acknowledged_at
+        from public.alerts p
+        where p.organization_id = ${input.organizationId}::uuid
+          and p.incident_key = ${input.key} and p.status = 'open'
+      ), up as (
       insert into public.alerts as a (
         organization_id, incident_key, alert_group, kind, severity, status, title, message,
         evidence, link, triggered_at, last_seen_at, occurrences, notify_count
@@ -139,11 +199,25 @@ export async function raiseSystemAlert(
         link = excluded.link,
         last_seen_at = excluded.last_seen_at,
         occurrences = a.occurrences + 1
-      returning a.id, (xmax = 0) as created`),
+      returning a.id, (xmax = 0) as created
+      )
+      select up.id, up.created, prev.severity::text as previous_severity,
+             prev.notified_severity::text as notified_severity,
+             prev.last_notified_at, prev.acknowledged_at
+      from up left join prev on prev.id = up.id`),
   );
   const row = rows[0];
   if (!row) throw new Error("Larmet kunde inte sparas.");
-  return { id: row.id, created: Boolean(row.created) };
+  const iso = (v: unknown) =>
+    v === null || v === undefined ? null : new Date(v as string | Date).toISOString();
+  return {
+    id: row.id,
+    created: Boolean(row.created),
+    previousSeverity: row.created ? null : (row.previous_severity ?? null),
+    notifiedSeverity: row.notified_severity ?? null,
+    lastNotifiedAt: iso(row.last_notified_at),
+    acknowledgedAt: iso(row.acknowledged_at),
+  };
 }
 
 /** Stänger öppna incidenter med nyckeln (när samma sak lyckas). Ger antalet stängda. */

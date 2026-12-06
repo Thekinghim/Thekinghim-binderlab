@@ -201,6 +201,25 @@ appen: bannern skickar sin läsning till skalet, så att chipet och bannern aldr
    långsamt eller nere; fel inloggning står som det. Körs hämtningen inte alls är det schemat (pg_cron) eller
    `CRON_SECRET`.
 4. _Larmen har inte kontrollerats_: Vercel Cron kör inte `/api/cron/larm` (Vercel → Cron Jobs).
+5. _Den schemalagda hämtningen från Awish går inte igenom_: de tre senaste anropen från pg_cron till
+   `/api/cron/awish` fick inget svar i tid, ett annat fel än 500, eller gick aldrig iväg (adressen eller
+   hemligheten saknas i Vault; raden säger vilket). Se "Schemats svar" nedan.
+6. _Hämtningen från Nayax är stoppad_ / _Köpen har inte hämtats från Nayax sedan …_: testa inloggningen eller
+   kontrollera token i Datakällor → Nayax. Kritiskt när inget sparat sätt hämtar, en varning när det andra
+   (token eller inloggningen) fortfarande gör det. Stängs med beskedet "Köpen hämtas från Nayax igen"
+   (en arkiverad eller pausad källa stängs utan besked).
+7. _Påfyllningen … har inte nått Awish på över ett dygn_: Binderlab försöker inte längre själv. Tryck Försök
+   igen i Fyll på eller skriv antalet i Awish. _… nådde inte Awish_ (varning): automaten är inte kopplad i
+   Awish eller sändningen är avstängd, så antalet skickas aldrig.
+
+Kritiska larm från vakten (och andra systemlarm) aviseras igen när en varning blir kritisk, och påminns var
+sjätte timme så länge de står öppna och inte är kvitterade (inte under de tysta timmarna).
+
+**Vakten utan pg_cron (`/api/cron/vakt`).** GitHub Actions (`.github/workflows/vakt.yml`) anropar vakten var
+15:e minut, oberoende av Supabase: står pg_cron, pg_net eller hemligheten i Vault still hörs det inom en
+kvart i stället för vid larmjobbet nästa morgon. Kräver hemligheterna `VAKT_APP_URL` och `CRON_SECRET` i
+repots Actions-inställningar (samma `CRON_SECRET` som i Vercel; byts den, byt den här också). Utan dem hoppar
+jobbet över anropet.
 
 **Schemats svar (`private.cron_calls`).** pg_cron visar "succeeded" så fort anropet är lagt i kö hos pg_net; det
 säger ingenting om vad appen svarade, och pg_net rensar svaren efter sex timmar. Varje anrop från pg_cron loggas
@@ -213,7 +232,12 @@ where job = 'kontroll' order by called_at desc limit 10;
 ```
 
 `status_code` 200 = routen svarade; 401/503 = `CRON_SECRET` stämmer inte eller saknas; `timed_out` = inget svar
-inom tidsgränsen (300 s, 60 s för synken); `answered_at` tom efter tio minuter = inget svar alls.
+inom tidsgränsen (300 s, 60 s för synken); `answered_at` tom efter tio minuter = inget svar alls. En rad utan
+`request_id` med `error` ifyllt betyder att anropet aldrig gick iväg: adressen eller hemligheten saknas i
+Vault (`20270105004100_b4_cron_call_orsak.sql`).
+
+Awish-synkens svar har tiden per steg (`timings`, ms; `null` = hoppades över för att tiden tog slut). Hela
+körningen har en gemensam tidsgräns på 52 s; vakten och utskicken av larm körs direkt efter synken.
 
 **Varför kontrollen inte kördes (19 nov. 2026).** I produktionen hade den schemalagda kontrollen aldrig startat:
 frågan som listar organisationerna hade körts 8 gånger, men frågan som inleder en kontroll bara en gång (den

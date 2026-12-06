@@ -6,7 +6,10 @@
  * utvärderingen för organisationen misslyckas.
  *
  * Påfyllaren får aldrig systemlarm (allowedSubscriptions släpper bara automat och lager).
- * Bara en ny incident aviseras; samma öppna incident som ses igen gör det inte.
+ * Samma öppna incident som ses igen aviseras bara när den blir allvarligare ('escalated')
+ * eller som påminnelse ('reminder'), se raiseAndNotify. En påminnelse skickas bara till den
+ * som kan få den nu: under de tysta timmarna hoppas den över (nästa körning efter natten
+ * tar den), så att inga påminnelser samlas till morgonen.
  */
 
 import "server-only";
@@ -35,13 +38,37 @@ export async function notifySystemAlert(
      * "resolved": beskedet att det fungerar igen (vakten för Awish). Går till dem som fick
      * larmet, också utan "Meddela när det är löst" (en push, inte fler).
      */
-    readonly reason?: "new" | "resolved";
+    readonly reason?: "new" | "resolved" | "escalated" | "reminder";
+    /**
+     * Senaste aviseringen som anroparen såg (raiseSystemAlert). Har den ändrats när raden är
+     * låst har en annan körning (Awish-cronen och vakten samtidigt) redan aviserat: inget
+     * skickas. Utelämnat = ingen kontroll.
+     */
+    readonly expectLastNotifiedAt?: string | null;
   } = {},
 ): Promise<number> {
   // Dynamisk import: larmjobbet (evaluate) importerar själv felövervakningen.
   const { allowedSubscriptions, loadSubscriptions } = await import("@/server/alerts/evaluate");
   const now = input.now ?? new Date();
   return db.transaction(async (tx) => {
+    if (options.expectLastNotifiedAt !== undefined) {
+      // Låser incidenten: en samtidig körning väntar här och ser sedan den nya aviseringen.
+      const [locked] = Array.from(
+        await tx.execute<{ last_notified_at: unknown }>(
+          sql`select last_notified_at from public.alerts
+              where organization_id = ${input.organizationId}::uuid and id = ${alertId}::uuid
+              for update`,
+        ),
+      );
+      if (!locked) return 0;
+      const seen =
+        locked.last_notified_at === null || locked.last_notified_at === undefined
+          ? null
+          : new Date(locked.last_notified_at as string | Date).getTime();
+      const expected =
+        options.expectLastNotifiedAt === null ? null : Date.parse(options.expectLastNotifiedAt);
+      if (seen !== expected) return 0;
+    }
     const [org] = await tx
       .select({ timezone: s.organizations.timezone })
       .from(s.organizations)
@@ -91,7 +118,9 @@ export async function notifySystemAlert(
       },
       link: input.link,
     };
-    const deliveries = routeNotifications([notification], subs, now);
+    const routed = routeNotifications([notification], subs, now);
+    // En påminnelse som skulle vänta ut de tysta timmarna skickas inte alls.
+    const deliveries = options.reason === "reminder" ? routed.filter((d) => !d.deferred) : routed;
     for (const d of deliveries) {
       await tx.insert(s.alertDeliveries).values({
         organizationId: input.organizationId,

@@ -7,6 +7,11 @@
  * som inte redan finns (samma transaktions-id en gång). Läget sparas i
  * data_sources.config.nayax.lynx (lastOkAt, lastErrorAt, lastError utan hemligheter). Efter
  * 429 (Nayax ber oss vänta) hoppas källan över i fem minuter.
+ *
+ * Tidsgränsen kan räcka till bara några automater per körning. Varje körning börjar därför
+ * där förra slutade (lynx.nextIndex), så att alla automater hämtas efter några körningar, och
+ * när varje automat senast hämtades sparas (lynx.fetchedAt per Nayax-automat): det är det som
+ * avgör om Nayax täcker just den automaten (nayaxCoversMachine i ./reconcile.ts).
  */
 
 import "server-only";
@@ -33,17 +38,23 @@ async function query<T extends Row>(db: Db, q: ReturnType<typeof sql>): Promise<
 export interface NayaxPollDeps {
   readonly db: Db;
   /** Klienten mot Lynx; testerna ger en mot låtsasservern. */
-  readonly connect?: (token: string) => LynxApi;
+  readonly connect?: (token: string, options?: { signal?: AbortSignal }) => LynxApi;
   readonly now?: () => Date;
   /** Ingen ny automat efter den här tiden (ms sedan epoch). */
   readonly deadlineAt?: number;
+  /**
+   * Avbryter anropen till Nayax när cronens tid är slut. Ett avbrutet anrop är inget fel hos
+   * Nayax: det som hann hämtas sparas och resten tas nästa körning.
+   */
+  readonly signal?: AbortSignal;
 }
 
 export interface NayaxPollResult {
   readonly organizationId: string;
   readonly dataSourceId: string;
   readonly ok: boolean;
-  readonly skipped: "no_token" | "backoff" | null;
+  /** budget: tiden tog slut innan Nayax hann svara med automaterna (inget fel sparas). */
+  readonly skipped: "no_token" | "backoff" | "budget" | null;
   readonly message: string | null;
   readonly machines: number;
   readonly fetched: number;
@@ -54,9 +65,50 @@ const BACKOFF_MS = 5 * 60_000;
 /** Cron: högst så här länge för alla Nayax-källor tillsammans. */
 export const NAYAX_POLL_BUDGET_MS = 10_000;
 
-function defaultConnect(token: string): LynxApi {
+function defaultConnect(token: string, options: { signal?: AbortSignal } = {}): LynxApi {
   const baseUrl = process.env.NAYAX_LYNX_BASE_URL?.trim() || undefined;
-  return createLynxClient(token, { baseUrl });
+  return createLynxClient(token, { baseUrl, signal: options.signal });
+}
+
+/** Läget i lynx eller login som rör turordningen: nästa automat och när varje hämtades. */
+export function rotationState(state: Record<string, unknown>): {
+  nextIndex: number;
+  fetchedAt: Record<string, string>;
+} {
+  const next = state.nextIndex;
+  const raw = state.fetchedAt;
+  const fetchedAt: Record<string, string> = {};
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (typeof v === "string" && Number.isFinite(Date.parse(v))) fetchedAt[k] = v;
+    }
+  }
+  return {
+    nextIndex: typeof next === "number" && Number.isInteger(next) && next >= 0 ? next : 0,
+    fetchedAt,
+  };
+}
+
+/**
+ * Det nya läget efter en körning: hämtade automater får tiden, automater som inte längre finns
+ * hos Nayax tas bort, och nästa körning börjar efter den sista som hämtades.
+ */
+export function nextRotation(
+  previous: Record<string, string>,
+  machines: readonly LynxMachine[],
+  fetched: readonly string[],
+  nextIndex: number,
+  at: Date,
+): { nextIndex: number; fetchedAt: Record<string, string> } {
+  const ids = new Set(machines.map((m) => m.machineId));
+  const fetchedAt: Record<string, string> = {};
+  for (const [k, v] of Object.entries(previous)) if (ids.has(k)) fetchedAt[k] = v;
+  for (const id of fetched) fetchedAt[id] = at.toISOString();
+  return { nextIndex: machines.length === 0 ? 0 : nextIndex % machines.length, fetchedAt };
+}
+
+function aborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true;
 }
 
 export interface SourceRow extends Row {
@@ -140,31 +192,54 @@ export async function saveMachines(db: Db, source: SourceRow, machines: readonly
 /**
  * Automaterna och deras senaste köp från Nayax (Lynx eller Nayax-appen), in i datakällan med
  * samma avstämning som filen. Bara okända transaktions-id läses in. Kastar LynxError.
- * `complete` är false när tidsgränsen avbröt innan varje automat hämtades.
+ * `complete` är false när tidsgränsen avbröt innan varje automat hämtades. `startAt` är var i
+ * listan körningen börjar (turordningen); `nextIndex` är var nästa körning ska börja och
+ * `fetchedIds` de automater vars köp hämtades.
  */
 export async function fetchAndImport(
-  deps: Pick<NayaxPollDeps, "db" | "now" | "deadlineAt">,
+  deps: Pick<NayaxPollDeps, "db" | "now" | "deadlineAt" | "signal">,
   source: SourceRow,
   api: LynxApi,
   label: string,
+  options: { startAt?: number } = {},
 ): Promise<{
   machines: LynxMachine[];
   complete: boolean;
   fetched: number;
   summary: NayaxImportSummary | null;
+  fetchedIds: string[];
+  nextIndex: number;
 }> {
   const now = deps.now ?? (() => new Date());
   const machines = await api.machines();
   await saveMachines(deps.db, source, machines);
   const sales = [];
   let complete = true;
-  for (const m of machines) {
-    if (deps.deadlineAt !== undefined && now().getTime() > deps.deadlineAt) {
+  const n = machines.length;
+  const start = n === 0 ? 0 : (options.startAt ?? 0) % n;
+  const fetchedIds: string[] = [];
+  for (let i = 0; i < n; i++) {
+    const m = machines[(start + i) % n]!;
+    if (
+      aborted(deps.signal) ||
+      (deps.deadlineAt !== undefined && now().getTime() > deps.deadlineAt)
+    ) {
       complete = false;
       break;
     }
-    sales.push(...(await api.lastSales(m.machineId)));
+    try {
+      sales.push(...(await api.lastSales(m.machineId)));
+    } catch (error) {
+      // Cronens tid tog slut mitt i anropet: inget fel hos Nayax, nästa körning tar resten.
+      if (aborted(deps.signal)) {
+        complete = false;
+        break;
+      }
+      throw error;
+    }
+    fetchedIds.push(m.machineId);
   }
+  const nextIndex = n === 0 ? 0 : (start + fetchedIds.length) % n;
   const rows = lynxSalesToNayax(sales);
   // Bara köp som inte redan är inlästa (ingen import i loggen var femte minut i onödan).
   const ids = rows.map((r) => r.transactionId);
@@ -192,7 +267,7 @@ export async function fetchAndImport(
           actorUserId: null,
         })
       : null;
-  return { machines, complete, fetched: rows.length, summary };
+  return { machines, complete, fetched: rows.length, summary, fetchedIds, nextIndex };
 }
 
 /** Hämtar och läser in en källas senaste köp. Kastar aldrig; felet står i resultatet. */
@@ -232,17 +307,22 @@ export async function pollNayaxSource(
   if (!token) {
     return { ...base, ok: false, skipped: "no_token", message: "Ingen token för Nayax är sparad." };
   }
-  const api = (deps.connect ?? defaultConnect)(token);
+  const api = deps.signal
+    ? (deps.connect ?? defaultConnect)(token, { signal: deps.signal })
+    : (deps.connect ?? defaultConnect)(token);
+  const rotation = rotationState(lynx);
   try {
-    const { machines, complete, fetched, summary } = await fetchAndImport(
+    const { machines, complete, fetched, summary, fetchedIds, nextIndex } = await fetchAndImport(
       deps,
       source,
       api,
       "Nayax API",
+      { startAt: rotation.nextIndex },
     );
-    // lastOkAt betyder att varje automats köp hämtades (nayaxCoversMachine i ./reconcile.ts
-    // skapar då inga preliminära order). En hämtning som tidsgränsen avbröt täcker inte
-    // automaterna som inte hann hämtas: bara lastPartialAt.
+    const next = nextRotation(rotation.fetchedAt, machines, fetchedIds, nextIndex, now());
+    // lastOkAt betyder att varje automats köp hämtades i körningen. En hämtning som
+    // tidsgränsen avbröt ger lastPartialAt; täckningen avgörs ändå per automat (fetchedAt,
+    // nayaxCoversMachine i ./reconcile.ts), så de automater som hann hämtas täcks.
     await writeLynxState(
       deps.db,
       source.id,
@@ -252,8 +332,15 @@ export async function pollNayaxSource(
             lastError: null,
             lastErrorKind: null,
             machines: machines.length,
+            ...next,
           }
-        : { lastPartialAt: now().toISOString(), machines: machines.length },
+        : {
+            lastPartialAt: now().toISOString(),
+            lastError: null,
+            lastErrorKind: null,
+            machines: machines.length,
+            ...next,
+          },
     );
     return {
       ...base,
@@ -265,6 +352,10 @@ export async function pollNayaxSource(
       summary,
     };
   } catch (error) {
+    if (aborted(deps.signal)) {
+      // Tiden tog slut innan Nayax svarade med automaterna: inget fel hos Nayax.
+      return { ...base, ok: true, skipped: "budget", message: "Tiden tog slut." };
+    }
     const message = safeMessage(error);
     await writeLynxState(deps.db, source.id, {
       lastErrorAt: now().toISOString(),
@@ -291,8 +382,9 @@ export async function pollAllNayaxSources(deps: NayaxPollDeps): Promise<NayaxPol
   const results: NayaxPollResult[] = [];
   for (const s of sources) {
     if (
-      deps.deadlineAt !== undefined &&
-      (deps.now ?? (() => new Date()))().getTime() > deps.deadlineAt
+      aborted(deps.signal) ||
+      (deps.deadlineAt !== undefined &&
+        (deps.now ?? (() => new Date()))().getTime() > deps.deadlineAt)
     ) {
       break;
     }

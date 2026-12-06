@@ -12,13 +12,17 @@
  *   hämtningen står still      "Försäljningen har inte hämtats sedan …"
  *   larmen har inte setts över "Larmen har inte kontrollerats sedan …"
  *   Awish per väg              "Lagret har inte lästs sedan …" m.fl. (./awish.ts)
+ *   schemat når inte synken    "Den schemalagda hämtningen från Awish går inte igenom"
+ *   Nayax per källa            "Hämtningen från Nayax är stoppad" m.fl. (./nayax.ts)
  *
  * Rent: inga anrop, ingen klocka. Texterna är enkel svenska, det viktigaste först.
  */
 
 import { awishLines, type AwishWatchFacts } from "./awish";
+import { nayaxLines, type NayaxSourceFacts } from "./nayax";
 
 export * from "./awish";
+export * from "./nayax";
 
 export type WatchLevel = "critical" | "warning";
 
@@ -127,18 +131,64 @@ export interface CronAnswer {
   /** null = inget svar har kommit. */
   readonly statusCode: number | null;
   readonly timedOut: boolean;
+  /**
+   * false = schemat kunde inte anropa jobbet alls (adress eller hemlighet saknas i Vault,
+   * private.cron_call). Saknas = anropet gick iväg.
+   */
+  readonly sent?: boolean;
+  /** Felet som sparades (pg_net:s fel eller varför anropet inte gick iväg). */
+  readonly error?: string | null;
 }
 
 /** "Schemat anropade den …, men …": varför jobbet inte kördes, så långt det går att se. */
 export function cronAnswerText(a: CronAnswer | null | undefined, when: WhenText): string {
   if (!a) return "";
   const at = when(a.calledAt);
+  if (a.sent === false) {
+    return ` Schemat kunde inte anropa jobbet den ${at}: ${a.error ?? "okänt fel"}`;
+  }
   if (a.timedOut) return ` Schemat anropade den ${at}, men fick inget svar i tid.`;
   if (a.statusCode === null) return ` Schemat anropade den ${at}, men fick inget svar.`;
   if (a.statusCode >= 200 && a.statusCode < 300) {
     return ` Schemat anropade den ${at} och fick svar, men ingen körning sparades.`;
   }
   return ` Schemat anropade den ${at}, men fick fel ${a.statusCode} till svar.`;
+}
+
+/** Så många misslyckade anrop i rad från schemat till Awish-synken larmar. */
+export const AWISH_CRON_MAX_FAILURES = 3;
+
+/**
+ * Gick anropet från schemat inte igenom? 500 räknas inte: synken svarar 500 när Awish inte
+ * svarar för någon källa, och det larmar synkens egen rad ("Försäljningen har inte hämtats").
+ */
+export function cronCallFailed(a: CronAnswer): boolean {
+  if (a.sent === false || a.timedOut) return true;
+  if (a.statusCode === null) return true;
+  if (a.statusCode === 500) return false;
+  return a.statusCode < 200 || a.statusCode >= 300;
+}
+
+/**
+ * Awish-synken anropas av pg_cron var femte minut. De senaste anropen (nyast först) som alla
+ * misslyckades betyder att schemat, adressen eller hemligheten inte fungerar: då uppdateras
+ * varken försäljning, lager eller larm av sig själva.
+ */
+export function awishCronLine(
+  calls: readonly CronAnswer[] | null | undefined,
+  when: WhenText,
+): WatchLine | null {
+  if (!calls || calls.length < AWISH_CRON_MAX_FAILURES) return null;
+  const latest = calls.slice(0, AWISH_CRON_MAX_FAILURES);
+  if (!latest.every(cronCallFailed)) return null;
+  return {
+    key: "schema:awish",
+    level: "critical",
+    title: "Den schemalagda hämtningen från Awish går inte igenom",
+    detail: `De ${AWISH_CRON_MAX_FAILURES} senaste anropen från schemat misslyckades.${cronAnswerText(latest[0], when)} Försäljning, lager och larm uppdateras inte av sig själva. Säg till den som sköter driften.`,
+    href: "/drift",
+    action: "Öppna Drift",
+  };
 }
 
 export interface SelfCheckFacts {
@@ -332,6 +382,10 @@ export interface WatchFacts {
   readonly alertRun: AlertRunFacts | null;
   /** Hälsan per Awish-väg (lager, automater, påfyllningar). Utelämnat = inga rader. */
   readonly awish?: AwishWatchFacts | null;
+  /** Nayax-källorna med token eller inloggning. Utelämnat = inga rader. */
+  readonly nayax?: readonly NayaxSourceFacts[] | null;
+  /** Schemats senaste anrop till Awish-synken, nyast först (private.cron_calls). */
+  readonly awishCron?: readonly CronAnswer[] | null;
 }
 
 /** Raderna som ska visas, de allvarligaste först. */
@@ -339,6 +393,8 @@ export function watchLines(f: WatchFacts, now: Date, when: WhenText): WatchLine[
   const lines = [
     ...f.sync.map((s) => syncLine(s, now, when)),
     ...(f.awish ? awishLines(f.awish, now, when) : []),
+    ...(f.nayax ? nayaxLines(f.nayax, now, when) : []),
+    awishCronLine(f.awishCron, when),
     f.reach ? reachLine(f.reach) : null,
     f.alertRun ? alertRunLine(f.alertRun, now, when) : null,
     f.selfCheck ? selfCheckLine(f.selfCheck, now, when) : null,

@@ -13,7 +13,8 @@
  *   recordJobOutcome      schemalagt jobb (larmjobbet, månadsutkasten): 'job:<namn>'
  *
  * Ett nytt larm aviseras till prenumeranterna (./notify.ts), med samma regler som
- * larmjobbets egna larm.
+ * larmjobbets egna larm. Ett larm som blir allvarligare aviseras igen, och ett kritiskt larm
+ * som står öppet påminns var sjätte timme (raiseAndNotify).
  *
  * Inget här kastar: övervakningen får aldrig dölja det ursprungliga felet eller stoppa ett
  * jobb. Fel i själva övervakningen skrivs till serverloggen.
@@ -32,6 +33,7 @@ import {
   errorText,
   raiseSystemAlert,
   resolveSystemAlert,
+  systemNotifyReason,
   type SystemAlertInput,
   type SystemAlertResult,
 } from "./system-alerts";
@@ -68,11 +70,30 @@ export async function safely<T>(what: string, fn: () => Promise<T>, fallback: T)
   }
 }
 
-/** Skapar (eller räknar upp) larmet och aviserar prenumeranterna när det är nytt. */
-export async function raiseAndNotify(db: Db, input: SystemAlertInput): Promise<SystemAlertResult> {
+/**
+ * Skapar (eller räknar upp) larmet och aviserar prenumeranterna när det är nytt, när
+ * allvaret har blivit högre än i senaste aviseringen ('escalated'), och var sjätte timme för
+ * ett kritiskt larm som inte är kvitterat ('reminder', bara utanför de tysta timmarna).
+ * `roles` begränsar mottagarna (som notifySystemAlert).
+ */
+export async function raiseAndNotify(
+  db: Db,
+  input: SystemAlertInput,
+  options: { readonly roles?: readonly string[] } = {},
+): Promise<SystemAlertResult> {
   const alert = await raiseSystemAlert(db, input);
-  if (alert.created) {
-    await safely("avisering av systemlarm", () => notifySystemAlert(db, alert.id, input), 0);
+  const reason = systemNotifyReason(alert, input.severity, input.now ?? new Date());
+  if (reason !== null) {
+    await safely(
+      "avisering av systemlarm",
+      () =>
+        notifySystemAlert(db, alert.id, input, {
+          ...options,
+          reason,
+          expectLastNotifiedAt: alert.lastNotifiedAt,
+        }),
+      0,
+    );
   }
   return alert;
 }

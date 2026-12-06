@@ -6,7 +6,7 @@
  *   kontrollen gick igenom igen   larmet stängs
  *   (varning eller inget att kontrollera stänger också larmet: bara fel larmar)
  *
- * Ett nytt larm aviseras till ägare och admin som prenumererar (push, e-post enligt
+ * Ett nytt larm (eller ett som blir allvarligare) aviseras till ägare och admin som prenumererar (push, e-post enligt
  * deras val under Notiser, med tysta timmar). Från en demo aviseras ingenting: larmet
  * syns bara i appen.
  */
@@ -22,6 +22,7 @@ import {
   clip,
   raiseSystemAlert,
   resolveSystemAlert,
+  systemNotifyReason,
   type SystemAlertInput,
 } from "@/server/monitoring/system-alerts";
 
@@ -84,12 +85,19 @@ export async function syncSelfCheckAlerts(
     const alert = await safely("kontrollarm", () => raiseSystemAlert(db, input), null);
     if (!alert) continue;
     raised += 1;
-    if (!alert.created) continue;
-    created += 1;
+    if (alert.created) created += 1;
+    // Ny, eller allvarligare än senast aviserat (samma regel som övriga systemlarm).
+    const reason = systemNotifyReason(alert, input.severity, options.now);
+    if (reason === null) continue;
     if (options.notify) {
       notified += await safely(
         "avisering av kontrollarm",
-        () => notifySystemAlert(db, alert.id, input, { roles: OPERATOR_ROLES }),
+        () =>
+          notifySystemAlert(db, alert.id, input, {
+            roles: OPERATOR_ROLES,
+            reason,
+            expectLastNotifiedAt: alert.lastNotifiedAt,
+          }),
         0,
       );
     }

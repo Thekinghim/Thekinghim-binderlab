@@ -210,9 +210,26 @@ describe("pg_cron: anropen loggas med svaret (20261220110100)", () => {
           insert into net.calls (url, headers, timeout) values (url, headers, timeout_milliseconds)
           returning id
         $$`);
-      // Utan adress och hemlighet: ingenting.
+      // Utan adress och hemlighet: inget anrop, men en rad som säger varför
+      // (20270105004100_b4_cron_call_orsak.sql).
       const noSecrets = await one<{ r: unknown }>(tx, sql`select private.awish_cron_tick() as r`);
       expect(noSecrets.r).toBeNull();
+      expect(
+        await rows<{ job: string; request_id: unknown; error: string; answered: boolean }>(
+          tx,
+          sql`select job, request_id, error, answered_at is not null as answered
+              from private.cron_calls`,
+        ),
+      ).toEqual([
+        {
+          job: "awish",
+          request_id: null,
+          error: "Adressen till appen (binderlab_app_url) saknas i Vault.",
+          answered: true,
+        },
+      ]);
+      expect(await rows(tx, sql`select 1 from net.calls`)).toEqual([]);
+      await tx.execute(sql`delete from private.cron_calls`);
       await tx.execute(
         sql`select vault.create_secret('https://app.example.se', 'binderlab_app_url')`,
       );
