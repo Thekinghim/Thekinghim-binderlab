@@ -61,6 +61,9 @@ let orgId: string;
 let mLager: string; // BL-001 (Awish 1001)
 let mUndo: string; // BL-002 (Awish 1002)
 let mLoose: string; // BL-003 (inte kopplad i Awish)
+let mLag: string; // BL-004 (Awish 1004): köp som Awish visar före orderna
+let mLagOne: string; // BL-005 (Awish 1005): samma, ett ångrat pack
+let mCount: string; // BL-006 (Awish 1006): inventering uppåt innan sändningen gått fram
 let centralId: string;
 let sourceId: string;
 let titleId: string;
@@ -102,12 +105,18 @@ async function level(location: string): Promise<number> {
 const inAwish = (machineId: string) => fake.state.products[EXT[machineId]!]![0]!.currentInventory;
 
 /** Awish läser facken (som synken var femte minut), med det antal Awish visar nu. */
-const awishRead = (machineId: string, units = inAwish(machineId)) =>
+const awishRead = (
+  machineId: string,
+  units = inAwish(machineId),
+  opts: { ordersComplete?: boolean } = {},
+) =>
   applyMachineStock(db(), {
     organizationId: orgId,
     dataSourceId: sourceId,
     machineId,
     at: new Date(),
+    // Synken var femte minut läser orderna först (detectGaps); Uppdatera i Fyll på gör det inte.
+    ...(opts.ordersComplete ? { detectGaps: true } : {}),
     products: [
       {
         id: `p-${machineId}`,
@@ -162,12 +171,21 @@ beforeAll(async () => {
         { organizationId: orgId, code: "BL-001", name: "Automat 1", activeFrom: "2026-10-01" },
         { organizationId: orgId, code: "BL-002", name: "Automat 2", activeFrom: "2026-10-01" },
         { organizationId: orgId, code: "BL-003", name: "Automat 3", activeFrom: "2026-10-01" },
+        { organizationId: orgId, code: "BL-004", name: "Automat 4", activeFrom: "2026-10-01" },
+        { organizationId: orgId, code: "BL-005", name: "Automat 5", activeFrom: "2026-10-01" },
+        { organizationId: orgId, code: "BL-006", name: "Automat 6", activeFrom: "2026-10-01" },
       ])
       .returning(),
   );
   mLager = machines.find((m) => m.code === "BL-001")!.id;
   mUndo = machines.find((m) => m.code === "BL-002")!.id;
   mLoose = machines.find((m) => m.code === "BL-003")!.id;
+  mLag = machines.find((m) => m.code === "BL-004")!.id;
+  mLagOne = machines.find((m) => m.code === "BL-005")!.id;
+  EXT[mLag] = "1004";
+  EXT[mLagOne] = "1005";
+  mCount = machines.find((m) => m.code === "BL-006")!.id;
+  EXT[mCount] = "1006";
   EXT[mLager] = "1001";
   EXT[mUndo] = "1002";
   centralId = (
@@ -183,7 +201,13 @@ beforeAll(async () => {
 
   fake = await startFakeAwishWeb({
     now: () => NOW,
-    products: { "1001": [product(21, 3)], "1002": [product(31, 4)] },
+    products: {
+      "1001": [product(21, 3)],
+      "1002": [product(31, 4)],
+      "1004": [product(41, 4)],
+      "1005": [product(51, 4)],
+      "1006": [product(61, 4)],
+    },
   });
   const viewer = await viewerFor(owner, orgId);
   ({ dataSourceId: sourceId } = await saveAwishCredentialsFor(viewer, {
@@ -194,6 +218,9 @@ beforeAll(async () => {
   for (const [ext, id] of [
     ["1001", mLager],
     ["1002", mUndo],
+    ["1004", mLag],
+    ["1005", mLagOne],
+    ["1006", mCount],
   ] as const) {
     await db().execute(sql`
       insert into public.source_machines (organization_id, data_source_id, external_id, external_name, machine_id)
@@ -213,6 +240,9 @@ beforeAll(async () => {
     values (${orgId}::uuid, ${centralId}::uuid, ${titleId}::uuid, 'count', 40, 'test')`);
   await awishRead(mLager, 3);
   await awishRead(mUndo, 4);
+  await awishRead(mLag, 4);
+  await awishRead(mLagOne, 4);
+  await awishRead(mCount, 4);
 });
 
 afterAll(async () => {
@@ -365,7 +395,7 @@ describe("Fyll på: Klar, Ångra och nästa läsning", () => {
 
     // Ägaren rättar facket i Awish: ångringen slutar vänta, läsningen gäller som vanligt.
     fake.state.products["1002"]![0]!.currentInventory = 4;
-    await awishRead(mUndo);
+    await awishRead(mUndo, 4, { ordersComplete: true });
     expect(await level(centralId)).toBe(warehouseBefore);
     expect(await level(loc)).toBe(4);
     expect((await logKinds(mUndo)).filter((k) => k.startsWith("awish_undo"))).toEqual([
@@ -401,5 +431,115 @@ describe("Automat som inte är kopplad i Awish", () => {
     const kinds = await logKinds(mLoose);
     expect(kinds).toContain("awish_push_manual");
     expect(kinds.filter((k) => k.startsWith("awish_push_")).at(-1)).not.toBe("awish_push_failed");
+  });
+});
+
+/**
+ * Klar och Ångra i automaten, Awish har fått antalet: Awish visar `units` pack för mycket.
+ * Svarar vårt lager före påfyllningen.
+ */
+async function refillPushUndo(machineId: string, units: number): Promise<number> {
+  const viewer = await viewerFor(refiller, orgId);
+  const actor = { organizationId: orgId, user: viewer.user };
+  const warehouseBefore = await level(centralId);
+  const clientId = randomUUID();
+  await syncRefillsFor(viewer, [
+    {
+      clientId,
+      machineId,
+      titleId,
+      quantity: units,
+      fromWarehouse: true,
+      fromLocationId: centralId,
+      occurredAt: new Date().toISOString(),
+    },
+  ]);
+  await followup.markAwishMachinesPending(actor, [machineId], { serviceDb: db() });
+  await followup.pushSavedMachines(actor, [machineId], deps());
+  const before = await followup.undoableSubmissions(orgId, [clientId], { serviceDb: db() });
+  expect(await undoRefillItems(viewer.user, orgId, [clientId])).toMatchObject({ ok: true });
+  await followup.recordUndoForAwish(actor, before, { serviceDb: db() });
+  return warehouseBefore;
+}
+
+/** Ett köp i automaten: Awish visar det direkt, ordern (−1 pack) kommer in senare. */
+async function saleSeenByAwishFirst(machineId: string): Promise<Date> {
+  fake.state.products[EXT[machineId]!]![0]!.currentInventory -= 1;
+  const at = new Date();
+  await new Promise((r) => setTimeout(r, 5));
+  return at;
+}
+
+async function lateOrder(machineId: string, at: Date): Promise<void> {
+  // Samma verkan på saldot som orderns försäljningshändelse (−1, vid köptiden).
+  await db().execute(sql`
+    insert into public.stock_events (organization_id, location_id, title_id, kind, quantity, occurred_at, note)
+    values (${orgId}::uuid, ${await locationOf(machineId)}::uuid, ${titleId}::uuid, 'adjustment', -1,
+            ${at.toISOString()}::timestamptz, 'köp (test)')`);
+}
+
+describe("Ångrat pack och ett köp som Awish visar före orderna", () => {
+  it("Uppdatera före ordern krymper inte ångringen: inget dubbelt uttag, rätt saldo", async () => {
+    const loc = await locationOf(mLag);
+    const warehouseBefore = await refillPushUndo(mLag, 6);
+    expect(inAwish(mLag)).toBe(10);
+    expect(await level(loc)).toBe(4);
+
+    // Ett köp: Awish visar 9 direkt. Uppdatera i Fyll på läser facken innan ordern kommit in.
+    const soldAt = await saleSeenByAwishFirst(mLag);
+    await awishRead(mLag);
+    await lateOrder(mLag, soldAt);
+    expect(await level(loc)).toBe(3);
+
+    // Synken var femte minut (orderna lästa): Awish visar fortfarande 9 (6 för många).
+    const read = await awishRead(mLag, inAwish(mLag), { ordersComplete: true });
+    expect(read).toMatchObject({ warehouseOut: 0 });
+    expect(await level(centralId)).toBe(warehouseBefore);
+    expect(await level(loc)).toBe(3);
+  });
+
+  it("ett ångrat pack och ett köp före ordern: ångringen stängs inte av Uppdatera", async () => {
+    const loc = await locationOf(mLagOne);
+    const warehouseBefore = await refillPushUndo(mLagOne, 1);
+    expect(inAwish(mLagOne)).toBe(5);
+
+    const soldAt = await saleSeenByAwishFirst(mLagOne);
+    await awishRead(mLagOne);
+    await lateOrder(mLagOne, soldAt);
+    expect(await level(loc)).toBe(3);
+
+    const read = await awishRead(mLagOne, inAwish(mLagOne), { ordersComplete: true });
+    expect(read).toMatchObject({ warehouseOut: 0 });
+    expect(await level(centralId)).toBe(warehouseBefore);
+    expect(await level(loc)).toBe(3);
+    // Awish visar fortfarande ett pack för mycket: ångringen väntar.
+    expect((await logKinds(mLagOne)).filter((k) => k.startsWith("awish_undo"))).toEqual([
+      "awish_undo",
+    ]);
+  });
+});
+
+describe("Inventering uppåt i en Awish-automat", () => {
+  it("en läsning innan sändningen gått fram skriver inte tillbaka Awishs lägre antal", async () => {
+    const loc = await locationOf(mCount);
+    const viewer = await viewerFor(owner, orgId);
+    const actor = { organizationId: orgId, user: viewer.user };
+    // Räknat 9 i automaten, Awish visar 4. Sparat, väntar på Awish.
+    await registerCountFor(viewer, {
+      location: "machine",
+      machineId: mCount,
+      titleId,
+      counted: 9,
+    });
+    await followup.markAwishMachinesPending(actor, [mCount], { serviceDb: db() });
+    // Synken läser facken innan sändningen hunnit fram (telefonen tappade nätet).
+    const read = await awishRead(mCount, 4, { ordersComplete: true });
+    expect(read).toMatchObject({ warehouseOut: 0 });
+    expect(await level(loc)).toBe(9);
+    // Det automatiska försöket skickar 9 till Awish.
+    await followup.pushSavedMachines(actor, [mCount], deps());
+    expect(inAwish(mCount)).toBe(9);
+    await awishRead(mCount, 9, { ordersComplete: true });
+    expect(await level(loc)).toBe(9);
   });
 });

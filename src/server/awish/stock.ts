@@ -78,7 +78,7 @@ import {
   type StockGap,
 } from "./stock-gap";
 import { awishRefillNote, refillDeductions } from "./refill-deduction";
-import { clearAwishUndos, pendingAwishUndos, recordAwishUndo } from "@/server/varde/log";
+import { clearAwishUndos, pendingAwishUndos } from "@/server/varde/log";
 import { webStockFallback, type StockFallback } from "./stock-web-fallback";
 import {
   AWISH_CATCH_UP_DAYS,
@@ -224,9 +224,10 @@ export interface MachineStockResult {
 }
 
 /**
- * Titlar som fyllts på i appen men som Awish inte har fått än: automatens senaste sändning
- * gick inte fram (automation_log: senaste raden är 'awish_push_failed') och titeln har en
- * påfyllning på platsen efter den senaste inventeringen från Awish. För dem får läsningen
+ * Titlar som fyllts på (eller räknats) i appen men som Awish inte har fått än: automatens
+ * senaste sändning gick inte fram (automation_log: senaste raden är 'awish_push_failed') och
+ * titeln har en påfyllning eller inventering i appen på platsen efter den senaste
+ * inventeringen från Awish. För dem får läsningen
  * inte sänka saldot: Awish visar det gamla antalet tills sändningen går fram ("Försök igen"
  * i Fyll på). Tom mängd när automaten inte väntar.
  */
@@ -253,7 +254,9 @@ export async function unsentRefillTitles(
       where (select kind from last) = 'awish_push_failed'
         and e.organization_id = ${organizationId}::uuid
         and e.location_id = ${locationId}::uuid
-        and e.kind = 'refill'
+        -- Påfyllning, eller inventering i appen (Lager, Fyll på "Räkna om"): räknat fler än
+        -- Awish visar ska också fram innan läsningen får sänka saldot.
+        and (e.kind = 'refill' or (e.kind = 'count' and e.source is distinct from 'awish'))
         and not exists (
           select 1 from public.stock_events c
           where c.organization_id = e.organization_id and c.location_id = e.location_id
@@ -266,9 +269,16 @@ export async function unsentRefillTitles(
 
 /**
  * Ångringar som väntar på Awish (automation_log 'awish_undo'), avstämda mot läsningen nu.
- * Svarar titel → ångrade pack som Awish fortfarande visar (de räknas bort från påfyllningen
- * och från inventeringen). Visar Awish inte fler pack än saldot stängs ångringen; visar Awish
- * färre extra pack än ångringen gäller bara de som syns.
+ *
+ * `held`: titel → ångrade pack som Awish fortfarande visar (de räknas bort från påfyllningen
+ * och från inventeringen), högst skillnaden mellan Awish och saldot. Ångringen sparas inte om
+ * till ett lägre antal: en mindre skillnad kan vara ett köp som Awish visar men vars order
+ * inte har lästs än, och när ordern kommer är skillnaden hel igen.
+ *
+ * Visar Awish inte fler pack än saldot slutar ångringen vänta, men bara när orderna är lästa
+ * i samma körning (`ordersComplete`, synken). Annars (Uppdatera i Fyll på) kan det vara köp
+ * vars order inte har kommit in: titeln får då ingen inventering (`skip`) och nästa synk
+ * avgör.
  */
 export async function settleAwishUndos(
   tx: Tx | Db,
@@ -276,34 +286,31 @@ export async function settleAwishUndos(
     org: string;
     machineId: string;
     syncedBefore: boolean;
+    ordersComplete: boolean;
     wanted: ReadonlyMap<string, { units: number }>;
     level: ReadonlyMap<string, { quantity: number; last_counted_at: unknown }>;
   },
-): Promise<Map<string, number>> {
+): Promise<{ held: Map<string, number>; skip: Set<string> }> {
   const held = new Map<string, number>();
-  if (!input.syncedBefore) return held;
+  const skip = new Set<string>();
+  if (!input.syncedBefore) return { held, skip };
   const pending = await pendingAwishUndos(tx, input.org, input.machineId);
-  if (pending.size === 0) return held;
+  if (pending.size === 0) return { held, skip };
   const cleared: string[] = [];
-  const shrunk: { machineId: string; titleId: string; units: number }[] = [];
   for (const [titleId, undone] of pending) {
     const w = input.wanted.get(titleId);
     const l = input.level.get(titleId);
     const extra =
       w && l && l.last_counted_at !== null ? w.units - Math.max(0, Number(l.quantity)) : 0;
     if (extra <= 0) {
-      cleared.push(titleId);
+      if (input.ordersComplete) cleared.push(titleId);
+      else skip.add(titleId);
       continue;
-    }
-    if (extra < undone) {
-      cleared.push(titleId);
-      shrunk.push({ machineId: input.machineId, titleId, units: extra });
     }
     held.set(titleId, Math.min(extra, undone));
   }
   if (cleared.length > 0) await clearAwishUndos(tx, input.org, input.machineId, cleared);
-  if (shrunk.length > 0) await recordAwishUndo(tx, input.org, shrunk);
-  return held;
+  return { held, skip };
 }
 
 /** Titlar för varornas namn via alias (samma fråga som importen), okända skapas. */
@@ -521,10 +528,11 @@ export async function applyMachineStock(
     // inget nytt uttag ur vårt lager och ingen inventering upp till Awishs antal för de
     // ångrade packen. Visar Awish inte längre packen (rättat i Awish, eller sändningen gick
     // aldrig fram) slutar ångringen vänta.
-    const undoHeld = await settleAwishUndos(tx, {
+    const { held: undoHeld, skip: undoSkip } = await settleAwishUndos(tx, {
       org,
       machineId: input.machineId,
       syncedBefore: location.synced !== null && location.synced !== undefined,
+      ordersComplete: input.detectGaps === true,
       wanted,
       level,
     });
@@ -627,6 +635,7 @@ export async function applyMachineStock(
         excluded: new Set([
           ...unsent,
           ...undoHeld.keys(),
+          ...undoSkip,
           ...createdIds,
           ...swaps.flatMap((w) => [w.fromTitleId, w.toTitleId]),
           ...classified.renamed.flatMap((r) => [r.fromTitleId, r.toTitleId]),
@@ -740,6 +749,11 @@ export async function applyMachineStock(
     for (const [titleId, w] of wanted) {
       const l = level.get(titleId);
       if (l && l.last_counted_at !== null && unsent.has(titleId) && w.units < Number(l.quantity)) {
+        heldBack += 1;
+        continue;
+      }
+      // Ångring där Awish inte visar fler pack än saldot, utan lästa order: nästa synk avgör.
+      if (undoSkip.has(titleId)) {
         heldBack += 1;
         continue;
       }
