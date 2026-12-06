@@ -665,6 +665,11 @@ async function ensureGroupRecipientsTx(tx: Tx, orgId: string, snapshot: GroupSna
     c.invoiceEmail ? { name: `${c.name}, fakturor`, email: c.invoiceEmail } : null,
   ].filter((x): x is { name: string; email: string } => x !== null);
   if (wanted.length === 0) return;
+  // Två samtidiga utkast (dubbeltryck, två personer) får inte ge dubbla mottagare: då skulle
+  // bolaget få mejlet två gånger. Låset gäller transaktionen.
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtext(${`report-group-recipients:${orgId}:${c.id}`}))`,
+  );
   const existing = await tx
     .select({ email: s.reportRecipients.email })
     .from(s.reportRecipients)
