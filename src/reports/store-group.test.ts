@@ -135,6 +135,65 @@ describe("samlad butiksrapport", () => {
     expect(invoice.notes[0]).toMatch(/^Nordstan: Betalningen 1 dec\. 2026 för 1–14 nov\. 2026/);
   });
 
+  it("en butik som fått mer än sin egen faktura: det betalda räknas av på den samlade fakturan", () => {
+    // s-1: 90 kr betalt för 14–30 nov. (helt inom rapporten), mer än butikens 75 kr att
+    // fakturera. Bolaget har fått pengarna: den samlade fakturan drar av dem (kvar 235 kr),
+    // annars fakturerar bolaget 90 kr för mycket.
+    const paid: StoreBasis = {
+      ...BASIS,
+      payments: paymentsFromSettlements([], "2026-11", "2026-12", [
+        {
+          paidOn: "2026-12-01",
+          month: "2026-11",
+          start: "2026-11-14",
+          end: "2026-11-30",
+          amountOre: 9_000,
+        },
+      ]),
+    };
+    const parts = [part("s-1", "Nordstan", paid), part("s-2", "Mobilia")];
+    // Butikens egen rapport visar inte det betalda (det blir mer än fakturan).
+    expect(invoiceRows(paid, parts[0]!.report).map((x) => x.key)).toEqual([
+      "amount",
+      "vat",
+      "total",
+    ]);
+    const invoice = groupInvoice(parts, PERIOD);
+    expect(invoice.rows.map((x) => [x.label, x.amountOre])).toEqual([
+      ["Ersättning exkl. moms", 26_000],
+      ["Moms 25 %", 6_500],
+      ["Att fakturera", 32_500],
+      ["Redan betalt 1 dec. 2026 (för 14–30 nov. 2026), Nordstan", 9_000],
+      ["Kvar att betala", 23_500],
+    ]);
+    expect(invoice.notes.join(" ")).not.toMatch(/mer än beloppet att betala/);
+  });
+
+  it("en butik utan ersättning som ändå fått en betalning: den räknas av på den samlade fakturan", () => {
+    const empty = sources({ placements: [placement("m-3", "s-3", "2025-01-01", null)] });
+    const paid: StoreBasis = {
+      ...BASIS,
+      payments: paymentsFromSettlements([], "2026-11", "2026-12", [
+        {
+          paidOn: "2026-12-01",
+          month: "2026-11",
+          start: "2026-11-14",
+          end: "2026-11-30",
+          amountOre: 1_500,
+        },
+      ]),
+    };
+    const zero = { ...buildStoreReport(empty, "s-3", PERIOD), basis: paid };
+    const invoice = groupInvoice([part("s-1", "Nordstan"), { name: "Väla", report: zero }], PERIOD);
+    expect(invoice.rows.map((x) => [x.label, x.amountOre])).toEqual([
+      ["Ersättning exkl. moms", 6_000],
+      ["Moms 25 %", 1_500],
+      ["Att fakturera", 7_500],
+      ["Redan betalt 1 dec. 2026 (för 14–30 nov. 2026), Väla", 1_500],
+      ["Kvar att betala", 6_000],
+    ]);
+  });
+
   it("ingen ersättning: inget att fakturera för perioden", () => {
     const empty = sources({ placements: [placement("m-3", "s-3", "2025-01-01", null)] });
     const report = { ...buildStoreReport(empty, "s-3", PERIOD), basis: BASIS };

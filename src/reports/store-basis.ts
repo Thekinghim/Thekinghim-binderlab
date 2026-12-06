@@ -735,9 +735,10 @@ function paymentParts(basis: StoreBasis, report: InvoiceReport): PaymentPart[] {
 function paidSummary(
   basis: StoreBasis,
   report: InvoiceReport,
+  anyCompensation = false,
 ): { parts: PaymentPart[]; paidOre: number; dueOre: number } | null {
   const compensationOre = report.compensation.totalOre;
-  if (!isRev2(basis) || compensationOre <= 0) return null;
+  if (!isRev2(basis) || (!anyCompensation && compensationOre <= 0)) return null;
   const base = vatRows(basis, compensationOre);
   const dueOre = base.length > 0 ? base[base.length - 1]!.amountOre : compensationOre;
   const parts = paymentParts(basis, report);
@@ -768,13 +769,29 @@ export function invoiceRows(basis: StoreBasis, report: InvoiceReport): BasisVatR
       : [{ key: "amount", label: "Er ersättning", amountOre: compensationOre, strong: true }];
   return [
     ...head,
-    ...counted.map((p) => ({
-      key: `paid-${p.paidOn}-${p.month ?? ""}${p.paidWithMonth ? `-${p.paidWithMonth}` : ""}${p.range ? `-${p.range.start}` : ""}`,
-      label: paidLabel(p),
-      amountOre: p.countedOre,
-    })),
+    ...counted.map(paidRow),
     { key: "left", label: "Kvar att betala", amountOre: sum.dueOre - sum.paidOre, strong: true },
   ];
+}
+
+function paidRow(p: PaymentPart): BasisVatRow {
+  return {
+    key: `paid-${p.paidOn}-${p.month ?? ""}${p.paidWithMonth ? `-${p.paidWithMonth}` : ""}${p.range ? `-${p.range.start}` : ""}`,
+    label: paidLabel(p),
+    amountOre: p.countedOre,
+  };
+}
+
+/**
+ * Det som räknas av för en butik i den samlade rapporten (./store-group): samma rader och
+ * belopp som i butikens fakturablock (bara rapportens dagar, `paymentParts`), men utan
+ * butikens egen spärr. Bolaget får en faktura för alla butiker: det som en butik fått mer än
+ * sin egen faktura, eller fått fast ersättningen blev 0 kr, är ändå betalt till bolaget och
+ * räknas av på den samlade fakturan (som har sin egen spärr på summan).
+ */
+export function groupPaidRows(basis: StoreBasis, report: InvoiceReport): BasisVatRow[] {
+  const sum = paidSummary(basis, report, true);
+  return sum ? sum.parts.filter((p) => p.countedOre !== 0).map(paidRow) : [];
 }
 
 /**
@@ -797,8 +814,13 @@ function paidLabel(p: PaymentPart): string {
  * rapporten bara gäller en del av den, en avräkning som skiljer från rapportens belopp för
  * månaden, och betalningar som är mer än beloppet att betala. Tom när allt går jämnt ut.
  */
-export function paymentNotes(basis: StoreBasis, report: InvoiceReport): string[] {
-  const sum = paidSummary(basis, report);
+export function paymentNotes(
+  basis: StoreBasis,
+  report: InvoiceReport,
+  /** Den samlade rapporten: också utan ersättning, och utan meningen om för mycket betalt. */
+  group = false,
+): string[] {
+  const sum = paidSummary(basis, report, group);
   if (!sum) return [];
   const kr = (ore: number) => krText(ore, "always");
   const day = (d: IsoDate) => periodText({ start: d, end: d });
@@ -868,7 +890,7 @@ export function paymentNotes(basis: StoreBasis, report: InvoiceReport): string[]
       }
     }
   }
-  if (sum.paidOre > sum.dueOre) {
+  if (!group && sum.paidOre > sum.dueOre) {
     notes.push(
       `Det som redan är betalt (${kr(sum.paidOre)}) är mer än beloppet att betala och räknas inte av här.`,
     );

@@ -16,7 +16,7 @@
 import { DomainError, type IsoMonth, type Period } from "@/domain";
 
 import {
-  invoiceRows,
+  groupPaidRows,
   invoiceTitle,
   isRev2,
   paymentNotes,
@@ -117,7 +117,7 @@ export function groupInvoice(parts: readonly GroupPart[], period: Period): Group
   for (const p of parts) {
     const b = basisOf(p.report);
     if (!b) continue;
-    for (const note of paymentNotes(b, p.report)) notes.push(`${p.name}: ${note}`);
+    for (const note of paymentNotes(b, p.report, true)) notes.push(`${p.name}: ${note}`);
   }
   if (totalOre <= 0) {
     return {
@@ -134,16 +134,16 @@ export function groupInvoice(parts: readonly GroupPart[], period: Period): Group
       : [{ key: "amount", label: "Er ersättning", amountOre: totalOre, strong: true }];
   const dueOre = head[head.length - 1]!.amountOre;
   // Det som redan är betalt per butik: butiksrapportens egna rader (bara rapportens dagar).
+  // Spärren mot för mycket betalt gäller summan för bolaget, inte varje butik för sig: det en
+  // butik fått mer än sin egen faktura är också betalt till bolaget.
   const paid: BasisVatRow[] = parts.flatMap((p) => {
     const b = basisOf(p.report);
     if (!b) return [];
-    return invoiceRows(b, p.report)
-      .filter((r) => r.key.startsWith("paid-"))
-      .map((r) => ({
-        key: `${p.report.store.id}-${r.key}`,
-        label: `${r.label}, ${p.name}`,
-        amountOre: r.amountOre,
-      }));
+    return groupPaidRows(b, p.report).map((r) => ({
+      key: `${p.report.store.id}-${r.key}`,
+      label: `${r.label}, ${p.name}`,
+      amountOre: r.amountOre,
+    }));
   });
   const paidOre = paid.reduce((n, r) => n + r.amountOre, 0);
   const vat = basis ? vatSentences(basis, totalOre) : [];
