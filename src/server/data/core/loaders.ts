@@ -52,6 +52,7 @@ import {
   type OrganizationMembership,
   type SessionUser,
 } from "@/server/access";
+import { syncedAtOf, syncStateOf } from "@/analytics/watch/data-status";
 import { todayIn, toIsoDate } from "@/components/shell/period-state";
 import { costLinesFrom, type CostLines } from "@/lib/cost-lines";
 import { loadCoverage } from "@/server/alerts/inputs";
@@ -65,6 +66,7 @@ import {
   queryActiveContracts,
   queryActiveFixedCostCount,
   queryAgreements,
+  queryAwishSyncFacts,
   queryDataSources,
   queryProfile,
   queryFirstOrderDate,
@@ -693,39 +695,50 @@ export async function loadSalesCountsFor(
 // Synk och Att göra
 // ---------------------------------------------------------------------------
 
-/** Data äldre än så här räknas som inaktuell i skalet. */
-export const STALE_SYNC_HOURS = 26;
-
-/** Senaste synk. null för påfyllare (datakällor är inte deras). */
+/**
+ * Senaste synk och läget. null för påfyllare (datakällor är inte deras). Läget är vaktens
+ * regel (syncStateOf: 30 min utan lyckad hämtning eller tre fel i rad), samma som bannern
+ * "Försäljningen är inte uppdaterad sedan …". Två tider:
+ * - fetchedAt (det skalet visar): den Awish-källa som släpar mest, samma tid som bannern.
+ * - syncedAt: senaste import från någon källa. En orderlista som laddas upp medan Awish står
+ *   still flyttar den, så att "Vinst i dag" och rapporterna räknar till uppladdningen.
+ * Utan schemalagd Awish-källa (bara uppladdade filer) finns inget schema att vara sen mot:
+ * då är läget ok, och tiden (med datum när den inte är från i dag) säger hur gammal datan är.
+ */
 export async function loadSyncInfoFor(
   viewer: Viewer,
   now: Date = new Date(),
 ): Promise<SyncInfo | null> {
   if (!canSeeEconomy(viewer.organization.role)) return null;
   return asViewer(viewer, ECONOMY_ROLES, async (tx) => {
-    const [ds, firstOrder, demo] = await Promise.all([
+    const [ds, awish, firstOrder, demo] = await Promise.all([
       queryDataSources(tx, viewer.organization.id),
+      queryAwishSyncFacts(tx, viewer.organization.id),
       queryFirstOrderDate(tx, viewer.organization.id),
       isDemoOrganization(tx, viewer.organization.id),
     ]);
+    // En demo hämtar aldrig från Awish: dess data är alltid "gammal" och det är meningen.
+    const state = demo ? "ok" : ds.failing > 0 ? "failed" : syncStateOf(awish, now);
+    const awishAt = awish.length > 0 ? syncedAtOf(awish) : null;
+    const syncedAt = ds.lastSyncedAt ? ds.lastSyncedAt.toISOString() : null;
+    const fetchedAt = awishAt ?? syncedAt;
     // Ett hjärtslag eller en lyckad synk utan rader sätter last_synced_at. Utan en enda
     // importerad order: "Ansluten · inga order än" när en källa har synkat, annars
     // "Ingen synk än".
     if (firstOrder === null) {
       return {
         syncedAt: null,
-        state: ds.failing > 0 ? "failed" : ds.lastSyncedAt !== null ? "no-orders" : "ok",
+        fetchedAt: null,
+        state: state === "failed" ? "failed" : ds.lastSyncedAt !== null ? "no-orders" : "ok",
         sources: ds.sources,
       };
     }
-    // En demo hämtar aldrig från Awish: dess data är alltid "gammal" och det är meningen.
-    const stale =
-      !demo &&
-      (ds.lastSyncedAt === null ||
-        now.getTime() - ds.lastSyncedAt.getTime() > STALE_SYNC_HOURS * 3_600_000);
+    // Order finns men ingen källa har någonsin hämtat: gammal data.
+    const never = !demo && fetchedAt === null;
     return {
-      syncedAt: ds.lastSyncedAt ? ds.lastSyncedAt.toISOString() : null,
-      state: ds.failing > 0 ? "failed" : stale ? "stale" : "ok",
+      syncedAt,
+      fetchedAt,
+      state: state === "ok" && never ? "stale" : state,
       sources: ds.sources,
       ...(demo ? { demo: true } : {}),
     };

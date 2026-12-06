@@ -8,6 +8,7 @@ import { loadWeeklySummaryFor } from "@/server/weekly/summary";
 import { Card } from "@/components/v2/card";
 import { PAGE_BODY, PageIntro } from "@/components/v2/page-intro";
 import { V2Page, headerDate } from "@/components/v2/shell/page";
+import { DataStatus } from "@/app/(app)/_vakt/data-age-line";
 
 import { productProfits } from "../../_enkel/model";
 import { PageHead } from "../../vart-lager/_components/page-head";
@@ -94,7 +95,11 @@ export async function SalesScreen({
       ["month", t.sales.month, month],
     ] as const;
     return (
-      <V2Page title={t.sales.title} date={headerDate(new Date(ctx.now), ctx.timeZone)}>
+      <V2Page
+        title={t.sales.title}
+        date={headerDate(new Date(ctx.now), ctx.timeZone)}
+        status={<DataStatus timeZone={ctx.timeZone} now={ctx.now} />}
+      >
         <div className={PAGE_BODY}>
           {weekly ? (
             <WeekSummary

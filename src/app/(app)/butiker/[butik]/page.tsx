@@ -12,6 +12,7 @@ import { Empty } from "@/components/v2/empty";
 import { Notice } from "@/components/v2/notice";
 import { PAGE_BODY, PageIntro } from "@/components/v2/page-intro";
 import { V2Page, headerDate } from "@/components/v2/shell/page";
+import { DataStatus } from "@/app/(app)/_vakt/data-age-line";
 import { SubNav } from "@/components/v2/sub-nav";
 import { cityLabel, formatInt, MISSING, NBSP, storeNameLabel } from "@/lib/format";
 import { StorePortalAccess } from "@/app/portal/_components/store-portal-access";
@@ -129,6 +130,7 @@ export default async function StorePage({
   return (
     <V2Page
       title={shownName}
+      status={<DataStatus timeZone={ctx.timeZone} now={ctx.now} />}
       date={headerDate(new Date(ctx.now), ctx.timeZone)}
       period
       sub={

@@ -5,6 +5,7 @@ import { useState } from "react";
 import { PreliminaryBadge } from "@/components/stock/preliminary-badge";
 import { Icon } from "@/components/ui/icon";
 import { StatusGlyph } from "@/components/ui/status-tag";
+import { stockToneOf } from "@/analytics/watch/data-status";
 import { cn } from "@/lib/cn";
 import { formatInt, MISSING } from "@/lib/format";
 import { preliminaryHint } from "@/lib/preliminary-stock";
@@ -111,7 +112,18 @@ export function StockMatrix({
                     {m.storeName ?? m.name}
                   </span>
                   {m.awishSyncedAt ? (
-                    <span className="block truncate text-v2-xs text-v2-faint">
+                    // Samma gräns som korten och "Awish läst …": gult efter 30 min, rött efter 2 h.
+                    <span
+                      className={cn(
+                        "block truncate text-v2-xs",
+                        stockToneOf(m.awishSyncedAt, new Date(now)) === "critical"
+                          ? "font-[550] text-v2-crit-text"
+                          : stockToneOf(m.awishSyncedAt, new Date(now)) === "warning"
+                            ? "font-[550] text-v2-warn-text"
+                            : "text-v2-faint",
+                      )}
+                      data-awish-read={stockToneOf(m.awishSyncedAt, new Date(now))}
+                    >
                       Awish {formatWhen(m.awishSyncedAt, timeZone, now)}
                     </span>
                   ) : null}

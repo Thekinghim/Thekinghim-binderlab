@@ -13,7 +13,6 @@ import {
   type RefObject,
 } from "react";
 import { cn } from "@/lib/cn";
-import { formatDateTime } from "@/lib/format";
 import { Icon } from "@/components/ui/icon";
 import { StatusGlyph } from "@/components/ui/status-tag";
 import { Logo } from "./logo";
@@ -31,7 +30,8 @@ import {
   type SectionId,
   type ShellRoute,
 } from "./nav";
-import { wallClockIn } from "./period-state";
+import { DEFAULT_TIME_ZONE } from "./period-state";
+import { syncLabel } from "./sync-stamp";
 import { useCarriedQuery } from "./use-period";
 
 /* ------------------------------------------------------------------ */
@@ -389,20 +389,10 @@ export function SyncStatus({
   className?: string;
 }) {
   const d = syncedAt ? toDate(syncedAt) : null;
-  const when = d
-    ? formatDateTime(wallClockIn(d, timeZone), { now: wallClockIn(new Date(), timeZone) })
-    : null;
-  const text =
-    syncState === "failed"
-      ? `Awish svarar inte${when ? ` · senast ${when}` : ""}`
-      : syncState === "stale"
-        ? `Gammal data · hämtat ${when ?? "–"}`
-        : syncState === "no-orders"
-          ? "Ansluten · inga order än"
-          : when
-            ? `Hämtat ${when}`
-            : "Inget hämtat än";
-  const problem = syncState === "failed" || syncState === "stale";
+  // Samma text som sidhuvudet och chipet på telefonen ("i går 23:10" när den inte är från i dag).
+  const label = syncLabel(syncState, d, new Date(), timeZone ?? DEFAULT_TIME_ZONE);
+  const text = label.text;
+  const problem = label.problem;
   const live = !problem && d !== null && isRecent(d);
   const body = (
     <>

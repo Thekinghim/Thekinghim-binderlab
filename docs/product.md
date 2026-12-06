@@ -50,9 +50,10 @@ månadsrapporterna tar tid och att det inte går att säga om en ny plats lönar
   som fungerar: slå på notiser i telefonen), **"Kontrollen har inte körts sedan …"**, **"Försäljningen har
   inte hämtats sedan …"** (tre misslyckade hämtningar i rad eller 30 minuter utan lyckad hämtning) och
   **"Larmen har inte kontrollerats sedan …"**. Raderna räknas när sidan öppnas, så de syns även när inget
-  schemalagt jobb går, och blir dessutom kritiska larm. Hem visar **datans ålder per automat** ("Data från
-  Awish: alla 4 automater, 3 min sedan." eller "Gammal data från Awish: BL-003 2 tim 10 min sedan. Övriga
-  3 min sedan."). Ägare och admin får larm från start (push och e-post); utan e-postleverantör står det
+  schemalagt jobb går, och blir dessutom kritiska larm. **Samma datastatus på alla sidor**: sidhuvudet och ett
+  chip under rubriken på telefonen säger "Gammal data · hämtat i går 23:10" eller "Awish svarar inte" efter
+  30 minuter utan hämtning (samma regel som raden ovan), sidorna med kronor eller lager får samma banner som
+  Hem, och Lager och Automater visar "Awish läst 14:50" (gult efter 30 min, rött efter 2 h). Ägare och admin får larm från start (push och e-post); utan e-postleverantör står det
   **"E-post är inte påslagen"** överallt där e-post erbjuds, och inget larm eller rapport står som skickat
   med e-post (rapporter delas med **Dela**, som förut). Under ett larm står hur många utskick som har gått
   fram. En order som **återbetalas i Awish efter importen**, eller en **betald order som inte går att läsa**,

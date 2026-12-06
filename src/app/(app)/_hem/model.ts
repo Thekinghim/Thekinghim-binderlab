@@ -1043,9 +1043,6 @@ export function emptyRefillsInScope(
 // Inaktuell import
 // ---------------------------------------------------------------------------
 
-/** Timmar utan ny import innan Hem varnar (samma gräns som skalets STALE_SYNC_HOURS). */
-export const HOME_STALE_IMPORT_HOURS = 26;
-
 /** Senaste importen när den är gammal: affärsdagen den gjordes. */
 export interface HomeStaleImport {
   /** Affärsdagen för senaste lyckade import (ÅÅÅÅ-MM-DD). */
@@ -1053,9 +1050,10 @@ export interface HomeStaleImport {
 }
 
 /**
- * Varningen om inaktuell import, eller null. Visas bara när det finns en import, den är
- * äldre än HOME_STALE_IMPORT_HOURS och perioden slutar samma dag eller senare (en period
- * som slutade före importen är redan komplett).
+ * Varningen om inaktuell import, eller null. Visas bara när det finns en import, skalets
+ * synkläge säger att hämtningen står still eller misslyckas (samma regel och gräns som
+ * vakten, src/analytics/watch/data-status.ts) och perioden slutar samma dag eller senare
+ * (en period som slutade före importen är redan komplett).
  */
 export function homeStaleImport(
   sync: SyncInfo | null,
@@ -1065,10 +1063,16 @@ export function homeStaleImport(
 ): HomeStaleImport | null {
   // En demo hämtar aldrig ny data: ingen rad om gammal import.
   if (!sync?.syncedAt || sync.demo) return null;
-  const at = new Date(sync.syncedAt);
-  if (Number.isNaN(at.getTime())) return null;
-  if (new Date(now).getTime() - at.getTime() <= HOME_STALE_IMPORT_HOURS * 3_600_000) return null;
-  const date = toIsoDate(todayIn(at, timeZone));
-  if (periodEnd < date) return null;
+  if (sync.state !== "stale" && sync.state !== "failed") return null;
+  const dayOf = (iso: string) => {
+    const at = new Date(iso);
+    return Number.isNaN(at.getTime()) ? null : toIsoDate(todayIn(at, timeZone));
+  };
+  // Perioden är komplett till senaste importen (en uppladdad orderlista räknas); dagen som
+  // visas är Awish-hämtningen ("Senast hämtat från Awish …"), samma som skalet.
+  const complete = dayOf(sync.syncedAt);
+  const date = dayOf(sync.fetchedAt ?? sync.syncedAt);
+  if (complete === null || date === null) return null;
+  if (periodEnd < complete) return null;
   return { date };
 }

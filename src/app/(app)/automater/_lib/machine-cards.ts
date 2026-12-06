@@ -58,6 +58,8 @@ export interface MachineCard {
   readonly missing: number;
   /** Besök i dag enligt planen. */
   readonly dueToday: boolean;
+  /** När lagret i automaten senast lästes från Awish (ISO), null när den inte läses. */
+  readonly readAt: string | null;
 }
 
 /**
@@ -121,6 +123,7 @@ export function machineCardsOf(
       take,
       missing: list?.missing.length ?? 0,
       dueToday,
+      readAt: m.awishSyncedAt ?? null,
     };
   });
   const need = (c: MachineCard) => c.lines.filter((l) => l.kind !== "info").length;

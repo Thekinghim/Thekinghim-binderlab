@@ -429,6 +429,20 @@
       display: block;
       height: 20px;
     }
+    /* Punkten på Mer: gammal data (gul) eller Awish svarar fel (röd). */
+    .v2-tabs .v2-tabdot {
+      position: absolute;
+      top: -2px;
+      left: 17px;
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--v2-warn);
+      box-shadow: 0 0 0 2px var(--v2-panel);
+    }
+    .v2-tabs .v2-tabdot[data-sync-dot="failed"] {
+      background: var(--v2-crit);
+    }
     .v2-tabs .v2-cnt {
       position: absolute;
       top: -6px;
@@ -489,6 +503,34 @@
     font-size: var(--v2-t-sm);
     white-space: nowrap;
     margin-right: 4px;
+  }
+  /* Gammal data och fel: ton och glyf (aldrig bara färg), samma läge som Mer och sidomenyn. */
+  .v2-top .upd[data-tone] {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 550;
+  }
+  .v2-top .upd[data-tone="warning"] {
+    color: var(--v2-warn-text);
+  }
+  .v2-top .upd[data-tone="critical"] {
+    color: var(--v2-crit-text);
+  }
+  /* Chipet under rubriken (telefon): gammal data eller fel syns utan att öppna Mer. */
+  .v2-syncchip {
+    display: none;
+  }
+  /* Datastatusen under rubriken (banner och lagrets lästid), se V2Page `status`. */
+  .v2-datastatus {
+    margin: 8px 22px 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .v2-datastatus:empty {
+    display: none;
   }
   .v2-top .mlogo {
     display: none;
@@ -581,8 +623,35 @@
     }
     .v2-top h1 .date,
     .v2-top .upd,
+    .v2-top .upd[data-tone],
     .v2-top .v2-seg-period {
       display: none;
+    }
+    .v2-syncchip {
+      display: flex;
+      margin: 2px 16px 4px;
+    }
+    .v2-syncchip > :is(a, span) {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 32px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--v2-warn-line);
+      background: var(--v2-warn-soft);
+      color: var(--v2-warn-text);
+      font-size: var(--v2-t-sm);
+      font-weight: 550;
+      line-height: 18px;
+    }
+    .v2-syncchip[data-tone="critical"] > :is(a, span) {
+      border-color: var(--v2-crit-line);
+      background: var(--v2-crit-soft);
+      color: var(--v2-crit-text);
+    }
+    .v2-datastatus {
+      margin: 8px 16px 0;
     }
   }
   /* Smal telefon (320 px, iPhone SE 1 och zoomad visning): sidhuvudets knappar visar bara

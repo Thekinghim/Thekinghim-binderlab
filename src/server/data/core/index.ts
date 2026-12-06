@@ -95,7 +95,7 @@ export {
   resolveAppPeriod,
   scopeFromSearchParams,
 } from "./period";
-export { STALE_SYNC_HOURS, type DomainInputArgs, type SalesCountsArgs } from "./loaders";
+export type { DomainInputArgs, SalesCountsArgs } from "./loaders";
 export { isKnownStock } from "./queries";
 
 /** Tidpunkten förfrågan räknar från (samma i alla laddare under en förfrågan). */

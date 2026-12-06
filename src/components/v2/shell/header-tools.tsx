@@ -1,30 +1,67 @@
 "use client";
 
+import Link from "next/link";
+
 import { useAssistantPanel } from "@/components/assistant/assistant-panel";
 import { routesForRole } from "@/components/shell/nav";
+import { syncHref } from "@/components/shell/side-nav";
+import { syncLabel, syncStamp } from "@/components/shell/sync-stamp";
+import { StatusGlyph } from "@/components/ui/status-tag";
 
 import { PeriodSegment } from "../period-segment";
 import { useV2Shell } from "./shell-context";
 
-/** "Uppdaterad 10:43" (senaste synk från Awish, i organisationens tidszon). */
+/**
+ * "Uppdaterad 10:43" (senaste hämtningen från Awish, i organisationens tidszon), "Uppdaterad
+ * i går 23:10" när den inte är från i dag. Gammal data och fel bär ton och glyf: "Gammal data
+ * · hämtat 14:10", "Awish svarar inte · senast 14:10" (samma text som Mer och sidomenyn).
+ * Döljs på telefonen, där SyncChip står under rubriken i stället.
+ */
 export function UpdatedAt() {
   const shell = useV2Shell();
-  if (!shell?.syncedAt) return null;
-  const d = new Date(shell.syncedAt);
-  if (Number.isNaN(d.getTime())) return null;
-  const time = new Intl.DateTimeFormat("sv-SE", {
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZone: shell.timeZone,
-  }).format(d);
+  if (!shell) return null;
+  const label = syncLabel(shell.syncState, shell.syncedAt, new Date(), shell.timeZone);
+  if (!label.problem) {
+    const stamp = shell.syncedAt ? syncStamp(shell.syncedAt, new Date(), shell.timeZone) : null;
+    if (!stamp) return null;
+    return <span className="upd">Uppdaterad {stamp}</span>;
+  }
   return (
-    <span
-      className="upd"
-      title={shell.syncState === "failed" ? "Senaste synken misslyckades" : undefined}
-    >
-      Uppdaterad {time}
-      {shell.syncState === "failed" ? " · synken misslyckades" : ""}
+    <span className="upd" data-tone={label.tone} role="status">
+      <StatusGlyph status={label.tone === "critical" ? "critical" : "warning"} size={6} />
+      {label.text}
     </span>
+  );
+}
+
+/**
+ * Chipet under rubriken på telefonen när datan är gammal eller Awish svarar fel, så att det
+ * syns utan att öppna Mer. Länkar till Datakällor för roller som ser den. Ingenting när allt
+ * fungerar (och på datorn, där UpdatedAt säger samma sak).
+ */
+export function SyncChip() {
+  const shell = useV2Shell();
+  if (!shell) return null;
+  const label = syncLabel(shell.syncState, shell.syncedAt, new Date(), shell.timeZone);
+  if (!label.problem) return null;
+  const href = syncHref(shell.role);
+  const body = (
+    <>
+      <StatusGlyph status={label.tone === "critical" ? "critical" : "warning"} size={6} />
+      <span>{label.text}</span>
+    </>
+  );
+  return (
+    <div className="v2-syncchip" data-tone={label.tone} role="status">
+      {href ? (
+        <Link href={href} prefetch={false}>
+          {body}
+          <span className="sr-only">, öppna Datakällor</span>
+        </Link>
+      ) : (
+        <span>{body}</span>
+      )}
+    </div>
   );
 }
 

@@ -16,6 +16,7 @@ import {
   stopNayaxLogin,
   testNayaxLogin,
 } from "../nayax-actions";
+import { nayaxFetchStatus } from "../_lib/source-status";
 
 type PathReport = { ok: boolean; outcome: string; message: string };
 type TestData = {
@@ -104,13 +105,16 @@ export function NayaxLoginSection({
       ? `${d.message}${d.created > 0 ? ` ${formatInt(d.created)} nya köp hämtade.` : ""}`
       : d.message;
 
+  // Bara ur inloggningens eget läge: stoppad, nyare fel, schemat går inte (15 min utan
+  // hämtning) eller ok.
+  const fetchState = login ? nayaxFetchStatus(login, new Date(now)) : "none";
   const status: Status = !login
     ? "neutral"
-    : login.halted
+    : login.halted || fetchState === "stopped"
       ? "critical"
-      : login.lastErrorAt && (!login.lastOkAt || login.lastErrorAt > login.lastOkAt)
+      : fetchState === "error"
         ? "warning"
-        : login.lastOkAt
+        : fetchState === "ok"
           ? "ok"
           : "neutral";
 
@@ -155,10 +159,20 @@ export function NayaxLoginSection({
                   ? `Senaste inloggning ${when(login.lastSignInAt)}: ${login.lastSignInOk === null ? "pågår eller avbröts" : login.lastSignInOk ? "lyckades" : "misslyckades"}`
                   : "Ingen inloggning gjord än"}
               </Line>
-              <Line status={login.lastOkAt ? "ok" : "neutral"}>
-                {login.lastOkAt
-                  ? `Senaste hämtning ${when(login.lastOkAt)}${login.machines !== null ? ` · ${formatInt(login.machines)} ${login.machines === 1 ? "automat" : "automater"}` : ""}`
-                  : "Ingen hämtning än"}
+              <Line
+                status={
+                  !login.lastOkAt
+                    ? "neutral"
+                    : !login.halted && fetchState === "stopped"
+                      ? "critical"
+                      : "ok"
+                }
+              >
+                {login.lastOkAt && !login.halted && fetchState === "stopped"
+                  ? `Har inte hämtat sedan ${when(login.lastOkAt)} – schemat går inte`
+                  : login.lastOkAt
+                    ? `Senaste hämtning ${when(login.lastOkAt)}${login.machines !== null ? ` · ${formatInt(login.machines)} ${login.machines === 1 ? "automat" : "automater"}` : ""}`
+                    : "Ingen hämtning än"}
               </Line>
               {!login.halted &&
               login.lastError &&

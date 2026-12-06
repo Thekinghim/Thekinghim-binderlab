@@ -9,6 +9,7 @@ import type { TodoCountSource } from "@/components/shell/side-nav";
 import { NavCount } from "./count";
 import { PeriodLink } from "./period-link";
 import { NavIcon } from "./nav-icon";
+import { useV2Shell } from "./shell-context";
 
 /** Ett tryck på en flik som väntar på sidan: vilken flik, och från vilken sida. */
 export type PressedTab = { id: string; from: string };
@@ -42,6 +43,9 @@ export function V2TabBar({ role, todoCount }: { role: Role; todoCount?: TodoCoun
   const pathname = usePathname();
   const active = activeV2NavId(pathname);
   const items = v2MobileNavForRole(role);
+  // Punkten på Mer när datan är gammal eller Awish svarar fel (samma läge som chipet).
+  const sync = useV2Shell()?.syncState;
+  const syncDot = sync === "failed" || sync === "stale" ? sync : null;
   const [pressed, setPressed] = useState<PressedTab | null>(null);
   // Släpp trycket vid sidbyte, annars tänds fliken igen när man backar tillbaka.
   const [lastPath, setLastPath] = useState(pathname);
@@ -78,6 +82,13 @@ export function V2TabBar({ role, todoCount }: { role: Role; todoCount?: TodoCoun
             <span className="ic">
               <NavIcon name={item.mobileIcon ?? item.id} />
               {item.counter === "todo" ? <NavCount count={todoCount} /> : null}
+              {item.id === "mer" && syncDot ? (
+                <span className="v2-tabdot" data-sync-dot={syncDot}>
+                  <span className="sr-only">
+                    {syncDot === "failed" ? "Awish svarar inte" : "Gammal data"}
+                  </span>
+                </span>
+              ) : null}
             </span>
             {item.short ?? item.label}
           </PeriodLink>

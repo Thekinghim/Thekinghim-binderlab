@@ -4,13 +4,14 @@ import { cn } from "@/lib/cn";
 
 import { PeriodSegment } from "../period-segment";
 import { V2Back } from "./back";
-import { HeaderTools } from "./header-tools";
+import { HeaderTools, SyncChip } from "./header-tools";
 import { PageFilters } from "./page-filters";
 import { V2Logo } from "./nav-icon";
 
 /**
  * Sidramen för en V2-sida: rubrik + datum, Uppdaterad, sök, Assistenten och (valfritt)
- * periodvalet, en rad under rubriken ("8 behöver påfyllning · 2 offline") och innehållet.
+ * periodvalet, en rad under rubriken ("8 behöver påfyllning · 2 offline"), datastatusen och
+ * innehållet. På telefonen står ett chip under rubriken när datan är gammal (SyncChip).
  * Med data-v2-page döljer skalet de gamla sidornas huvud (brödsmulor, filter, underflikar).
  * Sidbytet tonar bara in (150 ms). På telefon står periodvalet i full bredd under rubriken,
  * och sidor utanför bottenradens flikar har en tillbaka-pil före rubriken (V2Back).
@@ -24,6 +25,7 @@ export function V2Page({
   period = false,
   filters = false,
   tools,
+  status,
   children,
   className,
 }: {
@@ -41,6 +43,11 @@ export function V2Page({
   filters?: boolean;
   /** Egna verktyg före sök och periodval (t.ex. en knapp). */
   tools?: ReactNode;
+  /**
+   * Datastatus under rubriken: bannern när Awish inte hämtar och lagrets lästid (DataStatus i
+   * src/app/(app)/_vakt/data-age-line.tsx). Sidan ger den, så att V2Page förblir klientsäker.
+   */
+  status?: ReactNode;
   children: ReactNode;
   className?: string;
 }) {
@@ -60,7 +67,9 @@ export function V2Page({
           <HeaderTools period={period} />
         </div>
       </header>
+      <SyncChip />
       {sub ? <div className="v2-sub">{sub}</div> : null}
+      {status ? <div className="v2-datastatus">{status}</div> : null}
       {period ? (
         <div className="v2-mperiod">
           <PeriodSegment />

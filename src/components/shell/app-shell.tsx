@@ -50,6 +50,8 @@ export type AppShellProps = {
   todoCount?: TodoCountSource;
   /** Senaste synk, visas som "Synkad 1 nov. 21:23". */
   syncedAt?: Date | string;
+  /** När servern läste synkläget (ISO); sidans ögonblicksbild vinner när den är senare. */
+  syncCheckedAt?: string;
   syncState?: SyncState;
   /** Butiker och automater till det globala filtret och kommandopaletten. */
   stores?: ShellStore[];
@@ -173,6 +175,7 @@ export function AppShell(props: AppShellProps) {
             role,
             syncedAt,
             syncState: props.syncState,
+            checkedAt: props.syncCheckedAt,
             openCommand,
             timeZone: props.timeZone ?? "Europe/Stockholm",
             stores: props.stores,

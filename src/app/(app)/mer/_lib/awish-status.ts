@@ -30,7 +30,8 @@ export function awishLinkStatus(args: {
   if (sync.state === "failed") {
     return { label: "Fel", tone: "critical", sub: "Senaste synken misslyckades" };
   }
-  const last = sync.syncedAt ? `senast ${time(sync.syncedAt)}` : null;
+  const at = sync.fetchedAt ?? sync.syncedAt;
+  const last = at ? `senast ${time(at)}` : null;
   if (sync.state === "stale") {
     return {
       label: "Inaktuell",

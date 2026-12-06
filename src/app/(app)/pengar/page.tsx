@@ -10,6 +10,7 @@ import {
 import { DaySalesCard } from "@/components/v2/day-sales";
 import { SkeletonCard } from "@/components/v2/skeleton";
 import { V2Page, headerDate } from "@/components/v2/shell/page";
+import { DataStatus } from "@/app/(app)/_vakt/data-age-line";
 import { loadPeriod, requireRoute } from "@/server/data/core";
 import { loadDaySales } from "@/server/data/v2/analytics/day-sales";
 
@@ -55,7 +56,12 @@ export default async function MoneyPage({ searchParams }: { searchParams: Promis
   // "Vad sålde vi i går": en enskild dag får listan per titel och automat under resultatet.
   const singleDay = isSingleDay(p.resolved);
   return (
-    <V2Page title="Pengar" date={headerDate(new Date(ctx.now), ctx.timeZone)} period>
+    <V2Page
+      title="Pengar"
+      date={headerDate(new Date(ctx.now), ctx.timeZone)}
+      period
+      status={<DataStatus timeZone={ctx.timeZone} now={ctx.now} />}
+    >
       <div className="g4 g4-work" data-testid="pengar-v2">
         <div className="g4-col">
           <Slot o={1} rows={5}>
