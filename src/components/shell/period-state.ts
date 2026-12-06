@@ -77,6 +77,12 @@ export const STORE_SHARE_COOKIE = "binderlab-andel";
  * (requestStoreShareView) drar butikernas andel likadant på hela sidan.
  */
 export const STORE_SHARE_HEADER = "x-binderlab-andel";
+/**
+ * Förfrågans header som proxyn sätter bara när adressen själv väljer läget (?andel=1 → "1",
+ * ?andel=0 → "0"). Utan den gäller personens sparade val (profiles.store_share_view) före
+ * kakan, så att datorn och telefonen visar samma tal (requestStoreShareState).
+ */
+export const STORE_SHARE_URL_HEADER = "x-binderlab-andel-url";
 
 /**
  * Förfrågans header som proxyn (src/proxy.ts) sätter från ?vmb=1, så att serverns laddare
@@ -439,6 +445,76 @@ export function parseStoreShareView(sp: SearchParamsInput): boolean {
 export function storeShareViewOf(sp: SearchParamsInput, cookieValue: string | undefined): boolean {
   return readStoreShareParam(sp) ?? cookieValue === "1";
 }
+
+/**
+ * Var vyknappens läge kommer ifrån: adressen (?andel=1/0), personens sparade val (följer
+ * användaren mellan enheter), kakan i webbläsaren (bara innan personen har valt något som
+ * sparats) eller standardläget (av).
+ */
+export type StoreShareSource = "url" | "profile" | "cookie" | "default";
+
+/**
+ * Vyknappens läge för en förfrågan. Ordningen: en adress som säger ?andel=1/0 (en delad
+ * länk), sedan personens sparade val (samma på datorn och telefonen), sedan kakan (en
+ * webbläsare som valde innan valet sparades per person), sist av.
+ */
+export function resolveStoreShareView(args: {
+  readonly url: boolean | null;
+  readonly saved: boolean | null;
+  readonly cookie: boolean;
+}): { readonly on: boolean; readonly source: StoreShareSource } {
+  if (args.url !== null) return { on: args.url, source: "url" };
+  if (args.saved !== null) return { on: args.saved, source: "profile" };
+  if (args.cookie) return { on: true, source: "cookie" };
+  return { on: false, source: "default" };
+}
+
+/**
+ * Vad klienten gör när sidan laddas (StoreShareSync), så att kakan bara är en snabb kopia
+ * av det sparade valet:
+ *   - sparat val finns och kakan säger något annat: kakan skrivs om till det sparade
+ *   - inget sparat val men kakan är på (valt i den här webbläsaren förut): valet sparas
+ *     på personen, så att alla enheter visar samma sak från nu
+ *   - annars inget.
+ */
+export function storeShareSyncAction(
+  saved: boolean | null,
+  cookieOn: boolean,
+): { readonly kind: "none" } | { readonly kind: "cookie" | "save"; readonly on: boolean } {
+  if (saved !== null) return saved === cookieOn ? { kind: "none" } : { kind: "cookie", on: saved };
+  return cookieOn ? { kind: "save", on: true } : { kind: "none" };
+}
+
+/**
+ * Adressen efter ett klick på vyknappen (useStoreShareView), när servern har svarat på
+ * sparandet. Sparat: en ?andel i adressen tas bort (annars går den före personens val),
+ * utan ?andel räcker en omräkning (null). Inte sparat: läget skrivs uttryckligen i adressen
+ * (?andel=1 eller ?andel=0), så att personens tidigare sparade val inte tar över och siffrorna
+ * följer knappen på den här sidan.
+ */
+export function storeShareQueryAfterSave(
+  current: SearchParamsInput,
+  on: boolean,
+  saved: boolean,
+): URLSearchParams | null {
+  const next = toURLSearchParams(current);
+  if (!saved) {
+    next.set(STORE_SHARE_PARAM, on ? "1" : "0");
+    return next;
+  }
+  if (!next.has(STORE_SHARE_PARAM)) return null;
+  next.delete(STORE_SHARE_PARAM);
+  return next;
+}
+
+/**
+ * Knappens två lägen på Hem (StoreShareSegment): vår marginal före butikernas andel, och
+ * marginalen efter andelen (det som blir kvar åt oss). Samma val som "Visa butikernas andel".
+ */
+export const STORE_SHARE_SEGMENTS = [
+  { on: false, label: "Före andel", hint: "Vår vinst och marginal före butikernas andel" },
+  { on: true, label: "Efter andel", hint: "Det som blir kvar åt oss efter butikernas andel" },
+] as const;
 
 /** Kort förklaring bredvid knappen: vad vår vinst räknas som i läget. */
 export function storeShareHint(on: boolean): string {

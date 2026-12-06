@@ -190,7 +190,7 @@ export async function loadContextFor(
   const org = viewer.organization;
   return asViewer(viewer, ALL_ROLES, async (tx, role) => {
     const economy = canSeeEconomy(role);
-    const [{ displayName, locale }, settings] = await Promise.all([
+    const [{ displayName, locale, storeShareView }, settings] = await Promise.all([
       queryProfile(tx, org.id, viewer.user.userId),
       economy ? querySettings(tx, org.id) : Promise.resolve(null),
     ]);
@@ -213,6 +213,7 @@ export async function loadContextFor(
       today: businessToday(now, org.timezone),
       viewMode: org.viewMode ?? "full",
       locale,
+      storeShareView: economy ? storeShareView : null,
     };
   });
 }

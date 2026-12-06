@@ -5,7 +5,7 @@
  * nyckeln för det engångsfirande när månadens mål nås.
  */
 
-import { formatKronor, formatMarginBp, MISSING } from "@/lib/format";
+import { formatInt, formatKronor, formatMarginBp, MISSING, NBSP } from "@/lib/format";
 import { OUR_PART_LABEL, ourMarginLabel } from "@/lib/store-share";
 
 /**
@@ -41,9 +41,9 @@ export function revenueBasisNote(unpricedRevenueOre: number): string | null {
 
 /**
  * Vinstens och marginalens namn på Hem, samma i hjältekortet, nyckeltalen (telefonen) och
- * Resultat (datorn). Vyknappen "Visa butikernas andel" sparas per webbläsare (kakan), så
- * datorn och telefonen kan stå i olika lägen: då ska etiketten säga vilket tal det är
- * (ägaren såg 27,9 % på datorn och 41,8 % på telefonen, båda kallade "Marginal").
+ * Resultat (datorn). Vyknappen "Visa butikernas andel" (på Hem: Före andel / Efter andel)
+ * avgör vilket tal det är, och etiketten säger det (ägaren såg 27,9 % på datorn och 41,8 % på
+ * telefonen, båda kallade "Marginal", när valet bara sparades per webbläsare).
  * Före andelen: "Vinst" och "Vår marginal". Efter: "Vår del" och "Marginal efter andel",
  * som på Lönsamhet (berakningar.md 5).
  */
@@ -63,19 +63,43 @@ export function marginPercent(bp: number | null): string {
 }
 
 /**
- * Fotnoten när butikernas andel är dragen från vinsten och marginalen. Valet sparas i
- * webbläsaren, så en annan enhet kan visa talen före andelen. null före andelen.
+ * Fotnoten när butikernas andel är dragen från vinsten och marginalen (knappen "Efter andel",
+ * sparad på personen och samma på alla enheter). Med vald butik eller ägare (`storeSelected`)
+ * dras andelen alltid och knappen syns inte: då säger fotnoten det i stället. null före andelen.
  */
-export function storeShareNote(storeShareDeducted: boolean): string | null {
+export function storeShareNote(storeShareDeducted: boolean, storeSelected = false): string | null {
   if (!storeShareDeducted) return null;
-  return "Vinst och marginal är efter butikernas andel (Visa butikernas andel är på i den här webbläsaren).";
+  if (storeSelected) return "Vinst och marginal är efter andelen för vald butik eller ägare.";
+  return "Vinst och marginal är efter butikernas andel (Efter andel är valt).";
+}
+
+/**
+ * Butikernas andel för hjältekortet: om knappen behövs (det finns en andel i perioden) och
+ * beloppet i kronor, som bara ägare och admin får (`showKronor`, aldrig i en demo).
+ */
+export function storeShareFigures(
+  compensationOre: number | null,
+  showKronor: boolean,
+): { readonly hasStoreShare: boolean; readonly storeShareOre: number | null } {
+  const has = compensationOre !== null && compensationOre !== 0;
+  return { hasStoreShare: has, storeShareOre: has && showKronor ? compensationOre : null };
+}
+
+/** "Butikernas andel 1 234 kr · 30 dagar" (perioden som i resten av kortet). */
+export function storeShareLine(ore: number, periodName: string): string {
+  return `Butikernas andel ${formatInt(Math.round(ore / 100))}${NBSP}kr · ${periodName}`;
 }
 
 /** Fotnoterna under nyckeltalen: andelen först, sedan intäktens grund. null utan någon. */
-export function kpiNote(storeShareDeducted: boolean, unpricedRevenueOre: number): string | null {
-  const notes = [storeShareNote(storeShareDeducted), revenueBasisNote(unpricedRevenueOre)].filter(
-    (n): n is string => n !== null,
-  );
+export function kpiNote(
+  storeShareDeducted: boolean,
+  unpricedRevenueOre: number,
+  storeSelected = false,
+): string | null {
+  const notes = [
+    storeShareNote(storeShareDeducted, storeSelected),
+    revenueBasisNote(unpricedRevenueOre),
+  ].filter((n): n is string => n !== null);
   return notes.length > 0 ? notes.join(" ") : null;
 }
 

@@ -15,6 +15,7 @@ import "server-only";
 import {
   compareText,
   periodNameInline,
+  showStoreShare,
   type SearchParamsInput,
 } from "@/components/shell/period-state";
 import { middleOut } from "@/components/v2/empty";
@@ -29,9 +30,18 @@ import {
 import { hemKey, loadHemCore, loadHemProfit } from "@/server/data/v2/analytics/hem-base";
 import { loadMoneyGoal } from "@/server/data/v2/analytics/goal";
 import { loadKpiBand, type KpiBandTile } from "@/server/data/v2/analytics/kpi-band";
+import { isDemoFor } from "@/server/demo/guard";
 
 import { loadTopCard } from "./cards-data";
-import { aheadText, axisLabels, goalPace, kpiNote, monthDay, splitKpis } from "./hero-model";
+import {
+  aheadText,
+  axisLabels,
+  goalPace,
+  kpiNote,
+  monthDay,
+  splitKpis,
+  storeShareFigures,
+} from "./hero-model";
 
 export interface HeroProfit {
   readonly label: string;
@@ -83,6 +93,16 @@ export interface HemHeroData {
   readonly kpis: readonly KpiBandTile[];
   /** Fotnot under nyckeltalen (intäktens grund), eller null. */
   readonly kpiNote: string | null;
+  /**
+   * Butikernas andel finns i perioden (avtal med provision eller hyra): då visas knappen
+   * Före andel / Efter andel vid talen, som på Lönsamhet. Alla ekonomiroller.
+   */
+  readonly hasStoreShare: boolean;
+  /**
+   * Butikernas andel i kronor för perioden (öre), oavsett knappens läge. Bara ägare och
+   * admin, aldrig i en demo; annars null.
+   */
+  readonly storeShareOre: number | null;
 }
 
 /**
@@ -111,7 +131,7 @@ export async function loadHemHero(sp: SearchParamsInput): Promise<HemHeroData | 
 
 async function heroNow(sp: SearchParamsInput, ctx: AppContext): Promise<HemHeroData | null> {
   const key = hemKey(sp);
-  const [tiles, home, money, p, top, goal] = await Promise.all([
+  const [tiles, home, money, p, top, goal, demo] = await Promise.all([
     loadKpiBand(sp),
     loadHemCore(key),
     loadHemProfit(key),
@@ -126,6 +146,12 @@ async function heroNow(sp: SearchParamsInput, ctx: AppContext): Promise<HemHeroD
       markViewStateDegraded();
       return null;
     }),
+    // Butikernas andel i kronor bara för ägare och admin, och aldrig i en demo (okänd: demo).
+    ctx.canEdit
+      ? isDemoFor({ userId: ctx.user.id, email: ctx.user.email }, ctx.organization.id).catch(
+          () => true,
+        )
+      : Promise.resolve(true),
   ]);
   if (!tiles) return null;
   const { hero, rest } = splitKpis(tiles);
@@ -201,13 +227,16 @@ async function heroNow(sp: SearchParamsInput, ctx: AppContext): Promise<HemHeroD
     topHref: "/lonsamhet?vy=titel",
     goal: heroGoal,
     kpis: rest,
-    // Andelen dragen (vyknappen, sparad i webbläsaren): säg det, så att en annan enhet utan
-    // knappen inte ser ut att visa ett annat tal för samma sak. Intäkten i nyckeltalen är
+    // Andelen dragen (vyknappen, sparad på personen): säg det, så att talet aldrig ser ut som
+    // vår marginal före andelen. Intäkten i nyckeltalen är
     // Lönsamhets (order med inköpspris); resten räknar alla order.
     kpiNote: kpiNote(
       home?.model.showStoreShare ?? false,
       money?.model.bridge.unpricedRevenueOre ?? 0,
+      // Vald butik eller ägare: andelen dras alltid (inte personens val).
+      showStoreShare(sp, false),
     ),
+    ...storeShareFigures(money?.model.bridge.compensationOre ?? null, ctx.canEdit && !demo),
   };
 }
 

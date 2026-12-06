@@ -13,6 +13,8 @@ import {
   revenueBasisNote,
   sparkGeometry,
   splitKpis,
+  storeShareFigures,
+  storeShareLine,
   storeShareNote,
 } from "./hero-model";
 
@@ -143,7 +145,18 @@ describe("marginalen på Hem: samma etikett och format i alla kort (telefon och 
   it("fotnoten säger när vinst och marginal är efter butikernas andel", () => {
     expect(storeShareNote(false)).toBeNull();
     expect(storeShareNote(true)).toMatch(/^Vinst och marginal är efter butikernas andel/);
-    expect(storeShareNote(true)).toMatch(/webbläsare/);
+    // Valet följer personen (sparat på profilen), inte webbläsaren.
+    expect(storeShareNote(true)).not.toMatch(/webbläsare/);
+    expect(storeShareNote(true)).toMatch(/Efter andel/);
+  });
+  it("med vald butik eller ägare säger fotnoten inte att Efter andel är valt", () => {
+    // Andelen dras alltid med en vald butik (knappen syns inte då), oavsett personens val.
+    const note = storeShareNote(true, true);
+    expect(note).toMatch(/^Vinst och marginal är efter /);
+    expect(note).not.toMatch(/Efter andel är valt/);
+    expect(note).toMatch(/vald/);
+    expect(kpiNote(true, 0, true)).toBe(note);
+    expect(storeShareNote(false, true)).toBeNull();
   });
   it("fotnoterna står efter varandra (andelen först), eller null", () => {
     expect(kpiNote(false, 0)).toBeNull();
@@ -152,5 +165,28 @@ describe("marginalen på Hem: samma etikett och format i alla kort (telefon och 
       `${storeShareNote(true)} ${plain(revenueBasisNote(387_000))}`,
     );
     expect(kpiNote(false, 387_000)).toBe(revenueBasisNote(387_000));
+  });
+});
+
+describe("Före andel / Efter andel på Hem (samma läge på alla enheter)", () => {
+  const plain = (s: string) => s.replace(/[\u00a0\u202f]/g, " ");
+  it("knappen bara när det finns en andel; kronorna bara för ägare och admin", () => {
+    expect(storeShareFigures(1_234_00, true)).toEqual({
+      hasStoreShare: true,
+      storeShareOre: 1_234_00,
+    });
+    // Läsaren, påfyllaren och demon: knappen men inga kronor.
+    expect(storeShareFigures(1_234_00, false)).toEqual({
+      hasStoreShare: true,
+      storeShareOre: null,
+    });
+    expect(storeShareFigures(0, true)).toEqual({ hasStoreShare: false, storeShareOre: null });
+    expect(storeShareFigures(null, true)).toEqual({ hasStoreShare: false, storeShareOre: null });
+  });
+  it("raden med andelen i kronor och perioden", () => {
+    expect(plain(storeShareLine(1_234_56, "30 dagar"))).toBe(
+      "Butikernas andel 1 235 kr · 30 dagar",
+    );
+    expect(plain(storeShareLine(98_700, "i går"))).toBe("Butikernas andel 987 kr · i går");
   });
 });

@@ -200,6 +200,11 @@ export const profiles = pgTable("profiles", {
   salePushSince: ts("sale_push_since"),
   /** Notis vid varje försäljning: tyst 22–07 i organisationens tidszon. */
   salePushQuiet: boolean("sale_push_quiet").notNull().default(false),
+  /**
+   * Vyknappen "Visa butikernas andel": true = efter andelen, false = före, null = inget valt
+   * (20270105000600_vyval_andel.sql). Följer personen mellan enheter; bara personen själv.
+   */
+  storeShareView: boolean("store_share_view"),
 });
 
 export const memberships = pgTable("memberships", {

@@ -83,6 +83,12 @@ export interface AppContext {
   readonly viewMode: ViewMode;
   /** Personens språk i appen (profiles.locale). */
   readonly locale: Locale;
+  /**
+   * Personens sparade val i vyknappen "Visa butikernas andel" (profiles.store_share_view):
+   * true = efter andelen, false = före, null = inget valt. Gäller på alla enheter. Alltid
+   * null för roller utan ekonomi.
+   */
+  readonly storeShareView: boolean | null;
 }
 
 /** Globalt filter (?butik= ?automat=). Ogiltiga id:n (inte uuid) blir null. */

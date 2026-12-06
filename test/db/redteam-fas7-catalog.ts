@@ -661,6 +661,14 @@ export const ACTIONS: ActionSpec[] = [
     allowed: OP,
     args: () => [{ on: true }],
   },
+  // Vyknappen Före andel / Efter andel (Visa butikernas andel), sparad på personen: ägare,
+  // admin och läsare (samma som knappen på Lönsamhet), var och en sitt eget val.
+  {
+    module: "@/server/actions/store-share",
+    name: "saveStoreShareView",
+    allowed: ECON,
+    args: () => [{ on: true }],
+  },
   // Notis vid varje försäljning: ägare, admin och läsare (de som får läsa orderna), var och en
   // sin knapp. Påfyllaren, butiksanvändaren och utomstående nekas.
   {

@@ -47,17 +47,25 @@ export function KpiRow({
   children,
   label,
   note = null,
+  head = null,
 }: {
   count: number;
   children: ReactNode;
   label: string;
   /** Fotnot under talen (t.ex. intäktens grund), över hela bredden. */
   note?: string | null;
+  /**
+   * Raden över talen (knappen Före andel / Efter andel och butikernas andel i kronor). Står
+   * efter talen i koden, så att talens :nth-child i hem.css inte rubbas, och flyttas upp med
+   * CSS (order).
+   */
+  head?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   return (
     <div role="group" className={cn("v2-card hh-kpis", open && "open")} aria-label={label}>
       {children}
+      {head ? <div className="hh-andel">{head}</div> : null}
       {note ? <p className="hh-foot">{note}</p> : null}
       {count > 4 ? (
         <button

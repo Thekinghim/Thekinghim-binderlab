@@ -126,14 +126,21 @@ export async function queryDisplayName(
   return (await queryProfile(tx, orgId, userId)).displayName;
 }
 
-/** Visningsnamnet (null om det saknas) och språket ('sv' om profilen saknas). */
+/**
+ * Visningsnamnet (null om det saknas), språket ('sv' om profilen saknas) och personens
+ * sparade val i vyknappen "Visa butikernas andel" (null = inget valt).
+ */
 export async function queryProfile(
   tx: Tx,
   orgId: string,
   userId: string,
-): Promise<{ displayName: string | null; locale: Locale }> {
+): Promise<{ displayName: string | null; locale: Locale; storeShareView: boolean | null }> {
   const rows = await tx
-    .select({ displayName: s.profiles.displayName, locale: s.profiles.locale })
+    .select({
+      displayName: s.profiles.displayName,
+      locale: s.profiles.locale,
+      storeShareView: s.profiles.storeShareView,
+    })
     .from(s.profiles)
     .where(
       and(
@@ -145,7 +152,11 @@ export async function queryProfile(
     .limit(1);
   const name = rows[0]?.displayName?.trim();
   const locale = rows[0]?.locale;
-  return { displayName: name ? name : null, locale: isLocale(locale) ? locale : DEFAULT_LOCALE };
+  return {
+    displayName: name ? name : null,
+    locale: isLocale(locale) ? locale : DEFAULT_LOCALE,
+    storeShareView: rows[0]?.storeShareView ?? null,
+  };
 }
 
 /** Inställningarna (standardvärden om raden saknas). Påfyllaren kan inte läsa dem (RLS). */
