@@ -5,6 +5,7 @@ import { routeById } from "@/components/shell/nav";
 import { ButtonLink } from "@/components/v2/button";
 import { Card } from "@/components/v2/card";
 import { V2Page, headerDate } from "@/components/v2/shell/page";
+import { DataStatus } from "@/app/(app)/_vakt/data-age-line";
 import { SubNav } from "@/components/v2/sub-nav";
 import { formatInt, formatPeriod } from "@/lib/format";
 import { isUuid } from "@/server/access";
@@ -67,6 +68,7 @@ export default async function LagerPage({ searchParams }: { searchParams: Promis
   return (
     <V2Page
       title="Lager i automaterna"
+      status={<DataStatus stock timeZone={ctx.timeZone} now={ctx.now} />}
       date={headerDate(new Date(ctx.now), ctx.timeZone)}
       sub={
         <>

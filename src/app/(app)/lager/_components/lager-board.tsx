@@ -141,6 +141,7 @@ export function LagerBoard({
           </div>
           <MachineCards
             cards={cards}
+            now={view.now}
             canRegister={view.canRegister}
             onLine={(machineId, titleId) => setSelection({ kind: "machine", machineId, titleId })}
           />

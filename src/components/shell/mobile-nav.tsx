@@ -166,10 +166,16 @@ export function MobileNav(props: ShellNavProps) {
                 >
                   <span className="flex h-4 items-center gap-1">
                     <Icon name="more" />
-                    {props.syncState === "failed" ? (
+                    {/* Punkten också för gammal data, inte bara när Awish svarar fel. */}
+                    {props.syncState === "failed" || props.syncState === "stale" ? (
                       <>
-                        <StatusGlyph status="critical" size={6} />
-                        <span className="sr-only">Awish svarar inte</span>
+                        <StatusGlyph
+                          status={props.syncState === "failed" ? "critical" : "warning"}
+                          size={6}
+                        />
+                        <span className="sr-only" data-sync-dot={props.syncState}>
+                          {props.syncState === "failed" ? "Awish svarar inte" : "Gammal data"}
+                        </span>
                       </>
                     ) : null}
                   </span>

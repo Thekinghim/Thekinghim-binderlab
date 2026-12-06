@@ -5,6 +5,7 @@ import { ButtonLink } from "@/components/v2/button";
 import { Card } from "@/components/v2/card";
 import { Empty } from "@/components/v2/empty";
 import { V2Page, headerDate } from "@/components/v2/shell/page";
+import { DataStatus } from "@/app/(app)/_vakt/data-age-line";
 import { SubNav } from "@/components/v2/sub-nav";
 import { formatInt, NBSP } from "@/lib/format";
 import { loadPeriod, requireRoute } from "@/server/data/core";
@@ -36,6 +37,7 @@ export async function ShopsPage({ sp }: { sp: SearchParams }) {
     <V2Page
       title="Butiker"
       date={headerDate(new Date(ctx.now), ctx.timeZone)}
+      status={<DataStatus timeZone={ctx.timeZone} now={ctx.now} />}
       period
       tools={
         ctx.canEdit ? (

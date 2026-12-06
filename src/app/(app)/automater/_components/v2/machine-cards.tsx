@@ -9,6 +9,7 @@ import { ButtonLink } from "@/components/v2/button";
 import { MachineGlyph } from "@/components/v2/machine-glyph";
 import { PackImage } from "@/components/v2/pack-image";
 import { FleetStatusBadge } from "@/components/v2/status-dot";
+import { staleReadTag, stockToneOf } from "@/analytics/watch/data-status";
 import { cn } from "@/lib/cn";
 import { formatInt } from "@/lib/format";
 
@@ -28,12 +29,15 @@ export function MachineCards({
   canRegister,
   onLine,
   from = "lager",
+  now,
 }: {
   cards: readonly MachineCard[];
   canRegister: boolean;
   onLine?: (machineId: string, titleId: string) => void;
   /** ?fran= på länken till Fyll på. */
   from?: string;
+  /** Sidans tid (ISO): "läst för 3 h sedan" på kort vars automat inte har lästs på 30 min. */
+  now?: string;
 }) {
   const track = useRef<HTMLDivElement>(null);
   const [index, setIndex] = useState(0);
@@ -97,6 +101,7 @@ export function MachineCards({
             onLine={onLine}
             from={from}
             current={i === index}
+            now={now}
           />
         ))}
       </div>
@@ -162,13 +167,18 @@ function Card({
   onLine,
   from,
   current,
+  now,
 }: {
   c: MachineCard;
   canRegister: boolean;
   onLine?: (machineId: string, titleId: string) => void;
   from: string;
   current: boolean;
+  now?: string;
 }) {
+  const nowDate = now ? new Date(now) : null;
+  const readTag = nowDate ? staleReadTag(c.readAt, nowDate) : null;
+  const readTone = nowDate ? stockToneOf(c.readAt, nowDate) : "ok";
   const shown = c.lines.slice(0, MAX_LINES);
   const rest = c.lines.length - shown.length;
   const needed = c.lines.filter((l) => l.kind !== "info").length;
@@ -184,6 +194,15 @@ function Card({
         <span className="mc-who">
           <b id={`mc-${c.id}`}>{c.name}</b>
           <small>{[c.storeName ?? "Ingen butik", c.city].filter(Boolean).join(" · ")}</small>
+          {readTag ? (
+            <small
+              className="mc-read"
+              data-tone={readTone}
+              title="Lagret i automaten är inte läst från Awish på en stund"
+            >
+              {readTag}
+            </small>
+          ) : null}
         </span>
         {needed > 0 && c.status !== "offline" ? (
           <Badge tone="warning" dot>

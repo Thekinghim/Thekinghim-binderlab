@@ -169,14 +169,23 @@ räknar därför läget ur det som står i databasen, på två ställen som inte
   minut och larmjobbet en gång per dygn. Ett jobb som har stannat larmas av ett annat. Larmet stängs när det
   fungerar igen.
 
-| Rad på Hem och Drift                           | När                                                                                                  | Larmnyckel             |
-| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ---------------------- |
-| "Ingen får larm just nu"                       | ingen ägare eller admin har en kanal som fungerar (push med en påslagen telefon, eller e-post)       | `watch:larm-nar-ingen` |
-| "Kontrollen har inte körts sedan …"            | ingen schemalagd kontroll på 26 timmar ("Kör kontrollen nu" räknas inte)                             | `watch:kontroll`       |
-| "Försäljningen har inte hämtats sedan …"       | tre misslyckade hämtningar i rad, eller 30 minuter utan lyckad hämtning, för en Awish API-källa      | `watch:synk:<källa>`   |
-| "Larmen har inte kontrollerats sedan …"        | ingen lyckad körning av larmjobbet på 26 timmar                                                      | `watch:larmjobb`       |
-| "Gammal data från Awish: BL-003 2 tim sedan …" | en automat har inte setts i en hämtning på över 30 minuter (bara Hem; annars en lugn rad med åldern) | ingen (raden på Hem)   |
-| "Lagret har inte lästs sedan …" m.fl.          | en Awish-väg fungerar varken via Open API eller webbpanelen, se "Om Awish krånglar" nedan            | `watch:awish:<väg>`    |
+| Rad på Hem och Drift                     | När                                                                                             | Larmnyckel             |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------- | ---------------------- |
+| "Ingen får larm just nu"                 | ingen ägare eller admin har en kanal som fungerar (push med en påslagen telefon, eller e-post)  | `watch:larm-nar-ingen` |
+| "Kontrollen har inte körts sedan …"      | ingen schemalagd kontroll på 26 timmar ("Kör kontrollen nu" räknas inte)                        | `watch:kontroll`       |
+| "Försäljningen har inte hämtats sedan …" | tre misslyckade hämtningar i rad, eller 30 minuter utan lyckad hämtning, för en Awish API-källa | `watch:synk:<källa>`   |
+| "Larmen har inte kontrollerats sedan …"  | ingen lyckad körning av larmjobbet på 26 timmar                                                 | `watch:larmjobb`       |
+| "Lagret har inte lästs sedan …" m.fl.    | en Awish-väg fungerar varken via Open API eller webbpanelen, se "Om Awish krånglar" nedan       | `watch:awish:<väg>`    |
+
+**Samma läge överallt (datastatus).** Skalet (sidhuvudets "Uppdaterad", chipet under rubriken på telefonen,
+punkten på Mer och raden i Mer/sidomenyn), bannern på Pengar, Butiker, Försäljning, Ekonomi, Lager och
+Automater, och Datakällors rubrik räknas med samma regel och gräns som "Försäljningen har inte hämtats"
+ovan (`SYNC_MAX_AGE_MINUTES` = 30 min, eller tre fel i rad; `src/analytics/watch/data-status.ts`):
+"Gammal data · hämtat 14:10" när hämtningen står still, "Awish svarar inte · senast 14:10" när Awish svarar
+med fel. Tiden har datum när den inte är från i dag ("i går 23:10"). Lager och Automater visar "Awish läst
+14:50" (gult efter 30 min, rött efter 2 h) och korten "läst för 3 h sedan". På Datakällor blir Awish- och
+Nayax-korten röda efter 15 min utan hämtning ("Har inte hämtat sedan 08:12 – schemat går inte"), även när
+senaste körningen lyckades.
 
 **Gör så här när en rad syns:**
 

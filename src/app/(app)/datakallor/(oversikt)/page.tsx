@@ -7,7 +7,7 @@ import { Section } from "@/components/v2/section";
 import { V2Page } from "@/components/v2/shell/page";
 import { SubNav } from "@/components/v2/sub-nav";
 import { formatInt } from "@/lib/format";
-import { requireRoute } from "@/server/data/core";
+import { loadSyncInfo, requireRoute } from "@/server/data/core";
 
 import { FoldCard } from "@/app/(app)/installningar/_components/fold-card";
 import "@/app/(app)/installningar/_components/settings.css";
@@ -22,6 +22,7 @@ import { SourceList } from "../_components/source-list";
 import { UploadPanel } from "../_components/upload-panel";
 import { formatWhen, plural } from "../_lib/display";
 import { headlineOf } from "../_lib/headline";
+import { awishLiveOf } from "../_lib/source-status";
 import { loadAwishHealthPanelFor } from "../_lib/awish-health-load";
 import { loadDatakallorFor } from "../_lib/service";
 import { currentViewer } from "../_lib/session";
@@ -55,18 +56,20 @@ export const maxDuration = 60;
 export default async function DatakallorPage() {
   await requireRoute("datakallor");
   const viewer = await currentViewer();
-  const [data, awish, demo, awishExpiry, nayax] = await Promise.all([
+  const [data, awish, demo, awishExpiry, nayax, sync] = await Promise.all([
     loadDatakallorFor(viewer),
     loadAwishPanelFor(viewer),
     isDemoFor(viewer.user, viewer.organization.id),
     loadAwishExpirySafe(viewer),
     loadNayaxPanelFor(viewer),
+    // Skalets synkläge (samma som sidhuvudet och bannern); ett fel får inte stoppa sidan.
+    loadSyncInfo().catch(() => null),
   ]);
   // Om Awish krånglar: hälsan per väg (null vid fel eller utan Awish-nycklar: döljs).
   const awishHealth = awish.source?.credentials
     ? await loadAwishHealthPanelFor(viewer, data.timeZone, new Date(data.now))
     : null;
-  const headline = headlineOf(data);
+  const headline = headlineOf(data, sync?.state);
   const fileSources = data.sources.filter((s) => s.acceptsFiles && !s.archived);
   const queuedOrders = data.queue.reduce((sum, q) => sum + q.pendingOrders, 0);
   const lastImport = data.imports[0];
@@ -74,7 +77,8 @@ export default async function DatakallorPage() {
   const lastFile = data.imports.find((i) => i.trigger === "upload" && i.status === "succeeded");
 
   const tone = headline.tone === "ok" ? "good" : headline.tone === "neutral" ? undefined : "bad";
-  const awishLive = Boolean(awish.source?.credentials) && headline.tone === "ok";
+  // Den gröna pricken: Awish-källans egen senaste hämtning (inte nyaste ordern från någon källa).
+  const awishLive = headline.tone === "ok" && awishLiveOf(awish.source, nowDate);
 
   const orders = data.sources.reduce((n, s) => n + s.orders, 0);
   const lastWhen = lastImport
@@ -161,7 +165,13 @@ export default async function DatakallorPage() {
                 : `${formatInt(data.queue.length)} ${data.queue.length === 1 ? "automat väntar" : "automater väntar"} på koppling.`}
             </p>
           </Card>
-          <SourceList sources={data.sources} timeZone={data.timeZone} now={data.now} demo={demo} />
+          <SourceList
+            sources={data.sources}
+            timeZone={data.timeZone}
+            now={data.now}
+            demo={demo}
+            syncState={sync?.state}
+          />
         </div>
 
         <Card

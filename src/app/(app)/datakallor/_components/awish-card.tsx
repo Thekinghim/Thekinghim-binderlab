@@ -7,7 +7,7 @@ import { useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/field";
 import { Panel } from "@/components/ui/frame";
-import { StatusGlyph, type Status } from "@/components/ui/status-tag";
+import { StatusGlyph } from "@/components/ui/status-tag";
 import { useToast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
 import { formatInt } from "@/lib/format";
@@ -24,7 +24,7 @@ import {
   testAwishConnection,
   testAwishWebLogin,
 } from "../actions";
-import { formatWhen } from "../_lib/display";
+import { awishCardStatus } from "../_lib/source-status";
 
 export interface AwishCardSource {
   orders: number;
@@ -33,29 +33,6 @@ export interface AwishCardSource {
   lastRun: { at: string; ok: boolean; message: string | null } | null;
   historyDone: boolean;
   web: { email: string | null; hasPassword: boolean; enabled: boolean };
-}
-
-/** Kort statusrad: senaste synk, senaste fel och antal order. */
-function statusLine(
-  source: AwishCardSource | null,
-  timeZone: string,
-  now: Date,
-): { status: Status; text: string } {
-  if (!source?.credentials) return { status: "neutral", text: "Inte kopplad." };
-  const synced = source.lastSyncedAt
-    ? `Hämtat ${formatWhen(source.lastSyncedAt, timeZone, now)}`
-    : "Inte hämtat än";
-  const orders = `${formatInt(source.orders)} order`;
-  if (source.lastRun && !source.lastRun.ok) {
-    return {
-      status: "critical",
-      text: `${source.lastRun.message ?? "Hämtningen misslyckades."} ${synced}.`,
-    };
-  }
-  return {
-    status: "ok",
-    text: `${synced} · ${orders}${source.historyDone ? "" : " · läser historiken"}.`,
-  };
 }
 
 /** Sparat värde: de sista tecknen om de finns (bara för långa värden), annars bara punkter. */
@@ -101,7 +78,7 @@ export function AwishCard({
   const [result, setResult] = useState<string | null>(null);
   const saved = source?.credentials ?? null;
   const web = source?.web ?? { email: null, hasPassword: false, enabled: false };
-  const line = statusLine(source, timeZone, new Date(now));
+  const line = awishCardStatus(source, timeZone, new Date(now));
 
   const run = (
     kind:

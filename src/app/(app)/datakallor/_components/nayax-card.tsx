@@ -12,6 +12,7 @@ import { formatInt } from "@/lib/format";
 import type { NayaxPanelData, NayaxUploadResult } from "@/server/nayax/manage";
 
 import { formatWhen } from "../_lib/display";
+import { nayaxFetchStatus } from "../_lib/source-status";
 import { NayaxLoginSection } from "./nayax-login-section";
 import {
   pollNayaxNow,
@@ -199,11 +200,13 @@ export function NayaxCard({
 
   const tokenSaved = Boolean(source?.tokenSavedAt);
   const lynx = source?.lynx;
+  // Ur Lynx-hämtningens eget läge: fel, stoppat schema (15 min utan hämtning) eller ok.
+  const lynxState = lynx ? nayaxFetchStatus(lynx, nowDate) : "none";
   const lynxStatus: Status = !tokenSaved
     ? "neutral"
-    : lynx?.lastErrorAt && (!lynx.lastOkAt || lynx.lastErrorAt > lynx.lastOkAt)
+    : lynxState === "error" || lynxState === "stopped"
       ? "critical"
-      : lynx?.lastOkAt
+      : lynxState === "ok"
         ? "ok"
         : "neutral";
 
@@ -271,11 +274,13 @@ export function NayaxCard({
           <Row status={lynxStatus}>
             {!tokenSaved
               ? "Ingen token sparad. Utan token läses köpen bara från uppladdade filer."
-              : lynx?.lastErrorAt && (!lynx.lastOkAt || lynx.lastErrorAt > lynx.lastOkAt)
+              : lynxState === "error" && lynx?.lastErrorAt
                 ? `Fungerar inte: ${lynx.lastError ?? "okänt fel"} (${when(lynx.lastErrorAt)})`
-                : lynx?.lastOkAt
-                  ? `Hämtar köpen · senast ${when(lynx.lastOkAt)}${lynx.machines !== null ? ` · ${plural(lynx.machines, "automat", "automater")}` : ""}`
-                  : `Token sparad${source?.tokenLast4 ? ` (…${source.tokenLast4})` : ""}, inte hämtat än`}
+                : lynxState === "stopped" && lynx?.lastOkAt
+                  ? `Har inte hämtat sedan ${when(lynx.lastOkAt)} – schemat går inte`
+                  : lynx?.lastOkAt
+                    ? `Hämtar köpen · senast ${when(lynx.lastOkAt)}${lynx.machines !== null ? ` · ${plural(lynx.machines, "automat", "automater")}` : ""}`
+                    : `Token sparad${source?.tokenLast4 ? ` (…${source.tokenLast4})` : ""}, inte hämtat än`}
           </Row>
           <form
             className="flex flex-col gap-2"

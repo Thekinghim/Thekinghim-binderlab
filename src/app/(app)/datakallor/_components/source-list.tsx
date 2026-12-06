@@ -15,13 +15,16 @@ import { formatInt } from "@/lib/format";
 import { createDataSource, updateDataSource } from "../actions";
 import { MANUAL_CSV_TEMPLATE, PROVIDER_LABELS, SOURCE_TIMEZONES } from "../_lib/constants";
 import { formatWhen } from "../_lib/display";
-import { isStale } from "../_lib/headline";
+import type { HeadlineSyncState } from "../_lib/headline";
 import type { SourceView } from "../_lib/types";
 
-/** Status efter hur ny datan är (den senaste ordern), inte när någon senast laddade upp. */
+/**
+ * Status per källa. Awish API följer skalets synkläge (samma regel som vakten och bannern);
+ * en uppladdad fil har inget schema att vara sen mot, så den har ingen egen tidsgräns.
+ */
 function syncStatus(
   source: SourceView,
-  now: Date,
+  sync: HeadlineSyncState,
   demo: boolean,
 ): { status: Status; text: string } {
   if (source.archived) return { status: "offline", text: "Arkiverad" };
@@ -40,9 +43,12 @@ function syncStatus(
   if (!source.latestOrderAt) {
     return { status: "neutral", text: source.lastSyncedAt ? "Inga order" : "Ingen import" };
   }
-  return isStale(source.latestOrderAt, now)
-    ? { status: "warning", text: "Inaktuell" }
-    : { status: "ok", text: "I fas" };
+  if (source.provider === "awish_grpc") {
+    if (sync === "failed") return { status: "critical", text: "Svarar inte" };
+    if (sync === "stale") return { status: "critical", text: "Står still" };
+    return { status: "ok", text: "I fas" };
+  }
+  return { status: "ok", text: "Uppladdad" };
 }
 
 function timezoneOptions(current?: string) {
@@ -61,12 +67,15 @@ export function SourceList({
   timeZone,
   now,
   demo = false,
+  syncState = "ok",
 }: {
   sources: readonly SourceView[];
   timeZone: string;
   now: string;
   /** Organisationen är en demo: Awish-källor visas som avstängda. */
   demo?: boolean;
+  /** Skalets synkläge (SyncInfo.state). */
+  syncState?: HeadlineSyncState;
 }) {
   // Dialogen behåller sin nyckel när den stängs, så att <dialog> stängs på riktigt
   // (och lämnar tillbaka fokus till knappen) i stället för att avmonteras.
@@ -96,7 +105,7 @@ export function SourceList({
       ) : (
         <ul className="flex flex-col gap-3" aria-label="Datakällor">
           {sources.map((s) => {
-            const sync = syncStatus(s, nowDate, demo);
+            const sync = syncStatus(s, syncState, demo);
             return (
               <li key={s.id}>
                 <Panel className="grid min-w-0 grid-cols-2 gap-x-6 gap-y-4 md:grid-cols-12">

@@ -12,6 +12,7 @@ import { Empty } from "@/components/v2/empty";
 import { Notice } from "@/components/v2/notice";
 import { PAGE_BODY, PageIntro } from "@/components/v2/page-intro";
 import { V2Page, headerDate } from "@/components/v2/shell/page";
+import { DataStatus } from "@/app/(app)/_vakt/data-age-line";
 import { SubNav } from "@/components/v2/sub-nav";
 import { requireRoute, requireViewer } from "@/server/data/core";
 
@@ -162,6 +163,7 @@ async function LegacyStoreList({ sp }: { sp: Record<string, string | string[] | 
     <V2Page
       title="Butiker"
       date={ctxDate}
+      status={<DataStatus timeZone={ctx.timeZone} now={ctx.now} />}
       period
       filters
       tools={

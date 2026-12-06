@@ -198,20 +198,29 @@ describe("headlineOf", () => {
     expect(h.tone).toBe("warning");
   });
 
-  it("inaktuell när den senaste ordern är mer än ett dygn gammal", () => {
-    const h = headlineOf({ ...base, now: "2026-11-02T19:00:00Z" });
-    expect(h.tone).toBe("warning");
-    expect(sp(h.aside)).toBe("Mer än ett dygn gammal.");
+  it("en gammal order gör inte rubriken gul när hämtningen går (natten utan köp)", () => {
+    const h = headlineOf({ ...base, now: "2026-11-02T19:00:00Z" }, "ok");
+    expect(h.tone).toBe("ok");
+    expect(sp(h.title)).toBe("Data till 1 nov. 17:17.");
   });
 
-  it("en ny uppladdning utan nyare order gör inte datan färsk", () => {
-    const h = headlineOf({
-      ...base,
-      now: "2026-11-23T10:00:00Z",
-      sources: [{ ...source, lastSyncedAt: "2026-11-23T09:50:00Z" }],
-    });
-    expect(sp(h.title)).toBe("Data till 1 nov. 17:17.");
-    expect(h.tone).toBe("warning");
+  it("hämtningen står still: rött, samma läge som skalet", () => {
+    const h = headlineOf(base, "stale");
+    expect(sp(h.title)).toBe("Hämtningen står still.");
+    expect(h.tone).toBe("critical");
+    expect(sp(h.aside)).toBe("Data till 1 nov. 17:17.");
+  });
+
+  it("Awish svarar inte: rött", () => {
+    const h = headlineOf(base, "failed");
+    expect(sp(h.title)).toBe("Awish svarar inte.");
+    expect(h.tone).toBe("critical");
+  });
+
+  it("en källa med status error: Hämtningen stoppade.", () => {
+    const h = headlineOf({ ...base, sources: [{ ...source, status: "error" }] });
+    expect(sp(h.title)).toBe("Hämtningen stoppade.");
+    expect(h.tone).toBe("critical");
   });
 });
 

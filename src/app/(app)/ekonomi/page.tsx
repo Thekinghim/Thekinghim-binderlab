@@ -9,6 +9,7 @@ import { ButtonLink } from "@/components/v2/button";
 import { Card, CardBody } from "@/components/v2/card";
 import { PAGE_BODY, PageIntro } from "@/components/v2/page-intro";
 import { V2Page, headerDate } from "@/components/v2/shell/page";
+import { DataStatus } from "@/app/(app)/_vakt/data-age-line";
 import { SubNav } from "@/components/v2/sub-nav";
 import { SkeletonCard } from "@/components/v2/skeleton";
 import { Section } from "@/components/v2/section";
@@ -192,6 +193,7 @@ export default async function EkonomiPage({
   return (
     <V2Page
       title={bookkeeping ? "Bokföring" : "Ekonomi"}
+      status={<DataStatus timeZone={ctx.timeZone} now={ctx.now} />}
       date={headerDate(new Date(ctx.now), ctx.timeZone)}
       period={!bookkeeping}
     >

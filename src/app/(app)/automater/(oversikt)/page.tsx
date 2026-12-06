@@ -5,6 +5,7 @@ import { Suspense } from "react";
 import { ButtonLink } from "@/components/v2/button";
 import { carriedQuery } from "@/components/shell/period-state";
 import { V2Page, headerDate } from "@/components/v2/shell/page";
+import { DataStatus } from "@/app/(app)/_vakt/data-age-line";
 import { formatInt } from "@/lib/format";
 import { StoreShareToggle } from "@/components/shell/store-share-toggle";
 import { requestStoreShareView, requireRoute } from "@/server/data/core";
@@ -51,6 +52,7 @@ export default async function AutomaterPage({
   return (
     <V2Page
       title="Automater"
+      status={<DataStatus stock timeZone={ctx.timeZone} now={ctx.now} />}
       date={headerDate(new Date(ctx.now), ctx.timeZone)}
       period={data.economy}
       tools={

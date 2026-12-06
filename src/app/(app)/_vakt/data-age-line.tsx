@@ -2,46 +2,16 @@ import Link from "next/link";
 import { cache } from "react";
 
 import { requireViewer } from "@/server/data/core";
-import { loadAwishFreshnessFor, loadMachineAgeFor } from "@/server/monitoring/watch";
+import { STOCK_CRITICAL_MINUTES, stockToneOf } from "@/analytics/watch/data-status";
+import { syncStamp } from "@/components/shell/sync-stamp";
+import { StatusGlyph } from "@/components/ui/status-tag";
+import { loadAwishFreshnessFor } from "@/server/monitoring/watch";
 
 /**
  * Awish-färskheten för den inloggade, en gång per förfrågan (bannern och Senaste köp på Hem
  * läser samma). Fel som i loadAwishFreshnessFor; den som anropar fångar dem.
  */
 export const loadAwishFreshness = cache(async () => loadAwishFreshnessFor(await requireViewer()));
-
-/**
- * Hur gammal datan är, per automat (Hem): "Data från Awish: alla 4 automater, 3 min
- * sedan." När någon automat släpar nämns den vid namn med sin ålder ("Gammal data från
- * Awish: BL-003 2 tim 10 min sedan. Övriga 3 min sedan."). Åldern är tiden sedan automaten
- * senast sågs i en lyckad hämtning, inte när sidan laddades. Ingenting utan Awish-automater.
- */
-export async function DataAgeLine({ className }: { className?: string }) {
-  const age = await requireViewer()
-    .then((viewer) => loadMachineAgeFor(viewer))
-    .catch(() => null);
-  if (!age) return null;
-  return (
-    <p
-      className={className}
-      data-data-age={age.stale ? "stale" : "fresh"}
-      title={age.ages.map((a) => `${a.label}: ${a.text}`).join(" · ")}
-    >
-      {age.stale ? (
-        <Link
-          prefetch={false}
-          href="/datakallor"
-          className="inline-flex min-h-11 items-center gap-2.5 rounded-sm border border-signal-line bg-surface px-4 py-2.5 text-base text-fg hover:bg-hover"
-        >
-          <span aria-hidden className="inline-block size-2 shrink-0 bg-signal" />
-          {age.text}
-        </Link>
-      ) : (
-        <span className="meta text-subtle">{age.text}</span>
-      )}
-    </p>
-  );
-}
 
 /**
  * Hur färsk Awish-datan är (Drift): "Försäljning 14:52 · Lager 14:50 (via webbpanelen)", och
@@ -90,5 +60,69 @@ export async function AwishOrdersBanner({ className }: { className?: string }) {
         {f.banner}
       </Link>
     </p>
+  );
+}
+
+/**
+ * "Awish läst 14:50" (Lager och Automater): när lagret i automaterna senast lästes från Awish
+ * (den automat som lästes längst sedan). Gult efter 30 min, rött med en kort förklaring efter
+ * 2 h. Alla roller (inga belopp). Ingenting utan Awish-automater; ett fel döljer raden.
+ */
+export async function AwishStockLine({ timeZone, now }: { timeZone: string; now: string }) {
+  const f = await loadAwishFreshness().catch(() => null);
+  const at = f?.stockAt ?? null;
+  if (!at) return null;
+  const nowDate = new Date(now);
+  const stamp = syncStamp(at, nowDate, timeZone);
+  if (!stamp) return null;
+  const tone = stockToneOf(at, nowDate);
+  if (tone === "ok") {
+    return (
+      <p className="meta text-subtle" data-awish-stock="ok">
+        Awish läst {stamp}
+      </p>
+    );
+  }
+  const hours = Math.floor(STOCK_CRITICAL_MINUTES / 60);
+  return (
+    <p
+      className={
+        tone === "critical"
+          ? "flex items-center gap-2 text-sm font-[550] text-v2-crit-text"
+          : "flex items-center gap-2 text-sm font-[550] text-v2-warn-text"
+      }
+      data-awish-stock={tone}
+      role="status"
+    >
+      <StatusGlyph status={tone} size={6} />
+      <span>
+        Awish läst {stamp}
+        {tone === "critical"
+          ? ` – lagret kan vara fel, Awish har inte lästs på över ${hours} h.`
+          : ""}
+      </span>
+    </p>
+  );
+}
+
+/**
+ * Datastatusen under rubriken (V2Page `status`) på sidorna med kronor eller lager: samma banner
+ * som Hem när försäljningen inte hämtas ("Försäljningen är inte uppdaterad sedan 14:52. Awish
+ * svarar inte. …", ägare och admin), och med `stock` lagrets lästid (Lager och Automater).
+ */
+export function DataStatus({
+  stock = false,
+  timeZone,
+  now,
+}: {
+  stock?: boolean;
+  timeZone: string;
+  now: string;
+}) {
+  return (
+    <>
+      <AwishOrdersBanner />
+      {stock ? <AwishStockLine timeZone={timeZone} now={now} /> : null}
+    </>
   );
 }

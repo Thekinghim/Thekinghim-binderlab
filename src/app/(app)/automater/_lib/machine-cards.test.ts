@@ -47,6 +47,14 @@ const screen = (id: string, over: Partial<MachineScreen> = {}): MachineScreen =>
 });
 
 describe("machineCardsOf", () => {
+  it("bär med när lagret lästes från Awish (taggen 'läst för 3 h sedan' på kortet)", () => {
+    const read = { ...machine("a", "BL-001"), awishSyncedAt: "2026-12-06T08:00:00.000Z" };
+    const [c] = machineCardsOf([read, machine("b", "BL-002")], [], new Map());
+    expect(c?.readAt).toBe("2026-12-06T08:00:00.000Z");
+    const [, d] = machineCardsOf([read, machine("b", "BL-002")], [], new Map());
+    expect(d?.readAt).toBeNull();
+  });
+
   it("sorterar besök i dag först, sedan flottans läge och flest pack", () => {
     const cards = machineCardsOf(
       [
