@@ -96,8 +96,11 @@ export function systemNotifyReason(
   if (alert.created) return "new";
   // Jämför med det som aviserades; har inget aviserats (ingen ville ha det allvaret) med det
   // allvar incidenten hade, så att fladder kritisk → varning → kritisk inte larmar igen.
+  // Inget läge före alls: en annan körning skapade incidenten i samma ögonblick (CTE:n såg den
+  // inte), och den körningen aviserar den.
   const reference = alert.notifiedSeverity ?? alert.previousSeverity;
-  if (reference === null || RANK[severity] > RANK[reference]) return "escalated";
+  if (reference === null) return null;
+  if (RANK[severity] > RANK[reference]) return "escalated";
   if (severity !== "critical" || alert.acknowledgedAt !== null) return null;
   if (alert.lastNotifiedAt === null || alert.notifiedSeverity === null) return null;
   const last = Date.parse(alert.lastNotifiedAt);

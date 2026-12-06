@@ -323,7 +323,8 @@ export async function loadAwishWatchFacts(db: Db, orgId: string): Promise<AwishW
     ),
   ) as { pending: number; oldest: unknown; since: unknown }[];
   // Påfyllningar som inget skickar till Awish (batch 1 loggar 'awish_push_manual'): senaste per
-  // automat det senaste dygnet, utan automater som har fått en lyckad sändning efteråt.
+  // automat det senaste dygnet, utan automater som har fått en lyckad sändning efteråt (också
+  // ett nytt försök som gick fram, 'awish_push_cleared').
   const manual = Array.from(
     await db.execute(
       sql`select max(a.occurred_at) as at
@@ -335,7 +336,8 @@ export async function loadAwishWatchFacts(db: Db, orgId: string): Promise<AwishW
             and not exists (
               select 1 from public.automation_log p
               where p.organization_id = a.organization_id and p.machine_id = a.machine_id
-                and p.kind = 'awish_push' and p.occurred_at > a.occurred_at)
+                and p.kind in ('awish_push', 'awish_push_cleared')
+                and p.occurred_at > a.occurred_at)
           group by a.machine_id`,
     ),
   ) as { at: unknown }[];
@@ -685,6 +687,15 @@ export async function syncWatchAlerts(
         // Också Nayax-källor som har arkiverats, pausats eller fått token borttagen.
         ...(await openNayaxKeys(db, orgId)),
       ]);
+      // Det som inte längre vaktas (Nayax-källan arkiverad, pausad eller utan token och
+      // inloggning; ingen Awish-källa kvar för schemat) har inte börjat fungera: stängs utan
+      // besked.
+      const watchedNayax = new Set(
+        (loaded.facts.nayax ?? []).filter((n) => n.channels.length > 0).map((n) => `nayax:${n.id}`),
+      );
+      const unwatched = (key: string) =>
+        (key.startsWith("nayax:") && !watchedNayax.has(key)) ||
+        (key === "schema:awish" && loaded.facts.sync.length === 0);
       for (const key of keys) {
         if (open.has(key)) continue;
         const sibling = SIBLINGS[key];
@@ -693,7 +704,7 @@ export async function syncWatchAlerts(
           orgId,
           key,
           now,
-          sibling !== undefined && open.has(sibling),
+          (sibling !== undefined && open.has(sibling)) || unwatched(key),
         );
       }
       return { raised, resolved };

@@ -39,12 +39,36 @@ export async function notifySystemAlert(
      * larmet, också utan "Meddela när det är löst" (en push, inte fler).
      */
     readonly reason?: "new" | "resolved" | "escalated" | "reminder";
+    /**
+     * Senaste aviseringen som anroparen såg (raiseSystemAlert). Har den ändrats när raden är
+     * låst har en annan körning (Awish-cronen och vakten samtidigt) redan aviserat: inget
+     * skickas. Utelämnat = ingen kontroll.
+     */
+    readonly expectLastNotifiedAt?: string | null;
   } = {},
 ): Promise<number> {
   // Dynamisk import: larmjobbet (evaluate) importerar själv felövervakningen.
   const { allowedSubscriptions, loadSubscriptions } = await import("@/server/alerts/evaluate");
   const now = input.now ?? new Date();
   return db.transaction(async (tx) => {
+    if (options.expectLastNotifiedAt !== undefined) {
+      // Låser incidenten: en samtidig körning väntar här och ser sedan den nya aviseringen.
+      const [locked] = Array.from(
+        await tx.execute<{ last_notified_at: unknown }>(
+          sql`select last_notified_at from public.alerts
+              where organization_id = ${input.organizationId}::uuid and id = ${alertId}::uuid
+              for update`,
+        ),
+      );
+      if (!locked) return 0;
+      const seen =
+        locked.last_notified_at === null || locked.last_notified_at === undefined
+          ? null
+          : new Date(locked.last_notified_at as string | Date).getTime();
+      const expected =
+        options.expectLastNotifiedAt === null ? null : Date.parse(options.expectLastNotifiedAt);
+      if (seen !== expected) return 0;
+    }
     const [org] = await tx
       .select({ timezone: s.organizations.timezone })
       .from(s.organizations)

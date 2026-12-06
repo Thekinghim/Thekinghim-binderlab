@@ -192,7 +192,9 @@ räknar därför läget ur det som står i databasen, på två ställen som inte
    `/api/cron/awish` fick inget svar i tid, ett annat fel än 500, eller gick aldrig iväg (adressen eller
    hemligheten saknas i Vault; raden säger vilket). Se "Schemats svar" nedan.
 6. _Hämtningen från Nayax är stoppad_ / _Köpen har inte hämtats från Nayax sedan …_: testa inloggningen eller
-   kontrollera token i Datakällor → Nayax. Stängs med beskedet "Köpen hämtas från Nayax igen".
+   kontrollera token i Datakällor → Nayax. Kritiskt när inget sparat sätt hämtar, en varning när det andra
+   (token eller inloggningen) fortfarande gör det. Stängs med beskedet "Köpen hämtas från Nayax igen"
+   (en arkiverad eller pausad källa stängs utan besked).
 7. _Påfyllningen … har inte nått Awish på över ett dygn_: Binderlab försöker inte längre själv. Tryck Försök
    igen i Fyll på eller skriv antalet i Awish. _… nådde inte Awish_ (varning): automaten är inte kopplad i
    Awish eller sändningen är avstängd, så antalet skickas aldrig.

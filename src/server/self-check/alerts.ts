@@ -92,7 +92,12 @@ export async function syncSelfCheckAlerts(
     if (options.notify) {
       notified += await safely(
         "avisering av kontrollarm",
-        () => notifySystemAlert(db, alert.id, input, { roles: OPERATOR_ROLES, reason }),
+        () =>
+          notifySystemAlert(db, alert.id, input, {
+            roles: OPERATOR_ROLES,
+            reason,
+            expectLastNotifiedAt: alert.lastNotifiedAt,
+          }),
         0,
       );
     }

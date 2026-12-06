@@ -86,7 +86,12 @@ export async function raiseAndNotify(
   if (reason !== null) {
     await safely(
       "avisering av systemlarm",
-      () => notifySystemAlert(db, alert.id, input, { ...options, reason }),
+      () =>
+        notifySystemAlert(db, alert.id, input, {
+          ...options,
+          reason,
+          expectLastNotifiedAt: alert.lastNotifiedAt,
+        }),
       0,
     );
   }

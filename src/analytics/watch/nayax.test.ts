@@ -115,4 +115,39 @@ describe("Nayax i vakten", () => {
     );
     expect(lines.map((l) => l.key)).toEqual(["nayax:n1"]);
   });
+
+  it("ett sätt fungerar och det andra inte: en varning, utan att lova reservvägen", () => {
+    const halted = channel({
+      kind: "login",
+      halted: true,
+      haltedReason: "Nayax godtog inte den nya inloggningen (401).",
+    });
+    const line = nayaxLine(source([channel(), halted]), NOW, when);
+    expect(line).toMatchObject({ key: "nayax:n1", level: "warning", action: "Testa inloggningen" });
+    expect(line!.detail).not.toContain("räknas från Awish");
+    expect(line!.detail).toContain("Köpen hämtas fortfarande med token (Nayax API).");
+    // Token står still medan inloggningen fungerar.
+    const stale = nayaxLine(
+      source([channel({ lastOkAt: ago(45) }), channel({ kind: "login", lastOkAt: ago(2) })]),
+      NOW,
+      when,
+    );
+    expect(stale?.level).toBe("warning");
+    expect(stale!.detail).toContain("Köpen hämtas fortfarande med inloggningen.");
+    // Den andra är nysparad och har inte hämtat något än: räknas inte som fungerande.
+    expect(
+      nayaxLine(
+        source([
+          channel({ lastOkAt: ago(45) }),
+          channel({ kind: "login", lastOkAt: null, savedAt: ago(5), tested: false }),
+        ]),
+        NOW,
+        when,
+      )?.level,
+    ).toBe("critical");
+    // Båda står still: kritiskt.
+    expect(nayaxLine(source([channel({ lastOkAt: ago(45) }), halted]), NOW, when)?.level).toBe(
+      "critical",
+    );
+  });
 });

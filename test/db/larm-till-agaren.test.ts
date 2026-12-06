@@ -168,6 +168,26 @@ describe("Nayax: stoppad inloggning", () => {
     expect((await alertsFor(orgId, `watch:nayax:${sourceId}`)).map((a) => a.status)).toEqual([
       "closed",
     ]);
+    // Arkiverad är inte detsamma som att köpen hämtas igen: inget sådant besked.
+    expect(await subjects(orgId)).toEqual(["Hämtningen från Nayax är stoppad"]);
+  });
+
+  it("inloggningen borttagen (inget sparat sätt kvar): stängs utan besked", async () => {
+    const { orgId } = await orgWithOwner();
+    const now = new Date();
+    const sourceId = await nayaxSource(orgId, {
+      login: { username: "agaren", halted: true, haltedReason: "Stoppad." },
+    });
+    await syncWatchAlerts(db(), orgId, now, ENV);
+    await db().execute(
+      sql`update public.data_sources set config = '{"nayax": {}}'::jsonb
+          where id = ${sourceId}::uuid`,
+    );
+    await syncWatchAlerts(db(), orgId, new Date(now.getTime() + 5 * MIN), ENV);
+    expect((await alertsFor(orgId, `watch:nayax:${sourceId}`)).map((a) => a.status)).toEqual([
+      "closed",
+    ]);
+    expect(await subjects(orgId)).toEqual(["Hämtningen från Nayax är stoppad"]);
   });
 });
 
@@ -198,6 +218,29 @@ describe("systemlarm som blir allvarligare eller står öppna", () => {
     expect(await alertsFor(orgId, "watch:test-eskalering")).toMatchObject([
       { status: "open", severity: "critical", notify_count: 2 },
     ]);
+  });
+
+  it("två körningar samtidigt (Awish-cronen och vakten): en avisering, inte två", async () => {
+    const { orgId } = await orgWithOwner();
+    const t0 = new Date();
+    await Promise.all([
+      raiseAndNotify(db(), input(orgId, "warning", t0)),
+      raiseAndNotify(db(), input(orgId, "warning", t0)),
+    ]);
+    expect(await subjects(orgId)).toEqual(["Det går långsamt"]);
+    const t1 = new Date(t0.getTime() + 10 * MIN);
+    await Promise.all([
+      raiseAndNotify(db(), input(orgId, "critical", t1)),
+      raiseAndNotify(db(), input(orgId, "critical", t1)),
+      raiseAndNotify(db(), input(orgId, "critical", t1)),
+    ]);
+    expect(await subjects(orgId)).toEqual(["Det går långsamt", "Det står still"]);
+    const t2 = new Date(t1.getTime() + 6 * 60 * MIN);
+    await Promise.all([
+      raiseAndNotify(db(), input(orgId, "critical", t2)),
+      raiseAndNotify(db(), input(orgId, "critical", t2)),
+    ]);
+    expect(await subjects(orgId)).toHaveLength(3);
   });
 
   it("också för den som bara vill ha kritiska larm (varningen nådde ingen)", async () => {
@@ -356,6 +399,14 @@ describe("påfyllningar som inte når Awish", () => {
         values (${orgId}::uuid, 'awish_push', ${m!.id}::uuid, 1, now() - interval '1 minute')`);
       const after = await watchFor(tx as never, orgId, new Date(), ENV);
       expect(after.map((l) => l.key)).not.toContain("awish:manual");
+      // Ett nytt försök som gick fram ('awish_push_cleared') räknas också som en lyckad
+      // sändning.
+      await tx.execute(sql`
+        insert into public.automation_log (organization_id, kind, machine_id, units, occurred_at)
+        values (${orgId}::uuid, 'awish_push_manual', ${m!.id}::uuid, 0, now() - interval '30 seconds'),
+               (${orgId}::uuid, 'awish_push_cleared', ${m!.id}::uuid, 1, now() - interval '10 seconds')`);
+      const cleared = await watchFor(tx as never, orgId, new Date(), ENV);
+      expect(cleared.map((l) => l.key)).not.toContain("awish:manual");
     });
   });
 });

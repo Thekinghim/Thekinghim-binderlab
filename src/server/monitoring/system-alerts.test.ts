@@ -80,4 +80,15 @@ describe("när ett systemlarm aviseras", () => {
       ),
     ).toBeNull();
   });
+
+  it("sedd igen men utan läget före (två körningar samtidigt): ingen ny avisering", () => {
+    // Den andra körningen ser inte raden som den första just skapade: den första aviserar.
+    expect(
+      systemNotifyReason(
+        { ...seen, previousSeverity: null, notifiedSeverity: null, lastNotifiedAt: null },
+        "critical",
+        NOW,
+      ),
+    ).toBeNull();
+  });
 });
