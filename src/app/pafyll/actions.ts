@@ -11,9 +11,13 @@ import { z } from "zod";
 import { getServiceDb } from "@/db/client";
 import { checkOwnPin, setOwnPin, skipPinChange } from "@/server/auth/phone-login";
 import { validateNewPin } from "@/server/auth/phone";
-import { summariseAwishPush } from "@/server/awish/push-status";
-import { pushRefillToAwish } from "@/server/awish/control/refill-push";
-import { recordAwishPushFailure } from "@/server/awish/web-service";
+import type { SessionUser } from "@/server/access";
+import { staffAwishOf, type StaffAwish } from "@/server/awish/push-status";
+import {
+  pushSavedMachines,
+  recordUndoForAwish,
+  undoableSubmissions,
+} from "@/server/awish/refill-followup";
 import { expireAppData } from "@/server/data/core";
 import { saveRefillItems, undoRefillItems } from "@/server/data/field-refills";
 import { requireStaff } from "@/server/staff/session";
@@ -34,29 +38,25 @@ const submitInput = z.object({
     .max(100),
 });
 
-export type StaffAwish = "pushed" | "pending" | "off";
+export type { StaffAwish };
 
 export type StaffSubmitResult =
-  | { ok: true; packs: number; clientIds: string[]; awish: StaffAwish; warnings: string[] }
+  | {
+      ok: true;
+      packs: number;
+      clientIds: string[];
+      awish: StaffAwish;
+      warnings: string[];
+    }
   | { ok: false; error: string };
 
 /** Skickar automatens antal till Awish (bara den här automaten). */
-async function pushToAwish(orgId: string, machineId: string, actorId: string): Promise<StaffAwish> {
-  try {
-    const pushed = await pushRefillToAwish(orgId, [machineId], {
-      withPending: false,
-      actorId,
-    });
-    const summary = summariseAwishPush(pushed, [machineId]);
-    return summary === undefined || summary.state === "off"
-      ? "off"
-      : summary.state === "sent"
-        ? "pushed"
-        : "pending";
-  } catch {
-    await recordAwishPushFailure(orgId, [machineId]).catch(() => {});
-    return "pending";
-  }
+async function pushToAwish(
+  orgId: string,
+  machineId: string,
+  user: SessionUser,
+): Promise<StaffAwish> {
+  return staffAwishOf(await pushSavedMachines({ organizationId: orgId, user }, [machineId]));
 }
 
 /** "Klart – jag har fyllt på": sparar varje rad och skickar automatens antal till Awish. */
@@ -74,8 +74,8 @@ export async function staffSubmitRefill(raw: unknown): Promise<StaffSubmitResult
     orgId,
     items.map((it) => ({ ...it, machineId, fromWarehouse: true, occurredAt })),
   );
-  const saved = result.results.filter((r) => r.status !== "rejected");
-  const rejected = result.results.filter((r) => r.status === "rejected");
+  const saved = result.results.filter((r) => r.status === "saved" || r.status === "duplicate");
+  const rejected = result.results.filter((r) => r.status === "rejected" || r.status === "retry");
   if (saved.length === 0) {
     // Databasens text är skriven för appen: personalen får en enkel mening.
     return {
@@ -91,9 +91,7 @@ export async function staffSubmitRefill(raw: unknown): Promise<StaffSubmitResult
     .reduce((n, it) => n + it.quantity, 0);
 
   const awish: StaffAwish =
-    result.savedMachineIds.length > 0
-      ? await pushToAwish(orgId, machineId, staff.user.userId)
-      : "off";
+    result.savedMachineIds.length > 0 ? await pushToAwish(orgId, machineId, staff.user) : "off";
   return {
     ok: true,
     packs,
@@ -103,10 +101,14 @@ export async function staffSubmitRefill(raw: unknown): Promise<StaffSubmitResult
   };
 }
 
-/** Ångra (egna påfyllningar, 30 minuter). Sedan får Awish automatens antal igen. */
+/**
+ * Ångra (egna påfyllningar, 30 minuter). En sändning kan bara höja ett fack i Awish, så
+ * ångringen sparas ('awish_undo'): nästa läsning tar inte packen ur lagret en gång till, och
+ * `awishNote` säger vad Awish fortfarande visar (ägaren rättar facket).
+ */
 export async function staffUndo(
   raw: unknown,
-): Promise<{ ok: true; packs: number } | { ok: false; error: string }> {
+): Promise<{ ok: true; packs: number; awishNote?: string } | { ok: false; error: string }> {
   const staff = await requireStaff();
   const parsed = z
     .object({ orgId: uuid, machineId: uuid, clientIds: z.array(uuid).min(1).max(100) })
@@ -116,12 +118,17 @@ export async function staffUndo(
   if (!staff.machines.some((m) => m.organizationId === orgId && m.machineId === machineId)) {
     return { ok: false, error: "Inget att ångra." };
   }
+  const before = await undoableSubmissions(orgId, clientIds).catch(() => []);
   const result = await undoRefillItems(staff.user, orgId, clientIds);
-  if (result.ok && result.packs > 0) {
-    expireAppData(orgId);
-    await pushToAwish(orgId, machineId, staff.user.userId);
-  }
-  return result;
+  if (!result.ok || result.packs <= 0) return result;
+  expireAppData(orgId);
+  const lines = await recordUndoForAwish(
+    { organizationId: orgId, user: staff.user },
+    before.filter((b) => b.machineId === machineId),
+  );
+  return lines.length > 0
+    ? { ...result, awishNote: "Awish visar fortfarande de ångrade packen. Säg till ägaren." }
+    : result;
 }
 
 export interface PinState {

@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { summariseAwishPush } from "./push-status";
+import { MANUAL_MESSAGE, refillAwishStatus, staffAwishOf, summariseAwishPush } from "./push-status";
 import type { MachinePushResult, WebPushResult } from "./web-service";
 
 const machine = (
@@ -105,5 +105,55 @@ describe("summariseAwishPush", () => {
     expect(
       summariseAwishPush(done(machine("a", "nothing")), ["a"])?.updatedMachineIds,
     ).toBeUndefined();
+  });
+});
+
+describe("refillAwishStatus: Awish uppdateras inte automatiskt (manual)", () => {
+  it("automaten är inte kopplad i Awish: manual, inte 'skickas automatiskt'", () => {
+    const s = refillAwishStatus(done(machine("m1", "no_awish_machine")), ["m1"]);
+    expect(s).toMatchObject({ state: "manual", kind: "manual", manualMachineIds: ["m1"] });
+    expect(s?.message).toBe(MANUAL_MESSAGE);
+  });
+
+  it("sändningen är avstängd eller saknar inloggning: manual", () => {
+    for (const reason of ["disabled", "no_credentials"] as const) {
+      expect(refillAwishStatus({ status: "off", reason, machines: [] }, ["m1"])).toMatchObject({
+        state: "manual",
+        manualMachineIds: ["m1"],
+      });
+    }
+  });
+
+  it("ingen Awish alls i organisationen: inget besked", () => {
+    expect(
+      refillAwishStatus({ status: "off", reason: "no_source", machines: [] }, ["m1"]),
+    ).toBeUndefined();
+  });
+
+  it("skickat: samma besked som förut", () => {
+    expect(refillAwishStatus(done(machine("m1", "pushed", 2)), ["m1"])).toMatchObject({
+      state: "sent",
+      kind: "sent",
+      slots: 2,
+    });
+  });
+});
+
+describe("staffAwishOf: personalen får inte höra 'skickas automatiskt' i onödan", () => {
+  it("inte kopplad eller avstängd: manual", () => {
+    expect(staffAwishOf(refillAwishStatus(done(machine("m1", "no_awish_machine")), ["m1"]))).toBe(
+      "manual",
+    );
+    expect(
+      staffAwishOf(refillAwishStatus({ status: "off", reason: "disabled", machines: [] }, ["m1"])),
+    ).toBe("manual");
+  });
+
+  it("skickat, fel och ingen Awish", () => {
+    expect(staffAwishOf(refillAwishStatus(done(machine("m1", "pushed", 1)), ["m1"]))).toBe(
+      "pushed",
+    );
+    expect(staffAwishOf(refillAwishStatus(done(machine("m1", "error")), ["m1"]))).toBe("pending");
+    expect(staffAwishOf(undefined)).toBe("off");
   });
 });

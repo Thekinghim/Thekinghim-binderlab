@@ -15,6 +15,7 @@
 import { closedMonthMessage } from "@/server/periods/model";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
+import { unstable_rethrow } from "next/navigation";
 import { and, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 
@@ -45,9 +46,15 @@ import {
   undoRefillsFor,
   type RefillSyncResult,
 } from "@/server/data/field-refills";
-import { summariseAwishPush, type AwishPushStatus } from "@/server/awish/push-status";
-import { pushRefillToAwish } from "@/server/awish/control/refill-push";
-import { recordAwishPushFailure } from "@/server/awish/web-service";
+import type { AwishPushStatus } from "@/server/awish/push-status";
+import {
+  markAwishMachinesPending,
+  pushSavedMachines,
+  recordUndoForAwish,
+  undoableSubmissions,
+  undoAwishText,
+} from "@/server/awish/refill-followup";
+import { AuthorizationError } from "@/server/access";
 import { withUserDb } from "@/server/session";
 
 import { currentViewer } from "../lager/_lib/session";
@@ -345,55 +352,107 @@ export async function sendTestAlert(): Promise<{
 export type { RefillSyncResult };
 
 /**
+ * Svaret på ett inskick. `reason: "auth"`: inloggningen har gått ut (eller rollen är borta).
+ * Inget sparades och kön ligger kvar; Fyll på visar "Logga in igen", inte "Inget nät".
+ * `awishMachineIds`: automaterna vars antal ska till Awish (pushRefillsToAwish, nästa anrop).
+ */
+export interface SyncRefillsResponse {
+  ok: boolean;
+  reason?: "auth";
+  /** Med `reason: "auth"`: "Logga in igen." */
+  error?: string;
+  results: RefillSyncResult[];
+  awishMachineIds: string[];
+}
+
+/** Inloggad med en roll som får fylla på, annars null (aldrig ett kastat fel). */
+async function refillViewer() {
+  try {
+    await requireContextRole(FIELD_REFILL_ROLES);
+    return await currentViewer();
+  } catch (error) {
+    unstable_rethrow(error);
+    if (error instanceof AuthorizationError) return null;
+    throw error;
+  }
+}
+
+/**
  * Tar emot påfyllningar från kön i webbläsaren (Påfyllning och Fyll på). Varje påfyllning
  * sparas i en egen transaktion via register_refill_once: samma klient-id igen ger
  * "duplicate" och inget nytt. Ett avvisat inskick (t.ex. för lite i vårt lager) kommer
- * tillbaka med ett svenskt felmeddelande och stannar i kön tills användaren tar bort det.
- * Logiken finns i @/server/data/field-refills (testbar utan Next).
+ * tillbaka med ett svenskt felmeddelande och stannar i kön tills användaren tar bort det;
+ * ett tillfälligt fel ("retry") ligger kvar och skickas igen.
+ *
+ * Svarar så fort påfyllningarna är sparade. Sändningen till Awish görs i nästa anrop
+ * (pushRefillsToAwish), så att Klar aldrig väntar på Awish. Tills dess väntar automaterna
+ * (de tas av det automatiska försöket om telefonen stängs). Logiken finns i
+ * @/server/data/field-refills (testbar utan Next).
  */
-export async function syncRefills(
-  items: unknown,
-): Promise<{ ok: boolean; results: RefillSyncResult[]; awish?: AwishPushStatus }> {
-  await requireContextRole(FIELD_REFILL_ROLES);
-  const viewer = await currentViewer();
+export async function syncRefills(items: unknown): Promise<SyncRefillsResponse> {
+  const viewer = await refillViewer();
+  if (!viewer) {
+    return { ok: false, reason: "auth", error: "Logga in igen.", results: [], awishMachineIds: [] };
+  }
   const result = await syncRefillsFor(viewer, items);
-  let awish: AwishPushStatus | undefined;
   if (result.savedMachineIds.length > 0) {
+    await markAwishMachinesPending(
+      { organizationId: viewer.organization.id, user: viewer.user },
+      result.savedMachineIds,
+    );
     revalidatePath("/", "layout");
     // Hems sparade läge (flottan, rutten, lagret) räknas om direkt.
     await revalidateAppData();
-    // Skicka de påfyllda automaternas antal till Awish. Bäst-möjligt: påfyllningen är
-    // redan sparad i Binderlab, så ett fel här får aldrig fälla hela inskicket.
-    // Automater som väntar sedan en tidigare sändning inte gick fram följer med (nytt försök).
-    try {
-      const pushed = await pushRefillToAwish(viewer.organization.id, result.savedMachineIds, {
-        withPending: true,
-        actorId: viewer.user.userId,
-      });
-      // Beskedet gäller automaterna som just fylldes på, inte de som väntade sedan förut.
-      awish = summariseAwishPush(pushed, result.savedMachineIds);
-    } catch {
-      // Felet sparas, så att det syns på automaten i Fyll på och försöks igen.
-      await recordAwishPushFailure(viewer.organization.id, result.savedMachineIds).catch(() => {});
-      awish = {
-        state: "error",
-        kind: "error",
-        message: "Kunde inte skicka till Awish just nu.",
-        failedMachineIds: result.savedMachineIds,
-      };
-    }
   }
-  return { ok: result.ok, results: result.results, awish };
+  return { ok: result.ok, results: result.results, awishMachineIds: result.savedMachineIds };
+}
+
+/**
+ * Andra steget efter Klar (och efter Lager och Att göra): skickar automaternas antal till
+ * Awish. Bara de här automaterna, aldrig andra som väntar sedan förut (dem tar det
+ * automatiska försöket och "Försök igen"). Svarar beskedet, eller undefined utan Awish.
+ */
+export async function pushRefillsToAwish(
+  machineIds: unknown,
+): Promise<
+  { ok: true; awish?: AwishPushStatus } | { ok: false; reason: "auth" | "invalid"; error: string }
+> {
+  const viewer = await refillViewer();
+  if (!viewer) return { ok: false, reason: "auth", error: "Logga in igen." };
+  const ids = z.array(uuid).min(1).max(100).safeParse(machineIds);
+  if (!ids.success) return { ok: false, reason: "invalid", error: "Ingen automat att skicka." };
+  const awish = await pushSavedMachines(
+    { organizationId: viewer.organization.id, user: viewer.user },
+    ids.data,
+  );
+  await revalidateAppData();
+  return { ok: true, ...(awish ? { awish } : {}) };
 }
 
 export type { AwishPushStatus };
 
-/** Ångra efter Klar i Fyll på: motbokar egna påfyllningar (klient-id) från de senaste 30 minuterna. */
+/**
+ * Ångra efter Klar i Fyll på: motbokar egna påfyllningar (klient-id) från de senaste 30
+ * minuterna. Awish kan bara höjas av en sändning: har Awish redan fått antalet sparas
+ * ångringen (nästa läsning drar då inte packen ur vårt lager igen) och `awishNote` säger vad
+ * Awish fortfarande visar.
+ */
 export async function undoRefills(
   clientIds: unknown,
-): Promise<{ ok: true; packs: number } | { ok: false; error: string }> {
-  await requireContextRole(FIELD_REFILL_ROLES);
-  const result = await undoRefillsFor(await currentViewer(), clientIds);
-  if (result.ok && result.packs > 0) revalidatePath("/", "layout");
-  return result;
+): Promise<{ ok: true; packs: number; awishNote?: string } | { ok: false; error: string }> {
+  const viewer = await refillViewer();
+  if (!viewer) return { ok: false, error: "Logga in igen för att ångra." };
+  const ids = z.array(uuid).max(200).safeParse(clientIds);
+  const before = ids.success
+    ? await undoableSubmissions(viewer.organization.id, ids.data).catch(() => [])
+    : [];
+  const result = await undoRefillsFor(viewer, clientIds);
+  if (!result.ok || result.packs <= 0) return result;
+  revalidatePath("/", "layout");
+  const lines = await recordUndoForAwish(
+    { organizationId: viewer.organization.id, user: viewer.user },
+    before,
+  );
+  const awishNote = undoAwishText(lines);
+  return { ...result, ...(awishNote ? { awishNote } : {}) };
 }

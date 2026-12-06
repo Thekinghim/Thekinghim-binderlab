@@ -78,6 +78,7 @@ import {
   type StockGap,
 } from "./stock-gap";
 import { awishRefillNote, refillDeductions } from "./refill-deduction";
+import { clearAwishUndos, pendingAwishUndos } from "@/server/varde/log";
 import { webStockFallback, type StockFallback } from "./stock-web-fallback";
 import {
   AWISH_CATCH_UP_DAYS,
@@ -223,9 +224,10 @@ export interface MachineStockResult {
 }
 
 /**
- * Titlar som fyllts på i appen men som Awish inte har fått än: automatens senaste sändning
- * gick inte fram (automation_log: senaste raden är 'awish_push_failed') och titeln har en
- * påfyllning på platsen efter den senaste inventeringen från Awish. För dem får läsningen
+ * Titlar som fyllts på (eller räknats) i appen men som Awish inte har fått än: automatens
+ * senaste sändning gick inte fram (automation_log: senaste raden är 'awish_push_failed') och
+ * titeln har en påfyllning eller inventering i appen på platsen efter den senaste
+ * inventeringen från Awish. För dem får läsningen
  * inte sänka saldot: Awish visar det gamla antalet tills sändningen går fram ("Försök igen"
  * i Fyll på). Tom mängd när automaten inte väntar.
  */
@@ -252,7 +254,9 @@ export async function unsentRefillTitles(
       where (select kind from last) = 'awish_push_failed'
         and e.organization_id = ${organizationId}::uuid
         and e.location_id = ${locationId}::uuid
-        and e.kind = 'refill'
+        -- Påfyllning, eller inventering i appen (Lager, Fyll på "Räkna om"): räknat fler än
+        -- Awish visar ska också fram innan läsningen får sänka saldot.
+        and (e.kind = 'refill' or (e.kind = 'count' and e.source is distinct from 'awish'))
         and not exists (
           select 1 from public.stock_events c
           where c.organization_id = e.organization_id and c.location_id = e.location_id
@@ -261,6 +265,58 @@ export async function unsentRefillTitles(
         )`,
   );
   return new Set(rows.map((r) => r.title_id));
+}
+
+/**
+ * Ångringar som väntar på Awish (automation_log 'awish_undo'), avstämda mot läsningen nu.
+ *
+ * `held`: titel → ångrade pack som Awish fortfarande visar (de räknas bort från påfyllningen
+ * och från inventeringen), högst skillnaden mellan Awish och saldot. Ångringen sparas inte om
+ * till ett lägre antal: en mindre skillnad kan vara ett köp som Awish visar men vars order
+ * inte har lästs än, och när ordern kommer är skillnaden hel igen.
+ *
+ * Visar Awish inte fler pack än saldot slutar ångringen vänta, men bara när orderna är lästa
+ * i samma körning (`ordersComplete`, synken) eller ångringen är äldre än
+ * UNDO_SETTLE_WITHOUT_ORDERS_MS (orderna har inte gått att läsa på länge). Annars (Uppdatera
+ * i Fyll på) kan det vara köp vars order inte har kommit in: titeln får då ingen inventering
+ * (`skip`) och nästa synk avgör.
+ */
+export const UNDO_SETTLE_WITHOUT_ORDERS_MS = 60 * 60_000;
+
+export async function settleAwishUndos(
+  tx: Tx | Db,
+  input: {
+    org: string;
+    machineId: string;
+    syncedBefore: boolean;
+    ordersComplete: boolean;
+    /** När facken lästes. */
+    at: Date;
+    wanted: ReadonlyMap<string, { units: number }>;
+    level: ReadonlyMap<string, { quantity: number; last_counted_at: unknown }>;
+  },
+): Promise<{ held: Map<string, number>; skip: Set<string> }> {
+  const held = new Map<string, number>();
+  const skip = new Set<string>();
+  if (!input.syncedBefore) return { held, skip };
+  const pending = await pendingAwishUndos(tx, input.org, input.machineId);
+  if (pending.size === 0) return { held, skip };
+  const cleared: string[] = [];
+  for (const [titleId, { units: undone, lastAt }] of pending) {
+    const w = input.wanted.get(titleId);
+    const l = input.level.get(titleId);
+    const extra =
+      w && l && l.last_counted_at !== null ? w.units - Math.max(0, Number(l.quantity)) : 0;
+    if (extra <= 0) {
+      const old = input.at.getTime() - lastAt.getTime() > UNDO_SETTLE_WITHOUT_ORDERS_MS;
+      if (input.ordersComplete || old) cleared.push(titleId);
+      else skip.add(titleId);
+      continue;
+    }
+    held.set(titleId, Math.min(extra, undone));
+  }
+  if (cleared.length > 0) await clearAwishUndos(tx, input.org, input.machineId, cleared);
+  return { held, skip };
 }
 
 /** Titlar för varornas namn via alias (samma fråga som importen), okända skapas. */
@@ -474,6 +530,19 @@ export async function applyMachineStock(
     // Påfyllt i appen men inte framme i Awish (sändningen misslyckades): sänk inte saldot.
     const unsent = await unsentRefillTitles(tx, org, input.machineId, location.id);
     let heldBack = 0;
+    // Ångrat efter Klar, men Awish visar fortfarande packen (en sändning höjer bara ett fack):
+    // inget nytt uttag ur vårt lager och ingen inventering upp till Awishs antal för de
+    // ångrade packen. Visar Awish inte längre packen (rättat i Awish, eller sändningen gick
+    // aldrig fram) slutar ångringen vänta.
+    const { held: undoHeld, skip: undoSkip } = await settleAwishUndos(tx, {
+      org,
+      machineId: input.machineId,
+      syncedBefore: location.synced !== null && location.synced !== undefined,
+      ordersComplete: input.detectGaps === true,
+      at: input.at,
+      wanted,
+      level,
+    });
 
     // Produktbyte: fack som bytt titel sedan förra läsningen (./product-swap).
     const syncedBefore = location.synced !== null && location.synced !== undefined;
@@ -519,6 +588,7 @@ export async function applyMachineStock(
       awish: new Map(
         [...wanted].map(([titleId, w]) => [titleId, w.units - (unseen.get(titleId) ?? 0)]),
       ),
+      undone: undoHeld,
     });
     const moving = swaps.filter((w) => w.returned > 0 || w.taken > 0);
     // Automatens "Fylls på från" (ett aktivt eget lager), annars standardlagret.
@@ -571,6 +641,8 @@ export async function applyMachineStock(
         salePrices,
         excluded: new Set([
           ...unsent,
+          ...undoHeld.keys(),
+          ...undoSkip,
           ...createdIds,
           ...swaps.flatMap((w) => [w.fromTitleId, w.toTitleId]),
           ...classified.renamed.flatMap((r) => [r.fromTitleId, r.toTitleId]),
@@ -687,8 +759,17 @@ export async function applyMachineStock(
         heldBack += 1;
         continue;
       }
-      if (!l || l.last_counted_at === null || Number(l.quantity) !== w.units) {
-        counts.push({ titleId, quantity: w.units });
+      // Ångring där Awish inte visar fler pack än saldot, utan lästa order: nästa synk avgör.
+      if (undoSkip.has(titleId)) {
+        heldBack += 1;
+        continue;
+      }
+      // Ångrade pack som Awish ännu visar räknas inte in i automatens saldo.
+      const undone = undoHeld.get(titleId) ?? 0;
+      if (undone > 0) heldBack += 1;
+      const units = w.units - undone;
+      if (!l || l.last_counted_at === null || Number(l.quantity) !== units) {
+        counts.push({ titleId, quantity: units });
       }
     }
     // Saldo på platsen för en titel som Awish inte listar: den finns inte i automaten.

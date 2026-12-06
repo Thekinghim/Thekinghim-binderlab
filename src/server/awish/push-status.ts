@@ -7,12 +7,16 @@ import type { WebPushResult } from "./web-service";
 
 /** Kort status om Awish-push, för Fyll på. */
 export interface AwishPushStatus {
-  state: "off" | "sent" | "partial" | "error";
+  /**
+   * "manual": påfyllningen är sparad, men inget skickar antalet till Awish (automaten är inte
+   * kopplad, eller sändningen är avstängd). Ägaren skriver antalet i Awish själv.
+   */
+  state: "off" | "sent" | "partial" | "error" | "manual";
   /**
    * Vilket besked (för översättning i Fyll på): skickat, redan rätt, inte kopplad, fel,
    * eller notSent = Awish tog inte emot allt (se `notSent`).
    */
-  kind?: "sent" | "alreadyRight" | "notLinked" | "partial" | "notSent" | "error";
+  kind?: "sent" | "alreadyRight" | "notLinked" | "partial" | "notSent" | "error" | "manual";
   /** Antal fack som skickades (kind "sent"). */
   slots?: number;
   message: string;
@@ -25,6 +29,8 @@ export interface AwishPushStatus {
    * när något annat på automaten inte gick fram. Fyll på påminner om omstart för dem.
    */
   updatedMachineIds?: string[];
+  /** Automater som Awish inte får automatiskt (state "manual"). */
+  manualMachineIds?: string[];
 }
 
 /** En rad i beskedet om vad Awish inte tog emot. */
@@ -139,4 +145,55 @@ export function summariseAwishPush(
     message: `Sparat och skickat till Awish (${slots} fack).`,
     ...others,
   };
+}
+
+/** Beskedet när Awish inte uppdateras automatiskt (inte kopplad, eller sändningen är av). */
+export const MANUAL_MESSAGE =
+  "Sparat i Binderlab. Awish uppdateras inte automatiskt – säg till ägaren.";
+
+/**
+ * Beskedet efter en påfyllning eller inventering (Fyll på, Lager, Att göra): som
+ * summariseAwishPush, men ärligt när inget kommer att skicka antalet till Awish. En automat
+ * som inte är kopplad i Awish, eller en avstängd sändning (av, ingen inloggning), blir
+ * "manual" i stället för "skickas automatiskt". Ingen Awish alls i organisationen: inget besked.
+ */
+export function refillAwishStatus(
+  pushed: WebPushResult,
+  about: readonly string[],
+): AwishPushStatus | undefined {
+  if (pushed.status === "off") {
+    if (pushed.reason === "no_source") return undefined;
+    return {
+      state: "manual",
+      kind: "manual",
+      message: MANUAL_MESSAGE,
+      manualMachineIds: [...about],
+    };
+  }
+  const summary = summariseAwishPush(pushed, about);
+  if (summary?.kind !== "notLinked") return summary;
+  const manual = pushed.machines
+    .filter((m) => m.status === "no_awish_machine" && about.includes(m.machineId))
+    .map((m) => m.machineId);
+  return {
+    ...summary,
+    state: "manual",
+    kind: "manual",
+    message: MANUAL_MESSAGE,
+    manualMachineIds: manual,
+  };
+}
+
+/**
+ * Beskedet om Awish för butikens personal (/pafyll). "manual": inget skickar antalet till
+ * Awish (automaten är inte kopplad, eller sändningen är avstängd): säg till ägaren. "off":
+ * ingen Awish alls.
+ */
+export type StaffAwish = "pushed" | "pending" | "manual" | "off";
+
+/** Översätter beskedet om Awish till personalens fyra lägen. */
+export function staffAwishOf(summary: AwishPushStatus | undefined): StaffAwish {
+  if (summary === undefined || summary.state === "off") return "off";
+  if (summary.state === "manual") return "manual";
+  return summary.state === "sent" ? "pushed" : "pending";
 }

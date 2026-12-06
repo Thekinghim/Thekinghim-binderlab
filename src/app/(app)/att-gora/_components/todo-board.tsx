@@ -10,8 +10,11 @@ import { Icon } from "@/components/ui/icon";
 import { Modal } from "@/components/ui/modal";
 import { StatusTag } from "@/components/ui/status-tag";
 import { useToast } from "@/components/ui/toast";
+import { newClientId } from "@/components/pwa/refill-queue";
+import { awishLineText, awishLineTone, useAwishPush } from "@/components/pwa/use-awish-push";
 import { cn } from "@/lib/cn";
 import { formatInt, NBSP } from "@/lib/format";
+import { REFILL_UNSURE, REFILL_UNSURE_TITLE, reach, reachOr } from "@/lib/reach-action";
 
 import type { PersonOption } from "@/analytics/team";
 
@@ -113,7 +116,7 @@ export function TodoBoard({
 
   const undo = (key: string, title: string) => {
     startTransition(async () => {
-      const result = await undoDismissTodo({ key });
+      const result = await reach(() => undoDismissTodo({ key }));
       if (!result.ok) {
         toast({ title: "Kunde inte ångra", description: result.error, tone: "critical" });
         return;
@@ -138,7 +141,11 @@ export function TodoBoard({
       return next;
     });
     startTransition(async () => {
-      const result = await dismissTodo({ key: item.key, fingerprint: item.fingerprint });
+      // Når trycket inte servern (dåligt nät) visas felet här och punkten kommer tillbaka,
+      // aldrig felsidan.
+      const result = await reach(() =>
+        dismissTodo({ key: item.key, fingerprint: item.fingerprint }),
+      );
       if (!result.ok) {
         unhide(item.key);
         toast({
@@ -567,6 +574,10 @@ function RefillDialog({ action }: { action: RefillActionView }) {
   const formId = useId();
   const warehouseId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
+  const awish = useAwishPush();
+  // Påfyllningens id (register_refill_once): samma id vid ett nytt tryck med samma antal, så
+  // att ett svar som försvann aldrig ger två påfyllningar. Nytt id efter ett lyckat svar.
+  const refillId = useRef<{ key: string; id: string } | null>(null);
 
   const close = () => {
     setOpen(false);
@@ -612,23 +623,45 @@ function RefillDialog({ action }: { action: RefillActionView }) {
     }
     setQuantityError(undefined);
     setError(undefined);
+    const key = `${n}:${fromWarehouse ? 1 : 0}`;
+    if (refillId.current?.key !== key) refillId.current = { key, id: newClientId() };
+    const clientId = refillId.current.id;
     startTransition(async () => {
-      const result = await registerRefill({
-        machineId: action.machineId,
-        titleId: action.titleId,
-        quantity: n,
-        fromWarehouse,
-      });
+      const result = await reachOr(
+        () =>
+          registerRefill({
+            machineId: action.machineId,
+            titleId: action.titleId,
+            quantity: n,
+            fromWarehouse,
+            clientId,
+          }),
+        () => ({ ok: false as const, error: REFILL_UNSURE, unsure: true }),
+      );
       if (!result.ok) {
+        const unsure = "unsure" in result && result.unsure === true;
         setError(result.error);
+        toast({
+          title: unsure ? REFILL_UNSURE_TITLE : "Påfyllningen sparades inte",
+          description: result.error,
+          tone: "critical",
+        });
         return;
       }
+      refillId.current = null;
+      const machineIds = result.data?.awishMachineIds ?? [];
       toast({
         title: `Klart! ${formatInt(n)}${NBSP}pack ${n === 1 ? "påfyllt" : "påfyllda"}`,
-        description: `${action.titleName} i ${action.machineName}.`,
+        description: `${action.titleName} i ${action.machineName}.${machineIds.length > 0 ? " Skickar till Awish…" : ""}`,
         tone: "ok",
       });
       close();
+      // Andra steget (utanför övergången, så att inget väntar på Awish): antalet till Awish.
+      // Beskedet kommer som en egen notis.
+      void awish.push(machineIds).then((line) => {
+        if (!line) return;
+        toast({ title: "Awish", description: awishLineText(line), tone: awishLineTone(line) });
+      });
     });
   };
 

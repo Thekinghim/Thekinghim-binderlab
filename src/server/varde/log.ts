@@ -121,6 +121,10 @@ export async function logAwishPushOutcomes(
   try {
     const ids = [...new Set(machines.map((m) => m.machineId))];
     const pending = await pendingAwishPushes(db, organizationId, ids);
+    // Inte kopplad i Awish: inget skickar antalet, ägaren skriver det i Awish själv. Sparas
+    // som ett eget läge (inte bara "slutade vänta"), så att det syns i efterhand.
+    const manual = machines.filter((m) => m.status === "no_awish_machine").map((m) => m.machineId);
+    if (manual.length > 0) await logAwishPushManual(db, organizationId, manual);
     for (const m of machines) {
       const waits = pending.has(m.machineId);
       const kind =
@@ -151,5 +155,127 @@ export async function logAwishPushOutcomes(
   } catch (error) {
     console.error("Kunde inte logga utfallet av Awish-push i automation_log.", error);
     return [];
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Awish uppdateras inte automatiskt (batch 1)
+// ---------------------------------------------------------------------------
+
+/**
+ * Påfyllningen sparades, men inget skickar antalet till Awish: automaten är inte kopplad i
+ * Awish, eller sändningen är avstängd (ingen webbinloggning, push av). En rad
+ * 'awish_push_manual' per automat. Kastar aldrig.
+ */
+export async function logAwishPushManual(
+  db: Db,
+  organizationId: string,
+  machineIds: readonly string[],
+): Promise<void> {
+  try {
+    for (const machineId of new Set(machineIds)) {
+      await db.execute(
+        sql`insert into public.automation_log (organization_id, kind, machine_id, units)
+            values (${organizationId}::uuid, 'awish_push_manual', ${machineId}::uuid, 0)`,
+      );
+    }
+  } catch (error) {
+    console.error("Kunde inte logga att Awish inte uppdateras automatiskt.", error);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Ångrade påfyllningar som Awish ännu visar (batch 1)
+// ---------------------------------------------------------------------------
+
+/** Ångrade pack per automat och titel. */
+export interface UndoLine {
+  readonly machineId: string;
+  readonly titleId: string;
+  readonly units: number;
+}
+
+/**
+ * Ångra efter Klar: Awish kan redan ha fått det påfyllda antalet, och en sändning kan bara
+ * höja ett fack. En rad 'awish_undo' per automat och titel, så att nästa läsning av facken
+ * inte drar packen ur vårt lager en gång till (stock.ts). Kastar aldrig.
+ */
+export async function recordAwishUndo(
+  db: Db | Tx,
+  organizationId: string,
+  lines: readonly UndoLine[],
+): Promise<void> {
+  try {
+    for (const l of lines) {
+      if (l.units <= 0) continue;
+      await db.execute(
+        sql`insert into public.automation_log
+              (organization_id, kind, machine_id, title_id, units, occurred_at)
+            values (${organizationId}::uuid, 'awish_undo', ${l.machineId}::uuid,
+                    ${l.titleId}::uuid, ${Math.min(l.units, 10_000)}, clock_timestamp())`,
+      );
+    }
+  } catch (error) {
+    console.error("Kunde inte spara ångrad påfyllning för Awish.", error);
+  }
+}
+
+/** Ångrade pack som Awish ännu visar för en titel, och när den senaste ångringen sparades. */
+export interface PendingUndo {
+  readonly units: number;
+  readonly lastAt: Date;
+}
+
+/**
+ * Ångrade pack som Awish ännu visar, per titel i automaten: summan av 'awish_undo' efter
+ * titelns senaste 'awish_undo_cleared'. Tom när inget väntar.
+ */
+export async function pendingAwishUndos(
+  db: Db | Tx,
+  organizationId: string,
+  machineId: string,
+): Promise<Map<string, PendingUndo>> {
+  const rows = Array.from(
+    await db.execute(sql`
+      select a.title_id::text as title_id, sum(a.units)::int as units,
+             max(a.occurred_at) as last_at
+      from public.automation_log a
+      where a.organization_id = ${organizationId}::uuid
+        and a.machine_id = ${machineId}::uuid
+        and a.kind = 'awish_undo'
+        and a.title_id is not null
+        and not exists (
+          select 1 from public.automation_log c
+          where c.organization_id = a.organization_id and c.machine_id = a.machine_id
+            and c.title_id = a.title_id and c.kind = 'awish_undo_cleared'
+            and c.occurred_at >= a.occurred_at)
+      group by a.title_id`),
+  ) as Array<{ title_id: string; units: number | string; last_at: unknown }>;
+  const out = new Map<string, PendingUndo>();
+  for (const r of rows) {
+    if (Number(r.units) <= 0) continue;
+    const lastAt = r.last_at instanceof Date ? r.last_at : new Date(String(r.last_at));
+    out.set(r.title_id, { units: Number(r.units), lastAt });
+  }
+  return out;
+}
+
+/**
+ * Awish visar inte längre de ångrade packen: titlarna väntar inte längre. Tiden är
+ * clock_timestamp(), så att en ny 'awish_undo' i samma transaktion hamnar efter.
+ */
+export async function clearAwishUndos(
+  db: Db | Tx,
+  organizationId: string,
+  machineId: string,
+  titleIds: readonly string[],
+): Promise<void> {
+  for (const titleId of new Set(titleIds)) {
+    await db.execute(
+      sql`insert into public.automation_log
+            (organization_id, kind, machine_id, title_id, units, occurred_at)
+          values (${organizationId}::uuid, 'awish_undo_cleared', ${machineId}::uuid,
+                  ${titleId}::uuid, 0, clock_timestamp())`,
+    );
   }
 }

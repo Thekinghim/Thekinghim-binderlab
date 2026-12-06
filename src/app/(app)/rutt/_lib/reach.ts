@@ -1,21 +1,5 @@
-import { unstable_rethrow } from "next/navigation";
-
-import type { ActionResult } from "@/server/auth/flows";
-
-/** Texten när servern inte gick att nå (ingen täckning, flygplansläge, servern nere). */
-export const NO_CONTACT = "Ingen kontakt. Inget har ändrats. Försök igen.";
-
 /**
- * Kör en serveråtgärd och gör ett kastat fel (ingen täckning: fetch misslyckas) till ett vanligt
- * felsvar. Utan det bubblade felet ur transitionen och hela Rutt byttes mot felsidan.
+ * Flyttad till @/lib/reach-action (används av Rutt, Fyll på, Lager och Att göra). Kvar här
+ * så att Rutt är oförändrad.
  */
-export async function reach<T>(call: () => Promise<ActionResult<T>>): Promise<ActionResult<T>> {
-  try {
-    return await call();
-  } catch (error) {
-    // Nexts egna (omdirigering till inloggningen m.m.) ska fram som vanligt.
-    unstable_rethrow(error);
-    console.error("[rutt] Åtgärden nådde inte servern:", error);
-    return { ok: false, error: NO_CONTACT };
-  }
-}
+export { NO_CONTACT, reach } from "@/lib/reach-action";

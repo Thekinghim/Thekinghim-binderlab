@@ -5,6 +5,7 @@
 
 import { NBSP } from "@/lib/format";
 
+import { serverErrors as b1ServerErrors, b1 } from "./r2/b1.en";
 import { serverErrors as t1ServerErrors, t1 } from "./r2/t1.en";
 import { serverErrors as t2ServerErrors, t2 } from "./r2/t2.en";
 import { serverErrors as t3ServerErrors, t3 } from "./r2/t3.en";
@@ -139,6 +140,7 @@ const R2_SERVER_EXACT: Record<string, string> = {
   ...t1ServerErrors,
   ...t2ServerErrors,
   ...t3ServerErrors,
+  ...b1ServerErrors,
 };
 
 function serverError(message: string): string {
@@ -780,5 +782,5 @@ export const en: Messages = {
   },
   serverError,
   // Round 2: one file per track in ./r2/. New texts go there, not in this file.
-  r2: { t1, t2, t3 },
+  r2: { t1, t2, t3, b1 },
 };

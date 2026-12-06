@@ -23,6 +23,8 @@ interface Done {
   packs: number;
   clientIds: string[];
   awish: StaffAwish;
+  /** Efter Ångra: Awish visar fortfarande de ångrade packen (säg till ägaren). */
+  undoNote?: string;
   warnings: string[];
   undone?: boolean;
 }
@@ -42,6 +44,18 @@ function maxOf(r: StaffFillData["rows"][number]): number {
   const room = r.capacity !== null ? Math.max(r.capacity - r.units, 0) : 500;
   return r.storeStock !== null ? Math.min(room, Math.max(r.storeStock, 0)) : room;
 }
+
+/**
+ * Vad som händer med Awish efter Klart. Aldrig "skickas automatiskt" när inget kommer att
+ * skicka antalet (automaten är inte kopplad, eller sändningen är avstängd).
+ */
+const STAFF_AWISH_TEXT: Record<StaffAwish, string> = {
+  pushed: "Automaten är uppdaterad.",
+  // Sändningen gick inte fram nu: den väntar och skickas igen av sig själv.
+  pending: "Sparat. Skickas till Awish automatiskt.",
+  manual: "Sparat i Binderlab. Awish uppdateras inte automatiskt – säg till ägaren.",
+  off: "Sparat.",
+};
 
 const OFFLINE = "Ingen kontakt. Kolla wifi eller mobildata och tryck igen. Inget har sparats.";
 
@@ -121,7 +135,7 @@ export function StaffFill({
         setError(res.error);
         return;
       }
-      setDone({ ...done, undone: true });
+      setDone({ ...done, undone: true, ...(res.awishNote ? { undoNote: res.awishNote } : {}) });
     });
   };
 
@@ -143,13 +157,8 @@ export function StaffFill({
             </h1>
             <p className="text-v2-mute">
               {done.undone
-                ? "Borttaget. Skriv rätt antal och tryck Klart igen."
-                : done.awish === "pushed"
-                  ? "Automaten är uppdaterad."
-                  : done.awish === "pending"
-                    ? // Sändningen gick inte fram nu: den ligger i kön och skickas igen av sig själv.
-                      "Sparat. Skickas till Awish automatiskt."
-                    : "Sparat. Automaten uppdateras strax."}
+                ? `Borttaget. Skriv rätt antal och tryck Klart igen.${done.undoNote ? ` ${done.undoNote}` : ""}`
+                : STAFF_AWISH_TEXT[done.awish]}
             </p>
           </div>
         </div>

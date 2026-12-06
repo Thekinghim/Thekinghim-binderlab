@@ -67,3 +67,26 @@ describe("awishRefillNote", () => {
     expect(awishRefillNote("BL-002", " ")).toBe("Awish-påfyllning BL-002");
   });
 });
+
+describe("refillDeductions: Ångra efter Klar (awish_undo)", () => {
+  // Nivån före påfyllningen 4, Klar +6 (Awish fick 10), Ångra −6: saldot är 4 igen.
+  const undoRun = (awish: number, undone: number) =>
+    refillDeductions({
+      syncedBefore: true,
+      levels: new Map([["a", lv(4)]]),
+      awish: new Map([["a", awish]]),
+      undone: new Map([["a", undone]]),
+    });
+
+  it("Awish visar fortfarande de ångrade packen: inget dras ur vårt lager igen", () => {
+    expect(undoRun(10, 6)).toEqual([]);
+  });
+
+  it("en riktig påfyllning i Awish ovanpå ångringen dras, men bara den", () => {
+    expect(undoRun(13, 6)).toEqual([{ titleId: "a", quantity: 3 }]);
+  });
+
+  it("utan ångring dras hela ökningen som förut", () => {
+    expect(undoRun(10, 0)).toEqual([{ titleId: "a", quantity: 6 }]);
+  });
+});

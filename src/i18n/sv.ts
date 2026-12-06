@@ -10,6 +10,7 @@
 import { NBSP } from "@/lib/format";
 
 import type { Locale } from "./locale";
+import { b1 } from "./r2/b1.sv";
 import { t1 } from "./r2/t1.sv";
 import { t2 } from "./r2/t2.sv";
 import { t3 } from "./r2/t3.sv";
@@ -696,7 +697,7 @@ export const sv = {
    * Runda 2: varje spår har en egen fil i ./r2/ (t1 = Fyll på och mystery, t2 = Att göra,
    * Hem och skalet, t3 = lager och inköp). Nya texter läggs där, inte i den här filen.
    */
-  r2: { t1, t2, t3 },
+  r2: { t1, t2, t3, b1 },
 };
 
 export type Messages = typeof sv;

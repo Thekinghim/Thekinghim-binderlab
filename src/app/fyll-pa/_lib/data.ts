@@ -58,6 +58,12 @@ export interface FillData {
    */
   readonly awishPending: Readonly<Record<string, string>>;
   /**
+   * Ångrade påfyllningar (eller Räkna om till färre) som Awish fortfarande visar, per automat:
+   * "Awish visar fortfarande 10 Surging Sparks – rätta facket i Awish." En sändning kan bara
+   * höja ett fack, så ägaren rättar det i Awish. Saknas = inget väntar.
+   */
+  readonly awishUndo?: Readonly<Record<string, string>>;
+  /**
    * Automater i butiker som stänger av strömmen på natten (stores.power_*): skärmen visar
    * nya antal först när automaten startats om, så Fyll på påminner om det efter en
    * påfyllning som skickats till Awish. Saknas = ingen.
@@ -101,6 +107,32 @@ async function queryAwishPending(tx: Tx, orgId: string): Promise<Record<string, 
     out[r.machine_id] = Number.isFinite(at.getTime()) ? at.toISOString() : "";
   }
   return out;
+}
+
+/** Ångringar som Awish ännu visar (public.awish_undo_pending, som användaren), per automat. */
+async function queryAwishUndo(tx: Tx, orgId: string): Promise<Record<string, string>> {
+  const result = await tx.execute(
+    sql`select p.machine_id::text as machine_id, t.name,
+               (p.units + greatest(coalesce(sl.quantity, 0), 0))::int as shows
+        from public.awish_undo_pending(${orgId}::uuid) p
+        join public.titles t on t.organization_id = ${orgId}::uuid and t.id = p.title_id
+        left join public.stock_locations l
+          on l.organization_id = ${orgId}::uuid and l.machine_id = p.machine_id
+        left join public.stock_levels sl
+          on sl.organization_id = ${orgId}::uuid and sl.location_id = l.id
+         and sl.title_id = p.title_id
+        order by t.name`,
+  );
+  const by = new Map<string, string[]>();
+  for (const r of Array.from(result) as { machine_id: string; name: string; shows: number }[]) {
+    by.set(r.machine_id, [...(by.get(r.machine_id) ?? []), `${Number(r.shows)} ${r.name}`]);
+  }
+  return Object.fromEntries(
+    [...by].map(([id, parts]) => [
+      id,
+      `Awish visar fortfarande ${parts.join(", ")} – rätta facket i Awish.`,
+    ]),
+  );
 }
 
 /** Gällande innehåll (senaste versionen) per aktiv egen produkt, med delarna. Bara antal. */
@@ -279,6 +311,14 @@ export async function loadFillDataFor(viewer: Viewer, now: Date = new Date()): P
       queryFillRecipes(tx, orgId),
       queryAwishPending(tx, orgId),
     ]);
+    // Ångringar som Awish ännu visar: i en egen savepoint, så att ett fel här aldrig fäller
+    // hela Fyll på.
+    const awishUndo = await tx
+      .transaction((sp) => queryAwishUndo(sp, orgId))
+      .catch((error: unknown) => {
+        console.error("[fyll-pa] ångringar som Awish visar", error);
+        return {} as Record<string, string>;
+      });
     // TILLFÄLLIGT: köp som Awish inte registrerat (Preliminärt saldo). Efter de andra
     // frågorna: den går i en egen savepoint i transaktionen.
     const unregisteredSales = canSeePreliminaryStock(role)
@@ -359,6 +399,7 @@ export async function loadFillDataFor(viewer: Viewer, now: Date = new Date()): P
       hasOthers: list.some((m) => !m.mine),
       recipes,
       awishPending,
+      ...(Object.keys(awishUndo).length > 0 ? { awishUndo } : {}),
       looks: Object.fromEntries(machines.map((m) => [m.id, machineLookOf(m.appearance)])),
       restartAfterPush: placements
         .filter((p) => p.powerOn !== null && p.powerOff !== null)

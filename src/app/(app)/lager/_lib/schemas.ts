@@ -34,6 +34,11 @@ export const refillSchema = z.object(
     fromWarehouse: z.boolean({ error: "Ange om packen tas från vårt lager." }),
     /** Lagret packen tas från. Utelämnat = automatens "Fylls på från" (annars standardlagret). */
     fromLocationId: uuid.optional(),
+    /**
+     * Dialogens id för påfyllningen (register_refill_once): samma id igen, t.ex. efter ett
+     * svar som försvann på telefonen, ger ingen ny påfyllning.
+     */
+    clientId: uuid.optional(),
     note,
   },
   { error: INVALID },

@@ -8,7 +8,10 @@ import { Icon } from "@/components/ui/icon";
 import { Segmented } from "@/components/ui/segmented";
 import { StatusTag } from "@/components/ui/status-tag";
 import { useToast } from "@/components/ui/toast";
+import { newClientId } from "@/components/pwa/refill-queue";
+import { awishLineText, useAwishPush } from "@/components/pwa/use-awish-push";
 import { formatInt, MINUS, NBSP } from "@/lib/format";
+import { REFILL_UNSURE, reachOr } from "@/lib/reach-action";
 
 import { registerCount, registerRefill, registerWaste, setSlotAlert } from "../actions";
 import { daysLeftLong, packs, STATUS_LABEL, statusTone } from "../_lib/display";
@@ -85,8 +88,15 @@ export function RegisterDialog({
   const [alertPending, startAlert] = useTransition();
   const [fromWarehouse, setFromWarehouse] = useState(true);
   const [error, setError] = useState<string | undefined>();
-  const [result, setResult] = useState<(RegisterResult & { mode: Mode }) | null>(null);
+  const [result, setResult] = useState<
+    (RegisterResult & { mode: Mode; awishNote?: string }) | null
+  >(null);
   const [pending, startTransition] = useTransition();
+  const awish = useAwishPush();
+  // Påfyllningens id (register_refill_once): samma id vid ett nytt tryck med samma antal, så
+  // att ett svar som försvann (dåligt nät) aldrig ger två påfyllningar. Nytt id efter ett
+  // lyckat svar, eller när antalet ändras.
+  const refillId = useRef<{ key: string; id: string } | null>(null);
 
   const targetKey =
     target === null
@@ -112,6 +122,8 @@ export function RegisterDialog({
       setAlertValue(isMachine && target.cell.alertAt !== null ? String(target.cell.alertAt) : "");
       setAlertError(undefined);
       setResult(null);
+      awish.reset();
+      refillId.current = null;
     }
   }
 
@@ -170,43 +182,68 @@ export function RegisterDialog({
     }
     if (noteProblem) return;
     const currentMode = mode;
+    const refillKey =
+      target.kind === "machine"
+        ? `${target.machine.id}:${target.title.id}:${n}:${useWarehouse ? 1 : 0}`
+        : "";
+    if (refillId.current?.key !== refillKey) {
+      refillId.current = { key: refillKey, id: newClientId() };
+    }
+    const clientId = refillId.current.id;
     startTransition(async () => {
-      const res =
-        currentMode === "refill" && target.kind === "machine"
-          ? await registerRefill({
-              machineId: target.machine.id,
-              titleId: target.title.id,
-              quantity: n,
-              fromWarehouse: useWarehouse,
-            })
-          : currentMode === "waste" && target.kind === "machine"
-            ? await registerWaste({
+      // Ett tryck som inte når servern (dåligt nät, tidsgräns) blir ett fel här på sidan,
+      // aldrig felsidan. Påfyllningen har ett eget id: ett nytt tryck blir inte dubbelt.
+      const res = await reachOr(
+        () =>
+          currentMode === "refill" && target.kind === "machine"
+            ? registerRefill({
                 machineId: target.machine.id,
                 titleId: target.title.id,
                 quantity: n,
-                note: note.trim(),
+                fromWarehouse: useWarehouse,
+                clientId,
               })
-            : await registerCount(
-                target.kind === "machine"
-                  ? {
-                      location: "machine",
-                      machineId: target.machine.id,
-                      titleId: target.title.id,
-                      counted: n,
-                    }
-                  : { location: "warehouse", titleId: target.title.id, counted: n },
-              );
+            : currentMode === "waste" && target.kind === "machine"
+              ? registerWaste({
+                  machineId: target.machine.id,
+                  titleId: target.title.id,
+                  quantity: n,
+                  note: note.trim(),
+                })
+              : registerCount(
+                  target.kind === "machine"
+                    ? {
+                        location: "machine",
+                        machineId: target.machine.id,
+                        titleId: target.title.id,
+                        counted: n,
+                      }
+                    : { location: "warehouse", titleId: target.title.id, counted: n },
+                ),
+        (message) => ({
+          ok: false as const,
+          error: currentMode === "refill" ? REFILL_UNSURE : message,
+        }),
+      );
       if (!res.ok) {
+        // Felet står vid fältet i dialogen (ingen notis: på datorn skulle den täcka knappen).
         setError(res.error);
         inputRef.current?.focus();
         return;
       }
-      setResult({ ...res.data, mode: currentMode });
+      if (currentMode === "refill") refillId.current = null;
+      setResult({
+        ...res.data,
+        mode: currentMode,
+        ...(res.awishNote ? { awishNote: res.awishNote } : {}),
+      });
       toast({
         title: DONE[currentMode],
         description: `${target.title.name} i ${place}: ${packs(res.data.onHand)}.`,
         tone: "ok",
       });
+      // Andra steget: antalet till Awish (raden i bekräftelsen visar hur det gick).
+      void awish.push(res.awishMachineIds);
     });
   }
 
@@ -290,6 +327,20 @@ export function RegisterDialog({
               ? ` ${result.placeName ?? "Vårt lager"} har nu ${packs(result.warehouseOnHand)}.`
               : ""}
           </p>
+          {awish.line ? (
+            <p
+              className="text-base text-muted"
+              data-awish-line={awish.line.state}
+              aria-busy={awish.line.state === "sending"}
+            >
+              {awishLineText(awish.line)}
+            </p>
+          ) : null}
+          {result.awishNote ? (
+            <p className="text-base text-muted" data-awish-note>
+              {result.awishNote}
+            </p>
+          ) : null}
         </div>
       ) : (
         <form
