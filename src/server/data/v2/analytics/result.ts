@@ -11,6 +11,7 @@ import "server-only";
 import { profitability } from "@/domain";
 import { chartUnitFor, compareText, type SearchParamsInput } from "@/components/shell/period-state";
 import { loadContext, loadPeriod } from "@/server/data/core";
+import { ourMarginLabel } from "@/lib/store-share";
 import { loadProfitAdjustments } from "@/server/data/adjustments";
 
 import { resultAfterProfit } from "@/app/(app)/lonsamhet/_lib/result";
@@ -29,6 +30,8 @@ export interface MoneyResult {
   readonly profitLabel: string;
   readonly revenueOre: number;
   readonly marginBp: number | null;
+  /** "Vår marginal", eller "Marginal efter andel" (som Hem och Lönsamhet, ourMarginLabel). */
+  readonly marginLabel: string;
   readonly profitPerDayOre: number | null;
   readonly deltaBp: number | null;
   readonly deltaOre: number | null;
@@ -108,6 +111,7 @@ export async function loadMoneyResult(sp: SearchParamsInput): Promise<MoneyResul
     profitLabel: model.bridge.profitLabel,
     revenueOre: model.bridge.revenueOre,
     marginBp: model.bridge.marginBp,
+    marginLabel: ourMarginLabel(model.showStoreShare),
     profitPerDayOre: model.days > 0 ? Math.round(model.bridge.profitOre / model.days) : null,
     deltaBp:
       prevProfit !== null && profit?.delta != null ? Math.round(profit.delta * 10_000) : null,
@@ -154,6 +158,7 @@ export async function loadMoneyWaterfall(sp: SearchParamsInput): Promise<MoneyWa
       fixedCostOre: result.fixedCostOre,
       cardFeeBp: input.settings.cardFeeBp,
       stores,
+      storeShareShown: model.showStoreShare,
     }),
     unpricedRevenueOre: b.unpricedRevenueOre,
   };

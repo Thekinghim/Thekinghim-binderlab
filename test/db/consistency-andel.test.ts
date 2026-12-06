@@ -112,6 +112,7 @@ import { keyMetricsTool } from "@/server/assistant/tools/economy";
 import { loadProfitAdjustmentsFor } from "@/server/data/adjustments";
 import { loadDomainInput, loadPeriod, requireRoute } from "@/server/data/core";
 import { loadKpiBand } from "@/server/data/v2/analytics/kpi-band";
+import { loadMoneyResult, loadMoneyWaterfall } from "@/server/data/v2/analytics/result";
 import { computeSettlementsTx } from "@/server/settlements/live";
 import { runSeed } from "@/seed/run-seed";
 
@@ -630,6 +631,17 @@ describe("butikernas andel: samma regel på alla sidor (seedad databas, fyra sor
         // Fotnoten säger att talen är efter andelen och att valet gäller i webbläsaren.
         if (on) expect(hero!.kpiNote, mode).toMatch(/efter butikernas andel/);
         else expect(hero!.kpiNote ?? "", mode).not.toMatch(/andel/);
+        // Pengar (dit nyckeltalen länkar): samma marginal, samma etikett, och vattenfallets
+        // "Vinst" säger bara "som på Hem" när Hem visar vinsten före andelen.
+        const money = await loadMoneyResult(sp);
+        expect(money!.marginBp, mode).toBe(facit);
+        expect(money!.marginLabel, mode).toBe(label);
+        const fall = await loadMoneyWaterfall(sp);
+        expect(fall!.rows.find((r) => r.key === "profit")!.sub, mode).toBe(
+          on
+            ? "Före butikernas andel (Hem visar vår del efter den)"
+            : "Före butikernas andel, som på Hem",
+        );
       }
       const off = await loadKpiBand(withToggle(SEED, false));
       const onBand = await loadKpiBand(withToggle(SEED, true));

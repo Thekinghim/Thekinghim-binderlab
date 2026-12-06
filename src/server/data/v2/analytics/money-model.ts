@@ -39,6 +39,11 @@ export interface WaterfallInput {
   readonly cardFeeBp: number | null;
   /** Antal butiker med andel i perioden, för undertexten. */
   readonly stores: number;
+  /**
+   * Vyknappen "Visa butikernas andel" är på: Hem visar då vår del (efter andelen), så
+   * Vinst-steget (före andelen) är inte "som på Hem". Utelämnat = av.
+   */
+  readonly storeShareShown?: boolean;
 }
 
 export type WaterfallKind = "revenue" | "cost" | "base" | "result";
@@ -64,8 +69,8 @@ function bpText(bp: number): string {
 
 /**
  * Stegen Intäkt → (VMB-moms) → Inköp → Kortavgift → Vinst → Butikernas andel →
- * (återbetalningar, gratis-pack) → Fasta kostnader → Kvar efter allt. "Vinst" är samma tal
- * som Resultat och Hem (före butikernas andel); sista raden är det som blir kvar när
+ * (återbetalningar, gratis-pack) → Fasta kostnader → Kvar efter allt. "Vinst" är vinsten
+ * före butikernas andel (Hem och Resultat visar den när vyknappen är av); sista raden är det som blir kvar när
  * butikerna och de fasta kostnaderna är betalda. Steg som är 0 visas inte (utom Vinst).
  */
 export function waterfallRows(input: WaterfallInput): WaterfallRow[] {
@@ -118,7 +123,9 @@ export function waterfallRows(input: WaterfallInput): WaterfallRow[] {
   rows.push({
     key: "profit",
     label: "Vinst",
-    sub: "Före butikernas andel, som på Hem",
+    sub: input.storeShareShown
+      ? "Före butikernas andel (Hem visar vår del efter den)"
+      : "Före butikernas andel, som på Hem",
     kind: "base",
     valueOre: input.profitBeforeShareOre,
     shareBp: ratioBp(input.profitBeforeShareOre, rev),

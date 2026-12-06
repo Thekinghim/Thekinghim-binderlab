@@ -107,7 +107,7 @@ export async function ResultCard({ sp }: { sp: SearchParamsInput }) {
               <b>{kr(r.revenueOre)}</b>
             </div>
             <div>
-              <small>Marginal</small>
+              <small>{r.marginLabel}</small>
               <b>{r.marginBp !== null ? pct(r.marginBp) : "–"}</b>
             </div>
             <div>

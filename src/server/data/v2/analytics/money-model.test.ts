@@ -49,6 +49,16 @@ describe("waterfallRows", () => {
     expect(rows.find((r) => r.key === "cost")!.shareBp).toBe(5_000);
   });
 
+  it("Vinst-steget säger 'som på Hem' bara när Hem visar vinsten före andelen", () => {
+    // Med "Visa butikernas andel" på visar Hem vår del (efter andelen), inte det här steget.
+    expect(waterfallRows(base).find((r) => r.key === "profit")!.sub).toBe(
+      "Före butikernas andel, som på Hem",
+    );
+    expect(
+      waterfallRows({ ...base, storeShareShown: true }).find((r) => r.key === "profit")!.sub,
+    ).toBe("Före butikernas andel (Hem visar vår del efter den)");
+  });
+
   it("butikernas andel säger samma grund som intäkten (order med inköpspris)", () => {
     expect(waterfallRows(base).find((r) => r.key === "share")!.sub).toBe(
       "3 butiker, enligt avtalen",
