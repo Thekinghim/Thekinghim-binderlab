@@ -562,11 +562,13 @@ function commonDays(range: Period, period: Period): Period | null {
 }
 
 /**
- * Underlaget med butikens andel för de gemensamma dagarna på varje betalning för en egen
- * period som bara delvis gäller rapportens dagar (en betalning för 1–14 nov. i en rapport för
- * 14 nov.–6 dec.: andelen för 14 nov.). `shareFor` räknar butikens ersättning för dagarna
- * med samma uträkning som rapporten; null = går inte att räkna. Betalningar som helt ligger
- * inom eller helt utanför rapporten ändras inte.
+ * Underlaget med butikens andel för de gemensamma dagarna på varje betalning som bara delvis
+ * gäller rapportens dagar: en betalning för en egen period (1–14 nov. i en rapport för
+ * 14 nov.–6 dec.: andelen för 14 nov.) och en avräkning för en hel månad (november i samma
+ * rapport: andelen för 14–30 nov., också när avtalet är provision eller hyra, där rapportens
+ * egen uträkning inte delar upp beloppet per månad). `shareFor` räknar butikens ersättning
+ * för dagarna med samma uträkning som rapporten; null = går inte att räkna. Betalningar som
+ * helt ligger inom eller helt utanför rapporten ändras inte.
  */
 export function withPaymentShares(
   basis: StoreBasis,
@@ -576,9 +578,17 @@ export function withPaymentShares(
   if (!basis.payments || basis.payments.length === 0) return basis;
   let changed = false;
   const payments = basis.payments.map((p) => {
-    if (typeof p.start !== "string" || typeof p.end !== "string") return p;
-    const days = commonDays({ start: p.start, end: p.end }, period);
-    if (!days || (days.start === p.start && days.end === p.end)) return p;
+    // En avräkning (eller rättelse) gäller hela sin månad; en betalning för en egen period
+    // sina dagar.
+    const range =
+      typeof p.start === "string" && typeof p.end === "string"
+        ? { start: p.start, end: p.end }
+        : typeof p.month === "string"
+          ? { start: monthStart(p.month), end: monthEnd(p.month) }
+          : null;
+    if (!range) return p;
+    const days = commonDays(range, period);
+    if (!days || (days.start === range.start && days.end === range.end)) return p;
     const share = shareFor(days);
     changed = true;
     return {
@@ -642,6 +652,15 @@ function paymentParts(basis: StoreBasis, report: InvoiceReport): PaymentPart[] {
   // räknat på det som hittills betalats för månaden (rättelser inräknade), aldrig under 0.
   const paidSoFar = new Map<IsoMonth, number>();
   const countedSoFar = new Map<IsoMonth, number>();
+  // Butikens andel för rapportens dagar i en månad, räknad när rapporten räknades
+  // (`withPaymentShares` på avräkningen för månaden). Används när rapportens egen uträkning
+  // inte delar upp beloppet per månad (provision, hyra).
+  const monthOverlap = new Map<IsoMonth, number | null>();
+  for (const p of valid) {
+    if (typeof p.month !== "string" || typeof p.start === "string") continue;
+    if (!("overlapOre" in p) || monthOverlap.has(p.month)) continue;
+    monthOverlap.set(p.month, typeof p.overlapOre === "number" ? p.overlapOre : null);
+  }
   const out: PaymentPart[] = [];
   for (const p of sorted) {
     const month = typeof p.month === "string" ? p.month : null;
@@ -687,7 +706,7 @@ function paymentParts(basis: StoreBasis, report: InvoiceReport): PaymentPart[] {
       continue;
     }
     const whole = part.start === start && part.end === end;
-    const monthOre = monthShareOre(report, month);
+    const monthOre = monthShareOre(report, month) ?? monthOverlap.get(month) ?? null;
     let countedOre = p.amountOre;
     let undetermined = false;
     const shareBased = !whole && typeof p.start === "string" && "overlapOre" in p;
@@ -709,7 +728,18 @@ function paymentParts(basis: StoreBasis, report: InvoiceReport): PaymentPart[] {
     } else if (!whole) {
       const paid = (paidSoFar.get(month) ?? 0) + p.amountOre;
       const before = countedSoFar.get(month) ?? 0;
-      const upTo = monthOre !== null && monthOre > 0 ? Math.max(0, Math.min(paid, monthOre)) : 0;
+      // Går rapportens belopp för månaden inte att avgöra räknas den här betalningen inte av,
+      // och det som redan räknats av för månaden (en betalning för rapportens egna dagar)
+      // tas inte tillbaka. En rapport från före andelen (`overlapOre` saknas) visas som den
+      // räknades då.
+      const upTo =
+        monthOre === null
+          ? "overlapOre" in p
+            ? before
+            : 0
+          : monthOre > 0
+            ? Math.max(0, Math.min(paid, monthOre))
+            : 0;
       countedOre = upTo - before;
       paidSoFar.set(month, paid);
       countedSoFar.set(month, upTo);
