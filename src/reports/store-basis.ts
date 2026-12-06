@@ -212,6 +212,13 @@ export interface BasisPayment {
    */
   readonly start?: IsoDate;
   readonly end?: IsoDate;
+  /**
+   * En betalning för en egen period som bara delvis gäller rapportens dagar: butikens andel
+   * för de gemensamma dagarna, räknad när rapporten räknades (`withPaymentShares`). null = går
+   * inte att räkna (då räknas inget av). Saknas = rapporten räknades före fältet fanns (då
+   * gäller den gamla regeln, så att en sparad rapport visas som den skickades).
+   */
+  readonly overlapOre?: number | null;
 }
 
 /**
@@ -547,6 +554,41 @@ function monthShareOre(report: InvoiceReport, month: IsoMonth): number | null {
     .reduce((n, x) => n + x.storeShareOre, 0);
 }
 
+/** Dagarna som både betalningen (en egen period) och rapporten gäller; null = inga. */
+function commonDays(range: Period, period: Period): Period | null {
+  const start = period.start > range.start ? period.start : range.start;
+  const end = period.end < range.end ? period.end : range.end;
+  return start <= end ? { start, end } : null;
+}
+
+/**
+ * Underlaget med butikens andel för de gemensamma dagarna på varje betalning för en egen
+ * period som bara delvis gäller rapportens dagar (en betalning för 1–14 nov. i en rapport för
+ * 14 nov.–6 dec.: andelen för 14 nov.). `shareFor` räknar butikens ersättning för dagarna
+ * med samma uträkning som rapporten; null = går inte att räkna. Betalningar som helt ligger
+ * inom eller helt utanför rapporten ändras inte.
+ */
+export function withPaymentShares(
+  basis: StoreBasis,
+  period: Period,
+  shareFor: (days: Period) => number | null,
+): StoreBasis {
+  if (!basis.payments || basis.payments.length === 0) return basis;
+  let changed = false;
+  const payments = basis.payments.map((p) => {
+    if (typeof p.start !== "string" || typeof p.end !== "string") return p;
+    const days = commonDays({ start: p.start, end: p.end }, period);
+    if (!days || (days.start === p.start && days.end === p.end)) return p;
+    const share = shareFor(days);
+    changed = true;
+    return {
+      ...p,
+      overlapOre: share !== null && Number.isSafeInteger(share) ? Math.max(0, share) : null,
+    };
+  });
+  return changed ? { ...basis, payments } : basis;
+}
+
 /** En utbetalning och hur mycket av den som räknas av i rapporten. */
 interface PaymentPart {
   readonly paidOn: IsoDate;
@@ -564,6 +606,10 @@ interface PaymentPart {
   readonly countedOre: number;
   /** En betalning för en egen period: dagarna den gällde i månaden. null = hela avräkningen. */
   readonly range: Period | null;
+  /** Andelen för de gemensamma dagarna gick inte att räkna: inget räknas av. */
+  readonly undetermined: boolean;
+  /** Räknat med andelen för de gemensamma dagarna (`BasisPayment.overlapOre`). */
+  readonly shareBased: boolean;
 }
 
 /**
@@ -611,6 +657,8 @@ function paymentParts(basis: StoreBasis, report: InvoiceReport): PaymentPart[] {
         monthOre: null,
         countedOre: p.amountOre,
         range: null,
+        undetermined: false,
+        shareBased: false,
       });
       continue;
     }
@@ -633,13 +681,27 @@ function paymentParts(basis: StoreBasis, report: InvoiceReport): PaymentPart[] {
         monthOre: null,
         countedOre: 0,
         range: typeof p.start === "string" ? { start, end } : null,
+        undetermined: false,
+        shareBased: false,
       });
       continue;
     }
     const whole = part.start === start && part.end === end;
     const monthOre = monthShareOre(report, month);
     let countedOre = p.amountOre;
-    if (whole && typeof p.start === "string") {
+    let undetermined = false;
+    const shareBased = !whole && typeof p.start === "string" && "overlapOre" in p;
+    if (shareBased) {
+      // En betalning för en egen period som också gäller dagar utanför rapporten: bara
+      // andelen för de gemensamma dagarna räknas av, högst det som betalades. Rapportens
+      // belopp för hela månaden är för mycket (det gäller också dagar betalningen inte
+      // gällde). Går andelen inte att räkna räknas inget av.
+      const share = p.overlapOre;
+      undetermined = share === null || share === undefined;
+      countedOre = undetermined ? 0 : Math.max(0, Math.min(p.amountOre, share!));
+      paidSoFar.set(month, (paidSoFar.get(month) ?? 0) + p.amountOre);
+      countedSoFar.set(month, (countedSoFar.get(month) ?? 0) + countedOre);
+    } else if (whole && typeof p.start === "string") {
       // Hela betalningen gäller rapportens dagar: den räknas av och ingår i det som hittills
       // betalats för månaden (en senare betalning för hela månaden räknas på resten).
       paidSoFar.set(month, (paidSoFar.get(month) ?? 0) + p.amountOre);
@@ -662,6 +724,8 @@ function paymentParts(basis: StoreBasis, report: InvoiceReport): PaymentPart[] {
       monthOre,
       countedOre,
       range: typeof p.start === "string" ? { start, end } : null,
+      undetermined,
+      shareBased,
     });
   }
   return out;
@@ -751,9 +815,13 @@ export function paymentNotes(basis: StoreBasis, report: InvoiceReport): string[]
       const what = `Betalningen ${day(p.paidOn)} för ${periodText(p.range)} (${kr(p.amountOre)})`;
       if (!p.whole) {
         notes.push(
-          p.countedOre === 0
-            ? `${what} gäller dagar utanför rapporten och räknas inte av här.`
-            : `${what} gäller också dagar utanför rapporten. Av den räknas ${kr(p.countedOre)} av här, för ${periodText(p.part!)}.`,
+          p.undetermined
+            ? `${what} gäller också dagar utanför rapporten. Hur mycket av den som gäller ${periodText(p.part!)} går inte att räkna, så inget räknas av här.`
+            : p.countedOre === 0 && p.part !== null && p.shareBased
+              ? `${what} gäller också dagar utanför rapporten. Butikens ersättning för ${periodText(p.part)} är 0 kr, så inget räknas av här.`
+              : p.countedOre === 0
+                ? `${what} gäller dagar utanför rapporten och räknas inte av här.`
+                : `${what} gäller också dagar utanför rapporten. Av den räknas ${kr(p.countedOre)} av här, för ${periodText(p.part!)}.`,
         );
       }
       continue;

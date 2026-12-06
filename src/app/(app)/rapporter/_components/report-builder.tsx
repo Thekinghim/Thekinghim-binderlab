@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { useId, useState, useTransition } from "react";
+import { useEffect, useId, useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/field";
@@ -15,6 +15,7 @@ import { allowsRange, defaultRange, rangeError } from "@/server/reports/range";
 
 import { createReport } from "../actions";
 import { OwnerReports, type OwnerReportChoice } from "./owner-reports";
+import { useRangePending } from "./range-draft";
 import { TextArea } from "./text-area";
 
 const TYPES: { value: ReportType; label: string }[] = [
@@ -81,6 +82,8 @@ export function ReportBuilder({
   const draftError = mode === "range" ? rangeError(from, to, today) : null;
   // Inmatat men inte visat än: utkastet skapas på det som visas, så Skapa väntar.
   const dirty = mode === "range" && (from !== shown.start || to !== shown.end);
+  // Dela (dela-läget) och de andra knapparna väntar tills datumet visas.
+  useRangePending(dirty || navigating);
 
   function go(next: {
     typ?: ReportType;
@@ -110,6 +113,17 @@ export function ReportBuilder({
     else q.delete("butiken");
     startNavigation(() => router.replace(`/rapporter?${q.toString()}`, { scroll: false }));
   }
+
+  // Ett giltigt inskrivet datum visas av sig självt efter en kort paus: förhandsvisningen
+  // och rapporten räknas på det ägaren skrev in, utan att Visa måste tryckas.
+  const ready = dirty && !draftError && !navigating;
+  useEffect(() => {
+    if (!ready) return;
+    const timer = setTimeout(() => go({ fran: from, till: to }), 800);
+    return () => clearTimeout(timer);
+    // go läser adressen när den körs; bara datumen ska starta om väntan.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, from, to]);
 
   function create() {
     setError(null);

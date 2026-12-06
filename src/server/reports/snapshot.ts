@@ -29,6 +29,7 @@ import {
   isWholeMonth,
   sie4Verifications,
   storeDetailsOf,
+  withPaymentShares,
   type AccountantReport,
   type LedgerAccount,
   type PartnerOwner,
@@ -266,8 +267,16 @@ export function buildSnapshot(input: SnapshotInput): ReportSnapshot {
         details: input.storeDetails === true,
       });
       // Underlaget för bokföringen följer med rapporten (också till butiksportalen, som
-      // bara får `report`). Kontrolleras som resten av rapporten.
-      const report: StoreReport = input.storeBasis ? { ...built, basis: input.storeBasis } : built;
+      // bara får `report`). Kontrolleras som resten av rapporten. En betalning för en egen
+      // period som bara delvis gäller rapportens dagar räknas av med butikens andel för de
+      // gemensamma dagarna, räknad här med samma uträkning (store-basis, withPaymentShares).
+      const storeId = input.storeId;
+      const basis = input.storeBasis
+        ? withPaymentShares(input.storeBasis, period, (days) =>
+            shareForDays(input.sources, storeId, days),
+          )
+        : null;
+      const report: StoreReport = basis ? { ...built, basis } : built;
       if (input.storeBasis) assertStoreReportSafe(report);
       return {
         ...base,
@@ -327,6 +336,20 @@ export function buildSnapshot(input: SnapshotInput): ReportSnapshot {
         unknownStock: stock?.unknown ?? 0,
       };
     }
+  }
+}
+
+/**
+ * Butikens ersättning för några av rapportens dagar, med samma uträkning som rapporten.
+ * null när den inte går att räkna (saknade inköpspriser, ingen automat de dagarna).
+ */
+function shareForDays(sources: ReportSources, storeId: string, days: Period): number | null {
+  try {
+    const r = buildStoreReport(sources, storeId, days);
+    return r.compensation.pending ? null : r.compensation.totalOre;
+  } catch (error) {
+    if (error instanceof DomainError) return null;
+    throw error;
   }
 }
 

@@ -74,6 +74,7 @@ export {
   vatRows,
   vatSentences,
   vmbStatement,
+  withPaymentShares,
   withoutVmbStatement,
   type AgreementForm,
   type BasisContract,

@@ -41,6 +41,7 @@ import {
   vatRows,
   vatSentences,
   vmbStatement,
+  withPaymentShares,
   withoutVmbStatement,
   type BasisContractRow,
   type StoreBasis,
@@ -1034,5 +1035,83 @@ describe("betalning för en egen period (förskott)", () => {
     const rows = invoiceRows(b, r);
     expect(rows.find((x) => x.key.startsWith("paid-"))?.amountOre).toBe(6_000);
     expect(paymentNotes(b, r)[0]).toMatch(/gäller också dagar utanför rapporten/);
+  });
+});
+
+describe("betalning som bara delvis gäller rapportens dagar (eget datum över månadsskifte)", () => {
+  const rev2: StoreBasis = { ...BASIS, rev: 2 };
+  // 100 kr betalt 16 nov. för 1–14 nov. Rapporten gäller 14 nov.–6 dec.: bara 14 nov. är
+  // gemensamt. Butikens andel för 14–30 nov. är 200 kr, för 14 nov. ensam 7 kr.
+  const ADV = {
+    paidOn: "2026-11-16",
+    month: "2026-11",
+    start: "2026-11-01",
+    end: "2026-11-14",
+    amountOre: 10_000,
+  } as const;
+  const PERIOD = { start: "2026-11-14", end: "2026-12-06" };
+  const report = rep(
+    25_000,
+    {},
+    {
+      period: PERIOD,
+      splits: [
+        { start: "2026-11-14", end: "2026-11-30", shareOre: 20_000 },
+        { start: "2026-12-01", end: "2026-12-06", shareOre: 5_000 },
+      ],
+    },
+  );
+  const payments = paymentsFromSettlements([], "2026-11", "2026-12", [ADV]);
+
+  it("räknar bara av andelen för de gemensamma dagarna (14 nov.), inte hela betalningen", () => {
+    const shares: string[] = [];
+    const b = withPaymentShares({ ...rev2, payments }, PERIOD, (days) => {
+      shares.push(`${days.start}–${days.end}`);
+      return 700;
+    });
+    // Andelen räknas bara för dagarna som både betalningen och rapporten gäller.
+    expect(shares).toEqual(["2026-11-14–2026-11-14"]);
+    const paid = invoiceRows(b, report).filter((r) => r.key.startsWith("paid-"));
+    expect(paid.map((r) => r.amountOre)).toEqual([700]);
+    expect(invoiceRows(b, report).at(-1)).toMatchObject({
+      label: "Kvar att betala",
+      amountOre: 31_250 - 700,
+    });
+    expect(paymentNotes(b, report)[0]).toBe(
+      `Betalningen 16 nov. 2026 för 1–14 nov. 2026 (100,00${NBSP}kr) gäller också dagar utanför rapporten. Av den räknas 7,00${NBSP}kr av här, för 14 nov. 2026.`,
+    );
+  });
+
+  it("är andelen för dagarna 0 kr räknas inget av, och rapporten säger varför", () => {
+    const b = withPaymentShares({ ...rev2, payments }, PERIOD, () => 0);
+    expect(invoiceRows(b, report)).toEqual(vatRows(b, 25_000));
+    expect(paymentNotes(b, report)[0]).toBe(
+      `Betalningen 16 nov. 2026 för 1–14 nov. 2026 (100,00${NBSP}kr) gäller också dagar utanför rapporten. Butikens ersättning för 14 nov. 2026 är 0 kr, så inget räknas av här.`,
+    );
+  });
+
+  it("räknar aldrig av mer än det som betalades", () => {
+    const b = withPaymentShares({ ...rev2, payments }, PERIOD, () => 50_000);
+    const paid = invoiceRows(b, report).filter((r) => r.key.startsWith("paid-"));
+    expect(paid.map((r) => r.amountOre)).toEqual([10_000]);
+  });
+
+  it("går andelen för dagarna inte att räkna räknas inget av, och rapporten säger det", () => {
+    const b = withPaymentShares({ ...rev2, payments }, PERIOD, () => null);
+    expect(invoiceRows(b, report)).toEqual(vatRows(b, 25_000));
+    expect(paymentNotes(b, report)[0]).toBe(
+      `Betalningen 16 nov. 2026 för 1–14 nov. 2026 (100,00${NBSP}kr) gäller också dagar utanför rapporten. Hur mycket av den som gäller 14 nov. 2026 går inte att räkna, så inget räknas av här.`,
+    );
+  });
+
+  it("en betalning helt inom rapportens dagar räknas av helt, utan att andelen räknas", () => {
+    const inside = paymentsFromSettlements([], "2026-11", "2026-12", [
+      { ...ADV, start: "2026-11-15", end: "2026-11-30", amountOre: 9_000 },
+    ]);
+    const b = withPaymentShares({ ...rev2, payments: inside }, PERIOD, () => {
+      throw new Error("ska inte räknas");
+    });
+    const paid = invoiceRows(b, report).filter((r) => r.key.startsWith("paid-"));
+    expect(paid.map((r) => r.amountOre)).toEqual([9_000]);
   });
 });

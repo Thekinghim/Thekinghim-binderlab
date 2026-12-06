@@ -8,6 +8,7 @@ import { StateMessage } from "@/components/ui/state-message";
 import { useToast } from "@/components/ui/toast";
 
 import { approveReport, createReport, markReportShared } from "../actions";
+import { useRangeDraft } from "./range-draft";
 
 /** Det som behövs för att skapa rapporten om den inte finns (samma val som sidan visar). */
 export interface ShareTarget {
@@ -87,6 +88,9 @@ export function ShareFlow({
   const approved = approvedHere || initiallyApproved;
   const [file, setFile] = useState<File | null>(null);
   const loaded = useRef<string | null>(null);
+  // Ett eget datum som är inskrivet men inte visat: Dela skulle annars skapa rapporten för
+  // det som visas (månaden), inte för datumet ägaren skrev in.
+  const rangePending = useRangeDraft();
 
   // PDF:en hämtas i förväg: dela-menyn måste öppnas direkt i trycket (Safari).
   useEffect(() => {
@@ -169,6 +173,7 @@ export function ShareFlow({
   );
 
   const share = () => {
+    if (rangePending) return;
     setError(null);
     setNote(null);
     // Redan klar och PDF:en hämtad: dela direkt i trycket.
@@ -250,6 +255,7 @@ export function ShareFlow({
               className="min-h-11 max-md:w-full"
               iconLeft="external"
               loading={step === "working"}
+              disabled={rangePending && step !== "working"}
               onClick={share}
             >
               {step === "working" ? "Gör rapporten klar…" : shared ? "Dela igen" : "Dela"}
@@ -264,7 +270,11 @@ export function ShareFlow({
               </button>
             ) : null}
           </div>
-          {note ? (
+          {rangePending ? (
+            <p role="status" className="text-sm text-fg">
+              Perioden du skrev in visas inte än. Tryck Visa under datumen först.
+            </p>
+          ) : note ? (
             <p role="status" className="text-sm text-fg">
               {note}
             </p>
