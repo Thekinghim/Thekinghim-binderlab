@@ -458,6 +458,29 @@ describe("buildPage", () => {
     expect(extraTodos({ bokforingMonth: null, newMachines: 0, missingSales: 0 })).toEqual([]);
   });
 
+  it("Vndy-varor utan titel i facken blir en rad (efter saknade köp, före nya automater)", () => {
+    expect(
+      extraTodos({
+        bokforingMonth: null,
+        newMachines: 1,
+        missingSales: 2,
+        vndyUnmatched: 3,
+      }).map((e) => [e.key, e.title, e.level]),
+    ).toEqual([
+      [
+        "stock-gap",
+        "Awish saknar 2\u00a0köp i dag - räknade från saldot. Läs in köpen från Nayax",
+        "soon",
+      ],
+      ["vndy-products", "Välj titel för 3\u00a0varor i Vndy-automaterna", "soon"],
+      ["new-machines", "Välj butik för den nya automaten", "now"],
+    ]);
+    expect(
+      extraTodos({ bokforingMonth: null, newMachines: 0, vndyUnmatched: 1 }).map((e) => e.title),
+    ).toEqual(["Välj titel för en vara i en Vndy-automat"]);
+    expect(extraTodos({ bokforingMonth: null, newMachines: 0, vndyUnmatched: 0 })).toEqual([]);
+  });
+
   it("utan extra rader blir inget kvar", () => {
     expect(extraTodos({ bokforingMonth: null, newMachines: 0 })).toEqual([]);
     // Startklar (R2-9): en egen rad, efter nya automater och före bokföringen.

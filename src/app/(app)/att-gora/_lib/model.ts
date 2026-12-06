@@ -221,6 +221,11 @@ export function extraTodos(input: {
   readonly startklar?: { readonly title: string } | null;
   /** Köp i dag som Awish saknar, räknade från saldot (src/server/awish/stock-gap.ts). */
   readonly missingSales?: number;
+  /**
+   * Varor utan titel i facken i kopplade Vndy-automater (src/server/vndy/unmatched-notice.ts):
+   * facken räknas inte i saldot och köpen får ingen titel förrän titeln valts.
+   */
+  readonly vndyUnmatched?: number;
 }): ExtraTodo[] {
   const out: ExtraTodo[] = [];
   if (input.awishExpiry) {
@@ -235,6 +240,17 @@ export function extraTodos(input: {
       key: "stock-gap",
       // Nayax är facit: köpen läses in under Datakällor → Nayax (docs/nayax.md).
       title: `Awish saknar ${plural(input.missingSales, "köp", "köp")} i dag - räknade från saldot. Läs in köpen från Nayax`,
+      level: "soon",
+    });
+  }
+  if (input.vndyUnmatched && input.vndyUnmatched > 0) {
+    out.push({
+      key: "vndy-products",
+      // Datakällor → Vndy → Varor och titlar.
+      title:
+        input.vndyUnmatched === 1
+          ? "Välj titel för en vara i en Vndy-automat"
+          : `Välj titel för ${plural(input.vndyUnmatched, "vara", "varor")} i Vndy-automaterna`,
       level: "soon",
     });
   }

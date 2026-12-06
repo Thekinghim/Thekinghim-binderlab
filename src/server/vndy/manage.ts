@@ -122,6 +122,8 @@ export interface VndyProductPanel {
   readonly match: "auto" | "manual" | null;
   /** Order från Vndy utan titel (väntar på kopplingen). */
   readonly untitledOrders: number;
+  /** Varan ligger i ett fack (inte dolt) i en kopplad automat: utan titel räknas facket inte. */
+  readonly inLane: boolean;
 }
 
 export interface VndyPanelData {
@@ -270,11 +272,17 @@ export async function loadVndyPanelFor(
                    join public.orders o on o.organization_id = vo.organization_id and o.id = vo.order_id
                    where vo.organization_id = p.organization_id and vo.data_source_id = p.data_source_id
                      and vo.product_id = p.product_id and o.title_id is null
-                     and o.replaced_by_order_id is null)::int as untitled
+                     and o.replaced_by_order_id is null)::int as untitled,
+                 exists (select 1 from public.vndy_lanes l
+                   join public.source_machines sm
+                     on sm.organization_id = l.organization_id and sm.id = l.source_machine_id
+                   where l.organization_id = p.organization_id and l.data_source_id = p.data_source_id
+                     and l.product_id = p.product_id and not l.hidden
+                     and sm.machine_id is not null) as in_lane
           from public.vndy_products p
           left join public.titles t on t.organization_id = p.organization_id and t.id = p.title_id
           where p.organization_id = ${org}::uuid and p.data_source_id = ${id}::uuid
-          order by (p.title_id is null) desc, lower(coalesce(p.name, p.product_id))`,
+          order by (p.title_id is null) desc, in_lane desc, lower(coalesce(p.name, p.product_id))`,
     );
     const products: VndyProductPanel[] = productRows.map((r) => ({
       productId: String(r.product_id),
@@ -284,6 +292,7 @@ export async function loadVndyPanelFor(
       titleName: str(r.title_name),
       match: r.match === "auto" || r.match === "manual" ? r.match : null,
       untitledOrders: Number(r.untitled ?? 0),
+      inLane: r.in_lane === true,
     }));
 
     const titles =

@@ -34,11 +34,13 @@ import { StartklarRow } from "@/app/(app)/_nya-automater/startklar-row";
 import { AwishExpiry } from "@/app/(app)/_awish/awish-expiry";
 import { loadAwishExpirySafe } from "@/server/awish/expiry-notice";
 import { loadMissingSalesTodaySafe } from "@/server/awish/stock-gap-notice";
+import { loadVndyUnmatchedSafe } from "@/server/vndy/unmatched-notice";
 import { readyPackageFor } from "@/server/bokforing/stored";
 import { loadAdvisorStateFor } from "@/server/assistant/advisor/service";
 
 import "../drift/_components/ops.css";
 import { TodoBoard } from "./_components/todo-board";
+import { VndyProductsRow } from "./_components/vndy-products-row";
 import { buildPage, extraTodos, suggestionsLine } from "./_lib/model";
 import { loadDismissedFor } from "./_lib/service";
 
@@ -101,7 +103,7 @@ export default async function TodoPage({
   // Rådgivarens förslag, bokföringen att ladda ner och nya automater (ägare och admin; tomt
   // för andra roller). Läses här en gång, så att rubriken räknar med raderna som visas.
   const viewer = organization ? { user, organization } : null;
-  const [advisor, ready, newMachines, awishExpiry, startklar, missingSales] = viewer
+  const [advisor, ready, newMachines, awishExpiry, startklar, missingSales, vndyUnmatched] = viewer
     ? await Promise.all([
         loadAdvisorStateFor(viewer, now),
         readyPackageFor(viewer).catch((error: unknown) => {
@@ -114,8 +116,10 @@ export default async function TodoPage({
         loadStartklarFor(viewer),
         // Köp som Awish saknar i dag, räknade från saldot (samma rad som räknaren och Hem).
         loadMissingSalesTodaySafe(viewer, now),
+        // Vndy-varor utan titel i kopplade automaters fack (samma rad som räknaren och Hem).
+        loadVndyUnmatchedSafe(viewer),
       ])
-    : [null, null, null, null, null, 0];
+    : [null, null, null, null, null, 0, 0];
 
   // Påfyllningsrutan räknar som Fyll på: fackens kapacitet och lagret automaten fylls på
   // från. Läses bara när det finns något att fylla på; fel ger rutan utan förslag.
@@ -132,6 +136,15 @@ export default async function TodoPage({
   const warehouse = hasOwnStockRows(stock.rows)
     ? new Map(ownStockTotals(stock.rows).map((r) => [r.titleId, r.onHand]))
     : null;
+
+  const extras = extraTodos({
+    bokforingMonth: ready ? monthText(ready.month) : null,
+    newMachines: newMachines?.machines.length ?? 0,
+    awishExpiry,
+    startklar,
+    missingSales,
+    vndyUnmatched,
+  });
 
   const view = buildPage({
     todos,
@@ -156,13 +169,7 @@ export default async function TodoPage({
     ...(visits ? { places: visits.places } : {}),
     computedAt: formatTime(wall(now)),
     assignees,
-    extras: extraTodos({
-      bokforingMonth: ready ? monthText(ready.month) : null,
-      newMachines: newMachines?.machines.length ?? 0,
-      awishExpiry,
-      startklar,
-      missingSales,
-    }),
+    extras,
     dismissed: dismissed.map((d) => ({
       key: d.key,
       title: d.title,
@@ -201,6 +208,7 @@ export default async function TodoPage({
           ) : null}
           <AwishExpiry notice={awishExpiry} className="mb-0 max-md:mb-0" />
           {viewer ? <NewMachinesFound viewer={viewer} preloaded={newMachines} /> : null}
+          <VndyProductsRow title={extras.find((e) => e.key === "vndy-products")?.title ?? null} />
           <StartklarRow todo={startklar} />
           {viewer ? <BokforingReady viewer={viewer} preloaded={ready} /> : null}
           {view.total === 0 ? (

@@ -5,7 +5,9 @@
  *   automat väntar på koppling (Datakällor → Vndy, eller "Ny automat hittad" på Att göra);
  *   anslutningen (online/offline) sparas som för Awish, så att offlinelarmet gäller.
  * - Varorna: vndy_products per product id, med titeln. En ny vara kopplas automatiskt när
- *   namnet är en titel eller ett alias (samma normalisering som importen); annars utan titel.
+ *   namnet är en titel eller ett alias (samma normalisering som importen), annars när namnet
+ *   utan förpackning ("Booster Pack") passar exakt en titel (./match.ts); annars utan titel
+ *   (Att göra: "Välj titel för Vndy-varor").
  * - Köpen: vndy_transactions en gång per tradeNo och datakälla. Ett levererat köp blir en
  *   order per pack (./parse.ts) i datakällan Vndy; en okopplad automat ger order utan automat
  *   som får automaten när den kopplas (t50_backfill_orders). Ett köp som återbetalas efter att
@@ -37,6 +39,7 @@ import {
   vndySaleUnits,
   VNDY_UNKNOWN_PRODUCT,
 } from "./parse";
+import { matchVndyProductName, type VndyTitleCandidate } from "./match";
 import { query } from "./source";
 
 export const VNDY_PARSER_VERSION = "vndy-v1";
@@ -171,7 +174,17 @@ export async function ensureVndyProducts(
                 price_ore = coalesce(excluded.price_ore, vndy_products.price_ore),
                 last_seen_at = excluded.last_seen_at`,
     );
-    await autoMatchProducts(tx, org, sourceId);
+    // Nya automatiska kopplingar: orderna som redan lästs in utan titel får titeln, som när
+    // ägaren väljer (saldot följer, eftersom facken räknas med titlarna nedan).
+    for (const m of await autoMatchProducts(tx, org, sourceId)) {
+      await retitleVndyOrders(tx, {
+        org,
+        sourceId,
+        productId: m.productId,
+        titleId: m.titleId,
+        override: false,
+      });
+    }
   }
   const rows = await query<{ product_id: string; title_id: string | null }>(
     tx,
@@ -194,9 +207,23 @@ export async function ensureVndyProducts(
   return new Map(rows.map((r) => [r.product_id, r.title_id]));
 }
 
-/** Varor utan titel och utan val: titeln med samma namn (alias först, sedan titelns namn). */
-async function autoMatchProducts(tx: Tx, org: string, sourceId: string): Promise<number> {
-  const matched = await query<{ product_id: string }>(
+/**
+ * Varor utan titel och utan val (match null) får en titel automatiskt (match 'auto'):
+ *
+ * 1. Samma namn som ett alias eller en titel (alias först), i SQL.
+ * 2. Annars ./match.ts: namnet utan förpackning för ett pack ("Booster Pack", "Sleeved
+ *    Blister"), samma språk (jp/cn) och små stavfel ("Destined Rival" → "Destin Rivals"), bara
+ *    när exakt en titel passar. Flera pack och tillbehör (bundle, ETB, tin …) kopplas aldrig.
+ *
+ * Orderna som redan lästs in utan titel får titeln (retitleVndyOrders, inte stängda månader),
+ * som när ägaren väljer. Svarar varorna som fick en titel.
+ */
+async function autoMatchProducts(
+  tx: Tx,
+  org: string,
+  sourceId: string,
+): Promise<{ productId: string; titleId: string }[]> {
+  const exact = await query<{ product_id: string; title_id: string }>(
     tx,
     sql`with input as (
           select p.id, p.product_id,
@@ -221,9 +248,56 @@ async function autoMatchProducts(tx: Tx, org: string, sourceId: string): Promise
         set title_id = hit.title_id, match = 'auto'
         from hit
         where p.organization_id = ${org}::uuid and p.id = hit.id
-        returning p.product_id`,
+        returning p.product_id, p.title_id::text as title_id`,
   );
-  return matched.length;
+  const matched = exact.map((r) => ({ productId: r.product_id, titleId: r.title_id }));
+
+  const open = await query<{ product_id: string; name: string }>(
+    tx,
+    sql`select product_id, name from public.vndy_products
+        where organization_id = ${org}::uuid and data_source_id = ${sourceId}::uuid
+          and title_id is null and match is null and name is not null
+        order by product_id`,
+  );
+  if (open.length === 0) return matched;
+  // Aktiva titlar med namn och alias (ett alias till en arkiverad eller sammanslagen titel
+  // räknas inte: den titeln ska inte få nya kopplingar).
+  const candidates = await query<{ title_id: string; names: string[] }>(
+    tx,
+    sql`select t.id::text as title_id,
+               array_prepend(t.name, coalesce(array_agg(a.alias order by a.alias)
+                                               filter (where a.alias is not null), '{}')) as names
+        from public.titles t
+        left join public.title_aliases a
+          on a.organization_id = t.organization_id and a.title_id = t.id
+        where t.organization_id = ${org}::uuid and t.archived_at is null
+          and t.merged_into_id is null
+        group by t.id, t.name`,
+  );
+  if (candidates.length === 0) return matched;
+  const titles: VndyTitleCandidate[] = candidates.map((c) => ({
+    titleId: c.title_id,
+    names: c.names,
+  }));
+  const fuzzy = open.flatMap((p) => {
+    const titleId = matchVndyProductName(p.name, titles);
+    return titleId ? [{ productId: p.product_id, titleId }] : [];
+  });
+  if (fuzzy.length > 0) {
+    const updated = await query<{ product_id: string; title_id: string }>(
+      tx,
+      sql`update public.vndy_products p
+          set title_id = r.title_id::uuid, match = 'auto'
+          from jsonb_to_recordset(${JSON.stringify(
+            fuzzy.map((f) => ({ product_id: f.productId, title_id: f.titleId })),
+          )}::jsonb) as r(product_id text, title_id text)
+          where p.organization_id = ${org}::uuid and p.data_source_id = ${sourceId}::uuid
+            and p.product_id = r.product_id and p.title_id is null and p.match is null
+          returning p.product_id, p.title_id::text as title_id`,
+    );
+    for (const r of updated) matched.push({ productId: r.product_id, titleId: r.title_id });
+  }
+  return matched;
 }
 
 /** Varorna i facken (för ensureVndyProducts). */

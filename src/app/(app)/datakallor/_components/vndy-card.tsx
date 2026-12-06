@@ -100,12 +100,18 @@ function ProductRow({
 }) {
   const label = `${p.name ?? p.productId}${p.priceOre !== null ? ` · ${kr(p.priceOre)}` : ""}`;
   const hint = !p.titleId
-    ? p.untitledOrders > 0
-      ? `Ingen titel · ${plural(p.untitledOrders, "köp väntar", "köp väntar")} på titeln`
-      : "Ingen titel med samma namn"
+    ? [
+        "Ingen titel",
+        p.inLane ? "ligger i ett fack (räknas inte i saldot)" : null,
+        p.untitledOrders > 0
+          ? `${plural(p.untitledOrders, "köp väntar", "köp väntar")} på titeln`
+          : null,
+      ]
+        .filter(Boolean)
+        .join(" · ") + " – välj en"
     : p.match === "manual"
       ? "Vald av er"
-      : "Automatiskt på namnet";
+      : "Automatiskt på namnet – välj en annan om den är fel";
   const options = [
     { value: NO_TITLE, label: "Ingen titel (koppla på namnet)" },
     ...(p.name ? [{ value: NEW_TITLE, label: `Ny titel: ${p.name}` }] : []),
@@ -348,14 +354,16 @@ export function VndyCard({
       {newMachines}
 
       {source && source.products.length > 0 ? (
-        <details className="flex flex-col gap-2" open={unmappedProducts > 0}>
+        <details className="flex flex-col gap-2" open={unmappedProducts > 0} id="vndy-varor">
           <summary className="cursor-pointer text-sm text-muted hover:text-fg">
             Varor och titlar
             {unmappedProducts > 0 ? ` · ${formatInt(unmappedProducts)} utan titel` : ""}
           </summary>
           <p className="mt-2 text-xs text-subtle">
-            Varorna kopplas automatiskt till titeln med samma namn. Välj en annan titel om namnet
-            skiljer sig; köpen för varan får titeln (inte i stängda månader).
+            Varorna kopplas automatiskt till titeln med samma namn, också utan ”Booster Pack” och
+            med små stavfel när bara en titel passar (bundle, ETB och tin kopplas aldrig). Välj
+            titel för varorna som saknar en; köpen för varan får titeln (inte i stängda månader) och
+            facken räknas i saldot.
           </p>
           <div className="mt-2 flex flex-col gap-3">
             {source.products.map((p) => (

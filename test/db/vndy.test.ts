@@ -36,6 +36,7 @@ import {
 import { oldestPendingVndy } from "../../src/server/vndy/import";
 import { pollVndySource, VNDY_PENDING_MAX_S } from "../../src/server/vndy/sync";
 import { pushSavedMachines } from "../../src/server/awish/refill-followup";
+import { loadVndyUnmatchedFor } from "../../src/server/vndy/unmatched-notice";
 import { VNDY_MANUAL_MESSAGE } from "../../src/server/vndy/followup";
 import { startFakeVndy, type FakeVndy } from "../../src/server/vndy/testing/fake-vndy";
 
@@ -1011,6 +1012,126 @@ describe("token syns aldrig i fel", () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe("Vndys varunamn: automatisk titel och Att göra", () => {
+  let st: Setup;
+  const t0 = sec(new Date()) - 2 * 3600;
+
+  beforeAll(async () => {
+    st = await setup({ code: "BL-004" });
+    st.fake.machines.push({ id: "vm_match", vmNumber: "2001" });
+    st.fake.slots.set("vm_match", [
+      { slotNo: 1, quantity: 4, productId: "p_dr", name: "Destined Rival Booster", price: 6900 },
+      {
+        slotNo: 2,
+        quantity: 2,
+        productId: "p_pe",
+        name: "Prismatic Evolutions Booster Pack",
+        price: 8900,
+      },
+      {
+        slotNo: 3,
+        quantity: 1,
+        productId: "p_etb",
+        name: "Prismatic Evolutions ETB",
+        price: 69900,
+      },
+      { slotNo: 4, quantity: 6, productId: "p_151", name: "151 Booster", price: 7900 },
+      { slotNo: 5, quantity: 9, productId: "p_soda", name: "Läsk", price: 2500 },
+    ]);
+    st.fake.transactions.set("vm_match", [
+      {
+        tradeNo: "m_dr",
+        status: "DISPENSED",
+        createdAt: t0,
+        completedAt: t0 + 10,
+        totalAmount: 6900,
+        items: [{ slotNo: 1, productId: "p_dr", name: "Destined Rival Booster", price: 6900 }],
+      },
+    ]);
+    await asUser(st.owner, (tx) =>
+      tx.insert(s.titles).values([
+        { organizationId: st.orgId, name: "Prismatic Evolution" },
+        { organizationId: st.orgId, name: "Scarlet & Violet 151" },
+        { organizationId: st.orgId, name: "Pokémon 151" },
+      ]),
+    );
+    st.sourceId = (
+      await saveVndyTokenFor(await st.viewer(), { token: TOKEN }, { serviceDb: db() })
+    ).dataSourceId;
+  });
+  afterAll(async () => {
+    await st.fake.close();
+  });
+
+  const products = async () =>
+    Object.fromEntries(
+      (
+        await rows<{ product_id: string; title: string | null; match: string | null }>(
+          db(),
+          sql`select p.product_id, t.name as title, p.match from public.vndy_products p
+              left join public.titles t on t.id = p.title_id
+              where p.data_source_id = ${st.sourceId}::uuid`,
+        )
+      ).map((p) => [p.product_id, [p.title, p.match]]),
+    );
+
+  it("okopplad automat: köpen läses, varan får ingen titel och ingen rad på Att göra", async () => {
+    expect((await st.poll()).ok).toBe(true);
+    // Facken läses först när automaten är kopplad: bara varan i köpet finns.
+    expect(await products()).toEqual({ p_dr: [null, null] });
+    expect(await loadVndyUnmatchedFor(await st.viewer())).toBe(0);
+  });
+
+  it("kopplad automat: varor utan titel i facken blir en rad på Att göra (bara ägare och admin)", async () => {
+    await asUser(st.owner, (tx) =>
+      tx.execute(
+        sql`select public.vndy_link_machine(${st.orgId}::uuid, 'vm_match', ${st.machineId}::uuid)`,
+      ),
+    );
+    expect((await st.poll()).ok).toBe(true);
+    // Namnet utan förpackning och små stavfel kopplas; ETB, tvetydigt 151 och läsk inte.
+    expect(await products()).toEqual({
+      p_dr: [null, null],
+      p_pe: ["Prismatic Evolution", "auto"],
+      p_etb: [null, null],
+      p_151: [null, null],
+      p_soda: [null, null],
+    });
+    // p_dr, p_etb, p_151 och p_soda (läsk räknas också).
+    expect(await loadVndyUnmatchedFor(await st.viewer())).toBe(4);
+    const refiller = await createMember(st.orgId, "refiller");
+    expect(await loadVndyUnmatchedFor(await viewerFor(refiller, st.orgId))).toBe(0);
+    // Ett dolt fack räknas inte (Vndy döljer facket; nästa läsning sparar det).
+    st.fake.slots.get("vm_match")!.find((x) => x.productId === "p_soda")!.hidden = true;
+    expect((await st.poll()).ok).toBe(true);
+    expect(await loadVndyUnmatchedFor(await st.viewer())).toBe(3);
+    const panel = await loadVndyPanelFor(await st.viewer());
+    const dr = panel.source?.products.find((p) => p.productId === "p_dr");
+    expect(dr).toMatchObject({ titleId: null, inLane: true, untitledOrders: 1 });
+  });
+
+  it("en ny titel kopplas vid nästa hämtning; köpen och saldot följer", async () => {
+    const before = (await ordersOf(st.orgId)).find((o) => o.external_id === "m_dr:1:1");
+    expect(before).toMatchObject({ title: null });
+    const [dr] = await asUser(st.owner, (tx) =>
+      tx.insert(s.titles).values({ organizationId: st.orgId, name: "Destin Rivals" }).returning(),
+    );
+    expect((await st.poll()).ok).toBe(true);
+    expect((await products()).p_dr).toEqual(["Destin Rivals", "auto"]);
+    const after = (await ordersOf(st.orgId)).find((o) => o.external_id === "m_dr:1:1");
+    expect(after).toMatchObject({ title: "Destin Rivals", machine_id: st.machineId });
+    expect(await level(st, dr!.id)).toBe(4);
+    expect(await loadVndyUnmatchedFor(await st.viewer())).toBe(2);
+
+    // Ägarens val står kvar: synken ändrar inte en manuell koppling.
+    const v = await st.viewer();
+    await mapVndyProductFor(v, { productId: "p_151", titleId: "new" }, { serviceDb: db() });
+    expect((await st.poll()).ok).toBe(true);
+    expect((await products()).p_151).toEqual(["151 Booster", "manual"]);
+    expect(await loadVndyUnmatchedFor(v)).toBe(1);
   });
 });
 

@@ -26,6 +26,7 @@ import { loadAwishExpiryFor } from "@/server/awish/expiry-notice";
 import { loadMissingSalesTodayFor } from "@/server/awish/stock-gap-notice";
 import { readyPackageFor } from "@/server/bokforing/stored";
 import { loadNewMachinesFor } from "@/server/machines/new-machines";
+import { loadVndyUnmatchedFor } from "@/server/vndy/unmatched-notice";
 import { readinessTodo, type ReadinessTodo } from "@/server/onboarding/machine-ready";
 import { lostSalesSummaryFor } from "@/server/purchasing/lost-sales-summary";
 import type { LostSalesSummary } from "@/server/purchasing/types";
@@ -158,13 +159,16 @@ export async function loadTodoExtrasFor(viewer: Viewer): Promise<{
   startklar: ReadinessTodo | null;
   /** Köp i dag som Awish saknar, räknade från saldot (bara ägare och admin, annars 0). */
   missingSales: number;
+  /** Vndy-varor utan titel i facken i kopplade automater (bara ägare och admin, annars 0). */
+  vndyUnmatched: number;
 }> {
-  const [ready, found, awishExpiry, startklar, missing] = await Promise.all([
+  const [ready, found, awishExpiry, startklar, missing, vndyUnmatched] = await Promise.all([
     readyPackageFor(viewer).catch(degradedNull),
     loadNewMachinesFor(viewer).catch(degradedNull),
     loadAwishExpiryFor(viewer).catch(degradedNull),
     loadStartklarFor(viewer),
     loadMissingSalesTodayFor(viewer).catch(degradedNull),
+    loadVndyUnmatchedFor(viewer).catch(degradedNull),
   ]);
   return {
     bokforingMonth: ready?.month ?? null,
@@ -172,6 +176,7 @@ export async function loadTodoExtrasFor(viewer: Viewer): Promise<{
     awishExpiry,
     startklar,
     missingSales: missing ?? 0,
+    vndyUnmatched: vndyUnmatched ?? 0,
   };
 }
 
@@ -215,7 +220,8 @@ export async function loadTodoCount(): Promise<number> {
       (extras.newMachines > 0 ? 1 : 0) +
       (extras.awishExpiry ? 1 : 0) +
       (extras.startklar ? 1 : 0) +
-      (extras.missingSales > 0 ? 1 : 0)
+      (extras.missingSales > 0 ? 1 : 0) +
+      (extras.vndyUnmatched > 0 ? 1 : 0)
     );
   });
 }
@@ -243,7 +249,8 @@ export async function loadTodoCountFor(viewer: Viewer, now: Date = new Date()): 
     (extras.newMachines > 0 ? 1 : 0) +
     (extras.awishExpiry ? 1 : 0) +
     (extras.startklar ? 1 : 0) +
-    (extras.missingSales > 0 ? 1 : 0)
+    (extras.missingSales > 0 ? 1 : 0) +
+    (extras.vndyUnmatched > 0 ? 1 : 0)
   );
 }
 
