@@ -36,6 +36,17 @@ export {
 } from "./store-report";
 
 export {
+  assertStoreGroupSafe,
+  buildStoreGroupReport,
+  groupInvoice,
+  type GroupCompany,
+  type GroupInvoice,
+  type GroupPart,
+  type GroupStoreRow,
+  type StoreGroupReport,
+} from "./store-group";
+
+export {
   AGREEMENT_FORM_LABEL,
   AGREEMENT_MISSING_LINE,
   AGREEMENT_MISSING_MESSAGE,

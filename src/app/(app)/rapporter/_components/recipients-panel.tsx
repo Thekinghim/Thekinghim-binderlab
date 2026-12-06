@@ -16,6 +16,7 @@ const KIND_LABEL: Record<RecipientRow["kind"], string> = {
   store: "Butik",
   accountant: "Bokhållare",
   partner: "Delägare",
+  store_group: "Butiksägare (samlad rapport)",
 };
 
 /**

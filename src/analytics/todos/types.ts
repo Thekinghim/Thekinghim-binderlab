@@ -98,7 +98,7 @@ export interface StoreRef {
 export interface ReportRecipientRef {
   readonly id: string;
   readonly name: string;
-  readonly kind: "store" | "accountant" | "partner";
+  readonly kind: "store" | "accountant" | "partner" | "store_group";
   /** Butiken som en butiksmottagare hör till. */
   readonly storeId: string | null;
   readonly active: boolean;
@@ -106,7 +106,11 @@ export interface ReportRecipientRef {
 
 /** Rapporttyp (reports.kind). */
 export type ReportKind =
-  "store_statement" | "owner_statement" | "accountant_statement" | "profitability";
+  | "store_statement"
+  | "owner_statement"
+  | "accountant_statement"
+  | "profitability"
+  | "store_group_statement";
 
 /** Status för ett utskick (report_deliveries.status). */
 export type ReportDeliveryStatus = "queued" | "sent" | "delivered" | "failed" | "bounced";

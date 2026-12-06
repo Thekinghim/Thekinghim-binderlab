@@ -36,6 +36,7 @@ const DEFINITE = {
   butik: "butiksrapporten",
   bokforing: "bokföringsunderlaget",
   delagare: "delägarrapporten",
+  samlad: "den samlade butiksrapporten",
 } as const;
 
 /**

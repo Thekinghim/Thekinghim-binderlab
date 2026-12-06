@@ -1456,9 +1456,10 @@ function storeConclusion(args: {
 }
 
 /** Nycklar som aldrig får finnas i en butiksrapport (inköp, marginal, vinst, saknade priser). */
-const FORBIDDEN_KEY = /cost|margin|profit|unpriced|inkop|inköp|vinst|marginal|purchase|owner/i;
+export const FORBIDDEN_KEY =
+  /cost|margin|profit|unpriced|inkop|inköp|vinst|marginal|purchase|owner/i;
 /** Ord som aldrig får förekomma i butiksrapportens texter. */
-const FORBIDDEN_TEXT = /inköp|vinst|marginal|lönsam|ägar/i;
+export const FORBIDDEN_TEXT = /inköp|vinst|marginal|lönsam|ägar/i;
 
 /**
  * Kontrollerar att butiksrapporten inte innehåller inköp, marginal, vinst eller andra

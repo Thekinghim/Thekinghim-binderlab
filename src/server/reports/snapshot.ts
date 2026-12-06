@@ -21,8 +21,10 @@ import {
   type Period,
 } from "@/domain";
 import {
+  assertStoreGroupSafe,
   buildAccountantReport,
   buildPartnerReport,
+  buildStoreGroupReport,
   assertStoreReportSafe,
   buildStoreReport,
   isLegacyUnsent,
@@ -31,12 +33,14 @@ import {
   storeDetailsOf,
   withPaymentShares,
   type AccountantReport,
+  type GroupCompany,
   type LedgerAccount,
   type PartnerOwner,
   type PartnerReport,
   type ReportSources,
   type Sie4Options,
   type StoreBasis,
+  type StoreGroupReport,
   type StoreReport,
 } from "@/reports";
 
@@ -100,7 +104,22 @@ export interface PartnerSnapshot extends SnapshotBase {
   readonly unknownStock: number;
 }
 
-export type ReportSnapshot = StoreSnapshot | AccountantSnapshot | PartnerSnapshot;
+/**
+ * Samlad butiksrapport: en rapport till butiksägaren (bolaget) för alla dess valda butiker.
+ * `report` är det samlade bladet (sammanställning och ett fakturablock, @/reports
+ * store-group); `stores` är butikernas vanliga rapporter för samma period, en sektion var.
+ */
+export interface GroupSnapshot extends SnapshotBase {
+  readonly type: "samlad";
+  /** Butiksägaren (bolaget) som rapporten gäller och går till. */
+  readonly company: { readonly id: string; readonly name: string };
+  readonly report: StoreGroupReport;
+  readonly stores: readonly StoreSnapshot[];
+  /** Personlig hälsning överst. */
+  readonly greeting: string | null;
+}
+
+export type ReportSnapshot = StoreSnapshot | AccountantSnapshot | PartnerSnapshot | GroupSnapshot;
 
 /** En lagerhändelse i den form `stockLevels` vill ha. */
 export type SnapshotStockEvent = StockEventRef;
@@ -136,6 +155,10 @@ export interface SnapshotInput {
   readonly storeBasis?: StoreBasis | null;
   /** Egen kommentar (delägarrapport). */
   readonly comment?: string | null;
+  /** Butiksägaren som bolag (samlad butiksrapport). */
+  readonly company?: GroupCompany | null;
+  /** Underlaget för varje butik i den samlade rapporten (typ "butik"), i ordning. */
+  readonly groupStores?: readonly SnapshotInput[];
   /** Ägarandelar som gällde periodens sista dag (delägarrapport). */
   readonly owners?: readonly PartnerOwner[];
   /** Lagerhändelser fram till periodens slut (delägarrapport, lagervärde). */
@@ -318,6 +341,36 @@ export function buildSnapshot(input: SnapshotInput): ReportSnapshot {
         sieLastNumber: lastVerificationNumber(report, sie),
       };
     }
+    case "samlad": {
+      // En vanlig butiksrapport per butik (samma uträkning, samma kontroller), och det
+      // samlade bladet av dem.
+      if (!input.company) throw new DomainError("invalid_input", "Välj en butiksägare.");
+      const stores = (input.groupStores ?? []).map((x) => {
+        const one = buildSnapshot({
+          ...x,
+          type: "butik",
+          month: input.month,
+          period: input.period,
+        });
+        if (one.type !== "butik") throw new DomainError("invalid_input", "Fel rapporttyp.");
+        return one;
+      });
+      const report = buildStoreGroupReport({
+        month: input.month,
+        period,
+        company: input.company,
+        parts: stores.map((x) => ({ name: x.store.name, report: x.report })),
+      });
+      assertStoreGroupSafe(report);
+      return {
+        ...base,
+        type: "samlad",
+        company: { id: input.company.id, name: input.company.name },
+        report,
+        stores,
+        greeting: cleanText(input.greeting, 1000),
+      };
+    }
     case "delagare": {
       // Eget datum: samma uträkning på intervallets dagar; lagret och ägarandelarna gäller
       // periodens sista dag (en hel månad: månadens sista dag, som förut).
@@ -360,7 +413,10 @@ export function asSnapshot(value: unknown): ReportSnapshot {
     !v ||
     typeof v !== "object" ||
     v.version !== SNAPSHOT_VERSION ||
-    (v.type !== "butik" && v.type !== "bokforing" && v.type !== "delagare") ||
+    (v.type !== "butik" &&
+      v.type !== "bokforing" &&
+      v.type !== "delagare" &&
+      v.type !== "samlad") ||
     typeof v.month !== "string" ||
     !v.report
   ) {
@@ -379,6 +435,9 @@ export function asSnapshot(value: unknown): ReportSnapshot {
  * (`sent`) visas den som den skickades, med detaljer.
  */
 export function withStoreDetails<T extends ReportSnapshot>(snapshot: T, sent: boolean): T {
+  if (snapshot.type === "samlad") {
+    return { ...snapshot, stores: snapshot.stores.map((x) => withStoreDetails(x, sent)) };
+  }
   if (snapshot.type !== "butik" || snapshot.report.details !== undefined) return snapshot;
   return {
     ...snapshot,
@@ -401,6 +460,11 @@ export function storeIdOf(snapshot: ReportSnapshot): string | null {
   return snapshot.type === "butik" ? snapshot.store.id : null;
 }
 
+/** Butiksägaren som en samlad butiksrapport gäller, annars null. */
+export function ownerIdOf(snapshot: ReportSnapshot): string | null {
+  return snapshot.type === "samlad" ? snapshot.company.id : null;
+}
+
 /**
  * Samma rapport: samma typ och samma uträknade innehåll (allt i `report`). Ett utkast som
  * inte längre är samma som en ny uträkning är inaktuellt (t.ex. rättade inköpspriser,
@@ -409,7 +473,12 @@ export function storeIdOf(snapshot: ReportSnapshot): string | null {
 export function sameReport(a: ReportSnapshot, b: ReportSnapshot): boolean {
   // Den sparade ögonblicksbilden kommer ur jsonb, som ordnar om nycklarna: jämför med
   // sorterade nycklar och utan fält som saknas (undefined sparas inte).
-  return a.type === b.type && canonical(a.report) === canonical(b.report);
+  if (a.type !== b.type || canonical(a.report) !== canonical(b.report)) return false;
+  // Den samlade rapporten: också varje butiks sektion (och samma butiker).
+  if (a.type === "samlad" && b.type === "samlad") {
+    return canonical(a.stores.map((x) => x.report)) === canonical(b.stores.map((x) => x.report));
+  }
+  return true;
 }
 
 function canonical(value: unknown): string {
@@ -426,6 +495,7 @@ function canonical(value: unknown): string {
 
 /** Rapportens viktigaste belopp (butiksrapporten: butikens ersättning), annars null. */
 export function headlineOreOf(snapshot: ReportSnapshot): number | null {
+  if (snapshot.type === "samlad") return snapshot.report.totals.compensationOre;
   return snapshot.type === "butik" ? snapshot.report.compensation.totalOre : null;
 }
 
@@ -435,6 +505,8 @@ export function requestOf(snapshot: ReportSnapshot): {
   month: IsoMonth;
   period: Period | null;
   storeId: string | null;
+  ownerId: string | null;
+  storeIds: string[] | null;
   greeting: string | null;
   comment: string | null;
 } {
@@ -443,7 +515,15 @@ export function requestOf(snapshot: ReportSnapshot): {
     month: snapshot.month,
     period: isWholeMonth(snapshot.period) ? null : snapshot.period,
     storeId: storeIdOf(snapshot),
-    greeting: snapshot.type === "butik" ? snapshot.report.greeting : null,
+    ownerId: ownerIdOf(snapshot),
+    // Samma butiker som när rapporten räknades (en ny butik hos ägaren gör den inte gammal).
+    storeIds: snapshot.type === "samlad" ? snapshot.stores.map((x) => x.store.id) : null,
+    greeting:
+      snapshot.type === "butik"
+        ? snapshot.report.greeting
+        : snapshot.type === "samlad"
+          ? snapshot.greeting
+          : null,
     comment: snapshot.type === "delagare" ? snapshot.comment : null,
   };
 }

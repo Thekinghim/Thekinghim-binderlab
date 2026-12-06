@@ -22,6 +22,7 @@ const TYPES: { value: ReportType; label: string }[] = [
   { value: "butik", label: "Butik" },
   { value: "bokforing", label: "Bokföring" },
   { value: "delagare", label: "Delägare" },
+  { value: "samlad", label: "Butiksägare" },
 ];
 
 /**
@@ -43,6 +44,8 @@ export function ReportBuilder({
   currentId,
   overlap = null,
   owners = [],
+  groups = [],
+  ownerId = null,
 }: {
   type: ReportType;
   month: string;
@@ -60,8 +63,11 @@ export function ReportBuilder({
   currentId: string | null;
   /** Kort varning när underlaget överlappar ett annat (bokföring med eget datum). */
   overlap?: string | null;
-  /** Butiksägare med flera butiker i perioden: en rapport per butik i ett svep. */
+  /** Butiksägare med flera butiker i perioden: en samlad rapport (eller en per butik). */
   owners?: readonly OwnerReportChoice[];
+  /** Samlad butiksrapport: butiksägarna med butiker i perioden, och den valda. */
+  groups?: readonly OwnerReportChoice[];
+  ownerId?: string | null;
 }) {
   const router = useRouter();
   const params = useSearchParams();
@@ -91,6 +97,7 @@ export function ReportBuilder({
     butiken?: string | null;
     fran?: string | null;
     till?: string | null;
+    agare?: string | null;
   }) {
     const q = new URLSearchParams(params.toString());
     q.delete("mottagare");
@@ -111,6 +118,9 @@ export function ReportBuilder({
     const store = next.butiken === undefined ? storeId : next.butiken;
     if ((next.typ ?? type) === "butik" && store) q.set("butiken", store);
     else q.delete("butiken");
+    const owner = next.agare === undefined ? ownerId : next.agare;
+    if ((next.typ ?? type) === "samlad" && owner) q.set("agare", owner);
+    else q.delete("agare");
     startNavigation(() => router.replace(`/rapporter?${q.toString()}`, { scroll: false }));
   }
 
@@ -134,7 +144,9 @@ export function ReportBuilder({
         from: range?.start ?? null,
         to: range?.end ?? null,
         storeId: type === "butik" ? storeId : null,
-        greeting: type === "butik" ? text : null,
+        ownerId: type === "samlad" ? ownerId : null,
+        storeIds: type === "samlad" ? (group?.stores.map((x) => x.id) ?? null) : null,
+        greeting: type === "butik" || type === "samlad" ? text : null,
         comment: type === "delagare" ? text : null,
       });
       if (!result.ok) {
@@ -151,8 +163,13 @@ export function ReportBuilder({
     });
   }
 
+  const group = groups.find((g) => g.id === ownerId) ?? null;
   const textLabel =
-    type === "butik" ? "Personlig hälsning" : type === "delagare" ? "Egen kommentar" : null;
+    type === "butik" || type === "samlad"
+      ? "Personlig hälsning"
+      : type === "delagare"
+        ? "Egen kommentar"
+        : null;
 
   return (
     <div
@@ -168,7 +185,13 @@ export function ReportBuilder({
             label="Rapporttyp"
             options={TYPES}
             value={type}
-            onChange={(v) => go({ typ: v, butiken: v === "butik" ? storeId : null })}
+            onChange={(v) =>
+              go({
+                typ: v,
+                butiken: v === "butik" ? storeId : null,
+                agare: v === "samlad" ? ownerId : null,
+              })
+            }
           />
         </div>
         {mode === "month" || !canRange ? (
@@ -263,6 +286,31 @@ export function ReportBuilder({
             </p>
           )
         ) : null}
+        {type === "samlad" ? (
+          groups.length > 0 ? (
+            <>
+              <Select
+                label="Butiksägare"
+                options={groups.map((g) => ({
+                  value: g.id,
+                  label: `${g.name} (${g.stores.length === 1 ? "1 butik" : `${g.stores.length} butiker`})`,
+                }))}
+                value={ownerId ?? ""}
+                onChange={(e) => go({ agare: e.target.value })}
+              />
+              {group ? (
+                <p className="text-sm text-muted">
+                  En rapport för {group.stores.map((x) => x.name).join(", ")}.
+                </p>
+              ) : null}
+            </>
+          ) : (
+            <p className="text-sm text-muted">
+              Ingen butiksägare hade en butik med automat under {range ? "perioden" : "månaden"}.
+              Lägg till ägare under Butiker.
+            </p>
+          )
+        ) : null}
       </div>
 
       <div className="flex min-w-0 flex-col gap-4 lg:col-span-7">
@@ -270,9 +318,15 @@ export function ReportBuilder({
           <TextArea
             id={textId}
             label={textLabel}
-            hint={type === "butik" ? "Visas för butiken." : "En rad = en punkt."}
+            hint={
+              type === "butik"
+                ? "Visas för butiken."
+                : type === "samlad"
+                  ? "Visas för butiksägaren."
+                  : "En rad = en punkt."
+            }
             value={text}
-            maxLength={type === "butik" ? 1000 : 2000}
+            maxLength={type === "delagare" ? 2000 : 1000}
             rows={4}
             onChange={(e) => setText(e.target.value)}
           />

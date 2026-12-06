@@ -111,12 +111,16 @@ export const reportRecipientKind = pgEnum("report_recipient_kind", [
   "store",
   "accountant",
   "partner",
+  /** Butiksägarens bolag, för den samlade butiksrapporten (20270105000400). */
+  "store_group",
 ]);
 export const reportKind = pgEnum("report_kind", [
   "store_statement",
   "owner_statement",
   "accountant_statement",
   "profitability",
+  /** Samlad butiksrapport till en butiksägare (20270105000300). */
+  "store_group_statement",
 ]);
 export const reportDeliveryStatus = pgEnum("report_delivery_status", [
   "queued",
@@ -682,6 +686,8 @@ export const reportRecipients = pgTable("report_recipients", {
   email: citext("email").notNull(),
   kind: reportRecipientKind("kind").notNull(),
   storeId: uuid("store_id"),
+  /** Butiksägaren för en mottagare av typen store_group (20270105000500). */
+  storeOwnerId: uuid("store_owner_id"),
   active: boolean("active").notNull().default(true),
   ...stamps(),
 });
@@ -693,6 +699,8 @@ export const reports = pgTable("reports", {
   periodStart: day("period_start").notNull(),
   periodEnd: day("period_end").notNull(),
   storeId: uuid("store_id"),
+  /** Butiksägaren för en samlad butiksrapport (20270105000500). */
+  storeOwnerId: uuid("store_owner_id"),
   storagePath: text("storage_path"),
   generatedBy: uuid("generated_by"),
   generatedAt: ts("generated_at").notNull().defaultNow(),

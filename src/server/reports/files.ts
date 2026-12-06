@@ -44,7 +44,12 @@ export function slug(text: string): string {
  * datum: "binderlab-butik-nordstan-2026-10-15--2026-10-31.pdf".
  */
 export function reportFileName(snapshot: ReportSnapshot, kind: ReportFileKind): string {
-  const scope = snapshot.type === "butik" ? `butik-${slug(snapshot.store.name)}` : snapshot.type;
+  const scope =
+    snapshot.type === "butik"
+      ? `butik-${slug(snapshot.store.name)}`
+      : snapshot.type === "samlad"
+        ? `samlad-${slug(snapshot.company.name)}`
+        : snapshot.type;
   const when = isWholeMonth(snapshot.period)
     ? snapshot.month
     : `${snapshot.period.start}--${snapshot.period.end}`;

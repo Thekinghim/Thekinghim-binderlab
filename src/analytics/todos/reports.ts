@@ -41,12 +41,14 @@ const KIND_BY_RECIPIENT: Record<ReportRecipientRef["kind"], ReportKind> = {
   store: "store_statement",
   accountant: "accountant_statement",
   partner: "owner_statement",
+  store_group: "store_group_statement",
 };
 
 const LABEL: Record<ReportRecipientRef["kind"], string> = {
   store: "butiksrapporten",
   accountant: "bokföringsunderlaget",
   partner: "ägarrapporten",
+  store_group: "den samlade butiksrapporten",
 };
 
 const DONE: ReadonlySet<ReportDeliveryRef["status"]> = new Set(["queued", "sent", "delivered"]);
@@ -84,6 +86,9 @@ export function reportTodos(ctx: TodoContext): TodoItem[] {
   const recipients = [...input.reportRecipients].sort((a, b) => (a.id < b.id ? -1 : 1));
   for (const r of recipients) {
     if (!r.active) continue;
+    // Butiksägarens bolag (den samlade rapporten) skapas av appen när en samlad rapport
+    // görs; den är ett val, inte ett utskick som förväntas varje månad.
+    if (r.kind === "store_group") continue;
     const kind = KIND_BY_RECIPIENT[r.kind];
     if (r.kind === "store" && r.storeId !== null) {
       const storeId = r.storeId;

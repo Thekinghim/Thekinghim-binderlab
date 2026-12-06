@@ -64,9 +64,12 @@ async function refresh(): Promise<void> {
 const uuid = z.uuid({ error: "Ogiltigt id." });
 
 const createSchema = z.object({
-  type: z.enum(["butik", "bokforing", "delagare"], { error: "Välj rapporttyp." }),
+  type: z.enum(["butik", "bokforing", "delagare", "samlad"], { error: "Välj rapporttyp." }),
   month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, { error: "Välj månad." }),
   storeId: uuid.nullable().optional(),
+  /** Samlad butiksrapport: butiksägaren och butikerna som visades. */
+  ownerId: uuid.nullable().optional(),
+  storeIds: z.array(uuid).max(200).nullish(),
   /** Eget datum 'ÅÅÅÅ-MM-DD' (båda eller inget). Kontrolleras i tjänsten. */
   from: z
     .string()
@@ -80,7 +83,10 @@ const createSchema = z.object({
   comment: z.string().max(2000, { error: "Kommentaren får vara högst 2 000 tecken." }).nullish(),
 });
 
-/** Skapar ett utkast (ny version) för vald typ, månad (eller eget datum) och butik. */
+/**
+ * Skapar ett utkast (ny version) för vald typ, månad (eller eget datum) och butik, eller för
+ * en butiksägare (samlad butiksrapport: en rapport för alla ägarens valda butiker).
+ */
 export async function createReport(raw: unknown): Promise<ActionResult<{ id: string }>> {
   try {
     const viewer = await operator();
@@ -93,6 +99,8 @@ export async function createReport(raw: unknown): Promise<ActionResult<{ id: str
       month: input.month,
       period: input.from && input.to ? { start: input.from, end: input.to } : null,
       storeId: input.storeId ?? null,
+      ownerId: input.type === "samlad" ? (input.ownerId ?? null) : null,
+      storeIds: input.type === "samlad" ? (input.storeIds ?? null) : null,
       greeting: input.greeting ?? null,
       comment: input.comment ?? null,
     });

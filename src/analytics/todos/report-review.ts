@@ -22,6 +22,7 @@ const KIND_NAME: Record<ReportKind, string> = {
   accountant_statement: "bokföringsunderlag",
   owner_statement: "ägarrapport",
   profitability: "lönsamhetsrapport",
+  store_group_statement: "samlad butiksrapport",
 };
 
 const KIND_ORDER: readonly ReportKind[] = [
@@ -29,6 +30,7 @@ const KIND_ORDER: readonly ReportKind[] = [
   "accountant_statement",
   "owner_statement",
   "profitability",
+  "store_group_statement",
 ];
 
 /** "a", "a och b", "a, b och c". */
@@ -44,7 +46,13 @@ function draftList(drafts: readonly ReportDraftRef[]): string {
     const n = drafts.filter((d) => d.reportKind === kind).length;
     if (n === 0) continue;
     const name = KIND_NAME[kind];
-    parts.push(n === 1 ? name : `${n} ${name === "bokföringsunderlag" ? name : `${name}er`}`);
+    const many =
+      name === "bokföringsunderlag"
+        ? name
+        : kind === "store_group_statement"
+          ? "samlade butiksrapporter"
+          : `${name}er`;
+    parts.push(n === 1 ? name : `${n} ${many}`);
   }
   return joinSv(parts);
 }

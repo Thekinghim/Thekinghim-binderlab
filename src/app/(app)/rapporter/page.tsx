@@ -14,6 +14,7 @@ import { TYPE_LABEL } from "@/server/reports/kinds";
 import { loadReportsPage } from "@/server/reports/page-data";
 import { currentReportViewer, serviceStatus } from "@/server/reports/runtime";
 import { reportShareMode, shareHeadline } from "@/server/reports/share-mode";
+import { headlineOreOf } from "@/server/reports/snapshot";
 import { DONE_DELIVERY, monthEnd, staleImportDay } from "@/server/reports/status";
 
 import { ArchiveTable } from "./_components/archive-table";
@@ -82,8 +83,11 @@ export default async function RapporterPage({ searchParams }: { searchParams: Se
 
   // Dela-läget: ingen riktig e-post, så ägaren delar rapporten själv (iPhones dela-meny).
   const shareMode = reportShareMode();
+  const group = data.groups.find((g) => g.id === data.ownerId) ?? null;
   const storeName =
-    data.type === "butik" ? (data.stores.find((x) => x.id === data.storeId)?.name ?? null) : null;
+    data.type === "butik"
+      ? (data.stores.find((x) => x.id === data.storeId)?.name ?? null)
+      : (group?.name ?? null);
   const shared = data.current?.status === "sent";
   const lastDone = data.current?.deliveries.filter((d) => DONE_DELIVERY.has(d.status)).at(-1);
   // Ett gammalt utkast går inte att godkänna, och en äldre rapport (gamla mallen) skickas
@@ -128,8 +132,8 @@ export default async function RapporterPage({ searchParams }: { searchParams: Se
       : `Ingen rapport för ${data.range ? periodText(data.range) : monthName(data.month)}.`;
   const aside = !shareMode
     ? mailAside
-    : preview?.type === "butik"
-      ? `Ersättning ${sek(preview.report.compensation.totalOre)}.`
+    : preview && headlineOreOf(preview) !== null
+      ? `Ersättning ${sek(headlineOreOf(preview)!)}.`
       : preview
         ? undefined
         : (data.previewError ?? "Inget underlag för valet.");
@@ -138,7 +142,9 @@ export default async function RapporterPage({ searchParams }: { searchParams: Se
   const scope =
     data.type === "butik"
       ? (data.stores.find((x) => x.id === data.storeId)?.name ?? "ingen butik")
-      : shown;
+      : data.type === "samlad"
+        ? (group?.name ?? "ingen butiksägare")
+        : shown;
 
   const VIEWS = ["aktuell", "arkiv", "mottagare"] as const;
   // Dela-läget har inga mottagare: fliken finns inte, och en gammal länk dit visar Aktuell.
@@ -156,7 +162,7 @@ export default async function RapporterPage({ searchParams }: { searchParams: Se
   };
   const activeRecipients = data.recipients.filter((r) => r.active).length;
 
-  const builderKey = `${data.type}-${data.month}-${data.range?.start ?? ""}-${data.range?.end ?? ""}-${data.storeId ?? ""}`;
+  const builderKey = `${data.type}-${data.month}-${data.range?.start ?? ""}-${data.range?.end ?? ""}-${data.storeId ?? ""}-${data.ownerId ?? ""}`;
 
   return (
     <V2Page
@@ -202,6 +208,8 @@ export default async function RapporterPage({ searchParams }: { searchParams: Se
                 type: data.type,
                 month: data.month,
                 storeId: data.storeId,
+                ownerId: data.ownerId,
+                storeIds: group ? group.stores.map((x) => x.id) : null,
                 from: data.range?.start ?? null,
                 to: data.range?.end ?? null,
               }}
@@ -225,8 +233,8 @@ export default async function RapporterPage({ searchParams }: { searchParams: Se
                   <h2 id="ny-rapport">{`${TYPE_LABEL[data.type]}, ${scope}.`}</h2>
                   <span className="rp-hd-note">
                     {[
-                      preview?.type === "butik"
-                        ? `Ersättning ${sek(preview.report.compensation.totalOre)}.`
+                      preview && headlineOreOf(preview) !== null
+                        ? `Ersättning ${sek(headlineOreOf(preview)!)}.`
                         : null,
                       data.current
                         ? `Senast ${when(data.current.generatedAt, viewer.organization.timezone)}.`
@@ -265,6 +273,8 @@ export default async function RapporterPage({ searchParams }: { searchParams: Se
                     stores={data.stores}
                     storeId={data.storeId}
                     owners={ownerReportChoices(master.owners ?? [], master.stores, data.stores)}
+                    groups={data.groups}
+                    ownerId={data.ownerId}
                     canEdit={data.canEdit}
                     canCreate={preview !== null}
                     currentId={data.current?.id ?? null}

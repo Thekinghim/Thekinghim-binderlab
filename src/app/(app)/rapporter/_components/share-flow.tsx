@@ -12,9 +12,12 @@ import { useRangeDraft } from "./range-draft";
 
 /** Det som behövs för att skapa rapporten om den inte finns (samma val som sidan visar). */
 export interface ShareTarget {
-  readonly type: "butik" | "bokforing" | "delagare";
+  readonly type: "butik" | "bokforing" | "delagare" | "samlad";
   readonly month: string;
   readonly storeId: string | null;
+  /** Samlad butiksrapport: butiksägaren och butikerna som visas. */
+  readonly ownerId?: string | null;
+  readonly storeIds?: readonly string[] | null;
   readonly from: string | null;
   readonly to: string | null;
 }
@@ -113,6 +116,8 @@ export function ShareFlow({
         type: target.type,
         month: target.month,
         storeId: target.storeId,
+        ownerId: target.ownerId ?? null,
+        storeIds: target.storeIds ?? null,
         from: target.from,
         to: target.to,
       }).catch(() => ({ ok: false as const, error: NO_SERVER }));

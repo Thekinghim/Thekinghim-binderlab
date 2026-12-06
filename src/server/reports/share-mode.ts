@@ -23,7 +23,7 @@ export function reportShareMode(env: Env = process.env): boolean {
   return !chosen || Boolean(env.VERCEL);
 }
 
-export type ShareReportType = "butik" | "bokforing" | "delagare";
+export type ShareReportType = "butik" | "bokforing" | "delagare" | "samlad";
 
 /**
  * Rubriken i dela-läget: "Oktober-rapporten till Sega gubben är klar." `label` är månaden
@@ -41,6 +41,10 @@ export function shareHeadline(input: {
     return `Bokföringsunderlaget för ${input.label} är ${input.shared ? "skickat" : "klart"}.`;
   }
   if (input.type === "delagare") return `Delägarrapporten för ${input.label} är ${end}.`;
+  if (input.type === "samlad") {
+    const to = input.storeName ? ` till ${input.storeName}` : "";
+    return `Den samlade rapporten${to} för ${input.label} är ${end}.`;
+  }
   const to = input.storeName ? ` till ${input.storeName}` : "";
   if (input.custom) return `Rapporten för ${input.label}${to} är ${end}.`;
   const month = input.label.charAt(0).toLocaleUpperCase("sv-SE") + input.label.slice(1);
