@@ -446,7 +446,7 @@ describe("schemalagda jobb", () => {
       rule: "Test",
       link: "https://elak.example/",
     });
-    expect(second).toEqual({ id: first.id, created: false });
+    expect(second).toMatchObject({ id: first.id, created: false, previousSeverity: "warning" });
     await evaluateOrganization(db(), org3, new Date(Date.now() + 5 * 3_600_000));
     const [row] = await rows<{ status: string; occurrences: number; link: string }>(
       db(),

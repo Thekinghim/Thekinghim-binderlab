@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   ageText,
   alertRunLine,
+  awishCronLine,
   cronAnswerText,
   machineAges,
   machineAgeSummary,
@@ -14,6 +15,7 @@ import {
   syncLine,
   watchLines,
   type ChannelsWorking,
+  type CronAnswer,
   type ReachMember,
   type SyncSourceFacts,
 } from "./index";
@@ -295,5 +297,57 @@ describe("allt samlat", () => {
         when,
       ),
     ).toEqual([]);
+  });
+});
+
+describe("schemat och Awish-synken (private.cron_calls för 'awish')", () => {
+  const call = (over: Partial<CronAnswer> = {}): CronAnswer => ({
+    calledAt: "2026-11-19T11:40:00Z",
+    statusCode: 200,
+    timedOut: false,
+    ...over,
+  });
+
+  it("tre anrop i rad utan svar i tid: kritiskt", () => {
+    const timedOut = call({ statusCode: null, timedOut: true });
+    const line = awishCronLine([timedOut, timedOut, timedOut], when);
+    expect(line).toMatchObject({ key: "schema:awish", level: "critical", href: "/drift" });
+    expect(line!.detail).toContain("men fick inget svar i tid.");
+  });
+
+  it("färre än tre, eller ett lyckat bland de tre senaste: ingen rad", () => {
+    const bad = call({ statusCode: 401 });
+    expect(awishCronLine([bad, bad], when)).toBeNull();
+    expect(awishCronLine([bad, call(), bad], when)).toBeNull();
+    expect(awishCronLine([], when)).toBeNull();
+    expect(awishCronLine(null, when)).toBeNull();
+    expect(awishCronLine([bad, bad, bad], when)?.detail).toContain("fick fel 401 till svar.");
+  });
+
+  it("500 betyder att Awish inte svarar (synkens egen rad), inte att schemat står", () => {
+    const awishDown = call({ statusCode: 500 });
+    expect(awishCronLine([awishDown, awishDown, awishDown], when)).toBeNull();
+  });
+
+  it("schemat kunde inte anropa alls (adress eller hemlighet saknas): säger varför", () => {
+    const missing = call({
+      statusCode: null,
+      sent: false,
+      error: "Hemligheten binderlab_cron_secret saknas i Vault.",
+    });
+    expect(cronAnswerText(missing, when)).toBe(
+      " Schemat kunde inte anropa jobbet den <2026-11-19T11:40>: Hemligheten binderlab_cron_secret saknas i Vault.",
+    );
+    expect(awishCronLine([missing, missing, missing], when)).not.toBeNull();
+  });
+
+  it("finns med i vaktens rader", () => {
+    const t = call({ statusCode: null, timedOut: true });
+    const lines = watchLines(
+      { reach: null, selfCheck: null, sync: [], alertRun: null, awishCron: [t, t, t] },
+      NOW,
+      when,
+    );
+    expect(lines.map((l) => l.key)).toEqual(["schema:awish"]);
   });
 });

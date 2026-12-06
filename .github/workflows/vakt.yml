@@ -1,0 +1,50 @@
+# Vakten var 15:e minut, oberoende av Supabase (pg_cron) och Vercel Cron.
+#
+# Awish-synken och kontrollen startas av pg_cron. Står det schemat still (pg_cron, pg_net,
+# hemligheten i Vault eller en CRON_SECRET som inte stämmer) skulle ägaren annars få veta
+# det först vid larmjobbet nästa morgon. /api/cron/vakt räknar ut läget ur databasen och
+# skickar larmen som är på tur (src/app/api/cron/vakt/route.ts). Inga anrop till Awish
+# eller Nayax.
+#
+# Hemligheter i repots Actions-inställningar (Settings → Secrets and variables → Actions):
+#   VAKT_APP_URL  appens adress, t.ex. https://app.example.se (utan / sist)
+#   CRON_SECRET   samma värde som CRON_SECRET i Vercel
+# Saknas de hoppar jobbet över anropet (en notis i körningen, inget fel).
+# GitHub kan skjuta upp schemalagda körningar några minuter vid hög last.
+name: Vakten
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vakt
+  cancel-in-progress: false
+
+jobs:
+  vakt:
+    name: Anropa vakten
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: GET /api/cron/vakt
+        env:
+          VAKT_APP_URL: ${{ secrets.VAKT_APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "${VAKT_APP_URL}" ] || [ -z "${CRON_SECRET}" ]; then
+            echo "::notice::VAKT_APP_URL eller CRON_SECRET saknas. Vakten anropas inte."
+            exit 0
+          fi
+          status=$(curl -sS -o /tmp/vakt.json -w '%{http_code}' --max-time 90 \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            "${VAKT_APP_URL%/}/api/cron/vakt")
+          cat /tmp/vakt.json; echo
+          if [ "${status}" != "200" ]; then
+            echo "::error::Vakten svarade ${status}."
+            exit 1
+          fi

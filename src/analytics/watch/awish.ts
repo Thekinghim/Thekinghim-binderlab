@@ -10,6 +10,10 @@
  *               på 2 h                        kritisk
  *   påfyllning  inloggningen fungerar inte   kritisk direkt
  *               väntar mer än 60 min          kritisk  "Påfyllningen … har inte nått Awish"
+ *               väntar mer än ett dygn        kritisk  "… på över ett dygn" (egen nyckel:
+ *                                                      Binderlab har slutat försöka själv)
+ *               skickas aldrig (inte kopplad, varning  "Påfyllningen … nådde inte Awish"
+ *               sändningen avstängd), senaste dygnet
  *
  * Fungerar reservvägen (webbpanelen) blir det bara en statusrad, inget larm och ingen push:
  * ägaren ska inte störas av något som Binderlab redan har löst. Orderna har ingen reservväg;
@@ -57,6 +61,8 @@ export interface AwishPushFacts {
   readonly pendingMachines: number;
   /** När den äldsta väntande sändningen felade (ISO), null utan väntande. */
   readonly oldestAt: string | null;
+  /** När sändningen felade, per väntande automat (ISO). Saknas = bara den äldsta är känd. */
+  readonly pendingSince?: readonly string[];
 }
 
 /** En automat som är kopplad till Awish: när facken senast lästes. */
@@ -72,6 +78,12 @@ export interface AwishWatchFacts {
   readonly push: AwishPushFacts | null;
   /** De kopplade automaterna och när de lästes (saknas = okänt). */
   readonly linkedStock?: readonly AwishLinkedStockFacts[] | null;
+  /**
+   * Påfyllningar som inget skickar till Awish (automation_log 'awish_push_manual': automaten
+   * är inte kopplad i Awish, eller sändningen är avstängd): senaste per automat (ISO), utan
+   * automater som har fått en lyckad sändning efteråt.
+   */
+  readonly manualAt?: readonly string[] | null;
 }
 
 const MINUTE_MS = 60_000;
@@ -83,11 +95,24 @@ export const AWISH_MACHINES_WARN_MINUTES = 30;
 export const AWISH_MACHINES_CRIT_MINUTES = 120;
 /** Påfyllningar som väntar längre än så (efter de automatiska försöken) larmar. */
 export const AWISH_PUSH_MAX_MINUTES = 60;
+/**
+ * Väntande sändningar försöks igen automatiskt så här länge (samma gräns som
+ * AUTO_RETRY_MAX_AGE_MS i src/server/awish/web-service.ts). Äldre väntar på Försök igen.
+ */
+export const AWISH_PUSH_AUTO_RETRY_HOURS = 24;
+/** Påfyllningar som inte skickas till Awish larmar så här länge efter påfyllningen. */
+export const AWISH_MANUAL_WINDOW_HOURS = 24;
 /** Reservvägen längre än så: Kontroll säger "kontakta Awish". */
 export const AWISH_FALLBACK_MAX_HOURS = 24;
 
 /** Larmnycklarna (en per väg och organisation): `watch:awish:<väg>`. */
-export const AWISH_WATCH_KEYS = ["awish:stock", "awish:machines", "awish:push"] as const;
+export const AWISH_WATCH_KEYS = [
+  "awish:stock",
+  "awish:machines",
+  "awish:push",
+  "awish:push-stopped",
+  "awish:manual",
+] as const;
 
 function minutesSince(iso: string | null, now: Date): number | null {
   if (!iso) return null;
@@ -272,6 +297,8 @@ export function awishPushLine(f: AwishWatchFacts, now: Date, when: WhenText): Wa
   if (!push || push.pendingMachines === 0) return null;
   const minutes = minutesSince(push.oldestAt, now);
   if (minutes === null || minutes <= AWISH_PUSH_MAX_MINUTES) return null;
+  const stopped = awishPushStoppedLine(push, minutes, now, when);
+  if (stopped) return stopped;
   const n = push.pendingMachines;
   return line(
     "awish:push",
@@ -285,12 +312,73 @@ export function awishPushLine(f: AwishWatchFacts, now: Date, when: WhenText): Wa
   );
 }
 
+/**
+ * Väntande sändningar äldre än ett dygn: Binderlab försöker inte längre själv
+ * (retryPendingAwishPushesForAll), så raden får inte lova det. Egen nyckel, så att det blir
+ * ett nytt larm och en ny push när de automatiska försöken slutar.
+ */
+function awishPushStoppedLine(
+  push: AwishPushFacts,
+  oldestMinutes: number,
+  now: Date,
+  when: WhenText,
+): WatchLine | null {
+  const limit = AWISH_PUSH_AUTO_RETRY_HOURS * 60;
+  if (oldestMinutes <= limit) return null;
+  const stopped = push.pendingSince
+    ? push.pendingSince.filter((at) => (minutesSince(at, now) ?? 0) > limit).length
+    : 1;
+  if (stopped === 0) return null;
+  const rest = Math.max(0, push.pendingMachines - stopped);
+  const restText =
+    rest === 0
+      ? ""
+      : rest === 1
+        ? " En automat till väntar kortare tid, och den försöker Binderlab fortfarande med själv."
+        : ` ${rest} automater till väntar kortare tid, och dem försöker Binderlab fortfarande med själv.`;
+  return line(
+    "awish:push-stopped",
+    "critical",
+    stopped === 1
+      ? "Påfyllningen i en automat har inte nått Awish på över ett dygn"
+      : `Påfyllningarna i ${stopped} automater har inte nått Awish på över ett dygn`,
+    `Sparat i Binderlab, väntar sedan ${when(push.oldestAt!)}. Binderlab har slutat försöka själv (äldre än ett dygn). Kontrollera antalet och tryck Försök igen i Fyll på, eller skriv antalet i Awish.${restText}`,
+    "/fyll-pa",
+    "Öppna Fyll på",
+  );
+}
+
+/**
+ * Påfyllningar som sparades men som inget skickar till Awish (automaten är inte kopplad i
+ * Awish, eller sändningen är avstängd). Påfyllaren fick veta det; ägaren behöver också veta,
+ * annars står Awish kvar på det gamla antalet. En varning, senaste dygnet.
+ */
+export function awishManualLine(f: AwishWatchFacts, now: Date): WatchLine | null {
+  const limit = AWISH_MANUAL_WINDOW_HOURS * 60;
+  const n = (f.manualAt ?? []).filter((at) => {
+    const m = minutesSince(at, now);
+    return m !== null && m <= limit;
+  }).length;
+  if (n === 0) return null;
+  return line(
+    "awish:manual",
+    "warning",
+    n === 1
+      ? "Påfyllningen i en automat nådde inte Awish"
+      : `Påfyllningarna i ${n} automater nådde inte Awish`,
+    "Påfyllningen är sparad i Binderlab, men automaten är inte kopplad i Awish eller sändningen till Awish är avstängd, så antalet skickas inte. Skriv antalet i Awish, och koppla automaten eller logga in i webbpanelen i Datakällor.",
+    "/datakallor#awish",
+    "Öppna Datakällor",
+  );
+}
+
 /** Awish-raderna som larmar (lager, automater, påfyllningar). */
 export function awishLines(f: AwishWatchFacts, now: Date, when: WhenText): WatchLine[] {
   return [
     awishStockLine(f, now, when),
     awishMachinesLine(f, now, when),
     awishPushLine(f, now, when),
+    awishManualLine(f, now),
   ].filter((l): l is WatchLine => l !== null);
 }
 

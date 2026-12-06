@@ -268,7 +268,11 @@ describe("automaternas status och påfyllningarna", () => {
       values (${orgId}::uuid, 'awish_push_failed', ${machineId}::uuid, 0,
               ${at(base + 130).toISOString()}::timestamptz)`);
     const facts = await loadAwishWatchFacts(db(), orgId);
-    expect(facts.push).toEqual({ pendingMachines: 1, oldestAt: at(base + 130).toISOString() });
+    expect(facts.push).toEqual({
+      pendingMachines: 1,
+      oldestAt: at(base + 130).toISOString(),
+      pendingSince: [at(base + 130).toISOString()],
+    });
     expect((await watchFor(db(), orgId, at(base + 170), ENV)).map((l) => l.key)).not.toContain(
       "awish:push",
     );

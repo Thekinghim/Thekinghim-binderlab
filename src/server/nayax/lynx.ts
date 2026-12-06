@@ -61,6 +61,8 @@ export interface LynxClientOptions {
   readonly baseUrl?: string;
   readonly fetch?: typeof fetch;
   readonly timeoutMs?: number;
+  /** Avbryter anropen (cronens gemensamma tidsgräns), utöver tidsgränsen per anrop. */
+  readonly signal?: AbortSignal;
 }
 
 function text(v: unknown): string | null {
@@ -127,7 +129,9 @@ export function createLynxClient(token: string, options: LynxClientOptions = {})
       response = await doFetch(url, {
         method: "GET",
         headers: { authorization: `Bearer ${token}`, accept: "application/json" },
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: options.signal
+          ? AbortSignal.any([AbortSignal.timeout(timeoutMs), options.signal])
+          : AbortSignal.timeout(timeoutMs),
         cache: "no-store",
       });
     } catch {

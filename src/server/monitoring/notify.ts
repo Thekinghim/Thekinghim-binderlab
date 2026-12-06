@@ -6,7 +6,10 @@
  * utvärderingen för organisationen misslyckas.
  *
  * Påfyllaren får aldrig systemlarm (allowedSubscriptions släpper bara automat och lager).
- * Bara en ny incident aviseras; samma öppna incident som ses igen gör det inte.
+ * Samma öppna incident som ses igen aviseras bara när den blir allvarligare ('escalated')
+ * eller som påminnelse ('reminder'), se raiseAndNotify. En påminnelse skickas bara till den
+ * som kan få den nu: under de tysta timmarna hoppas den över (nästa körning efter natten
+ * tar den), så att inga påminnelser samlas till morgonen.
  */
 
 import "server-only";
@@ -35,7 +38,7 @@ export async function notifySystemAlert(
      * "resolved": beskedet att det fungerar igen (vakten för Awish). Går till dem som fick
      * larmet, också utan "Meddela när det är löst" (en push, inte fler).
      */
-    readonly reason?: "new" | "resolved";
+    readonly reason?: "new" | "resolved" | "escalated" | "reminder";
   } = {},
 ): Promise<number> {
   // Dynamisk import: larmjobbet (evaluate) importerar själv felövervakningen.
@@ -91,7 +94,9 @@ export async function notifySystemAlert(
       },
       link: input.link,
     };
-    const deliveries = routeNotifications([notification], subs, now);
+    const routed = routeNotifications([notification], subs, now);
+    // En påminnelse som skulle vänta ut de tysta timmarna skickas inte alls.
+    const deliveries = options.reason === "reminder" ? routed.filter((d) => !d.deferred) : routed;
     for (const d of deliveries) {
       await tx.insert(s.alertDeliveries).values({
         organizationId: input.organizationId,

@@ -64,6 +64,7 @@ vi.mock("@/server/assistant/reminders", () => ({
 }));
 
 const { GET } = await import("./route");
+const { AWISH_CRON_DEADLINE_MS, WATCH_RESERVE_MS } = await import("./budget");
 
 const SECRET = "en-lang-hemlighet-1234567890";
 const req = (auth?: string) =>
@@ -125,6 +126,18 @@ describe("/api/cron/awish", () => {
       salePush: { orders: 2, sent: 1 },
       reminders: { sent: 0, reminders: 0 },
       offlineAlerts: { organizations: 1, sent: 1 },
+      timings: {
+        nayax: expect.any(Number),
+        nayaxLogin: expect.any(Number),
+        awish: expect.any(Number),
+        watch: expect.any(Number),
+        offlineAlerts: expect.any(Number),
+        pushRetry: expect.any(Number),
+        salePush: expect.any(Number),
+        reminders: expect.any(Number),
+        campaigns: expect.any(Number),
+        total: expect.any(Number),
+      },
     });
     // Vakten körs i varje tick: den larmar om jobben som bara går en gång per dygn.
     expect(watch).toHaveBeenCalledTimes(1);
@@ -206,25 +219,61 @@ describe("/api/cron/awish", () => {
     expect(deadlineAt).toBeLessThanOrEqual(before + 57_000 + 1_000);
   });
 
-  it("påfyllningar som inte nådde Awish försöks igen direkt efter synken, med egen tidsgräns", async () => {
+  it("vakten och utskicken direkt efter synken, före de nya försöken, notiserna och kampanjerna", async () => {
     process.env.CRON_SECRET = SECRET;
     const before = Date.now();
     await GET(req(`Bearer ${SECRET}`));
     expect(pushRetry).toHaveBeenCalledTimes(1);
-    // Före vakten (en sändning som just gick fram larmar inte) och före kampanjerna och
-    // notiserna, så att de alltid får tid när Open API är långsamt.
-    expect(pushRetry.mock.invocationCallOrder.at(-1)).toBeLessThan(
-      watch.mock.invocationCallOrder.at(-1)!,
-    );
-    expect(pushRetry.mock.invocationCallOrder[0]).toBeLessThan(
-      campaigns.mock.invocationCallOrder[0]!,
-    );
-    expect(pushRetry.mock.invocationCallOrder[0]).toBeLessThan(
-      salePush.mock.invocationCallOrder[0]!,
-    );
+    const order = (f: { mock: { invocationCallOrder: number[] } }) =>
+      f.mock.invocationCallOrder.at(-1)!;
+    expect(order(sync)).toBeLessThan(order(watch));
+    expect(order(watch)).toBeLessThan(order(offline));
+    expect(order(offline)).toBeLessThan(order(pushRetry));
+    expect(order(pushRetry)).toBeLessThan(order(salePush));
+    expect(order(salePush)).toBeLessThan(order(campaigns));
     const { deadline } = pushRetry.mock.calls[0]![1];
     expect(deadline).toBeGreaterThan(before);
-    expect(deadline).toBeLessThanOrEqual(Date.now() + 50_000);
+    expect(deadline).toBeLessThanOrEqual(before + AWISH_CRON_DEADLINE_MS + 1_000);
+  });
+
+  it("en gemensam tidsgräns: Awish-synken lämnar tid åt vakten och utskicken", async () => {
+    process.env.CRON_SECRET = SECRET;
+    const before = Date.now();
+    await GET(req(`Bearer ${SECRET}`));
+    const { timeBudgetMs } = (sync.mock.calls.at(-1) as unknown as [{ timeBudgetMs: number }])[0];
+    expect(timeBudgetMs).toBeLessThanOrEqual(AWISH_CRON_DEADLINE_MS - WATCH_RESERVE_MS);
+    // Nayax: egen del av tiden, och anropen avbryts när den är slut.
+    const nayaxDeps = nayaxPoll.mock.calls.at(-1)![0] as { deadlineAt: number; signal: unknown };
+    expect(nayaxDeps.deadlineAt).toBeLessThanOrEqual(before + 10_000 + 1_000);
+    expect(nayaxDeps.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("synken tar hela tiden: vakten och utskicken körs ändå, det valfria hoppas över", async () => {
+    process.env.CRON_SECRET = SECRET;
+    const real = Date.now.bind(Date);
+    let offset = 0;
+    const spy = vi.spyOn(Date, "now").mockImplementation(() => real() + offset);
+    sync.mockImplementationOnce((async () => {
+      offset += AWISH_CRON_DEADLINE_MS + 1_000;
+      return sync.getMockImplementation()!();
+    }) as never);
+    pushRetry.mockClear();
+    salePush.mockClear();
+    campaigns.mockClear();
+    watch.mockClear();
+    try {
+      const res = await GET(req(`Bearer ${SECRET}`));
+      const body = await res.json();
+      expect(watch).toHaveBeenCalledTimes(1);
+      expect(offline).toHaveBeenCalledTimes(1);
+      expect(pushRetry).not.toHaveBeenCalled();
+      expect(salePush).not.toHaveBeenCalled();
+      expect(campaigns).not.toHaveBeenCalled();
+      expect(body.timings).toMatchObject({ pushRetry: null, salePush: null, campaigns: null });
+      expect(body.timings.watch).toEqual(expect.any(Number));
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("ett fel i de nya försöken stoppar inte synkens svar", async () => {
