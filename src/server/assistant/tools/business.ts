@@ -1163,18 +1163,20 @@ export const syncTool = defineTool({
   async run(ctx: ToolContext) {
     const info = await loadSyncInfoFor(ctx.viewer, ctx.now);
     if (!info) throw new ToolInputError("Din roll ser inte datakällorna.");
+    // Samma tid som skalet visar med läget (Awish-hämtningen).
+    const at = info.fetchedAt ?? info.syncedAt;
     const minutes =
-      info.syncedAt === null
+      at === null
         ? null
-        : Math.max(0, Math.round((ctx.now.getTime() - new Date(info.syncedAt).getTime()) / 60_000));
-    const when = info.syncedAt
+        : Math.max(0, Math.round((ctx.now.getTime() - new Date(at).getTime()) / 60_000));
+    const when = at
       ? new Intl.DateTimeFormat("sv-SE", {
           timeZone: ctx.timeZone,
           day: "numeric",
           month: "short",
           hour: "2-digit",
           minute: "2-digit",
-        }).format(new Date(info.syncedAt))
+        }).format(new Date(at))
       : "aldrig";
     return {
       summary: `Synken ${SYNC_STATE[info.state] ?? info.state}; senaste lyckade synk ${when}${minutes !== null ? ` (${count(minutes)} min sedan)` : ""}.`,

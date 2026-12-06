@@ -697,7 +697,10 @@ export async function loadSalesCountsFor(
 /**
  * Senaste synk och läget. null för påfyllare (datakällor är inte deras). Läget är vaktens
  * regel (syncStateOf: 30 min utan lyckad hämtning eller tre fel i rad), samma som bannern
- * "Försäljningen är inte uppdaterad sedan …"; tiden är den Awish-källa som släpar mest.
+ * "Försäljningen är inte uppdaterad sedan …". Två tider:
+ * - fetchedAt (det skalet visar): den Awish-källa som släpar mest, samma tid som bannern.
+ * - syncedAt: senaste import från någon källa. En orderlista som laddas upp medan Awish står
+ *   still flyttar den, så att "Vinst i dag" och rapporterna räknar till uppladdningen.
  * Utan schemalagd Awish-källa (bara uppladdade filer) finns inget schema att vara sen mot:
  * då är läget ok, och tiden (med datum när den inte är från i dag) säger hur gammal datan är.
  */
@@ -716,21 +719,24 @@ export async function loadSyncInfoFor(
     // En demo hämtar aldrig från Awish: dess data är alltid "gammal" och det är meningen.
     const state = demo ? "ok" : ds.failing > 0 ? "failed" : syncStateOf(awish, now);
     const awishAt = awish.length > 0 ? syncedAtOf(awish) : null;
-    const syncedAt = awishAt ?? (ds.lastSyncedAt ? ds.lastSyncedAt.toISOString() : null);
+    const syncedAt = ds.lastSyncedAt ? ds.lastSyncedAt.toISOString() : null;
+    const fetchedAt = awishAt ?? syncedAt;
     // Ett hjärtslag eller en lyckad synk utan rader sätter last_synced_at. Utan en enda
     // importerad order: "Ansluten · inga order än" när en källa har synkat, annars
     // "Ingen synk än".
     if (firstOrder === null) {
       return {
         syncedAt: null,
+        fetchedAt: null,
         state: state === "failed" ? "failed" : ds.lastSyncedAt !== null ? "no-orders" : "ok",
         sources: ds.sources,
       };
     }
     // Order finns men ingen källa har någonsin hämtat: gammal data.
-    const never = !demo && syncedAt === null;
+    const never = !demo && fetchedAt === null;
     return {
       syncedAt,
+      fetchedAt,
       state: state === "ok" && never ? "stale" : state,
       sources: ds.sources,
       ...(demo ? { demo: true } : {}),

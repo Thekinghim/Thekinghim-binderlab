@@ -134,7 +134,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         phoneHint={phoneHint}
         todoCount={todoCount}
         routeCount={routeCount}
-        syncedAt={sync?.syncedAt ?? undefined}
+        syncedAt={sync?.fetchedAt ?? sync?.syncedAt ?? undefined}
         syncState={sync?.state}
         stores={stores}
         owners={owners}

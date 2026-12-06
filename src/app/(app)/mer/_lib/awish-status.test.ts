@@ -37,6 +37,13 @@ describe("awishLinkStatus (Mer → Kopplingar)", () => {
     });
   });
 
+  it("tiden är Awish-hämtningen (samma som skalet), inte en senare uppladdning", () => {
+    const s = { ...sync("stale", "2026-11-23T08:00:00Z"), fetchedAt: "2026-11-22T21:23:00Z" };
+    expect(awishLinkStatus({ sync: s, demo: false, time }).sub).toBe(
+      "Ingen synk på länge · senast 21:23",
+    );
+  });
+
   it("fel och ingen källa", () => {
     expect(awishLinkStatus({ sync: sync("failed"), demo: false, time }).label).toBe("Fel");
     expect(awishLinkStatus({ sync: null, demo: null, time })).toMatchObject({

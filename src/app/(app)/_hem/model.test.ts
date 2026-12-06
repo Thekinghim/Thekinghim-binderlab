@@ -870,6 +870,14 @@ describe("homeStaleImport", () => {
     expect(homeStaleImport(old, TODAY, NOW, TZ)).toBeNull();
   });
 
+  it("dagen är Awish-hämtningen; en uppladdad orderlista gör perioden komplett", () => {
+    // Awish står still sedan 29 okt., orderlistan laddades upp 2 nov.
+    const s = { ...sync("2026-11-02T09:00:00Z"), fetchedAt: "2026-10-29T10:00:00Z" };
+    expect(homeStaleImport(s, TODAY, NOW, TZ)).toEqual({ date: "2026-10-29" });
+    // Perioden 1 nov. är komplett genom uppladdningen: ingen rad.
+    expect(homeStaleImport(s, "2026-11-01", NOW, TZ)).toBeNull();
+  });
+
   it("är null när perioden slutade före importen (perioden är komplett)", () => {
     expect(homeStaleImport(sync("2026-10-28T10:00:00Z"), "2026-10-27", NOW, TZ)).toBeNull();
     expect(homeStaleImport(sync("2026-10-28T10:00:00Z"), "2026-10-28", NOW, TZ)).toEqual({

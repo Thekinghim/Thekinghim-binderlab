@@ -275,8 +275,18 @@ export interface SalesCounts {
 
 /** Synkstatus för skalet. */
 export interface SyncInfo {
-  /** Senaste lyckade synk över alla datakällor (ISO 8601), eller null. */
+  /**
+   * Senaste lyckade import över alla datakällor (ISO 8601), eller null: hur långt datan är
+   * komplett ("Vinst i dag" samma tid i går, rapporternas varning). En uppladdad orderlista
+   * flyttar den.
+   */
   readonly syncedAt: string | null;
+  /**
+   * Tiden som visas med läget (skalet, chipet, Mer, Drift-kortet på Hem): senaste lyckade
+   * hämtningen från Awish (den källa som släpar mest, samma tid som bannern), annars syncedAt.
+   * Saknas den: syncedAt (`fetchedAt ?? syncedAt`).
+   */
+  readonly fetchedAt?: string | null;
   /** "no-orders": ansluten och synkad, men ingen order importerad än. */
   readonly state: "ok" | "stale" | "failed" | "no-orders";
   /** Antal aktiva (ej arkiverade) datakällor. */

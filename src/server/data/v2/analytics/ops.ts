@@ -50,7 +50,7 @@ async function opsNow(): Promise<OpsCard> {
     offline: offline.map((m) => ({ id: m.id, name: m.name, code: m.code, since: m.offlineSince })),
     powerOff: off.length,
     powerWindow: firstPower ? `${firstPower.off}–${firstPower.on}` : null,
-    syncedAt: sync?.syncedAt ?? null,
+    syncedAt: sync ? (sync.fetchedAt ?? sync.syncedAt) : null,
     syncState: sync?.state ?? null,
   };
 }

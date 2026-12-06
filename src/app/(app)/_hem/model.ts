@@ -1063,10 +1063,16 @@ export function homeStaleImport(
 ): HomeStaleImport | null {
   // En demo hämtar aldrig ny data: ingen rad om gammal import.
   if (!sync?.syncedAt || sync.demo) return null;
-  const at = new Date(sync.syncedAt);
-  if (Number.isNaN(at.getTime())) return null;
   if (sync.state !== "stale" && sync.state !== "failed") return null;
-  const date = toIsoDate(todayIn(at, timeZone));
-  if (periodEnd < date) return null;
+  const dayOf = (iso: string) => {
+    const at = new Date(iso);
+    return Number.isNaN(at.getTime()) ? null : toIsoDate(todayIn(at, timeZone));
+  };
+  // Perioden är komplett till senaste importen (en uppladdad orderlista räknas); dagen som
+  // visas är Awish-hämtningen ("Senast hämtat från Awish …"), samma som skalet.
+  const complete = dayOf(sync.syncedAt);
+  const date = dayOf(sync.fetchedAt ?? sync.syncedAt);
+  if (complete === null || date === null) return null;
+  if (periodEnd < complete) return null;
   return { date };
 }

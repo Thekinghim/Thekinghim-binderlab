@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 
 import { routesForRole, v2NavForRole, type RouteId } from "@/components/shell/nav";
 import { PERIOD_COOKIE, periodFromCookie, withPeriodHref } from "@/components/shell/period-state";
+import { syncStamp } from "@/components/shell/sync-stamp";
 import { Sparkle } from "@/components/assistant/panel-context";
 import { Card } from "@/components/v2/card";
 import { ListRow } from "@/components/v2/list-row";
@@ -117,12 +118,8 @@ export default async function MorePage() {
   if (ctx.canSeeEconomy && allowed.has("datakallor")) shown.add("datakallor");
   const groups = moreGroups(ctx.role, shown);
   const sync = counts.sync;
-  const time = (iso: string) =>
-    new Intl.DateTimeFormat("sv-SE", {
-      hour: "2-digit",
-      minute: "2-digit",
-      timeZone: ctx.timeZone,
-    }).format(new Date(iso));
+  // Samma stämpel som skalet: "14:50", "i går 23:10" eller "3 dec. 23:10".
+  const time = (iso: string) => syncStamp(iso, new Date(ctx.now), ctx.timeZone) ?? "–";
   const awish = awishLinkStatus({ sync, demo: counts.demo, time });
   const dot =
     awish.tone === "ok"

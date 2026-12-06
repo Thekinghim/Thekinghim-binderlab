@@ -88,7 +88,7 @@ describe("skalet och bannern säger samma sak", () => {
   it("45 min utan hämtning: stale i skalet, bannern syns, samma tid", async () => {
     await setRun({ successMin: 45, runMin: 45, ok: true });
     const sync = await loadSyncInfoFor(owner, NOW);
-    expect(sync).toMatchObject({ state: "stale", syncedAt: ago(45) });
+    expect(sync).toMatchObject({ state: "stale", fetchedAt: ago(45) });
     const f = await awishFreshnessFor(db(), fx.orgId, NOW);
     expect(f.banner).toMatch(/^Försäljningen är inte uppdaterad sedan \d\d:\d\d\./);
   });
@@ -101,7 +101,7 @@ describe("skalet och bannern säger samma sak", () => {
 
   it("hämtat för 3 min sedan: ok och ingen banner", async () => {
     await setRun({ successMin: 3, runMin: 3, ok: true });
-    expect(await loadSyncInfoFor(owner, NOW)).toMatchObject({ state: "ok", syncedAt: ago(3) });
+    expect(await loadSyncInfoFor(owner, NOW)).toMatchObject({ state: "ok", fetchedAt: ago(3) });
     expect((await awishFreshnessFor(db(), fx.orgId, NOW)).banner).toBeNull();
   });
 
@@ -116,5 +116,28 @@ describe("lagrets lästid för Lager och Automater", () => {
     const f = await loadAwishFreshnessFor(refiller, NOW);
     expect(f?.stockAt).toBe(ago(185));
     expect(f?.banner).toBeNull();
+  });
+});
+
+describe("orderlistan laddas upp medan Awish står still", () => {
+  it("syncedAt följer uppladdningen (Vinst i dag räknar till den), stämpeln följer Awish", async () => {
+    await setRun({ successMin: 45, runMin: 45, ok: true });
+    const csv = await one<{ id: string }>(
+      db(),
+      sql`insert into public.data_sources (organization_id, provider, name, status, last_synced_at)
+          values (${fx.orgId}::uuid, 'awish_csv', 'Orderlista', 'active', ${ago(5)}::timestamptz)
+          returning id::text as id`,
+    );
+    try {
+      const sync = await loadSyncInfoFor(owner, NOW);
+      // Läget och tiden som visas: Awish (samma som bannern "inte uppdaterad sedan …").
+      expect(sync).toMatchObject({ state: "stale", fetchedAt: ago(45) });
+      // Datan är komplett till uppladdningen: "Vinst i dag" och rapporterna räknar dit.
+      expect(sync?.syncedAt).toBe(ago(5));
+    } finally {
+      await db().execute(
+        sql`update public.data_sources set archived_at = now() where id = ${csv.id}::uuid`,
+      );
+    }
   });
 });
