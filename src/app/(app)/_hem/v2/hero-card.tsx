@@ -17,13 +17,14 @@ import { PackPodium } from "@/components/v2/pack-visuals";
 import { ProgressRing, RingKey } from "@/components/v2/progress-ring";
 import { cn } from "@/lib/cn";
 import { formatInt, NBSP } from "@/lib/format";
+import { OUR_PART_LABEL } from "@/lib/store-share";
 import type { SearchParamsInput } from "@/components/shell/period-state";
 import type { KpiBandTile } from "@/server/data/v2/analytics/kpi-band";
 import { loadContext } from "@/server/data/core";
 
 import { GoalCelebration, HeroIntro, KpiRow } from "./hero-client";
 import { loadGoalCelebration, loadHemHero, type HeroGoal, type HeroSpark } from "./hero-data";
-import { celebrateKey, sparkGeometry } from "./hero-model";
+import { celebrateKey, marginPercent, sparkGeometry } from "./hero-model";
 
 const krInt = (ore: number) => formatInt(Math.round(ore / 100));
 const kr = (ore: number) => `${krInt(ore)}${NBSP}kr`;
@@ -184,12 +185,11 @@ function NoGoal({ canEdit }: { canEdit: boolean }) {
 /* ------------------------------------------------------------------ */
 
 function compactValue(t: KpiBandTile): string {
-  // null = går inte att räkna (marginal utan intäkt): ett streck, inte "0,0 %".
-  if (t.value === null && t.unit === "bp") return "–";
+  // null = går inte att räkna (marginal utan intäkt): ett streck, inte "0,0 %". Samma format
+  // som Resultat (marginPercent), så att datorn och telefonen skriver samma tal.
+  if (t.unit === "bp") return marginPercent(t.value);
   const v = t.value ?? 0;
   if (t.unit === "ore") return kr(v);
-  if (t.unit === "bp")
-    return `${(Math.round(v / 10) / 10).toLocaleString("sv-SE", { minimumFractionDigits: 1 })}${NBSP}%`;
   return formatInt(v);
 }
 
@@ -226,7 +226,12 @@ export async function HemHero({ sp }: { sp: SearchParamsInput }) {
   const goal = h.goal;
   const cele = goal ? await loadGoalCelebration(goal) : null;
   const p = h.profit;
-  const profitLabel = p ? (p.label === "Vinst" ? `Vinst · ${h.periodName}` : p.label) : "Vinst";
+  // "Vinst · 30 dagar", med andelen dragen "Vår del · 30 dagar"; "Vinst i dag" som den är.
+  const profitLabel = p
+    ? p.label === "Vinst" || p.label === OUR_PART_LABEL
+      ? `${p.label} · ${h.periodName}`
+      : p.label
+    : "Vinst";
   const goalTitle = goal ? `Mål i ${goal.monthName}` : null;
 
   return (

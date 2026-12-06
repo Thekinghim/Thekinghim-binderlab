@@ -95,6 +95,8 @@ vi.mock("next/cache", () => ({
 }));
 
 import { loadHome } from "@/app/(app)/_hem/load";
+import { loadResultCard } from "@/app/(app)/_hem/v2/cards-data";
+import { loadHemHero } from "@/app/(app)/_hem/v2/hero-data";
 import { loadOverview } from "@/app/(app)/automater/_lib/data";
 import { loadStoreList } from "@/app/(app)/butiker/_lib/data";
 import { currentPriceEconomics } from "@/app/(app)/inkopspriser/_lib/price-economics";
@@ -109,6 +111,7 @@ import { toolContextFor } from "@/server/assistant/service";
 import { keyMetricsTool } from "@/server/assistant/tools/economy";
 import { loadProfitAdjustmentsFor } from "@/server/data/adjustments";
 import { loadDomainInput, loadPeriod, requireRoute } from "@/server/data/core";
+import { loadKpiBand } from "@/server/data/v2/analytics/kpi-band";
 import { computeSettlementsTx } from "@/server/settlements/live";
 import { runSeed } from "@/seed/run-seed";
 
@@ -587,6 +590,54 @@ describe("butikernas andel: samma regel på alla sidor (seedad databas, fyra sor
         expect(shares).toBe(page.model.views.store.reduce((n, r) => n + r.compensationOre, 0));
         expect(ours).toBe(october - shares);
       }
+    });
+  });
+
+  it("Hem: varje marginal (nyckeltalen, Resultat, telefon och dator) är samma tal med samma etikett", async () => {
+    // Ägaren 6 dec.: 27,9 % på datorn och 41,8 % på telefonen. Vyknappen "Visa butikernas
+    // andel" sparas i en kaka per webbläsare och Hem sa bara "Marginal" i båda lägena. Hem har
+    // en sida för alla skärmar (CSS döljer Resultat på telefonen), så samma läge ger samma tal;
+    // etiketten och fotnoten säger vilket läge som gäller.
+    await asOwner(async () => {
+      for (const on of [false, true]) {
+        const sp = withToggle(SEED, on);
+        const page = await lonsamhet(sp);
+        const home = await loadHome(sp);
+        const band = await loadKpiBand(sp);
+        const result = await loadResultCard(sp);
+        const hero = await loadHemHero(sp);
+        const facit = page.model.bridge.marginBp;
+        const tile = band!.find((t) => t.id === "margin")!;
+        const compact = hero!.kpis.find((t) => t.id === "margin")!;
+        const mode = on ? "på" : "av";
+        expect(facit, mode).not.toBeNull();
+        expect(home.model.kpis.find((k) => k.id === "margin")!.value, mode).toBe(facit);
+        expect(tile.value, mode).toBe(facit);
+        expect(compact.value, mode).toBe(facit);
+        expect(result!.marginBp, mode).toBe(facit);
+        // Marginalen = vinsten på kortet ÷ intäkten bredvid (samma läge).
+        expect(facit).toBe(
+          Math.round((page.model.bridge.profitOre * 10_000) / page.model.bridge.revenueOre),
+        );
+        const label = on ? "Marginal efter andel" : "Vår marginal";
+        expect(tile.label, mode).toBe(label);
+        expect(compact.label, mode).toBe(label);
+        expect(result!.marginLabel, mode).toBe(label);
+        expect(home.model.kpis.find((k) => k.id === "margin")!.label, mode).toBe(label);
+        // Vinsten heter som på Lönsamhet: "Vår del" efter andelen.
+        expect(result!.profitLabel, mode).toBe(on ? "Vår del" : "Vinst");
+        expect(hero!.profit?.label, mode).toBe(on ? "Vår del" : "Vinst");
+        // Fotnoten säger att talen är efter andelen och att valet gäller i webbläsaren.
+        if (on) expect(hero!.kpiNote, mode).toMatch(/efter butikernas andel/);
+        else expect(hero!.kpiNote ?? "", mode).not.toMatch(/andel/);
+      }
+      const off = await loadKpiBand(withToggle(SEED, false));
+      const onBand = await loadKpiBand(withToggle(SEED, true));
+      // Läget ändrar talet (41,8 % mot 27,9 % hos ägaren): därför måste etiketten säga det.
+      expect(onBand!.find((t) => t.id === "margin")!.value!).toBeLessThan(
+        off!.find((t) => t.id === "margin")!.value!,
+      );
+      view.andel = false;
     });
   });
 

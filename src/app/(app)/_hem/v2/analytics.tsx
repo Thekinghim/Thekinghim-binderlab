@@ -24,6 +24,7 @@ import {
   loadWorstCard,
 } from "./cards-data";
 import { GeoBody } from "./geo-body";
+import { marginPercent } from "./hero-model";
 
 const kr = (ore: number) => `${formatInt(Math.round(ore / 100))}${NBSP}kr`;
 const signedKr = (ore: number) => `${ore > 0 ? "+" : ore < 0 ? "−" : ""}${kr(Math.abs(ore))}`;
@@ -82,7 +83,7 @@ export async function ResultCard({ sp }: { sp: SearchParamsInput }) {
     >
       <div className="x-rt">
         <div className="x-rm">
-          <span className="x-l">{r.pace ? "Vinst i dag" : "Vinst"}</span>
+          <span className="x-l">{r.pace ? `${r.profitLabel} i dag` : r.profitLabel}</span>
           <span className="x-big">{r.profitOre !== null ? kr(r.profitOre) : "–"}</span>
           {r.profitDeltaBp !== null ? (
             <span className="x-cmp">
@@ -101,12 +102,9 @@ export async function ResultCard({ sp }: { sp: SearchParamsInput }) {
             <dd>{r.orders !== null ? formatInt(r.orders) : "–"}</dd>
           </div>
           <div>
-            <dt>Marginal</dt>
-            <dd>
-              {marginShown && r.marginBp !== null
-                ? `${(r.marginBp / 100).toLocaleString("sv-SE", { maximumFractionDigits: 1 })}${NBSP}%`
-                : "–"}
-            </dd>
+            {/* Samma etikett och format som nyckeltalen i hjältekortet (telefonen). */}
+            <dt>{r.marginLabel}</dt>
+            <dd>{marginPercent(marginShown ? r.marginBp : null)}</dd>
           </div>
           {r.best ? (
             <div>

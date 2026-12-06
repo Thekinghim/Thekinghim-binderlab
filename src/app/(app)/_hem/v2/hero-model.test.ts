@@ -5,11 +5,15 @@ import {
   axisLabels,
   celebrateKey,
   goalPace,
+  hemShareLabels,
+  kpiNote,
+  marginPercent,
   monthDay,
   resample,
   revenueBasisNote,
   sparkGeometry,
   splitKpis,
+  storeShareNote,
 } from "./hero-model";
 
 describe("splitKpis", () => {
@@ -120,5 +124,33 @@ describe("revenueBasisNote (en grund för intäkten, eller en fotnot)", () => {
   });
   it("alla order har inköpspris: ingen fotnot", () => {
     expect(revenueBasisNote(0)).toBeNull();
+  });
+});
+
+describe("marginalen på Hem: samma etikett och format i alla kort (telefon och dator)", () => {
+  const plain = (s: string | null) => s?.replace(/[\u00a0\u202f]/g, " ") ?? null;
+  it("före andelen: Vinst och Vår marginal; efter: Vår del och Marginal efter andel", () => {
+    expect(hemShareLabels(false)).toEqual({ profit: "Vinst", margin: "Vår marginal" });
+    expect(hemShareLabels(true)).toEqual({ profit: "Vår del", margin: "Marginal efter andel" });
+  });
+  it("ett format: en decimal i både nyckeltalen och Resultat (förut 38,0 % mot 38 %)", () => {
+    expect(plain(marginPercent(3800))).toBe("38,0 %");
+    expect(plain(marginPercent(2790))).toBe("27,9 %");
+    expect(plain(marginPercent(4184))).toBe("41,8 %");
+    expect(plain(marginPercent(-125))).toBe("−1,3 %");
+    expect(marginPercent(null)).toBe("–");
+  });
+  it("fotnoten säger när vinst och marginal är efter butikernas andel", () => {
+    expect(storeShareNote(false)).toBeNull();
+    expect(storeShareNote(true)).toMatch(/^Vinst och marginal är efter butikernas andel/);
+    expect(storeShareNote(true)).toMatch(/webbläsare/);
+  });
+  it("fotnoterna står efter varandra (andelen först), eller null", () => {
+    expect(kpiNote(false, 0)).toBeNull();
+    expect(kpiNote(true, 0)).toBe(storeShareNote(true));
+    expect(plain(kpiNote(true, 387_000))).toBe(
+      `${storeShareNote(true)} ${plain(revenueBasisNote(387_000))}`,
+    );
+    expect(kpiNote(false, 387_000)).toBe(revenueBasisNote(387_000));
   });
 });

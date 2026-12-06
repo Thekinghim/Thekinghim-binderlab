@@ -2,8 +2,12 @@
  * KPI-bandet på Hem (V2, byggplanen 3.5, prototypens paintBand): alltid åtta rutor i samma
  * ordning, så att layouten aldrig hoppar:
  *
- *   Vinst · Vinst i dag (mot i går samma tid) · Intäkt · Sålda pack · Snittköp · Marginal ·
+ *   Vinst · Vinst i dag (mot i går samma tid) · Intäkt · Sålda pack · Snittköp · Vår marginal ·
  *   Vinst/automat/dag · Lagervärde (mot förra veckan)
+ *
+ * Med vyknappen "Visa butikernas andel" på heter vinsten "Vår del" och marginalen "Marginal
+ * efter andel" (hemShareLabels): knappen sparas per webbläsare, så två enheter kan visa olika
+ * tal, och etiketten måste säga vilket.
  *
  * Med perioden "I dag" blir de två första "Vinst i dag" och "Vinst 30 d" (som prototypen).
  *
@@ -52,6 +56,7 @@ import {
 import type { DomainInput } from "@/server/data/core/types";
 
 import type { HomeKpi } from "@/app/(app)/_hem/model";
+import { hemShareLabels } from "@/app/(app)/_hem/v2/hero-model";
 import { hemKey, loadHemCore, loadHemProfit, loadHemStock } from "./hem-base";
 
 export type KpiTileUnit = "ore" | "bp" | "count";
@@ -263,9 +268,13 @@ export async function loadKpiBand(sp: SearchParamsInput): Promise<KpiBandTile[] 
   const pq = periodQuery(sp);
   const lp = (extra: string) => `/pengar${extra || pq}`;
 
+  // Vinsten och marginalen heter efter vyknappen "Visa butikernas andel" (kakan per
+  // webbläsare): "Vår del" och "Marginal efter andel" när andelen är dragen, som på Lönsamhet.
+  const labels = hemShareLabels(home.model.showStoreShare);
+
   // Vinsten: utan order i perioden 0 kr (inte "–").
   const profitKpi = kpis.get("profit");
-  const profitTile = fromKpi("profit", profitKpi, "Vinst", lp(""), compare, "ore");
+  const profitTile = fromKpi("profit", profitKpi, labels.profit, lp(""), compare, "ore");
 
   // I dag mot i går samma tid (klockslaget: det tidigaste av nu och senaste synken).
   const now = Date.parse(ctx.now);
@@ -323,7 +332,7 @@ export async function loadKpiBand(sp: SearchParamsInput): Promise<KpiBandTile[] 
     href: lp(""),
   };
   // Marginalen: vinst ÷ intäkten ovan (Hems och Lönsamhets nyckeltal är samma tal).
-  const marginKpi = fromKpi("margin", kpis.get("margin"), "Marginal", lp(""), compare, "bp");
+  const marginKpi = fromKpi("margin", kpis.get("margin"), labels.margin, lp(""), compare, "bp");
   // Utan intäkt finns ingen marginal: "–" (inte "0,0 %").
   const marginTile: KpiBandTile =
     revenue > 0 ? marginKpi : { ...marginKpi, value: null, deltaBp: null, compare: null };

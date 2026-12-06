@@ -31,14 +31,7 @@ import { loadMoneyGoal } from "@/server/data/v2/analytics/goal";
 import { loadKpiBand, type KpiBandTile } from "@/server/data/v2/analytics/kpi-band";
 
 import { loadTopCard } from "./cards-data";
-import {
-  aheadText,
-  axisLabels,
-  goalPace,
-  monthDay,
-  revenueBasisNote,
-  splitKpis,
-} from "./hero-model";
+import { aheadText, axisLabels, goalPace, kpiNote, monthDay, splitKpis } from "./hero-model";
 
 export interface HeroProfit {
   readonly label: string;
@@ -208,8 +201,13 @@ async function heroNow(sp: SearchParamsInput, ctx: AppContext): Promise<HemHeroD
     topHref: "/lonsamhet?vy=titel",
     goal: heroGoal,
     kpis: rest,
-    // Intäkten i nyckeltalen är Lönsamhets (order med inköpspris); resten räknar alla order.
-    kpiNote: revenueBasisNote(money?.model.bridge.unpricedRevenueOre ?? 0),
+    // Andelen dragen (vyknappen, sparad i webbläsaren): säg det, så att en annan enhet utan
+    // knappen inte ser ut att visa ett annat tal för samma sak. Intäkten i nyckeltalen är
+    // Lönsamhets (order med inköpspris); resten räknar alla order.
+    kpiNote: kpiNote(
+      home?.model.showStoreShare ?? false,
+      money?.model.bridge.unpricedRevenueOre ?? 0,
+    ),
   };
 }
 

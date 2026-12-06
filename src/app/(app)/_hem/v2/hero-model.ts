@@ -5,7 +5,8 @@
  * nyckeln för det engångsfirande när månadens mål nås.
  */
 
-import { formatKronor } from "@/lib/format";
+import { formatKronor, formatMarginBp, MISSING } from "@/lib/format";
+import { OUR_PART_LABEL, ourMarginLabel } from "@/lib/store-share";
 
 /**
  * Klassen som stoppar intro-rörelsen när Hem visas igen (HeroIntro). Ett eget namn med
@@ -36,6 +37,46 @@ export function revenueBasisNote(unpricedRevenueOre: number): string | null {
   if (unpricedRevenueOre <= 0) return null;
   const kr = formatKronor(unpricedRevenueOre / 100, { decimals: 0 });
   return `Intäkt och marginal räknas på order med inköpspris. ${kr} sålt utan pris räknas inte in.`;
+}
+
+/**
+ * Vinstens och marginalens namn på Hem, samma i hjältekortet, nyckeltalen (telefonen) och
+ * Resultat (datorn). Vyknappen "Visa butikernas andel" sparas per webbläsare (kakan), så
+ * datorn och telefonen kan stå i olika lägen: då ska etiketten säga vilket tal det är
+ * (ägaren såg 27,9 % på datorn och 41,8 % på telefonen, båda kallade "Marginal").
+ * Före andelen: "Vinst" och "Vår marginal". Efter: "Vår del" och "Marginal efter andel",
+ * som på Lönsamhet (berakningar.md 5).
+ */
+export function hemShareLabels(storeShareDeducted: boolean): {
+  readonly profit: string;
+  readonly margin: string;
+} {
+  return {
+    profit: storeShareDeducted ? OUR_PART_LABEL : "Vinst",
+    margin: ourMarginLabel(storeShareDeducted),
+  };
+}
+
+/** Marginalen i bp som text, samma format i alla kort på Hem ("27,9 %"); "–" utan marginal. */
+export function marginPercent(bp: number | null): string {
+  return bp === null ? MISSING : formatMarginBp(bp);
+}
+
+/**
+ * Fotnoten när butikernas andel är dragen från vinsten och marginalen. Valet sparas i
+ * webbläsaren, så en annan enhet kan visa talen före andelen. null före andelen.
+ */
+export function storeShareNote(storeShareDeducted: boolean): string | null {
+  if (!storeShareDeducted) return null;
+  return "Vinst och marginal är efter butikernas andel (Visa butikernas andel är på i den här webbläsaren).";
+}
+
+/** Fotnoterna under nyckeltalen: andelen först, sedan intäktens grund. null utan någon. */
+export function kpiNote(storeShareDeducted: boolean, unpricedRevenueOre: number): string | null {
+  const notes = [storeShareNote(storeShareDeducted), revenueBasisNote(unpricedRevenueOre)].filter(
+    (n): n is string => n !== null,
+  );
+  return notes.length > 0 ? notes.join(" ") : null;
 }
 
 /** Antal nyckeltal som syns på telefon innan "Visa alla nyckeltal". */

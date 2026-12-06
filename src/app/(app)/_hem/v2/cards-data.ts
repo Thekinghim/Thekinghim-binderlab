@@ -28,6 +28,7 @@ import { loadMoneyWorst } from "@/server/data/v2/analytics/worst";
 import { loadFleetState } from "@/server/data/v2/fleet";
 
 import { missingSettlements, previousProfitOre, type MissingSettlements } from "./cards-model";
+import { hemShareLabels } from "./hero-model";
 
 /* ------------------------------------------------------------------ */
 /* Resultat                                                            */
@@ -49,6 +50,10 @@ export interface ResultCard {
   readonly revenueOre: number | null;
   readonly orders: number | null;
   readonly marginBp: number | null;
+  /** "Vinst", eller "Vår del" när butikernas andel är dragen (hemShareLabels). */
+  readonly profitLabel: string;
+  /** "Vår marginal", eller "Marginal efter andel" (samma som nyckeltalen i hjältekortet). */
+  readonly marginLabel: string;
   readonly profitDeltaBp: number | null;
   readonly profitDeltaOre: number | null;
   readonly unit: "vecka" | "dag" | "timme" | "månad";
@@ -134,6 +139,9 @@ export async function loadResultCard(sp: SearchParamsInput): Promise<ResultCard 
     revenueOre: profit.model.bridge.revenueOre,
     orders: kpi.get("orders")?.value ?? null,
     marginBp: kpi.get("margin")?.value ?? null,
+    // Samma namn som nyckeltalen i hjältekortet (telefonen ser bara dem, Resultat döljs där).
+    profitLabel: hemShareLabels(home.model.showStoreShare).profit,
+    marginLabel: hemShareLabels(home.model.showStoreShare).margin,
     profitDeltaBp: profitKpi?.delta != null ? Math.round(profitKpi.delta * 10_000) : null,
     profitDeltaOre:
       profitKpi?.value != null && prevProfit !== null ? profitKpi.value - prevProfit : null,
