@@ -14,6 +14,7 @@ import { TYPE_LABEL } from "@/server/reports/kinds";
 import { loadReportsPage } from "@/server/reports/page-data";
 import { currentReportViewer, serviceStatus } from "@/server/reports/runtime";
 import { reportShareMode, shareHeadline } from "@/server/reports/share-mode";
+import { headlineOreOf } from "@/server/reports/snapshot";
 import { DONE_DELIVERY, monthEnd, staleImportDay } from "@/server/reports/status";
 
 import { ArchiveTable } from "./_components/archive-table";
@@ -22,6 +23,7 @@ import { ReportBuilder } from "./_components/report-builder";
 import { ReviewPanel } from "./_components/review-panel";
 import { ServiceLines } from "./_components/service-lines";
 import { ShareFlow } from "./_components/share-flow";
+import { RangeDraftProvider } from "./_components/range-draft";
 import { pickView, ViewTabs } from "./_components/view-tabs";
 import { when } from "./_components/when";
 import { ownerReportChoices } from "./_lib/owner-choices";
@@ -81,8 +83,11 @@ export default async function RapporterPage({ searchParams }: { searchParams: Se
 
   // Dela-läget: ingen riktig e-post, så ägaren delar rapporten själv (iPhones dela-meny).
   const shareMode = reportShareMode();
+  const group = data.groups.find((g) => g.id === data.ownerId) ?? null;
   const storeName =
-    data.type === "butik" ? (data.stores.find((x) => x.id === data.storeId)?.name ?? null) : null;
+    data.type === "butik"
+      ? (data.stores.find((x) => x.id === data.storeId)?.name ?? null)
+      : (group?.name ?? null);
   const shared = data.current?.status === "sent";
   const lastDone = data.current?.deliveries.filter((d) => DONE_DELIVERY.has(d.status)).at(-1);
   // Ett gammalt utkast går inte att godkänna, och en äldre rapport (gamla mallen) skickas
@@ -127,8 +132,8 @@ export default async function RapporterPage({ searchParams }: { searchParams: Se
       : `Ingen rapport för ${data.range ? periodText(data.range) : monthName(data.month)}.`;
   const aside = !shareMode
     ? mailAside
-    : preview?.type === "butik"
-      ? `Ersättning ${sek(preview.report.compensation.totalOre)}.`
+    : preview && headlineOreOf(preview) !== null
+      ? `Ersättning ${sek(headlineOreOf(preview)!)}.`
       : preview
         ? undefined
         : (data.previewError ?? "Inget underlag för valet.");
@@ -137,7 +142,9 @@ export default async function RapporterPage({ searchParams }: { searchParams: Se
   const scope =
     data.type === "butik"
       ? (data.stores.find((x) => x.id === data.storeId)?.name ?? "ingen butik")
-      : shown;
+      : data.type === "samlad"
+        ? (group?.name ?? "ingen butiksägare")
+        : shown;
 
   const VIEWS = ["aktuell", "arkiv", "mottagare"] as const;
   // Dela-läget har inga mottagare: fliken finns inte, och en gammal länk dit visar Aktuell.
@@ -155,7 +162,7 @@ export default async function RapporterPage({ searchParams }: { searchParams: Se
   };
   const activeRecipients = data.recipients.filter((r) => r.active).length;
 
-  const builderKey = `${data.type}-${data.month}-${data.range?.start ?? ""}-${data.range?.end ?? ""}-${data.storeId ?? ""}`;
+  const builderKey = `${data.type}-${data.month}-${data.range?.start ?? ""}-${data.range?.end ?? ""}-${data.storeId ?? ""}-${data.ownerId ?? ""}`;
 
   return (
     <V2Page
@@ -169,220 +176,226 @@ export default async function RapporterPage({ searchParams }: { searchParams: Se
       }
     >
       <SubNav />
-      <div className="v2-reports">
-        <div className="rp-bar">
-          <ViewTabs
-            label="Vy"
-            value={view}
-            hrefFor={hrefFor}
-            tabs={[
-              { value: "aktuell", label: "Aktuell" },
-              { value: "arkiv", label: "Arkiv", count: data.archive.length },
-              ...(shareMode
-                ? []
-                : [{ value: "mottagare" as const, label: "Mottagare", count: activeRecipients }]),
-            ]}
-          />
-          <p className="rp-meta">
-            <span>
-              {data.range ? "Period" : "Månad"} <b>{shown}</b>
-            </span>
-            <span>
-              Utkast <b>{formatInt(drafts + otherDrafts.length)}</b>
-            </span>
-          </p>
-        </div>
+      <RangeDraftProvider>
+        <div className="v2-reports">
+          <div className="rp-bar">
+            <ViewTabs
+              label="Vy"
+              value={view}
+              hrefFor={hrefFor}
+              tabs={[
+                { value: "aktuell", label: "Aktuell" },
+                { value: "arkiv", label: "Arkiv", count: data.archive.length },
+                ...(shareMode
+                  ? []
+                  : [{ value: "mottagare" as const, label: "Mottagare", count: activeRecipients }]),
+              ]}
+            />
+            <p className="rp-meta">
+              <span>
+                {data.range ? "Period" : "Månad"} <b>{shown}</b>
+              </span>
+              <span>
+                Utkast <b>{formatInt(drafts + otherDrafts.length)}</b>
+              </span>
+            </p>
+          </div>
 
-        {shareMode && view === "aktuell" && preview && data.canEdit ? (
-          <ShareFlow
-            key={builderKey}
-            target={{
-              type: data.type,
-              month: data.month,
-              storeId: data.storeId,
-              from: data.range?.start ?? null,
-              to: data.range?.end ?? null,
-            }}
-            reportId={shareable?.id ?? null}
-            approved={shareable?.status === "approved" || shareable?.status === "sent"}
-            shared={shared}
-            sharedText={
-              shared && lastDone
-                ? `Skickad ${when(lastDone.sentAt ?? lastDone.createdAt, viewer.organization.timezone)}.`
-                : null
-            }
-            title={`${TYPE_LABEL[data.type]} ${shown}${storeName ? `, ${storeName}` : ""}`}
-            portal={data.storeHasPortal}
-          />
-        ) : null}
+          {shareMode && view === "aktuell" && preview && data.canEdit ? (
+            <ShareFlow
+              key={builderKey}
+              target={{
+                type: data.type,
+                month: data.month,
+                storeId: data.storeId,
+                ownerId: data.ownerId,
+                storeIds: group ? group.stores.map((x) => x.id) : null,
+                from: data.range?.start ?? null,
+                to: data.range?.end ?? null,
+              }}
+              reportId={shareable?.id ?? null}
+              approved={shareable?.status === "approved" || shareable?.status === "sent"}
+              shared={shared}
+              sharedText={
+                shared && lastDone
+                  ? `Skickad ${when(lastDone.sentAt ?? lastDone.createdAt, viewer.organization.timezone)}.`
+                  : null
+              }
+              title={`${TYPE_LABEL[data.type]} ${shown}${storeName ? `, ${storeName}` : ""}`}
+              portal={data.storeHasPortal}
+            />
+          ) : null}
 
-        {view === "aktuell" ? (
-          <>
-            <section aria-labelledby="ny-rapport" className="v2-card">
-              <div className="v2-card-hd">
-                <h2 id="ny-rapport">{`${TYPE_LABEL[data.type]}, ${scope}.`}</h2>
-                <span className="rp-hd-note">
-                  {[
-                    preview?.type === "butik"
-                      ? `Ersättning ${sek(preview.report.compensation.totalOre)}.`
-                      : null,
-                    data.current
-                      ? `Senast ${when(data.current.generatedAt, viewer.organization.timezone)}.`
-                      : "Inget utkast ännu.",
-                  ]
-                    .filter(Boolean)
-                    .join(" ")}
-                </span>
-              </div>
-              <div className="v2-card-body flex flex-col gap-4">
-                {staleDay ? (
-                  <div role="status">
-                    <Notice
-                      tone="warning"
-                      title={`Data från Awish senast ${formatDate(dayDate(staleDay), { year: "auto" })}.`}
-                      action={
-                        data.canEdit ? (
-                          <ButtonLink href="/datakallor" size="sm" touch>
-                            Datakällor
-                          </ButtonLink>
-                        ) : null
-                      }
-                    >
-                      Senare order saknas.
-                    </Notice>
-                  </div>
-                ) : null}
-                <ReportBuilder
-                  key={builderKey}
-                  type={data.type}
-                  month={data.month}
-                  range={data.range}
-                  rangeProblem={data.rangeError}
-                  today={data.today}
-                  months={data.months.map((m) => ({ value: m, label: monthLabel(m) }))}
-                  stores={data.stores}
-                  storeId={data.storeId}
-                  owners={ownerReportChoices(master.owners ?? [], master.stores, data.stores)}
-                  canEdit={data.canEdit}
-                  canCreate={preview !== null}
-                  currentId={data.current?.id ?? null}
-                  overlap={bookkeepingOverlap({
-                    type: data.type,
-                    range: data.range,
-                    month: data.month,
-                    today: data.today,
-                    archive: data.archive,
-                  })}
-                />
-              </div>
-            </section>
-
-            {data.current ? (
-              <section aria-labelledby="granska" className="v2-card">
+          {view === "aktuell" ? (
+            <>
+              <section aria-labelledby="ny-rapport" className="v2-card">
                 <div className="v2-card-hd">
-                  <h2 id="granska">
-                    {data.current.status === "sent"
-                      ? "Rapporten är skickad."
-                      : data.current.legacy
-                        ? "Rapporten har den gamla mallen."
-                        : data.current.status === "approved"
-                          ? shareMode
-                            ? "Godkänd, redo att dela."
-                            : "Godkänd, redo att skicka."
-                          : data.currentStale
-                            ? "Utkastet är gammalt."
-                            : "Utkastet väntar på granskning."}
-                  </h2>
-                  {shareMode ? null : (
-                    <span className="rp-hd-note">{`${formatInt(data.eligible.length)} mottagare.`}</span>
-                  )}
+                  <h2 id="ny-rapport">{`${TYPE_LABEL[data.type]}, ${scope}.`}</h2>
+                  <span className="rp-hd-note">
+                    {[
+                      preview && headlineOreOf(preview) !== null
+                        ? `Ersättning ${sek(headlineOreOf(preview)!)}.`
+                        : null,
+                      data.current
+                        ? `Senast ${when(data.current.generatedAt, viewer.organization.timezone)}.`
+                        : "Inget utkast ännu.",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
+                  </span>
                 </div>
                 <div className="v2-card-body flex flex-col gap-4">
-                  <ServiceLines status={services} hideMail={shareMode} />
-                  <ReviewPanel
-                    key={data.current.id}
-                    report={data.current}
-                    stale={data.currentStale}
-                    recipients={data.eligible}
+                  {staleDay ? (
+                    <div role="status">
+                      <Notice
+                        tone="warning"
+                        title={`Data från Awish senast ${formatDate(dayDate(staleDay), { year: "auto" })}.`}
+                        action={
+                          data.canEdit ? (
+                            <ButtonLink href="/datakallor" size="sm" touch>
+                              Datakällor
+                            </ButtonLink>
+                          ) : null
+                        }
+                      >
+                        Senare order saknas.
+                      </Notice>
+                    </div>
+                  ) : null}
+                  <ReportBuilder
+                    key={builderKey}
+                    type={data.type}
+                    month={data.month}
+                    range={data.range}
+                    rangeProblem={data.rangeError}
+                    today={data.today}
+                    months={data.months.map((m) => ({ value: m, label: monthLabel(m) }))}
+                    stores={data.stores}
+                    storeId={data.storeId}
+                    owners={ownerReportChoices(master.owners ?? [], master.stores, data.stores)}
+                    groups={data.groups}
+                    ownerId={data.ownerId}
                     canEdit={data.canEdit}
-                    mailConfigured={services.mail.kind === "resend" && services.mail.configured}
-                    shareMode={shareMode}
-                    timeZone={viewer.organization.timezone}
+                    canCreate={preview !== null}
+                    currentId={data.current?.id ?? null}
+                    overlap={bookkeepingOverlap({
+                      type: data.type,
+                      range: data.range,
+                      month: data.month,
+                      today: data.today,
+                      archive: data.archive,
+                    })}
                   />
                 </div>
               </section>
-            ) : null}
 
-            <section aria-labelledby="forhandsvisning" className="v2-card">
-              <div className="v2-card-hd">
-                <h2 id="forhandsvisning">
-                  {preview ? `Förhandsvisning, ${shown}.` : "Ingen förhandsvisning."}
-                </h2>
-              </div>
-              {preview ? (
-                <div className="rp-preview">
-                  <ReportView snapshot={preview} layout="spread" level="embedded" />
+              {data.current ? (
+                <section aria-labelledby="granska" className="v2-card">
+                  <div className="v2-card-hd">
+                    <h2 id="granska">
+                      {data.current.status === "sent"
+                        ? "Rapporten är skickad."
+                        : data.current.legacy
+                          ? "Rapporten har den gamla mallen."
+                          : data.current.status === "approved"
+                            ? shareMode
+                              ? "Godkänd, redo att dela."
+                              : "Godkänd, redo att skicka."
+                            : data.currentStale
+                              ? "Utkastet är gammalt."
+                              : "Utkastet väntar på granskning."}
+                    </h2>
+                    {shareMode ? null : (
+                      <span className="rp-hd-note">{`${formatInt(data.eligible.length)} mottagare.`}</span>
+                    )}
+                  </div>
+                  <div className="v2-card-body flex flex-col gap-4">
+                    <ServiceLines status={services} hideMail={shareMode} />
+                    <ReviewPanel
+                      key={data.current.id}
+                      report={data.current}
+                      stale={data.currentStale}
+                      recipients={data.eligible}
+                      canEdit={data.canEdit}
+                      mailConfigured={services.mail.kind === "resend" && services.mail.configured}
+                      shareMode={shareMode}
+                      timeZone={viewer.organization.timezone}
+                    />
+                  </div>
+                </section>
+              ) : null}
+
+              <section aria-labelledby="forhandsvisning" className="v2-card">
+                <div className="v2-card-hd">
+                  <h2 id="forhandsvisning">
+                    {preview ? `Förhandsvisning, ${shown}.` : "Ingen förhandsvisning."}
+                  </h2>
                 </div>
-              ) : (
-                <Empty
-                  title={data.previewError ?? "Inget underlag för valet."}
-                  action={
-                    data.previewError?.startsWith(MISSING_PRICES_MESSAGE) ? (
-                      <ButtonLink href="/inkopspriser?saknar=pris" variant="act" touch>
-                        Lägg in inköpspriser
-                      </ButtonLink>
-                    ) : (
-                      <ButtonLink href="#ny-rapport" touch>
-                        Välj en annan månad
-                      </ButtonLink>
-                    )
-                  }
-                />
-              )}
+                {preview ? (
+                  <div className="rp-preview">
+                    <ReportView snapshot={preview} layout="spread" level="embedded" />
+                  </div>
+                ) : (
+                  <Empty
+                    title={data.previewError ?? "Inget underlag för valet."}
+                    action={
+                      data.previewError?.startsWith(MISSING_PRICES_MESSAGE) ? (
+                        <ButtonLink href="/inkopspriser?saknar=pris" variant="act" touch>
+                          Lägg in inköpspriser
+                        </ButtonLink>
+                      ) : (
+                        <ButtonLink href="#ny-rapport" touch>
+                          Välj en annan månad
+                        </ButtonLink>
+                      )
+                    }
+                  />
+                )}
+              </section>
+            </>
+          ) : null}
+
+          {view === "arkiv" ? (
+            <section aria-labelledby="arkiv" className="v2-card">
+              <div className="v2-card-hd">
+                <h2 id="arkiv">
+                  {`${formatInt(data.archive.length)} ${data.archive.length === 1 ? "rapport" : "rapporter"}.`}
+                </h2>
+                {data.archive.length === 0 ? null : (
+                  <span className="rp-hd-note">
+                    {`${formatInt(sentAll)} ${sentAll === 1 ? "skickad" : "skickade"}, ${formatInt(draftAll)} utkast.`}
+                  </span>
+                )}
+              </div>
+              <div className="rp-table">
+                <ArchiveTable rows={data.archive} timeZone={viewer.organization.timezone} />
+              </div>
             </section>
-          </>
-        ) : null}
+          ) : null}
 
-        {view === "arkiv" ? (
-          <section aria-labelledby="arkiv" className="v2-card">
-            <div className="v2-card-hd">
-              <h2 id="arkiv">
-                {`${formatInt(data.archive.length)} ${data.archive.length === 1 ? "rapport" : "rapporter"}.`}
-              </h2>
-              {data.archive.length === 0 ? null : (
-                <span className="rp-hd-note">
-                  {`${formatInt(sentAll)} ${sentAll === 1 ? "skickad" : "skickade"}, ${formatInt(draftAll)} utkast.`}
-                </span>
-              )}
-            </div>
-            <div className="rp-table">
-              <ArchiveTable rows={data.archive} timeZone={viewer.organization.timezone} />
-            </div>
-          </section>
-        ) : null}
-
-        {view === "mottagare" ? (
-          <section aria-labelledby="mottagare" className="v2-card">
-            <div className="v2-card-hd">
-              <h2 id="mottagare">{`${formatInt(activeRecipients)} aktiva mottagare.`}</h2>
-              {data.ownersConfigured ? null : (
-                <span className="rp-hd-note">Ägarandelar saknas för delägarrapporten.</span>
-              )}
-            </div>
-            <div className="v2-card-body">
-              <RecipientsPanel
-                recipients={data.recipients}
-                stores={data.allStores}
-                canEdit={data.canEdit}
-                expected={data.expected.map((e) => ({
-                  id: e.recipient.id,
-                  delivered: e.delivered,
-                }))}
-              />
-            </div>
-          </section>
-        ) : null}
-      </div>
+          {view === "mottagare" ? (
+            <section aria-labelledby="mottagare" className="v2-card">
+              <div className="v2-card-hd">
+                <h2 id="mottagare">{`${formatInt(activeRecipients)} aktiva mottagare.`}</h2>
+                {data.ownersConfigured ? null : (
+                  <span className="rp-hd-note">Ägarandelar saknas för delägarrapporten.</span>
+                )}
+              </div>
+              <div className="v2-card-body">
+                <RecipientsPanel
+                  recipients={data.recipients}
+                  stores={data.allStores}
+                  canEdit={data.canEdit}
+                  expected={data.expected.map((e) => ({
+                    id: e.recipient.id,
+                    delivered: e.delivered,
+                  }))}
+                />
+              </div>
+            </section>
+          ) : null}
+        </div>
+      </RangeDraftProvider>
     </V2Page>
   );
 }

@@ -6,7 +6,7 @@
 
 import "server-only";
 
-import { eq, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 
 import * as s from "@/db/schema";
 import { addMonths, monthEnd, monthOf, monthStart, type IsoMonth, type Period } from "@/domain";
@@ -47,6 +47,15 @@ export interface ReportsPageParams {
   /** Eget datum: ?fran=ÅÅÅÅ-MM-DD&till=ÅÅÅÅ-MM-DD. */
   readonly fran?: string | null;
   readonly till?: string | null;
+  /** Butiksägaren (samlad butiksrapport): ?agare=<id>. */
+  readonly agare?: string | null;
+}
+
+/** En butiksägare med de butiker som hade en automat under perioden. */
+export interface GroupChoice {
+  readonly id: string;
+  readonly name: string;
+  readonly stores: readonly StoreChoice[];
 }
 
 export interface StoreChoice {
@@ -76,6 +85,9 @@ export interface ReportsPageData {
   readonly stores: readonly StoreChoice[];
   readonly allStores: readonly StoreChoice[];
   readonly storeId: string | null;
+  /** Samlad butiksrapport: butiksägarna med butiker i perioden, och den valda. */
+  readonly groups: readonly GroupChoice[];
+  readonly ownerId: string | null;
   readonly preview: ReportSnapshot | null;
   readonly previewError: string | null;
   /** Senaste sparade versionen för valet (typ, månad, butik). */
@@ -161,15 +173,56 @@ export async function loadReportsPage(
       ? (stores.find((x) => x.id === wantedStore)?.id ?? stores[0]?.id ?? null)
       : null;
 
+  // Samlad butiksrapport: butiksägarna med minst en butik som hade en automat i perioden.
+  const groups: GroupChoice[] =
+    type === "samlad"
+      ? await withUserDbFor(viewer.user, async (tx) => {
+          const owners = await tx
+            .select({ id: s.storeOwners.id, name: s.storeOwners.legalName })
+            .from(s.storeOwners)
+            .where(and(eq(s.storeOwners.organizationId, orgId), isNull(s.storeOwners.archivedAt)))
+            .orderBy(asc(s.storeOwners.legalName), asc(s.storeOwners.id));
+          const owned = await tx
+            .select({ id: s.stores.id, ownerId: s.stores.ownerId })
+            .from(s.stores)
+            .where(and(eq(s.stores.organizationId, orgId), isNull(s.stores.archivedAt)));
+          return owners
+            .map((o) => ({
+              id: o.id,
+              name: o.name,
+              stores: stores.filter((x) => owned.some((r) => r.id === x.id && r.ownerId === o.id)),
+            }))
+            .filter((o) => o.stores.length > 0);
+        })
+      : [];
+  const group =
+    type === "samlad" ? (groups.find((g) => g.id === params.agare) ?? groups[0] ?? null) : null;
+  const ownerId = group?.id ?? null;
+
   let preview: ReportSnapshot | null = null;
   let previewError: string | null = null;
   if (type === "butik" && !storeId) {
     previewError = range
       ? "Ingen butik hade en automat under perioden."
       : "Ingen butik hade en automat under månaden.";
+  } else if (type === "samlad" && !group) {
+    previewError = range
+      ? "Ingen butiksägare hade en butik med automat under perioden."
+      : "Ingen butiksägare hade en butik med automat under månaden.";
   } else {
     try {
-      preview = await previewReportFor(viewer, { type, month, period: range, storeId }, now);
+      preview = await previewReportFor(
+        viewer,
+        {
+          type,
+          month,
+          period: range,
+          storeId,
+          ownerId,
+          storeIds: group ? group.stores.map((x) => x.id) : null,
+        },
+        now,
+      );
     } catch (error) {
       if (!(error instanceof ReportError)) throw error;
       previewError = error.message;
@@ -184,6 +237,7 @@ export async function loadReportsPage(
         r.period.start === period.start &&
         r.period.end === period.end &&
         (type !== "butik" || r.storeId === storeId) &&
+        (type !== "samlad" || r.ownerId === ownerId) &&
         r.status !== "superseded",
     ) ?? null;
 
@@ -199,6 +253,8 @@ export async function loadReportsPage(
   const expected: ExpectedDelivery[] = [];
   for (const r of base.recipients) {
     if (!r.active) continue;
+    // Butiksägarens bolag får den samlade rapporten när en sådan görs; den förväntas inte.
+    if (r.kind === "store_group") continue;
     if (r.kind === "store" && (!r.storeId || !monthIds.includes(r.storeId))) continue;
     const t = TYPE_BY_RECIPIENT_KIND[r.kind];
     const delivered = archive.some(
@@ -243,6 +299,8 @@ export async function loadReportsPage(
     stores,
     allStores: base.stores.filter((x) => !x.archived).map((x) => ({ id: x.id, name: x.name })),
     storeId,
+    groups,
+    ownerId,
     preview,
     previewError,
     current,

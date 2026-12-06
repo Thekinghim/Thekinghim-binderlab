@@ -33,6 +33,7 @@ import {
   type LedgerAccount,
   type PartnerOwner,
   type ReportSources,
+  type GroupCompany,
   type StoreBasis,
 } from "@/reports";
 import { readCompanyDetails, readReportBasisSettings } from "@/server/contracts/operator";
@@ -70,6 +71,13 @@ export interface LoadArgs {
   /** Eget datum (börjar i `month`). Saknas = hela månaden. */
   readonly period?: Period | null;
   readonly storeId?: string | null;
+  /** Butiksägaren (samlad butiksrapport). */
+  readonly ownerId?: string | null;
+  /**
+   * Butikerna i den samlade rapporten. Bara ägarens butiker som hade en automat i perioden
+   * tas med; utelämnad = alla sådana.
+   */
+  readonly storeIds?: readonly string[] | null;
   readonly greeting?: string | null;
   readonly comment?: string | null;
   /** Nu (ISO 8601). */
@@ -630,45 +638,62 @@ export async function loadSnapshotInput(tx: Tx, args: LoadArgs): Promise<Snapsho
     ordersWithoutTitle,
   };
 
+  // Det butiksrapporten behöver utöver det gemensamma: service, valet "Visa detaljer" och
+  // underlaget för bokföringen. Samma för en butik i den samlade rapporten.
+  const forStore = async (storeId: string, greeting: string | null): Promise<SnapshotInput> => {
+    const onDay = (machineId: string | null, date: IsoDate) =>
+      machineId !== null &&
+      placements.some(
+        (p) =>
+          p.machineId === machineId &&
+          p.storeId === storeId &&
+          p.from <= date &&
+          (p.to === null || p.to >= date),
+      );
+    const storeOrders = orders.filter(inPeriod);
+    const busy = busiestWindow(
+      storeOrders
+        .filter((o) => onDay(o.machineId, o.businessDate))
+        .flatMap((o) => (o.orderedAt ? [o.orderedAt] : [])),
+      organization.timeZone,
+    );
+    const refills = refillSummary(await queryStoreRefillDates(tx, orgId, storeId, period));
+    const storeService: StoreService = {
+      refills,
+      busiest: busy.text,
+      busiestOrders: busy.orders,
+    };
+    // Butikens val "Visa detaljer i rapporten", läst nu och sparat i ögonblicksbilden.
+    const [setting] = await tx
+      .select({ details: s.stores.reportDetails })
+      .from(s.stores)
+      .where(and(eq(s.stores.organizationId, orgId), eq(s.stores.id, storeId)));
+    return {
+      ...input,
+      type: "butik",
+      storeId,
+      greeting,
+      storeService,
+      storeDetails: setting?.details === true,
+      storeBasis: await queryStoreBasis(tx, organization, storeId, period),
+    };
+  };
+
   switch (args.type) {
     case "butik": {
       if (!args.storeId) return { ...input, storeId: null };
-      const storeId = args.storeId;
-      const onDay = (machineId: string | null, date: IsoDate) =>
-        machineId !== null &&
-        placements.some(
-          (p) =>
-            p.machineId === machineId &&
-            p.storeId === storeId &&
-            p.from <= date &&
-            (p.to === null || p.to >= date),
-        );
-      const storeOrders = orders.filter(inPeriod);
-      const busy = busiestWindow(
-        storeOrders
-          .filter((o) => onDay(o.machineId, o.businessDate))
-          .flatMap((o) => (o.orderedAt ? [o.orderedAt] : [])),
-        organization.timeZone,
-      );
-      const refills = refillSummary(await queryStoreRefillDates(tx, orgId, storeId, period));
-      const storeService: StoreService = {
-        refills,
-        busiest: busy.text,
-        busiestOrders: busy.orders,
-      };
-      // Butikens val "Visa detaljer i rapporten", läst nu och sparat i ögonblicksbilden.
-      const [setting] = await tx
-        .select({ details: s.stores.reportDetails })
-        .from(s.stores)
-        .where(and(eq(s.stores.organizationId, orgId), eq(s.stores.id, storeId)));
-      return {
-        ...input,
-        storeId,
-        greeting: args.greeting ?? null,
-        storeService,
-        storeDetails: setting?.details === true,
-        storeBasis: await queryStoreBasis(tx, organization, storeId, period),
-      };
+      return forStore(args.storeId, args.greeting ?? null);
+    }
+    case "samlad": {
+      if (!args.ownerId) return input;
+      const group = await queryStoreGroup(tx, orgId, args.ownerId);
+      if (!group) return input;
+      const placed = new Set(storesPlacedIn(placements, period));
+      const wanted = args.storeIds ? new Set(args.storeIds) : null;
+      const ids = group.storeIds.filter((id) => placed.has(id) && (!wanted || wanted.has(id)));
+      const groupStores: SnapshotInput[] = [];
+      for (const id of ids) groupStores.push(await forStore(id, null));
+      return { ...input, greeting: args.greeting ?? null, company: group.company, groupStores };
     }
     case "bokforing": {
       const ledgerAccounts = await queryLedgerAccounts(tx, orgId);
@@ -695,6 +720,60 @@ export async function loadSnapshotInput(tx: Tx, args: LoadArgs): Promise<Snapsho
       return { ...input, owners, stockEvents, comment: args.comment ?? null };
     }
   }
+}
+
+/**
+ * Butiksägaren som bolag (mottagaren av den samlade rapporten) och dess aktiva butiker i
+ * namnordning. Läst som användaren (RLS). null = ingen sådan ägare i organisationen.
+ */
+export async function queryStoreGroup(
+  tx: Tx,
+  orgId: string,
+  ownerId: string,
+): Promise<{ company: GroupCompany; storeIds: string[] } | null> {
+  const [row] = await tx
+    .select({
+      id: s.storeOwners.id,
+      legalName: s.storeOwners.legalName,
+      orgNumber: s.storeOwners.orgNumber,
+      vatNumber: s.storeOwners.vatNumber,
+      streetAddress: s.storeOwners.streetAddress,
+      postalCode: s.storeOwners.postalCode,
+      city: s.storeOwners.city,
+      contactName: s.storeOwners.contactName,
+      email: s.storeOwners.email,
+      invoiceEmail: s.storeOwners.invoiceEmail,
+    })
+    .from(s.storeOwners)
+    .where(and(eq(s.storeOwners.organizationId, orgId), eq(s.storeOwners.id, ownerId)));
+  if (!row) return null;
+  const stores = await tx
+    .select({ id: s.stores.id })
+    .from(s.stores)
+    .where(
+      and(
+        eq(s.stores.organizationId, orgId),
+        eq(s.stores.ownerId, ownerId),
+        isNull(s.stores.archivedAt),
+      ),
+    )
+    .orderBy(asc(s.stores.name), asc(s.stores.id));
+  const clean = (v: string | null) => (v && v.trim() ? v.trim() : null);
+  const place = [clean(row.postalCode), clean(row.city)].filter(Boolean).join(" ");
+  const address = [clean(row.streetAddress), place || null].filter(Boolean).join(", ") || null;
+  return {
+    company: {
+      id: row.id,
+      name: row.legalName.trim(),
+      orgNumber: row.orgNumber,
+      vatNumber: clean(row.vatNumber),
+      address,
+      contactName: clean(row.contactName),
+      email: clean(row.email),
+      invoiceEmail: clean(row.invoiceEmail),
+    },
+    storeIds: stores.map((x) => x.id),
+  };
 }
 
 /** Butiker som hade en automat placerad någon dag under månaden. */

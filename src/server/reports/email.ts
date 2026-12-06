@@ -49,6 +49,7 @@ import type { Period as DatePeriod } from "@/lib/period";
 import { TYPE_LABEL } from "./kinds";
 import type {
   AccountantSnapshot,
+  GroupSnapshot,
   PartnerSnapshot,
   ReportSnapshot,
   StoreSnapshot,
@@ -93,7 +94,12 @@ export function reportSubject(snapshot: ReportSnapshot): string {
   const month = isWholeMonth(snapshot.period)
     ? formatMonth(localDate(snapshot.period.start), { year: "always" })
     : periodText(snapshot.period);
-  const who = snapshot.type === "butik" ? snapshot.store.name : snapshot.organization.name;
+  const who =
+    snapshot.type === "butik"
+      ? snapshot.store.name
+      : snapshot.type === "samlad"
+        ? snapshot.company.name
+        : snapshot.organization.name;
   return `${TYPE_LABEL[snapshot.type]} ${month} · ${who}`;
 }
 
@@ -291,6 +297,96 @@ function storeEmail(s: StoreSnapshot, ctx: EmailContext): ReportEmailProps {
   };
 }
 
+/**
+ * Den samlade butiksrapporten till butiksägarens bolag: samma mejl som butiksmejlet, med
+ * summorna för alla butiker, en rad per butik och det gemensamma fakturablocket. Länken går
+ * till butiksportalen (där varje butik ser sina egna rapporter); hela rapporten är bifogad.
+ */
+function groupEmail(s: GroupSnapshot, ctx: EmailContext): ReportEmailProps {
+  const r = s.report;
+  const first = s.stores[0]?.report;
+  const basisData = first ? asStoreBasis(first.basis) : null;
+  const rev2 = isRev2(basisData);
+  const machines = s.stores.reduce((n, x) => n + x.report.machines.length, 0);
+  const kpis: EmailKpi[] = [
+    { label: "Försäljning", value: kr(r.totals.revenueOre), unit: "kr" },
+    { label: "Sålda pack", value: r.totals.orders, unit: "count" },
+    {
+      label: r.exVat ? "Er ersättning exkl. moms" : "Er ersättning",
+      value: kr(r.totals.compensationOre),
+      unit: "kr",
+      decimals: 2,
+      note: r.stores.length === 1 ? "1 butik" : `${formatInt(r.stores.length)} butiker`,
+    },
+  ];
+  const rows: EmailMachineRow[] = r.stores.map((x) => ({
+    id: x.name,
+    name: x.name,
+    revenue: kr(x.revenueOre),
+    packs: x.orders,
+  }));
+  const company = [
+    r.company.name,
+    `Org.nr ${r.company.orgNumber}`,
+    ...(r.company.address ? [r.company.address] : []),
+    ...(r.company.vatNumber ? [`Momsreg.nr ${r.company.vatNumber}`] : []),
+  ].join(", ");
+  const basis: StoreBasisBlock | undefined = basisData
+    ? {
+        payer: payerLines(basisData, machines),
+        ...(rev2 ? { payerText: payerText(basisData, machines) } : {}),
+        recipient: company,
+        calculation: [
+          ...r.stores.map((x) => ({ label: x.name, amount: kr(x.compensationOre) })),
+          { label: totalLabel(basisData), amount: kr(r.totals.compensationOre), total: true },
+        ],
+        amounts: r.invoice.rows.map((row) => ({
+          label: row.label,
+          amount: kr(row.amountOre),
+          ...(row.strong ? { total: true } : {}),
+        })),
+        ...(r.invoice.empty ? { empty: r.invoice.empty } : {}),
+        notes: [...r.invoice.notes],
+      }
+    : undefined;
+  const legal = rev2 && basisData.payer.legal;
+  const sender = legal
+    ? {
+        name: basisData.payer.name,
+        address: basisData.payer.address ?? ctx.sender?.address ?? "–",
+        email: ctx.sender?.email ?? DEFAULT_SENDER.email,
+      }
+    : ctx.sender;
+  const what = isWholeMonth(s.period)
+    ? "månadens försäljning"
+    : `försäljningen ${periodText(s.period)}`;
+  return {
+    ...base(s, { ...ctx, sender }),
+    reportUrl: portalUrlFor(ctx.reportUrl),
+    recipientKind: "butik",
+    intro:
+      ctx.followText?.trim() ||
+      (s.greeting ??
+        `Här är ${what} i era ${r.stores.length === 1 ? "butik" : `${formatInt(r.stores.length)} butiker`} och er ersättning, i en rapport. Uträkningen per butik står i den bifogade rapporten.`),
+    kpis,
+    rows,
+    details: {
+      siteName: r.company.name,
+      availability: MISSING_NUMBER,
+      incidents: [],
+      busiest: "–",
+      refills: { count: 0, last: MISSING_DATE },
+      nextVisit: MISSING_DATE,
+      contact: {
+        name: ctx.contact?.name ?? ctx.sender?.name ?? "Binderlab",
+        phone: ctx.contact?.phone ?? "–",
+      },
+      ...(legal ? { party: payerName(basisData) } : {}),
+      ...(basis ? { basis } : {}),
+    },
+  };
+}
+
 /** Verifikationsnummer per konto ("A1–A19"), om SIE-exporten går att skapa. */
 function verificationsByAccount(s: AccountantSnapshot): Map<string, string> {
   const out = new Map<string, string>();
@@ -466,5 +562,7 @@ export function reportEmailProps(snapshot: ReportSnapshot, ctx: EmailContext): R
       return accountantEmail(snapshot, ctx);
     case "delagare":
       return partnerEmail(snapshot, ctx);
+    case "samlad":
+      return groupEmail(snapshot, ctx);
   }
 }

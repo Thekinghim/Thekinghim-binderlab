@@ -79,7 +79,9 @@ import {
   requestOf,
   sameReport,
   withStoreDetails,
+  ownerIdOf,
   storeIdOf,
+  type GroupSnapshot,
   type ReportSnapshot,
 } from "./snapshot";
 import { loadSnapshotInput, storesPlacedIn } from "./sources";
@@ -124,6 +126,8 @@ export interface RecipientRow {
   readonly email: string;
   readonly kind: RecipientDbKind;
   readonly storeId: string | null;
+  /** Butiksägaren som en mottagare av den samlade rapporten (store_group) hör till. */
+  readonly storeOwnerId: string | null;
   readonly active: boolean;
 }
 
@@ -150,6 +154,9 @@ export interface ArchiveRow {
   readonly custom: boolean;
   readonly storeId: string | null;
   readonly storeName: string | null;
+  /** Butiksägaren som en samlad butiksrapport gäller (och dess namn); annars null. */
+  readonly ownerId: string | null;
+  readonly ownerName: string | null;
   readonly generatedAt: string;
   readonly generatedBy: string | null;
   readonly calcVersion: string;
@@ -200,6 +207,7 @@ export async function listRecipientsTx(tx: Tx, orgId: string): Promise<Recipient
       email: s.reportRecipients.email,
       kind: s.reportRecipients.kind,
       storeId: s.reportRecipients.storeId,
+      storeOwnerId: s.reportRecipients.storeOwnerId,
       active: s.reportRecipients.active,
     })
     .from(s.reportRecipients)
@@ -229,6 +237,7 @@ async function archiveTx(tx: Tx, orgId: string, limit: number, ids?: string[]) {
       periodStart: s.reports.periodStart,
       periodEnd: s.reports.periodEnd,
       storeId: s.reports.storeId,
+      ownerId: s.reports.storeOwnerId,
       storagePath: s.reports.storagePath,
       generatedAt: s.reports.generatedAt,
       generatedBy: s.reports.generatedBy,
@@ -240,7 +249,7 @@ async function archiveTx(tx: Tx, orgId: string, limit: number, ids?: string[]) {
     .orderBy(desc(s.reports.periodStart), desc(s.reports.generatedAt))
     .limit(limit);
   const reportIds = reports.map((r) => r.id);
-  const [approvals, deliveries, stores, names, files] = await Promise.all([
+  const [approvals, deliveries, stores, names, files, owners] = await Promise.all([
     reportIds.length
       ? tx
           .select({
@@ -295,8 +304,14 @@ async function archiveTx(tx: Tx, orgId: string, limit: number, ids?: string[]) {
             ),
           )
       : Promise.resolve([]),
+    reports.some((r) => r.ownerId)
+      ? tx
+          .select({ id: s.storeOwners.id, name: s.storeOwners.legalName })
+          .from(s.storeOwners)
+          .where(eq(s.storeOwners.organizationId, orgId))
+      : Promise.resolve([]),
   ]);
-  return { reports, approvals, deliveries, stores, names, files };
+  return { reports, approvals, deliveries, stores, names, files, owners };
 }
 
 /** Har rapporten gått iväg? Minst ett genomfört utskick (också "Ja, skickad"). */
@@ -322,6 +337,7 @@ function toArchive(data: Awaited<ReturnType<typeof archiveTx>>, all: boolean) {
     deliveriesBy.set(d.reportId, list);
   }
   const storeName = new Map(data.stores.map((x) => [x.id, x.name]));
+  const ownerName = new Map(data.owners.map((x) => [x.id, x.name]));
   const withPdf = new Set(data.files.map((f) => f.reportId));
   const valid = data.reports.filter((r) => isReportDbKind(r.kind));
   const statuses = reportStatuses(
@@ -331,6 +347,7 @@ function toArchive(data: Awaited<ReturnType<typeof archiveTx>>, all: boolean) {
       periodStart: r.periodStart,
       periodEnd: r.periodEnd,
       storeId: r.storeId,
+      ownerId: r.ownerId,
       generatedAt: r.generatedAt.toISOString(),
       approved: approval.has(r.id),
       deliveries: deliveriesBy.get(r.id) ?? [],
@@ -370,6 +387,8 @@ function toArchive(data: Awaited<ReturnType<typeof archiveTx>>, all: boolean) {
       custom: !isWholeMonth({ start: r.periodStart, end: r.periodEnd }),
       storeId: r.storeId,
       storeName: r.storeId ? (storeName.get(r.storeId) ?? null) : null,
+      ownerId: r.ownerId,
+      ownerName: r.ownerId ? (ownerName.get(r.ownerId) ?? null) : null,
       generatedAt: r.generatedAt.toISOString(),
       generatedBy: r.generatedBy ? (data.names.get(r.generatedBy) ?? null) : null,
       calcVersion: r.calcVersion,
@@ -417,6 +436,7 @@ async function getReportTx(tx: Tx, orgId: string, id: string): Promise<ReportDet
       periodStart: s.reports.periodStart,
       periodEnd: s.reports.periodEnd,
       storeId: s.reports.storeId,
+      ownerId: s.reports.storeOwnerId,
     })
     .from(s.reports)
     .where(and(eq(s.reports.organizationId, orgId), eq(s.reports.id, id)));
@@ -440,7 +460,9 @@ async function getReportTx(tx: Tx, orgId: string, id: string): Promise<ReportDet
     1000,
     siblings.map((x) => x.id),
   );
-  const rows = toArchive(data, false).filter((r) => r.storeId === h.storeId);
+  const rows = toArchive(data, false).filter(
+    (r) => r.storeId === h.storeId && r.ownerId === h.ownerId,
+  );
   const row = rows.find((r) => r.id === id);
   if (!row) throw new ReportError("Rapporten finns inte.");
   // Butiksrapporten: en rapport från före valet "Visa detaljer" visas kort, om den inte
@@ -464,6 +486,13 @@ export interface ReportRequest {
    */
   readonly period?: Period | null;
   readonly storeId?: string | null;
+  /** Butiksägaren (samlad butiksrapport). */
+  readonly ownerId?: string | null;
+  /**
+   * Butikerna i den samlade rapporten (de som visades). Bara ägarens butiker med en automat
+   * i perioden tas med; utelämnad = alla sådana.
+   */
+  readonly storeIds?: readonly string[] | null;
   readonly greeting?: string | null;
   readonly comment?: string | null;
 }
@@ -530,16 +559,29 @@ async function snapshotTx(
       );
     }
   }
+  if (req.type === "samlad" && !req.ownerId) throw new ReportError("Välj en butiksägare.");
   const input = await loadSnapshotInput(tx, {
     organizationId: orgId,
     type: req.type,
     month: req.month,
     period: custom,
     storeId: req.storeId ?? null,
+    ownerId: req.type === "samlad" ? (req.ownerId ?? null) : null,
+    storeIds: req.type === "samlad" ? (req.storeIds ?? null) : null,
     greeting: req.greeting ?? null,
     comment: req.comment ?? null,
     now: now.toISOString(),
   });
+  if (req.type === "samlad") {
+    if (!input.company) throw new ReportError("Butiksägaren finns inte.");
+    if ((input.groupStores ?? []).length === 0) {
+      throw new ReportError(
+        custom
+          ? "Ingen av butiksägarens butiker hade en automat under perioden."
+          : "Ingen av butiksägarens butiker hade en automat under månaden.",
+      );
+    }
+  }
   try {
     return buildSnapshot(input);
   } catch (error) {
@@ -569,7 +611,11 @@ export async function createReportFor(
   const id = await as(viewer, EDIT_ROLES, async (tx) => {
     const orgId = viewer.organization.id;
     const snapshot = await snapshotTx(tx, orgId, viewer.organization.timezone, req, now);
-    return insertReportTx(tx, orgId, snapshot, viewer.user.userId);
+    const id = await insertReportTx(tx, orgId, snapshot, viewer.user.userId);
+    // Den samlade rapporten går till butiksägarens bolag: kontaktens e-post och e-posten
+    // för fakturor (Butiker → Butiksägare) blir mottagare, om de inte redan är det.
+    if (snapshot.type === "samlad") await ensureGroupRecipientsTx(tx, orgId, snapshot);
+    return id;
   });
   // Ett utkast för hand kan fylla det som det schemalagda jobbet missade: då stängs
   // månadens larm (report_drafts:<månad>). Kastar aldrig.
@@ -597,6 +643,7 @@ export async function insertReportTx(
       periodStart: snapshot.period.start,
       periodEnd: snapshot.period.end,
       storeId: storeIdOf(snapshot),
+      storeOwnerId: ownerIdOf(snapshot),
       generatedBy,
       generatedAt: new Date(snapshot.generatedAt),
       dataSnapshot: snapshot as unknown as Record<string, unknown>,
@@ -604,6 +651,47 @@ export async function insertReportTx(
     })
     .returning({ id: s.reports.id });
   return row!.id;
+}
+
+/**
+ * Mottagarna av den samlade rapporten: butiksägarens kontakt (e-post) och e-posten för
+ * fakturor, när de finns och inte redan är mottagare för ägaren. En pausad mottagare
+ * förblir pausad. Skrivs som användaren (RLS: ägare och admin).
+ */
+async function ensureGroupRecipientsTx(tx: Tx, orgId: string, snapshot: GroupSnapshot) {
+  const c = snapshot.report.company;
+  const wanted = [
+    c.email ? { name: c.contactName ?? c.name, email: c.email } : null,
+    c.invoiceEmail ? { name: `${c.name}, fakturor`, email: c.invoiceEmail } : null,
+  ].filter((x): x is { name: string; email: string } => x !== null);
+  if (wanted.length === 0) return;
+  // Två samtidiga utkast (dubbeltryck, två personer) får inte ge dubbla mottagare: då skulle
+  // bolaget få mejlet två gånger. Låset gäller transaktionen.
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtext(${`report-group-recipients:${orgId}:${c.id}`}))`,
+  );
+  const existing = await tx
+    .select({ email: s.reportRecipients.email })
+    .from(s.reportRecipients)
+    .where(
+      and(
+        eq(s.reportRecipients.organizationId, orgId),
+        eq(s.reportRecipients.kind, "store_group"),
+        eq(s.reportRecipients.storeOwnerId, c.id),
+      ),
+    );
+  const have = new Set(existing.map((r) => String(r.email).toLowerCase()));
+  for (const w of wanted) {
+    if (have.has(w.email.toLowerCase())) continue;
+    have.add(w.email.toLowerCase());
+    await tx.insert(s.reportRecipients).values({
+      organizationId: orgId,
+      name: w.name.slice(0, 200),
+      email: w.email,
+      kind: "store_group",
+      storeOwnerId: c.id,
+    });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -831,7 +919,10 @@ export function eligibleRecipients(
   const kind = RECIPIENT_KIND[snapshot.type];
   return recipients.filter(
     (r) =>
-      r.active && r.kind === kind && (snapshot.type !== "butik" || r.storeId === snapshot.store.id),
+      r.active &&
+      r.kind === kind &&
+      (snapshot.type !== "butik" || r.storeId === snapshot.store.id) &&
+      (snapshot.type !== "samlad" || r.storeOwnerId === snapshot.company.id),
   );
 }
 
@@ -876,7 +967,7 @@ export async function sendReportFor(
   const monitored = {
     organizationId: orgId,
     reportId: report.id,
-    label: `${TYPE_LABEL[report.type].toLocaleLowerCase("sv-SE")} ${report.custom ? periodText(report.period) : monthText(report.month)}${report.storeName ? ` · ${report.storeName}` : ""}`,
+    label: `${TYPE_LABEL[report.type].toLocaleLowerCase("sv-SE")} ${report.custom ? periodText(report.period) : monthText(report.month)}${report.storeName ? ` · ${report.storeName}` : report.ownerName ? ` · ${report.ownerName}` : ""}`,
     month: report.month,
   };
   const followText = req.followText?.trim() || null;
@@ -913,7 +1004,7 @@ export async function sendReportFor(
     // Ämne och text räknas här ur samma props; HTML:en kommer från mallen (renderEmails).
     const html = rendered[r.id]?.html;
     const subject = buildSubject(props);
-    const text = cleanEmailText(renderReportText(props), report.snapshot.type);
+    const text = cleanEmailText(renderReportText(props), props.recipientKind);
     let status: DeliveryStatus = "sent";
     let providerMessageId: string | null = null;
     let error: string | null = null;

@@ -981,6 +981,7 @@ export async function queryReportDrafts(
       periodStart: s.reports.periodStart,
       periodEnd: s.reports.periodEnd,
       storeId: s.reports.storeId,
+      ownerId: s.reports.storeOwnerId,
       generatedAt: s.reports.generatedAt,
     })
     .from(s.reports)
@@ -1018,6 +1019,7 @@ export async function queryReportDrafts(
       periodStart: r.periodStart,
       periodEnd: r.periodEnd,
       storeId: r.storeId,
+      ownerId: r.ownerId,
       generatedAt: r.generatedAt.toISOString(),
       approved: approved.has(r.id),
       deliveries: deliveriesBy.get(r.id) ?? [],

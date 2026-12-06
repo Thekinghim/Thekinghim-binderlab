@@ -40,6 +40,7 @@ import type { StoreSnapshot } from "@/server/reports/snapshot";
 
 import {
   agreementLine,
+  agreementText,
   asStoreBasis,
   basisNotes,
   invoiceEmptyText,
@@ -379,12 +380,18 @@ export function StoreReportDocument({
   layout = "stack",
   level = "page",
   recipient,
+  invoice = true,
 }: {
   snapshot: StoreSnapshot;
   layout?: ReportLayout;
   level?: HeadingLevel;
   /** Mottagarens namn i sidhuvudet. Standard: butiken. */
   recipient?: string;
+  /**
+   * Fakturablocket och meningarna om betalningarna och momsen. Falskt i den samlade
+   * rapporten, som har ett gemensamt fakturablock för alla butiker (store-group-report.tsx).
+   */
+  invoice?: boolean;
 }) {
   const r = snapshot.report;
   const view = storeReportView(r);
@@ -465,9 +472,10 @@ export function StoreReportDocument({
   // Underlaget för butikens bokföring: vem som betalar, vem som får ersättningen, avtalet
   // och momsen. Sparat i rapporten när den räknades; en äldre rapport utan uppgifterna
   // visas som förut, utan blocket.
-  const vat = basisData ? invoiceRows(basisData, r) : [];
+  const vat = basisData && invoice ? invoiceRows(basisData, r) : [];
   // Ingen ersättning: blocket säger att inget ska faktureras (utgåva 2), i stället för att saknas.
-  const nothingToInvoice = basisData && vat.length === 0 ? invoiceEmptyText(basisData, r) : null;
+  const nothingToInvoice =
+    basisData && invoice && vat.length === 0 ? invoiceEmptyText(basisData, r) : null;
   const payee = basisData ? recipientParts(basisData, snapshot.store.name) : null;
   const basisFacts =
     basisData && payee ? (
@@ -554,7 +562,12 @@ export function StoreReportDocument({
           : "text-[11px] leading-[15px] text-muted"
       }
     >
-      {basisNotes(basisData, r, snapshot.store.name).join(" ")}
+      {(invoice
+        ? basisNotes(basisData, r, snapshot.store.name)
+        : [agreementText(basisData, snapshot.store.name, r.compensation)].filter(
+            (x): x is string => x !== null,
+          )
+      ).join(" ")}
     </p>
   ) : null;
   // Den korta rapporten med vinstdelning (den längsta uträkningen): underlaget står bredvid

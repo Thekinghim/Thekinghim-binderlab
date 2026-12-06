@@ -38,6 +38,7 @@ describe("eget datum: kontroll", () => {
     expect(allowsRange("butik")).toBe(true);
     expect(allowsRange("bokforing")).toBe(true);
     expect(allowsRange("delagare")).toBe(true);
+    expect(allowsRange("samlad")).toBe(true);
   });
 });
 

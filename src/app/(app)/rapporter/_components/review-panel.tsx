@@ -25,6 +25,7 @@ const FILES: Record<ArchiveRow["type"], { kind: string; label: string }[]> = {
     { kind: "sie", label: "SIE 4" },
   ],
   delagare: [{ kind: "pdf", label: "PDF" }],
+  samlad: [{ kind: "pdf", label: "PDF" }],
 };
 
 /** Bokföringsunderlagets SIE är ett underlag: bokhållaren importerar månadspaketet. */

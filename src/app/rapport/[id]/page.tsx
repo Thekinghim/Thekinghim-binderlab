@@ -62,9 +62,16 @@ export default async function ReportPrintPage({
   }
   const s = report.snapshot;
   const kinds = fileKindsOf(s);
-  const scope = s.type === "butik" ? s.store.name : periodLabel(s);
+  const scope =
+    s.type === "butik" ? s.store.name : s.type === "samlad" ? s.company.name : periodLabel(s);
   const range = isWholeMonth(s.period) ? "" : `&fran=${s.period.start}&till=${s.period.end}`;
-  const back = `/rapporter?manad=${s.month}&typ=${s.type}${s.type === "butik" ? `&butiken=${s.store.id}` : ""}${range}`;
+  const who =
+    s.type === "butik"
+      ? `&butiken=${s.store.id}`
+      : s.type === "samlad"
+        ? `&agare=${s.company.id}`
+        : "";
+  const back = `/rapporter?manad=${s.month}&typ=${s.type}${who}${range}`;
 
   return (
     <ReportChrome

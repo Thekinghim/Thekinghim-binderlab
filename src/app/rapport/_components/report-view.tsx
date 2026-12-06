@@ -9,6 +9,7 @@ import type { ReportSnapshot } from "@/server/reports/snapshot";
 import { AccountantReportDocument } from "./accountant-report";
 import { PartnerReportDocument } from "./partner-report";
 import type { HeadingLevel } from "./shared";
+import { StoreGroupReportDocument } from "./store-group-report";
 import { StoreReportDocument } from "./store-report";
 
 export function ReportView({
@@ -35,6 +36,15 @@ export function ReportView({
     case "bokforing":
       return (
         <AccountantReportDocument
+          snapshot={snapshot}
+          layout={layout}
+          level={level}
+          recipient={recipient}
+        />
+      );
+    case "samlad":
+      return (
+        <StoreGroupReportDocument
           snapshot={snapshot}
           layout={layout}
           level={level}

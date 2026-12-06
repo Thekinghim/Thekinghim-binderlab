@@ -17,6 +17,7 @@ const TYPE: Record<ArchiveRow["type"], string> = {
   butik: "Butiksrapport",
   bokforing: "Bokföringsunderlag",
   delagare: "Delägarrapport",
+  samlad: "Samlad butiksrapport",
 };
 
 const STATUS_ORDER = { draft: 0, approved: 1, sent: 2, superseded: 3 } as const;
@@ -58,10 +59,15 @@ export function ArchiveTable({
         render: (r) => (
           <span className="flex min-w-0 flex-col">
             <span className="text-fg">{TYPE[r.type]}</span>
-            {r.storeName ? <span className="text-sm text-muted">{r.storeName}</span> : null}
+            {r.storeName || r.ownerName ? (
+              <span className="text-sm text-muted">{r.storeName ?? r.ownerName}</span>
+            ) : null}
           </span>
         ),
-        csv: (r) => `${TYPE[r.type]}${r.storeName ? ` ${r.storeName}` : ""}`,
+        csv: (r) => {
+          const who = r.storeName ?? r.ownerName;
+          return `${TYPE[r.type]}${who ? ` ${who}` : ""}`;
+        },
       },
       {
         key: "status",

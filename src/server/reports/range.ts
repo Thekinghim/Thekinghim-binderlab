@@ -22,7 +22,7 @@ import type { ReportType } from "./kinds";
 export const MAX_RANGE_DAYS = 366;
 
 /** Rapporttyper där man kan välja eget datum. */
-export const RANGE_TYPES: readonly ReportType[] = ["butik", "bokforing", "delagare"];
+export const RANGE_TYPES: readonly ReportType[] = ["butik", "bokforing", "delagare", "samlad"];
 
 export function allowsRange(type: ReportType): boolean {
   return RANGE_TYPES.includes(type);

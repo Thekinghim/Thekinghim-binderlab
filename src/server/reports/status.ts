@@ -1,7 +1,8 @@
 /**
  * Status för en rapport i arkivet, räknad ur godkännandet och utskicken. Ren modul.
  *
- *   ersatt   en nyare rapport av samma typ, period och butik finns (den här skickas inte)
+ *   ersatt   en nyare rapport av samma typ, period och butik (eller butiksägare, för den
+ *            samlade rapporten) finns (den här skickas inte)
  *   skickad  minst ett utskick med status köad, skickad eller levererad
  *   godkänd  godkänd av ägare eller admin men inte skickad
  *   utkast   inte godkänd
@@ -30,6 +31,8 @@ export interface StatusRow {
   readonly periodStart: string;
   readonly periodEnd: string;
   readonly storeId: string | null;
+  /** Butiksägaren (samlad butiksrapport); saknas eller null för andra typer. */
+  readonly ownerId?: string | null;
   /** ISO 8601. */
   readonly generatedAt: string;
   readonly approved: boolean;
@@ -37,8 +40,10 @@ export interface StatusRow {
 }
 
 /** Nyckeln som avgör om två rapporter är versioner av samma rapport. */
-export function versionKey(r: Pick<StatusRow, "kind" | "periodStart" | "periodEnd" | "storeId">) {
-  return `${r.kind}|${r.periodStart}|${r.periodEnd}|${r.storeId ?? ""}`;
+export function versionKey(
+  r: Pick<StatusRow, "kind" | "periodStart" | "periodEnd" | "storeId" | "ownerId">,
+) {
+  return `${r.kind}|${r.periodStart}|${r.periodEnd}|${r.storeId ?? ""}|${r.ownerId ?? ""}`;
 }
 
 /** Status per rapport-id. */
