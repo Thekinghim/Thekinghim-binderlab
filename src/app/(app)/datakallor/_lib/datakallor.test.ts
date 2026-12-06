@@ -176,7 +176,7 @@ describe("headlineOf", () => {
     expect(h.tone).toBe("ok");
   });
 
-  it("kön går före allt annat", () => {
+  it("kön går före allt annat utom ett avbrott", () => {
     const h = headlineOf({
       ...base,
       queue: [
@@ -196,6 +196,27 @@ describe("headlineOf", () => {
     expect(sp(h.title)).toBe("1 automat att koppla.");
     expect(sp(h.aside)).toBe("12 order saknar automat.");
     expect(h.tone).toBe("warning");
+  });
+
+  it("ett avbrott går före kön: rubriken är röd även med automater att koppla", () => {
+    const queue = [
+      {
+        id: "q",
+        dataSourceId: "s",
+        dataSourceName: "Awish",
+        externalId: "BL-009",
+        externalName: "BL-009",
+        pendingOrders: 12,
+        firstOrderAt: null,
+        lastOrderAt: null,
+        suggestedMachineId: null,
+      },
+    ];
+    expect(headlineOf({ ...base, queue }, "stale")).toMatchObject({
+      title: "Hämtningen står still.",
+      tone: "critical",
+    });
+    expect(headlineOf({ ...base, queue }, "failed").tone).toBe("critical");
   });
 
   it("en gammal order gör inte rubriken gul när hämtningen går (natten utan köp)", () => {

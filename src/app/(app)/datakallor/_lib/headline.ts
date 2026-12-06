@@ -46,6 +46,18 @@ export function headlineOf(data: DatakallorData, sync: HeadlineSyncState = "ok")
   const failing = active.some((s) => s.status === "error");
   const dataUntil = latest ? `Data till ${formatWhen(latest, data.timeZone, now)}.` : null;
 
+  // Ett avbrott går före kön: sidan som svarar "fungerar källan?" är röd när inget hämtas,
+  // också när en ny automat väntar på att kopplas (kön syns ändå överst på sidan).
+  if (failing) {
+    return { title: "Hämtningen stoppade.", aside: dataUntil ?? "", tone: "critical" };
+  }
+  if (sync === "failed") {
+    return { title: "Awish svarar inte.", aside: dataUntil ?? "", tone: "critical" };
+  }
+  if (sync === "stale") {
+    return { title: "Hämtningen står still.", aside: dataUntil ?? "", tone: "critical" };
+  }
+
   const queuedOrders = data.queue.reduce((sum, q) => sum + q.pendingOrders, 0);
   if (data.queue.length > 0) {
     return {
@@ -56,15 +68,6 @@ export function headlineOf(data: DatakallorData, sync: HeadlineSyncState = "ok")
           : (dataUntil ?? ""),
       tone: "warning",
     };
-  }
-  if (failing) {
-    return { title: "Hämtningen stoppade.", aside: dataUntil ?? "", tone: "critical" };
-  }
-  if (sync === "failed") {
-    return { title: "Awish svarar inte.", aside: dataUntil ?? "", tone: "critical" };
-  }
-  if (sync === "stale") {
-    return { title: "Hämtningen står still.", aside: dataUntil ?? "", tone: "critical" };
   }
 
   const last = data.imports[0];
