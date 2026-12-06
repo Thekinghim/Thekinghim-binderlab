@@ -184,6 +184,11 @@ export interface ArchiveRow {
    */
   readonly agreementMissing?: boolean;
   /**
+   * Den samlade butiksrapporten: butikerna (id och namn) vars avtal inte står i underlaget.
+   * Dokumentet till butiksägaren nämner det inte; granskningen varnar. Saknas = inga.
+   */
+  readonly agreementMissingStores?: readonly { readonly id: string; readonly name: string }[];
+  /**
    * Sant när butiksrapporten inte har butikens bolag (juridiskt namn och org.nr): butiken
    * hade ingen ägare när rapporten räknades (@/reports/store-basis).
    */
@@ -363,6 +368,7 @@ function toArchive(data: Awaited<ReturnType<typeof archiveTx>>, all: boolean) {
     let legacy = false;
     let basisGaps: ArchiveRow["basisGaps"];
     let agreementMissing = false;
+    let agreementMissingStores: { id: string; name: string }[] = [];
     let recipientMissing = false;
     try {
       const snapshot = asSnapshot(r.snapshot);
@@ -375,6 +381,14 @@ function toArchive(data: Awaited<ReturnType<typeof archiveTx>>, all: boolean) {
           basis !== null &&
           agreementMissingIn(basis, snapshot.store.name, snapshot.report.compensation);
         recipientMissing = recipientMissingIn(basis);
+      }
+      if (snapshot.type === "samlad") {
+        agreementMissingStores = snapshot.stores
+          .filter((x) => {
+            const basis = asStoreBasis(x.report.basis);
+            return basis !== null && agreementMissingIn(basis, x.store.name, x.report.compensation);
+          })
+          .map((x) => ({ id: x.store.id, name: x.store.name }));
       }
     } catch {
       conclusion = "";
@@ -402,6 +416,7 @@ function toArchive(data: Awaited<ReturnType<typeof archiveTx>>, all: boolean) {
       legacy,
       ...(basisGaps === undefined ? {} : { basisGaps }),
       ...(agreementMissing ? { agreementMissing } : {}),
+      ...(agreementMissingStores.length > 0 ? { agreementMissingStores } : {}),
       ...(recipientMissing ? { recipientMissing } : {}),
       storagePath: r.storagePath,
       snapshot: r.snapshot,

@@ -28,6 +28,13 @@ const FILES: Record<ArchiveRow["type"], { kind: string; label: string }[]> = {
   samlad: [{ kind: "pdf", label: "PDF" }],
 };
 
+/** "A", "A och B", "A, B och C". */
+function listText(items: readonly string[]): string {
+  return items.length <= 1
+    ? (items[0] ?? "")
+    : `${items.slice(0, -1).join(", ")} och ${items[items.length - 1]}`;
+}
+
 /** Bokföringsunderlagets SIE är ett underlag: bokhållaren importerar månadspaketet. */
 export const UNDERLAG_TEXT =
   "SIE-filen här är ett underlag, inte för import. Bokhållaren importerar månadspaketet under";
@@ -139,6 +146,26 @@ export function ReviewPanel({
               ? {
                   label: "Välj avtalsform →",
                   href: `/butiker/${encodeURIComponent(report.storeId)}?vy=kontakt#avtalsform`,
+                }
+              : undefined,
+        }
+      : null;
+
+  // Den samlade rapporten: dokumentet till butiksägaren nämner inte avtalet för en butik
+  // som saknar det i underlaget (det skulle se ut som ett fel). Ägaren och admin ser det här.
+  const missingStores = report.agreementMissingStores ?? [];
+  const groupAgreementWarning =
+    !legacy && report.type === "samlad" && report.status !== "sent" && missingStores.length > 0
+      ? {
+          message: `Avtalet nämns inte för ${listText(missingStores.map((x) => x.name))}.`,
+          detail: canEdit
+            ? "Avtalsformen är inte vald och inget undertecknat kontrakt gäller perioden. Välj avtalsform för butiken och skapa sedan en ny version."
+            : "Avtalsformen är inte vald och inget undertecknat kontrakt gäller perioden.",
+          action:
+            canEdit && missingStores.length === 1
+              ? {
+                  label: "Välj avtalsform →",
+                  href: `/butiker/${encodeURIComponent(missingStores[0]!.id)}?vy=kontakt#avtalsform`,
                 }
               : undefined,
         }
@@ -328,6 +355,14 @@ export function ReviewPanel({
             message={agreementWarning.message}
             detail={agreementWarning.detail}
             action={agreementWarning.action}
+          />
+        ) : null}
+
+        {groupAgreementWarning ? (
+          <Warn
+            message={groupAgreementWarning.message}
+            detail={groupAgreementWarning.detail}
+            action={groupAgreementWarning.action}
           />
         ) : null}
 

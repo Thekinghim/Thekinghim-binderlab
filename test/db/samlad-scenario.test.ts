@@ -266,6 +266,20 @@ describe("samlad rapport till butiksägaren", () => {
       expect(count(t, "Att fakturera")).toBe(1);
       expect(t).not.toMatch(/33 %|uppgjort|styckkostnad|inköpspris/i);
 
+      // Ett dokument: ett sidhuvud, löpande sidnummer, ett avsnitt per butik.
+      const html = renderToStaticMarkup(createElement(ReportView, { snapshot: g }));
+      expect(count(html, "data-report-header")).toBe(1);
+      expect(t).toContain("Sida 4 av 4");
+      expect(t).not.toContain("Sida 1 av 1");
+      for (const [i, s] of g.stores.entries())
+        expect(t).toContain(`Butik ${i + 1} av 3 · ${s.store.name}`);
+      expect(count(t, "Ersättningen betalas av")).toBe(1);
+      // Avtalsformen är inte vald: dokumentet säger inget om det, granskningen varnar.
+      expect(t).not.toContain("Avtal saknas i underlaget");
+      expect(report.agreementMissingStores?.map((x) => x.name).sort()).toEqual(
+        stores.map((x) => x.name).sort(),
+      );
+
       // Godkännandet: utkastet är aktuellt (perioden slutar i dag) och godkänns med perioden.
       expect(await staleDraftFor(v, id, NOW)).toBeNull();
       await approveReportFor(v, id, null, NOW);

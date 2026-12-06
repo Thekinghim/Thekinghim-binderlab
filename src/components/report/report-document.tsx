@@ -59,6 +59,12 @@ export type ReportMeta = {
   timeZone?: string;
   /** Ersätter "Konfidentiellt · för {mottagare}" i sidfoten. */
   confidentiality?: string;
+  /**
+   * every (standard): sidhuvudet står på varje ark. first: bara på första arket, för ett
+   * dokument med avsnitt som ska läsas som EN rapport (den samlade butiksrapporten). Sidfoten
+   * med löpande sidnummer står alltid på varje ark.
+   */
+  header?: "every" | "first";
 };
 
 export type ReportTone = "mono" | "signal";
@@ -395,7 +401,7 @@ function Sheet({
       data-overflow={overflowPx > 0 ? overflowPx : undefined}
     >
       <div className="bl-page">
-        <ReportHeader meta={meta} />
+        {meta.header === "first" && position.number > 1 ? null : <ReportHeader meta={meta} />}
         <div ref={ref} className="bl-page-body pt-[9mm] pb-[6mm]">
           {/* Växer med innehållet; det som ändå inte får plats klipps och flaggas på skärmen. */}
           <div className={cn("flex flex-[1_0_auto] flex-col", className)}>{children}</div>
@@ -447,7 +453,10 @@ function OverflowFlag({ px }: { px: number }) {
 
 function ReportHeader({ meta }: { meta: ReportMeta }) {
   return (
-    <header className="flex items-end justify-between gap-[8mm] border-b border-line-strong pb-[3.5mm]">
+    <header
+      data-report-header
+      className="flex items-end justify-between gap-[8mm] border-b border-line-strong pb-[3.5mm]"
+    >
       {meta.sender ? (
         // Avsändaren (operatören) är det mottagaren ska se; verktyget står litet under.
         <div className="flex max-w-[70mm] min-w-0 shrink-0 flex-col gap-[1.5mm]">

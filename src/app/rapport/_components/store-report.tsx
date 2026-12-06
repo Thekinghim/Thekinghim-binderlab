@@ -15,6 +15,8 @@
  * andel); testet i store-report.test.tsx kontrollerar båda.
  */
 
+import type { ReactElement } from "react";
+
 import {
   ReportFact,
   ReportKpiRow,
@@ -26,7 +28,12 @@ import {
   type ReportKpi,
 } from "@/components/report/report-blocks";
 import { REPORT_CONTENT_WIDTH, ReportBarChart } from "@/components/report/report-charts";
-import { ReportDocument, ReportPage, type ReportLayout } from "@/components/report/report-document";
+import {
+  ReportDocument,
+  ReportPage,
+  type ReportLayout,
+  type ReportMeta,
+} from "@/components/report/report-document";
 import { formatInt, formatSek, formatSekAxis } from "@/lib/format";
 import type {
   CompensationStep,
@@ -57,7 +64,8 @@ import {
   storeReportView,
   totalLabel,
 } from "@/reports";
-import { periodDays } from "@/domain";
+import { monthEnd, monthOf, periodDays } from "@/domain";
+import { shortDateText } from "@/reports/text";
 
 import {
   SECTION_TAG,
@@ -242,11 +250,22 @@ interface SplitPeriodRow {
  * rad. Samma belopp som i `splitRows`. null = perioderna står under varandra som förut
  * (en period, fler än två, olika andel eller VMB-val, eller en andel som inte är räknad).
  */
-export function splitPeriodTable(c: StoreCompensationBreakdown): {
+export function splitPeriodTable(
+  c: StoreCompensationBreakdown,
+  /**
+   * Rapportens period (den samlade rapporten): kolumnerna heter efter rapportens dagar i
+   * varje månad ("14–30 nov."), samma för alla butiker, också när avtalet började senare.
+   * Avtalets egna dagar står då i `notes` ("Avtalet gäller från 19 nov. 2026."). Utan: efter
+   * avtalets dagar, som förut.
+   */
+  period?: { start: string; end: string },
+): {
   periods: { key: string; label: string }[];
   rows: SplitPeriodRow[];
   /** Provision och hyra: gäller hela rapporten, står under tabellen. */
   extras: SplitRow[];
+  /** Avtalets dagar när de inte är kolumnens (bara med `period`). */
+  notes: string[];
 } | null {
   const splits = splitsOf(c);
   const first = splits[0];
@@ -257,8 +276,26 @@ export function splitPeriodTable(c: StoreCompensationBreakdown): {
     return null;
   // Året står i rapportens rubrik: kolumnerna heter "14–31 okt." och "1–14 nov.".
   const sameYear = splits.every((x) => x.range.end.slice(0, 4) === first.range.start.slice(0, 4));
+  // Kolumnens dagar: avtalets, eller med `period` rapportens dagar i avtalsdelens månad.
+  const columnRange = (x: (typeof splits)[number]) => {
+    if (!period) return x.range;
+    const month = monthOf(x.range.start);
+    const start = period.start > `${month}-01` ? period.start : `${month}-01`;
+    const end = period.end < monthEnd(month) ? period.end : monthEnd(month);
+    return { start, end };
+  };
   const label = (x: (typeof splits)[number]) =>
-    sameYear ? periodText(x.range).replace(/\s\d{4}$/, "") : periodText(x.range);
+    sameYear ? periodText(columnRange(x)).replace(/\s\d{4}$/, "") : periodText(columnRange(x));
+  const dayText = (iso: string) => `${shortDateText(iso)} ${iso.slice(0, 4)}`;
+  const notes = splits.flatMap((x) => {
+    const col = columnRange(x);
+    const from = x.range.start > col.start ? `från ${dayText(x.range.start)}` : "";
+    const to = x.range.end < col.end ? `till ${dayText(x.range.end)}` : "";
+    if (!from && !to) return [];
+    return [
+      `Avtalet gäller ${[from, to].filter(Boolean).join(" ")}; andelen räknas på de dagarna.`,
+    ];
+  });
   const pct = pctText(first.shareBp, first.shareBp % 100 === 0 ? 0 : 1);
   const row = (
     key: string,
@@ -293,6 +330,7 @@ export function splitPeriodTable(c: StoreCompensationBreakdown): {
     periods: splits.map((x) => ({ key: `${x.validFrom}-${x.range.start}`, label: label(x) })),
     rows,
     extras,
+    notes,
   };
 }
 
@@ -375,13 +413,14 @@ export function calculationNote(r: StoreReport): string {
     .join(" ");
 }
 
-export function StoreReportDocument({
-  snapshot,
-  layout = "stack",
-  level = "page",
-  recipient,
-  invoice = true,
-}: {
+/** Butikens avsnitt i den samlade butiksrapporten: "Butik 2 av 3 · Mobilia". */
+export interface StoreSection {
+  /** 1-baserat. */
+  readonly index: number;
+  readonly count: number;
+}
+
+interface StoreReportProps {
   snapshot: StoreSnapshot;
   layout?: ReportLayout;
   level?: HeadingLevel;
@@ -392,7 +431,41 @@ export function StoreReportDocument({
    * rapporten, som har ett gemensamt fakturablock för alla butiker (store-group-report.tsx).
    */
   invoice?: boolean;
-}) {
+}
+
+export function StoreReportDocument(props: StoreReportProps) {
+  const { doc, pages } = storeReportParts(props);
+  return <ReportDocument {...doc}>{pages}</ReportDocument>;
+}
+
+/**
+ * Butikens avsnitt i den samlade butiksrapporten: arken (ReportPage) utan eget dokument.
+ * Inget sidhuvud, ingen rubrik "Er ersättning för …", inga betalare/mottagare (de står på
+ * den samlade rapportens första sida), inget fakturablock och ingen sidfot: avsnittet har
+ * rubriken "Butik n av N · {butik}" med ersättningen, nyckeltalen, uträkningen,
+ * avtalsraden, veckorna och automaterna. Ett avtal som inte står i underlaget nämns inte
+ * (granskningen i appen varnar ägaren och admin).
+ */
+export function storeSectionPages(
+  props: Omit<StoreReportProps, "invoice" | "recipient" | "layout"> & { section: StoreSection },
+): ReactElement[] {
+  return storeReportParts({ ...props, invoice: false }).pages;
+}
+
+function storeReportParts({
+  snapshot,
+  layout = "stack",
+  level = "page",
+  recipient,
+  invoice = true,
+  section,
+}: StoreReportProps & { section?: StoreSection }): {
+  doc: ReportMeta & { layout: ReportLayout };
+  pages: ReactElement[];
+} {
+  // Rubriknivåerna: i ett avsnitt är avsnittets rubrik h2 (h3 inbäddad), delarna en nivå under.
+  const sectionTag = section ? (level === "page" ? "h3" : "h4") : SECTION_TAG[level];
+  const key = snapshot.store.id;
   const r = snapshot.report;
   const view = storeReportView(r);
   const month = periodLabel(snapshot);
@@ -417,6 +490,7 @@ export function StoreReportDocument({
   // Utgåva 2 med momsrad: ersättningen sägs vara exklusive moms där den står.
   const exVat = isRev2(basisData) && basisData.vatMode === "added";
 
+  const noPrevious = r.comparison.orders === 0 && r.comparison.revenueOre === 0;
   const kpis: Record<StoreKpi, ReportKpi> = {
     sales: {
       label: "Försäljning",
@@ -428,11 +502,13 @@ export function StoreReportDocument({
     orders: {
       label: "Sålda pack",
       value: formatInt(r.sales.orders),
-      delta:
-        r.comparison.ordersDiff === 0
+      // Perioden före utan försäljning: ingen förändring ("+71 mot perioden före" säger inget).
+      delta: noPrevious
+        ? undefined
+        : r.comparison.ordersDiff === 0
           ? "±0"
           : `${r.comparison.ordersDiff > 0 ? "+" : "−"}${formatInt(Math.abs(r.comparison.ordersDiff))}`,
-      context: `mot ${prevName}`,
+      context: noPrevious ? undefined : `mot ${prevName}`,
     },
     average: {
       label: "Snittköp",
@@ -457,7 +533,20 @@ export function StoreReportDocument({
     },
   };
 
-  const title = (
+  const SectionHeading = level === "page" ? "h2" : "h3";
+  const title = section ? (
+    <div
+      data-store-section={section.index}
+      className="flex flex-col gap-[1.5mm] border-t-[1.5px] border-fg pt-[3mm]"
+    >
+      <SectionHeading className="text-[22px] leading-[27px] font-medium tracking-[-0.02em] text-balance text-fg">
+        {`Butik ${section.index} av ${section.count} · ${snapshot.store.name}`}
+      </SectionHeading>
+      <p className="tnum text-[12px] leading-[17px] text-muted">
+        {`${exVat ? "Ersättning exkl. moms" : "Ersättning"} för ${name}: ${kronor(r.compensation.totalOre)}.`}
+      </p>
+    </div>
+  ) : (
     <ReportTitle
       as={TITLE_TAG[level]}
       eyebrow={`Butiksrapport · ${snapshot.store.name}`}
@@ -478,7 +567,7 @@ export function StoreReportDocument({
     basisData && invoice && vat.length === 0 ? invoiceEmptyText(basisData, r) : null;
   const payee = basisData ? recipientParts(basisData, snapshot.store.name) : null;
   const basisFacts =
-    basisData && payee ? (
+    basisData && payee && !section ? (
       <>
         <ReportFact label="Ersättningen betalas av">
           <p className="font-medium">
@@ -552,50 +641,58 @@ export function StoreReportDocument({
       </>
     ) : null;
   // Avtalet, betalningarna och momsen i några meningar.
-  const basisNote = basisData ? (
-    <p
-      className={
-        // Utgåva 2 har fler meningar (betalningen, platsen, VMB): något mindre, så att den
-        // korta rapporten får plats på ett ark.
-        isRev2(basisData)
-          ? "text-[10px] leading-[13.5px] text-muted"
-          : "text-[11px] leading-[15px] text-muted"
-      }
-    >
-      {(invoice
-        ? basisNotes(basisData, r, snapshot.store.name)
-        : [agreementText(basisData, snapshot.store.name, r.compensation)].filter(
-            (x): x is string => x !== null,
-          )
-      ).join(" ")}
-    </p>
-  ) : null;
+  // I ett avsnitt bara avtalsraden när den finns: "Avtal saknas i underlaget." hör till
+  // granskningen i appen, inte dokumentet till butiksägaren.
+  const basisLines = basisData
+    ? invoice
+      ? basisNotes(basisData, r, snapshot.store.name)
+      : [
+          section
+            ? agreementLine(basisData, snapshot.store.name, r.compensation)
+            : agreementText(basisData, snapshot.store.name, r.compensation),
+        ].filter((x): x is string => x !== null)
+    : [];
+  const basisNote =
+    basisData && basisLines.length > 0 ? (
+      <p
+        className={
+          // Utgåva 2 har fler meningar (betalningen, platsen, VMB): något mindre, så att den
+          // korta rapporten får plats på ett ark.
+          isRev2(basisData)
+            ? "text-[10px] leading-[13.5px] text-muted"
+            : "text-[11px] leading-[15px] text-muted"
+        }
+      >
+        {basisLines.join(" ")}
+      </p>
+    ) : null;
   // Den korta rapporten med vinstdelning (den längsta uträkningen): underlaget står bredvid
   // tabellen, som bara har två smala kolumner, och tabellen är något tätare. Så får också
   // åtta rader, hyra, tre automater och en lång hälsning plats på ett ark.
-  const basisBeside = basisData !== null && split && !view.details;
+  const basisBeside = basisData !== null && split && !view.details && !section;
   // Annars: ett eget block under uträkningen.
-  const basis =
-    basisData && !basisBeside ? (
-      <section
-        aria-label="Underlag för bokföringen"
-        className="flex flex-col gap-[2mm] border-t border-line-strong pt-[2.5mm]"
+  const basis = section ? (
+    basisNote
+  ) : basisData && !basisBeside ? (
+    <section
+      aria-label="Underlag för bokföringen"
+      className="flex flex-col gap-[2mm] border-t border-line-strong pt-[2.5mm]"
+    >
+      <div
+        className={
+          vat.length > 3
+            ? // Med "Redan betalt" och "Kvar att betala": bredare spalt för beloppen.
+              "bl-basis grid grid-cols-[4fr_3fr_5fr] items-start gap-[6mm]"
+            : vat.length > 0 || nothingToInvoice
+              ? "bl-basis grid grid-cols-[5fr_3fr_4fr] items-start gap-[6mm]"
+              : "bl-basis grid grid-cols-[5fr_7fr] items-start gap-[6mm]"
+        }
       >
-        <div
-          className={
-            vat.length > 3
-              ? // Med "Redan betalt" och "Kvar att betala": bredare spalt för beloppen.
-                "bl-basis grid grid-cols-[4fr_3fr_5fr] items-start gap-[6mm]"
-              : vat.length > 0 || nothingToInvoice
-                ? "bl-basis grid grid-cols-[5fr_3fr_4fr] items-start gap-[6mm]"
-                : "bl-basis grid grid-cols-[5fr_7fr] items-start gap-[6mm]"
-          }
-        >
-          {basisFacts}
-        </div>
-        {basisNote}
-      </section>
-    ) : null;
+        {basisFacts}
+      </div>
+      {basisNote}
+    </section>
+  ) : null;
 
   // Raden som avslutar uträkningen. En rapport från före utgåva 2 visar den som förut: bara
   // när totalen är mer än "Er andel" (hyra eller provision), med stegets egen rubrik.
@@ -620,7 +717,8 @@ export function StoreReportDocument({
 
   // Vinstdelningens tabell: två perioder med samma villkor står bredvid varandra (utgåva 2),
   // annars under varandra som förut.
-  const periodTable = rev2 && split ? splitPeriodTable(r.compensation) : null;
+  const periodTable =
+    rev2 && split ? splitPeriodTable(r.compensation, section ? snapshot.period : undefined) : null;
   // Tätare rader bredvid underlaget; utgåva 2 (högre underlag) tätast.
   const denseRows = rev2
     ? "[&_tbody_td]:py-[0.8mm]! [&_tbody_th]:py-[0.8mm]!"
@@ -635,6 +733,9 @@ export function StoreReportDocument({
           rowKey={(x) => x.key}
           className={dense ? denseRows : undefined}
         />
+        {periodTable.notes.length > 0 ? (
+          <ReportNote>{periodTable.notes.join(" ")}</ReportNote>
+        ) : null}
         {periodTable.extras.map((x) => (
           <div
             key={x.key}
@@ -681,7 +782,7 @@ export function StoreReportDocument({
   // Uträkningen: samma tabell i båda rapporterna (det är så butiken räknar efter sin andel).
   const calculation = (
     <ReportSection
-      as={SECTION_TAG[level]}
+      as={sectionTag}
       index={1}
       eyebrow="Ersättning"
       title={
@@ -735,7 +836,7 @@ export function StoreReportDocument({
   const weeks = (chart?: { width: number; height: number }, column = false) =>
     weekData.length > 0 ? (
       <ReportSection
-        as={SECTION_TAG[level]}
+        as={sectionTag}
         index={2}
         eyebrow="Försäljning per vecka"
         title="Försäljning per vecka."
@@ -772,7 +873,7 @@ export function StoreReportDocument({
 
   const machines = (index: number) => (
     <ReportSection
-      as={SECTION_TAG[level]}
+      as={sectionTag}
       index={index}
       eyebrow="Automater"
       title={`${formatInt(r.machines.length)} ${r.machines.length === 1 ? "automat" : "automater"} i butiken.`}
@@ -796,7 +897,7 @@ export function StoreReportDocument({
   const daysInPeriod = custom ? periodDays(snapshot.period) : r.compensation.daysInMonth;
   const machineFacts = (index: number) => (
     <ReportSection
-      as={SECTION_TAG[level]}
+      as={sectionTag}
       index={index}
       eyebrow="Automater"
       title={`${formatInt(r.machines.length)} ${r.machines.length === 1 ? "automat" : "automater"} i butiken.`}
@@ -824,7 +925,36 @@ export function StoreReportDocument({
   // Utgåva 2: raden om underlag per titel står först i fotnoten (sparar höjd, så att
   // underlaget för bokföringen får plats på samma ark).
   const closingInline = rev2 && view.closing !== null;
-  const footnotes = (
+  const comparisonText = `${
+    custom && r.comparison.period
+      ? `Perioden före (${periodText(r.comparison.period)})`
+      : "Förra månaden"
+  }: ${sek(r.comparison.revenueOre)} på ${formatInt(r.comparison.orders)} köp.`;
+  // Avsnittet i den samlade rapporten: bara det som gäller butiken. Raden om underlag per
+  // titel och beräkningsversionen står en gång, på första sidan; perioden före bara när
+  // butiken sålde då.
+  const sectionFootnote = (
+    <div className="mt-auto flex flex-col gap-[1.5mm] border-t border-line pt-[2mm]">
+      <ReportNote>
+        {[
+          isRev2(basisData)
+            ? salesNote(r, snapshot.store.name)
+            : `Försäljningen är köp i automater som stod i ${snapshot.store.name} köpdagen, exklusive moms${
+                r.sales.vatOre === 0 ? " (ingen moms tas ut)" : ""
+              }.`,
+          noPrevious ? "" : comparisonText,
+          partialWeeks && !view.details
+            ? `Veckor som bara delvis ligger i ${name} räknas med de dagar som hör till ${custom ? "perioden" : "månaden"}.`
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+      </ReportNote>
+    </div>
+  );
+  const footnotes = section ? (
+    sectionFootnote
+  ) : (
     <div
       className={
         closingInline
@@ -863,7 +993,7 @@ export function StoreReportDocument({
     </div>
   );
 
-  const doc = {
+  const doc: ReportMeta & { layout: ReportLayout } = {
     title: `Butiksrapport ${month}`,
     // Mottagaren i sidhuvudet: butikens bolag när rapporten har det, annars butiken.
     recipient: recipient ?? (payee ? payee.name : snapshot.store.name),
@@ -877,10 +1007,14 @@ export function StoreReportDocument({
 
   // Den korta rapporten: en sida, bara uträkningen och summor.
   if (!view.details) {
-    return (
-      <ReportDocument {...doc}>
-        {/* Utgåva 2 har ett högre underlag (betalningar, VMB-texten, platsen): tätast. */}
-        <ReportPage className={rev2 ? "gap-[2.5mm]" : basisBeside ? "gap-[3.5mm]" : "gap-[5mm]"}>
+    return {
+      doc,
+      pages: [
+        /* Utgåva 2 har ett högre underlag (betalningar, VMB-texten, platsen): tätast. */
+        <ReportPage
+          key={`${key}-1`}
+          className={rev2 ? "gap-[2.5mm]" : basisBeside ? "gap-[3.5mm]" : "gap-[5mm]"}
+        >
           {title}
           {kpiRow}
           {calculation}
@@ -899,24 +1033,25 @@ export function StoreReportDocument({
             ? null
             : machines(weekData.length > 0 ? 3 : 2)}
           {footnotes}
-        </ReportPage>
-      </ReportDocument>
-    );
+        </ReportPage>,
+      ],
+    };
   }
 
-  return (
-    <ReportDocument {...doc}>
-      <ReportPage className="gap-[8mm]">
+  return {
+    doc,
+    pages: [
+      <ReportPage key={`${key}-1`} className="gap-[8mm]">
         {title}
         {kpiRow}
         {calculation}
         {basis}
         {weeks()}
-      </ReportPage>
+      </ReportPage>,
 
-      <ReportPage className="gap-[8mm]">
+      <ReportPage key={`${key}-2`} className="gap-[8mm]">
         <ReportSection
-          as={SECTION_TAG[level]}
+          as={sectionTag}
           index={3}
           eyebrow="Titlar"
           title={
@@ -939,7 +1074,7 @@ export function StoreReportDocument({
         {machines(4)}
 
         <ReportSection
-          as={SECTION_TAG[level]}
+          as={sectionTag}
           index={5}
           eyebrow="Service"
           title={`${formatInt(snapshot.service.refills.count)} påfyllningsbesök.`}
@@ -967,7 +1102,7 @@ export function StoreReportDocument({
         </ReportSection>
 
         {footnotes}
-      </ReportPage>
-    </ReportDocument>
-  );
+      </ReportPage>,
+    ],
+  };
 }
