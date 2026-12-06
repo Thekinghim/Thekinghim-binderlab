@@ -14,14 +14,14 @@ const {
   parseSlots,
   parseTransactionPage,
   vndyTime,
-  vndyWriteConfigFromEnv,
+  validVndyQuantity,
   VndyError,
 } = await import("./client");
 const { classifyVndyStatus, splitOre, vndyPaymentMethod, vndySaleUnits } = await import("./parse");
 const NO_PARTIAL = { unitsDelivered: null, deliveredAny: null } as const;
 const { planLaneTargets } = await import("./plan");
 const { vndyPushEnabled } = await import("./push-flag");
-const { vndyRetryDelayMs } = await import("./push");
+const { rewritesAfterConflict, vndyRetryDelayMs, vndyWriteKey } = await import("./push");
 const { startFakeVndy } = await import("./testing/fake-vndy");
 const { summariseAwishPush } = await import("@/server/awish/push-status");
 
@@ -244,26 +244,11 @@ describe("tolkningen", () => {
     expect(cleanVndyText("x".repeat(60))).toBe("…");
   });
 
-  it("skrivvägen kan ställas in, ogiltigt ger standard", () => {
-    expect(vndyWriteConfigFromEnv({})).toEqual({
-      method: "PUT",
-      path: "/machines/{machineId}/slots/{slotNo}/stock",
-      expectedField: "expectedQuantity",
-    });
-    expect(
-      vndyWriteConfigFromEnv({
-        VNDY_STOCK_WRITE_METHOD: "post",
-        VNDY_STOCK_WRITE_PATH: "/machines/{machineId}/slots/{slotNo}/stock-count",
-        VNDY_STOCK_EXPECTED_FIELD: "oldQuantity",
-      }),
-    ).toEqual({
-      method: "POST",
-      path: "/machines/{machineId}/slots/{slotNo}/stock-count",
-      expectedField: "oldQuantity",
-    });
-    expect(vndyWriteConfigFromEnv({ VNDY_STOCK_WRITE_PATH: "https://annan.example/x" }).path).toBe(
-      "/machines/{machineId}/slots/{slotNo}/stock",
-    );
+  it("antal till Vndy: heltal 0–999", () => {
+    for (const ok of [0, 1, 999]) expect(validVndyQuantity(ok), String(ok)).toBe(true);
+    for (const bad of [-1, 1000, 1.5, Number.NaN, "3"]) {
+      expect(validVndyQuantity(bad), String(bad)).toBe(false);
+    }
   });
 });
 
@@ -292,12 +277,86 @@ describe("fördelning på fack", () => {
   });
 });
 
+describe("efter ett 409 (köp under sändningen)", () => {
+  const slot = (slotNo: number, quantity: number) => ({
+    slotNo,
+    available: true,
+    quantity,
+    quantityKnown: true,
+    productId: `p${slotNo}`,
+    name: null,
+    category: null,
+    priceOre: null,
+    hidden: false,
+  });
+
+  it("påfyllning: Vndys antal nu + påfyllningen (köpet står kvar, påfyllningen en gång)", () => {
+    // Planen: 5 → 8 (påfyllt 3). Ett köp i Vndy: 4. Nytt mål 7, från 4.
+    expect(
+      rewritesAfterConflict({
+        remaining: [{ slotNo: 1, titleId: "a", from: 5, to: 8 }],
+        slots: [slot(1, 4)],
+        laneTitles: new Map([[1, "a"]]),
+        freshPlan: [{ slotNo: 1, titleId: "a", from: 4, to: 8 }],
+        kinds: new Map([["a", "refill"]]),
+        done: new Set(),
+      }),
+    ).toEqual([{ slotNo: 1, titleId: "a", from: 4, to: 7 }]);
+  });
+
+  it("inventering: det räknade antalet (planen mot saldot), med Vndys antal nu som det gamla", () => {
+    expect(
+      rewritesAfterConflict({
+        remaining: [{ slotNo: 2, titleId: "b", from: 9, to: 6 }],
+        slots: [slot(2, 8)],
+        laneTitles: new Map([[2, "b"]]),
+        freshPlan: [{ slotNo: 2, titleId: "b", from: 8, to: 6 }],
+        kinds: new Map([["b", "count"]]),
+        done: new Set(),
+      }),
+    ).toEqual([{ slotNo: 2, titleId: "b", from: 8, to: 6 }]);
+  });
+
+  it("skrivna fack, fack med en annan titel och mål över 999 rörs inte fel", () => {
+    expect(
+      rewritesAfterConflict({
+        remaining: [
+          { slotNo: 1, titleId: "a", from: 1, to: 3 },
+          { slotNo: 2, titleId: "a", from: 1, to: 3 },
+          { slotNo: 3, titleId: "a", from: 990, to: 999 },
+        ],
+        slots: [slot(1, 0), slot(2, 0), slot(3, 995)],
+        laneTitles: new Map([
+          [1, "a"],
+          [2, "x"],
+          [3, "a"],
+        ]),
+        freshPlan: [],
+        kinds: new Map(),
+        done: new Set([1]),
+      }),
+    ).toEqual([{ slotNo: 3, titleId: "a", from: 995, to: 999 }]);
+  });
+
+  it("nyckeln: samma försök samma nyckel, nytt försök ny, alltid Vndys format", () => {
+    const id = "0b9c7a1e-1d2f-4c3b-9a8e-7f6d5c4b3a21";
+    const w = { slotNo: 4, titleId: "a", from: 2, to: 9 };
+    const k = vndyWriteKey(id, w, 0);
+    expect(k).toMatch(/^[A-Za-z0-9_-]{8,128}$/);
+    expect(vndyWriteKey(id, w, 0)).toBe(k);
+    expect(vndyWriteKey(id, w, 1)).not.toBe(k);
+    expect(vndyWriteKey(id, { ...w, from: 1 }, 0)).not.toBe(k);
+    expect(vndyWriteKey("1b9c7a1e-1d2f-4c3b-9a8e-7f6d5c4b3a21", w, 0)).not.toBe(k);
+  });
+});
+
 describe("flaggan och nya försök", () => {
-  it("VNDY_PUSH_ENABLED är AV som standard: bara exakt 'true' slår på", () => {
-    expect(vndyPushEnabled({})).toBe(false);
-    expect(vndyPushEnabled({ VNDY_PUSH_ENABLED: "true" })).toBe(true);
-    expect(vndyPushEnabled({ VNDY_PUSH_ENABLED: " true " })).toBe(true);
-    for (const off of ["", "false", "0", "1", "on", "yes", "TRUE", "True"]) {
+  it("VNDY_PUSH_ENABLED är PÅ som standard: bara ett uttryckligt nej stänger av", () => {
+    expect(vndyPushEnabled({})).toBe(true);
+    for (const on of ["true", " true ", "1", "on", "yes", "ja", ""]) {
+      expect(vndyPushEnabled({ VNDY_PUSH_ENABLED: on }), on).toBe(true);
+    }
+    for (const off of ["false", "FALSE", " 0 ", "off", "Off", "no", "nej", "NEJ"]) {
       expect(vndyPushEnabled({ VNDY_PUSH_ENABLED: off }), off).toBe(false);
     }
   });
@@ -307,6 +366,8 @@ describe("flaggan och nya försök", () => {
     expect(vndyRetryDelayMs(2, "server")).toBe(10 * 60_000);
     expect(vndyRetryDelayMs(9, "server")).toBe(60 * 60_000);
     expect(vndyRetryDelayMs(1, "not_supported")).toBe(60 * 60_000);
+    // Vndy nekade anropet (400): samma anrop skickas aldrig om, en ny plan om en timme.
+    expect(vndyRetryDelayMs(1, "rejected")).toBe(60 * 60_000);
   });
 });
 
@@ -413,31 +474,170 @@ describe("klienten mot låtsas-Vndy", () => {
     expect((e2 as InstanceType<typeof VndyError>).kind).toBe("rate_limit");
   });
 
-  it("skriver ett fack med det gamla antalet; 409 med det nya antalet", async () => {
+  const qty = (slotNo: number) =>
+    fake.slots.get("vm_test1")!.find((s) => s.slotNo === slotNo)!.quantity;
+
+  it("skriver ett fack med det gamla antalet och en nyckel; 409 quantity_changed", async () => {
     const api = createVndyClient(TOKEN, { baseUrl: fake.baseUrl });
-    await api.setSlotStock("vm_test1", 2, { quantity: 5, expected: 0 });
-    expect(fake.slots.get("vm_test1")!.find((s) => s.slotNo === 2)!.quantity).toBe(5);
+    const out = await api.setSlotStock("vm_test1", 2, {
+      quantity: 5,
+      expected: 0,
+      idempotencyKey: "bl_test_skriv_1",
+    });
+    expect(out).toEqual({ quantity: 5, previousQuantity: 0, state: "stored" });
+    expect(qty(2)).toBe(5);
     const put = fake.calls.at(-1)!;
     expect(put).toMatchObject({
       method: "PUT",
       path: "/api/v1/machines/vm_test1/slots/2/stock",
       body: { quantity: 5, expectedQuantity: 0 },
+      idempotencyKey: "bl_test_skriv_1",
     });
     const stale = await api
-      .setSlotStock("vm_test1", 2, { quantity: 6, expected: 0 })
+      .setSlotStock("vm_test1", 2, { quantity: 6, expected: 0, idempotencyKey: "bl_test_skriv_2" })
       .catch((e: unknown) => e);
     expect((stale as InstanceType<typeof VndyError>).kind).toBe("conflict");
+    expect((stale as InstanceType<typeof VndyError>).code).toBe("quantity_changed");
     expect((stale as InstanceType<typeof VndyError>).current).toBe(5);
+    expect(qty(2)).toBe(5);
+  });
+
+  it("samma nyckel igen: samma svar, ingen andra skrivning", async () => {
+    const api = createVndyClient(TOKEN, { baseUrl: fake.baseUrl });
+    const input = { quantity: 7, expected: 5, idempotencyKey: "bl_test_upprepa" };
+    const applied = fake.appliedWrites;
+    const first = await api.setSlotStock("vm_test1", 2, input);
+    const again = await api.setSlotStock("vm_test1", 2, input);
+    expect(again).toEqual(first);
+    expect(fake.appliedWrites).toBe(applied + 1);
+    expect(qty(2)).toBe(7);
+  });
+
+  it("timeout: samma nyckel igen ger svaret från skrivningen som gick fram", async () => {
+    const api = createVndyClient(TOKEN, { baseUrl: fake.baseUrl, timeoutMs: 2_000 });
+    const input = { quantity: 9, expected: 7, idempotencyKey: "bl_test_timeout" };
+    fake.dropNextWriteResponse = true;
+    const lost = await api.setSlotStock("vm_test1", 2, input).catch((e: unknown) => e);
+    expect((lost as InstanceType<typeof VndyError>).kind).toBe("network");
+    expect(qty(2)).toBe(9);
+    // Utan nyckeln hade det gamla antalet (7) gett 409; med den svarar Vndy samma sak igen.
+    const replay = await api.setSlotStock("vm_test1", 2, input);
+    expect(replay).toEqual({ quantity: 9, previousQuantity: 7, state: "stored" });
+    expect(qty(2)).toBe(9);
+  });
+
+  it("ett felaktigt antal eller en felaktig nyckel skickas aldrig", async () => {
+    const api = createVndyClient(TOKEN, { baseUrl: fake.baseUrl });
+    const calls = fake.calls.length;
+    for (const quantity of [-1, 1000, 2.5]) {
+      const e = await api
+        .setSlotStock("vm_test1", 1, { quantity, expected: 3, idempotencyKey: "bl_test_fel_1" })
+        .catch((x: unknown) => x);
+      expect((e as InstanceType<typeof VndyError>).kind, String(quantity)).toBe("rejected");
+    }
+    const short = await api
+      .setSlotStock("vm_test1", 1, { quantity: 4, expected: 3, idempotencyKey: "kort" })
+      .catch((x: unknown) => x);
+    expect((short as InstanceType<typeof VndyError>).kind).toBe("rejected");
+    expect(fake.calls.length).toBe(calls);
+    expect(qty(1)).toBe(3);
+  });
+
+  it("låtsas-Vndy kräver nyckeln och ett giltigt antal (400), som riktiga Vndy", async () => {
+    const put = (headers: Record<string, string>, body: unknown) =>
+      fetch(`${fake.baseUrl}/machines/vm_test1/slots/1/stock`, {
+        method: "PUT",
+        headers: {
+          authorization: `Bearer ${TOKEN}`,
+          "content-type": "application/json",
+          ...headers,
+        },
+        body: JSON.stringify(body),
+      });
+    const noKey = await put({}, { quantity: 4, expectedQuantity: 3 });
+    expect(noKey.status).toBe(400);
+    expect(await noKey.json()).toMatchObject({ error: "idempotency_key_required" });
+    const tooMany = await put(
+      { "idempotency-key": "bl_test_400_a" },
+      { quantity: 1000, expectedQuantity: 3 },
+    );
+    expect(tooMany.status).toBe(400);
+    expect(await tooMany.json()).toMatchObject({ error: "invalid_quantity" });
+    expect(qty(1)).toBe(3);
+    // Klienten gör 400-svaren till "rejected" (skickas inte om).
+    const api = createVndyClient(TOKEN, {
+      baseUrl: fake.baseUrl,
+      fetch: ((url: URL, init: RequestInit) =>
+        fetch(url, {
+          ...init,
+          headers: { ...(init.headers as Record<string, string>), "idempotency-key": "x" },
+        })) as typeof fetch,
+    });
+    const e = await api
+      .setSlotStock("vm_test1", 1, { quantity: 4, expected: 3, idempotencyKey: "bl_test_400_b" })
+      .catch((x: unknown) => x);
+    expect((e as InstanceType<typeof VndyError>).kind).toBe("rejected");
+    expect((e as InstanceType<typeof VndyError>).code).toBe("idempotency_key_required");
+  });
+
+  it("skrivgränsen: klienten slutar innan Vndys gräns, och 429 ger väntetiden", async () => {
+    let t = 1_000_000;
+    const api = createVndyClient(TOKEN, {
+      baseUrl: fake.baseUrl,
+      writeLimit: { max: 2, windowMs: 60_000 },
+      now: () => t,
+    });
+    const calls = fake.calls.length;
+    await api.setSlotStock("vm_test1", 1, {
+      quantity: 4,
+      expected: 3,
+      idempotencyKey: "bl_test_grans_1",
+    });
+    await api.setSlotStock("vm_test1", 1, {
+      quantity: 3,
+      expected: 4,
+      idempotencyKey: "bl_test_grans_2",
+    });
+    const third = await api
+      .setSlotStock("vm_test1", 1, { quantity: 4, expected: 3, idempotencyKey: "bl_test_grans_3" })
+      .catch((x: unknown) => x);
+    expect((third as InstanceType<typeof VndyError>).kind).toBe("rate_limit");
+    expect((third as InstanceType<typeof VndyError>).retryAfterMs).toBeGreaterThan(0);
+    expect(fake.calls.length).toBe(calls + 2);
+    // En minut senare går det igen.
+    t += 60_001;
+    await api.setSlotStock("vm_test1", 1, {
+      quantity: 4,
+      expected: 3,
+      idempotencyKey: "bl_test_grans_3",
+    });
+
+    // Vndys egen gräns (30 per 60 s): 429 med väntetiden, och klienten väntar sedan själv.
+    const limit = fake.writeLimit;
+    fake.writeLimit = 0;
+    const free = createVndyClient(TOKEN, { baseUrl: fake.baseUrl });
+    const e429 = await free
+      .setSlotStock("vm_test1", 1, { quantity: 3, expected: 4, idempotencyKey: "bl_test_429_a" })
+      .catch((x: unknown) => x);
+    fake.writeLimit = limit;
+    expect((e429 as InstanceType<typeof VndyError>).kind).toBe("rate_limit");
+    const before = fake.calls.length;
+    const blocked = await free
+      .setSlotStock("vm_test1", 1, { quantity: 3, expected: 4, idempotencyKey: "bl_test_429_b" })
+      .catch((x: unknown) => x);
+    expect((blocked as InstanceType<typeof VndyError>).kind).toBe("rate_limit");
+    expect(fake.calls.length).toBe(before);
+    expect(qty(1)).toBe(4);
   });
 
   it("saknad skrivväg (Express-404): not_supported", async () => {
     fake.writes = "missing";
     const api = createVndyClient(TOKEN, { baseUrl: fake.baseUrl });
     const e = await api
-      .setSlotStock("vm_test1", 1, { quantity: 4, expected: 3 })
+      .setSlotStock("vm_test1", 1, { quantity: 5, expected: 4, idempotencyKey: "bl_test_saknas" })
       .catch((x: unknown) => x);
     fake.writes = "ok";
     expect((e as InstanceType<typeof VndyError>).kind).toBe("not_supported");
-    expect(fake.slots.get("vm_test1")!.find((s) => s.slotNo === 1)!.quantity).toBe(3);
+    expect(qty(1)).toBe(4);
   });
 });

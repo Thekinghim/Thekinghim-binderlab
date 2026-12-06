@@ -2,7 +2,7 @@
 
 /**
  * Server actions för kortet "Vndy" under Datakällor: spara token, testa anslutningen, hämta
- * nu och koppla en vara till en titel. Bara ägare och admin (både här och i tjänsten), aldrig
+ * nu, skicka en automats antal till Vndy igen och koppla en vara till en titel. Bara ägare och admin (både här och i tjänsten), aldrig
  * i en demo. Ett lyckat anrop som ändrar siffror räknar om sidorna (revalidateSettlementData);
  * en koppling gör det alltid, också utan köp, eftersom Att göra och Hem räknar varorna utan
  * titel i facken.
@@ -19,6 +19,8 @@ import {
   mapVndyProductFor,
   mapVndyProductSchema,
   pollVndyNowFor,
+  retryVndyPushFor,
+  retryVndyPushSchema,
   saveVndyTokenFor,
   saveVndyTokenSchema,
   testVndyConnectionFor,
@@ -111,6 +113,19 @@ export async function mapVndyProduct(
     const data = await mapVndyProductFor(viewer, input);
     await revalidateSettlementData();
     return { ok: true, data };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/** "Försök igen": automatens antal till Vndy en gång till. */
+export async function retryVndyPush(raw: unknown): Promise<ActionResult<{ message: string }>> {
+  try {
+    const viewer = await operator();
+    const input = retryVndyPushSchema.parse(raw);
+    const r = await retryVndyPushFor(viewer, input);
+    await revalidateSettlementData();
+    return r.ok ? { ok: true, data: { message: r.message } } : { ok: false, error: r.message };
   } catch (error) {
     return failure(error);
   }

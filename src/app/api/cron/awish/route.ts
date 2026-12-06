@@ -256,8 +256,8 @@ export async function GET(request: Request): Promise<Response> {
     },
     { optional, log: "nya försök till Awish" },
   );
-  // Sändningar till Vndy som inte gick fram (src/server/vndy/push.ts; bara med
-  // VNDY_PUSH_ENABLED=true): nytt försök med väntetid.
+  // Sändningar till Vndy som inte gick fram (src/server/vndy/push.ts; påslaget om inte
+  // VNDY_PUSH_ENABLED=false): nytt försök med väntetid, inom Vndys skrivgräns.
   const vndyRetry = await step(
     timings,
     "vndyRetry",

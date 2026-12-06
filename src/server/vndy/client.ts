@@ -4,10 +4,12 @@
  * Läsningar (GET, bekräftade mot riktiga svar 2026-12-06): token (/me), automaterna, facken,
  * automatens hälsa (/diagnostics) och köpen (/transactions, sida för sida bakåt i tiden).
  *
- * En skrivning: ett facks antal (setSlotStock), med det gamla antalet ("med det gamla värdet":
- * Vndy nekar med 409 om facket har ändrats sedan dess). Adressen och fältnamnen för den är
- * INTE bekräftade av Vndy (de finns inte i Vndys webbkod) och kan ändras utan kodändring:
- * VNDY_STOCK_WRITE_METHOD, VNDY_STOCK_WRITE_PATH och VNDY_STOCK_EXPECTED_FIELD.
+ * En skrivning (bekräftad mot riktiga Vndy 2026-12-06): ett facks antal (setSlotStock),
+ * `PUT /machines/{id}/slots/{slotNo}/stock` med `{quantity, expectedQuantity}` och en
+ * Idempotency-Key. Alltid med det gamla antalet (jämför-och-sätt): Vndy nekar med 409
+ * `quantity_changed` (och `currentQuantity`) om facket har ändrats sedan vi läste det. Samma
+ * nyckel igen ger samma svar utan en andra skrivning. Högst 30 skrivningar per 60 s (egen
+ * gräns, skild från läsningarnas 120): klienten håller räkningen och slutar innan gränsen.
  *
  * Inloggning: `Authorization: Bearer <token>`. Token loggas aldrig och står aldrig i ett
  * felmeddelande (Vndys egna feltexter rensas också). Testas mot en låtsasserver
@@ -27,6 +29,8 @@ export type VndyErrorKind =
   | "not_supported"
   | "conflict"
   | "bad_request"
+  /** Vndy nekade skrivningen som felaktig (400 invalid_quantity, idempotency_key_required). */
+  | "rejected"
   | "rate_limit"
   | "network"
   | "server"
@@ -39,6 +43,10 @@ export class VndyError extends Error {
     readonly status: number | null = null,
     /** 409 vid skrivning: Vndys antal i facket nu, om svaret har det. */
     readonly current: number | null = null,
+    /** Vndys felkod (t.ex. "quantity_changed", "invalid_quantity"), om svaret har den. */
+    readonly code: string | null = null,
+    /** 429 eller egen skrivgräns: tidigast nästa försök (ms), om känt. */
+    readonly retryAfterMs: number | null = null,
   ) {
     super(message);
     this.name = "VndyError";
@@ -148,54 +156,46 @@ export interface VndyApi {
     machineId: string,
     query: { since: number; before?: string | null; limit?: number },
   ): Promise<VndyTransactionPage>;
-  /** Skriver ett facks antal. `expected` = antalet vi läste (Vndy nekar med 409 annars). */
+  /**
+   * Skriver ett facks antal (0–999). `expected` = antalet vi läste (Vndy nekar med 409
+   * annars). `idempotencyKey`: samma nyckel för samma försök (ett nytt anrop efter en timeout
+   * ger samma svar utan en andra skrivning), en ny nyckel för ett nytt försök.
+   */
   setSlotStock(
     machineId: string,
     slotNo: number,
-    input: { quantity: number; expected: number },
-  ): Promise<void>;
+    input: { quantity: number; expected: number; idempotencyKey: string },
+  ): Promise<VndyStockWrite>;
 }
 
-export interface VndyWriteConfig {
-  readonly method: "PUT" | "POST" | "PATCH";
-  /** Med {machineId} och {slotNo}, relativt bas-adressen. */
-  readonly path: string;
-  /** Fältet för det gamla antalet i kroppen. */
-  readonly expectedField: string;
+/** Vndys svar på en skrivning (200). */
+export interface VndyStockWrite {
+  readonly quantity: number;
+  readonly previousQuantity: number;
+  /** "stored" hos Vndy. */
+  readonly state: string | null;
 }
 
-export const DEFAULT_WRITE_CONFIG: VndyWriteConfig = {
-  method: "PUT",
-  path: "/machines/{machineId}/slots/{slotNo}/stock",
-  expectedField: "expectedQuantity",
-};
+/** Största antalet i ett fack som Vndy tar emot. */
+export const VNDY_MAX_QUANTITY = 999;
+/** Idempotency-Key: 8–128 tecken av A–Z, a–z, 0–9, _ och -. */
+export const VNDY_IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{8,128}$/;
+/** Vndys gräns för skrivningar: 30 per 60 s. */
+export const VNDY_WRITE_LIMIT = { max: 30, windowMs: 60_000 } as const;
 
-/** Skrivvägen ur miljön (obekräftad hos Vndy, därför inställbar). */
-export function vndyWriteConfigFromEnv(env: Record<string, string | undefined>): VndyWriteConfig {
-  const method = env.VNDY_STOCK_WRITE_METHOD?.trim().toUpperCase();
-  const path = env.VNDY_STOCK_WRITE_PATH?.trim();
-  const field = env.VNDY_STOCK_EXPECTED_FIELD?.trim();
-  return {
-    method:
-      method === "POST" || method === "PATCH" || method === "PUT"
-        ? method
-        : DEFAULT_WRITE_CONFIG.method,
-    path:
-      path && path.startsWith("/") && path.includes("{machineId}") && path.includes("{slotNo}")
-        ? path
-        : DEFAULT_WRITE_CONFIG.path,
-    expectedField:
-      field && /^[A-Za-z_][A-Za-z0-9_]{0,40}$/.test(field)
-        ? field
-        : DEFAULT_WRITE_CONFIG.expectedField,
-  };
+/** Ett giltigt antal att skriva (heltal 0–999). */
+export function validVndyQuantity(n: unknown): n is number {
+  return typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= VNDY_MAX_QUANTITY;
 }
 
 export interface VndyClientOptions {
   readonly baseUrl?: string;
   readonly fetch?: typeof fetch;
   readonly timeoutMs?: number;
-  readonly write?: VndyWriteConfig;
+  /** Skrivgränsen (tester kan sänka den). */
+  readonly writeLimit?: { readonly max: number; readonly windowMs: number };
+  /** Klockan för skrivgränsen (tester). */
+  readonly now?: () => number;
 }
 
 // ---------------------------------------------------------------------------
@@ -409,8 +409,21 @@ export function cleanVndyText(raw: unknown): string | null {
   return t === "" ? null : t.slice(0, 160);
 }
 
-function errorFor(status: number, body: unknown, isJson: boolean): VndyError {
+/** Sekunder ur ett huvud (Retry-After eller ratelimit-reset), som ms; null om okänt. */
+function secondsHeader(v: string | null): number | null {
+  if (v === null) return null;
+  const n = Number(v.trim());
+  return Number.isFinite(n) && n >= 0 ? Math.min(n, 3600) * 1000 : null;
+}
+
+function errorFor(
+  status: number,
+  body: unknown,
+  isJson: boolean,
+  headers: Headers | null = null,
+): VndyError {
   const b = record(body);
+  const code = typeof b?.error === "string" ? b.error.slice(0, 60) : null;
   const said = cleanVndyText(b?.message) ?? cleanVndyText(b?.error);
   if (status === 401) {
     return new VndyError(
@@ -430,7 +443,7 @@ function errorFor(status: number, body: unknown, isJson: boolean): VndyError {
     // Express "Cannot PUT …": adressen finns inte hos Vndy.
     return new VndyError(
       "not_supported",
-      "Vndy har ingen sådan adress (404). Adressen för att skriva antal är inte bekräftad av Vndy.",
+      "Vndy har ingen sådan adress (404). Kontakta Vndy om skrivningen av antal.",
       status,
     );
   }
@@ -446,23 +459,38 @@ function errorFor(status: number, body: unknown, isJson: boolean): VndyError {
   }
   if (status === 409) {
     const current =
-      int(b?.current) ??
-      int(b?.currentQuantity) ??
-      int(b?.quantity) ??
-      int(record(b?.slot)?.quantity) ??
-      null;
+      int(b?.currentQuantity) ?? int(b?.current) ?? int(record(b?.slot)?.quantity) ?? null;
     return new VndyError(
       "conflict",
       "Facket har ändrats i Vndy sedan antalet lästes (409).",
       status,
-      current,
+      current !== null && current >= 0 ? current : null,
+      code ?? "quantity_changed",
     );
   }
   if (status === 429) {
+    const wait =
+      secondsHeader(headers?.get("retry-after") ?? null) ??
+      secondsHeader(headers?.get("ratelimit-reset") ?? null);
     return new VndyError(
       "rate_limit",
       "Vndy ber oss vänta (429). Nästa försök om en stund.",
       status,
+      null,
+      code,
+      wait,
+    );
+  }
+  if (status === 400 && (code === "invalid_quantity" || code === "idempotency_key_required")) {
+    // Felaktig skrivning: samma anrop skickas aldrig igen.
+    return new VndyError(
+      "rejected",
+      code === "invalid_quantity"
+        ? "Vndy tog inte emot antalet (ska vara ett heltal 0–999)."
+        : "Vndy krävde en nyckel för skrivningen (Idempotency-Key).",
+      status,
+      null,
+      code,
     );
   }
   if (status === 400 || status === 422) {
@@ -470,6 +498,8 @@ function errorFor(status: number, body: unknown, isJson: boolean): VndyError {
       "bad_request",
       `Vndy tog inte emot anropet (${status})${said ? `: ${said}` : ""}.`,
       status,
+      null,
+      code,
     );
   }
   if (status >= 500) {
@@ -478,19 +508,79 @@ function errorFor(status: number, body: unknown, isJson: boolean): VndyError {
   return new VndyError("format", `Oväntat svar från Vndy (${status}).`, status);
 }
 
+/** Vndys svar på en skrivning: antalet nu, antalet före och läget. */
+export function parseStockWrite(body: unknown): VndyStockWrite {
+  const r = record(body);
+  const quantity = r ? int(r.quantity) : null;
+  const previous = r ? int(r.previousQuantity) : null;
+  if (!r || quantity === null || previous === null) {
+    throw new VndyError("format", "Oväntat svar från Vndy (skrivning).");
+  }
+  return { quantity, previousQuantity: previous, state: text(r.state, 40) };
+}
+
+/**
+ * Skrivgränsen hos Vndy (30 per 60 s): räknar klientens skrivningar och läser Vndys
+ * ratelimit-*-huvuden. Är gränsen nådd skickas inget (rate_limit, med väntetiden).
+ */
+class WriteBudget {
+  private sent: number[] = [];
+  private blockedUntil = 0;
+
+  constructor(
+    private readonly limit: { readonly max: number; readonly windowMs: number },
+    private readonly now: () => number,
+  ) {}
+
+  /** Kastar rate_limit om nästa skrivning skulle gå över gränsen. */
+  take(): void {
+    const t = this.now();
+    this.sent = this.sent.filter((at) => at > t - this.limit.windowMs);
+    let wait = this.blockedUntil > t ? this.blockedUntil - t : 0;
+    if (this.sent.length >= this.limit.max) {
+      wait = Math.max(wait, this.sent[0]! + this.limit.windowMs - t);
+    }
+    if (wait > 0) {
+      throw new VndyError(
+        "rate_limit",
+        "Vndy tar emot högst 30 ändrade fack per minut. Resten skickas om en stund.",
+        null,
+        null,
+        null,
+        wait,
+      );
+    }
+    this.sent.push(t);
+  }
+
+  /** Vndys huvuden efter en skrivning (ratelimit-remaining/-reset, Retry-After). */
+  observe(headers: Headers, status: number): void {
+    const remaining = Number(headers.get("ratelimit-remaining"));
+    const reset =
+      secondsHeader(headers.get("retry-after")) ?? secondsHeader(headers.get("ratelimit-reset"));
+    if (status === 429 || (headers.get("ratelimit-remaining") !== null && remaining <= 0)) {
+      this.blockedUntil = Math.max(this.blockedUntil, this.now() + (reset ?? this.limit.windowMs));
+    }
+  }
+}
+
 const MACHINE_ID = /^[A-Za-z0-9_-]{1,100}$/;
 
 export function createVndyClient(token: string, options: VndyClientOptions = {}): VndyApi {
   const base = (options.baseUrl ?? VNDY_PRODUCTION_URL).replace(/\/+$/, "");
   const doFetch = options.fetch ?? fetch;
   const timeoutMs = options.timeoutMs ?? VNDY_TIMEOUT_MS;
-  const write = options.write ?? DEFAULT_WRITE_CONFIG;
+  const budget = new WriteBudget(
+    options.writeLimit ?? VNDY_WRITE_LIMIT,
+    options.now ?? (() => Date.now()),
+  );
 
   async function call(
-    method: "GET" | "PUT" | "POST" | "PATCH",
+    method: "GET" | "PUT",
     path: string,
     params: Record<string, string | number> = {},
     body?: unknown,
+    extra: { headers?: Record<string, string>; onResponse?: (r: Response) => void } = {},
   ): Promise<unknown> {
     const url = new URL(`${base}${path}`);
     for (const [k, v] of Object.entries(params)) url.searchParams.set(k, String(v));
@@ -502,6 +592,7 @@ export function createVndyClient(token: string, options: VndyClientOptions = {})
           authorization: `Bearer ${token}`,
           accept: "application/json",
           ...(body !== undefined ? { "content-type": "application/json" } : {}),
+          ...extra.headers,
         },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
         signal: AbortSignal.timeout(timeoutMs),
@@ -511,6 +602,7 @@ export function createVndyClient(token: string, options: VndyClientOptions = {})
     } catch {
       throw new VndyError("network", "Vndy gick inte att nå. Försök igen om en stund.");
     }
+    extra.onResponse?.(response);
     const isJson = (response.headers.get("content-type") ?? "").includes("json");
     let parsed: unknown = null;
     if (isJson) {
@@ -523,7 +615,7 @@ export function createVndyClient(token: string, options: VndyClientOptions = {})
     } else {
       await response.body?.cancel().catch(() => undefined);
     }
-    if (!response.ok) throw errorFor(response.status, parsed, isJson);
+    if (!response.ok) throw errorFor(response.status, parsed, isJson, response.headers);
     if (method === "GET" && !isJson) throw new VndyError("format", "Vndy svarade inte med JSON.");
     return parsed;
   }
@@ -560,25 +652,45 @@ export function createVndyClient(token: string, options: VndyClientOptions = {})
       );
     },
     async setSlotStock(machineId, slotNo, input) {
-      if (!Number.isSafeInteger(slotNo) || slotNo < 0) {
-        throw new VndyError("bad_request", "Ogiltigt fack.");
+      // Kontrolleras innan något skickas: ett felaktigt antal når aldrig Vndy.
+      if (!Number.isSafeInteger(slotNo) || slotNo < 0 || slotNo > 10_000) {
+        throw new VndyError("rejected", "Ogiltigt fack.");
       }
-      if (!Number.isSafeInteger(input.quantity) || input.quantity < 0) {
-        throw new VndyError("bad_request", "Ogiltigt antal.");
+      if (!validVndyQuantity(input.quantity)) {
+        throw new VndyError(
+          "rejected",
+          `Antalet ${String(input.quantity)} kan inte skickas till Vndy (heltal 0–${VNDY_MAX_QUANTITY}).`,
+        );
       }
-      machinePath(machineId, "");
-      const path = write.path
-        .replace("{machineId}", encodeURIComponent(machineId))
-        .replace("{slotNo}", String(slotNo));
-      await call(
-        write.method,
+      if (!Number.isSafeInteger(input.expected) || input.expected < 0) {
+        throw new VndyError("rejected", "Ogiltigt antal i facket före skrivningen.");
+      }
+      if (!VNDY_IDEMPOTENCY_KEY.test(input.idempotencyKey)) {
+        throw new VndyError("rejected", "Ogiltig nyckel för skrivningen (Idempotency-Key).");
+      }
+      const path = machinePath(machineId, `/slots/${slotNo}/stock`);
+      budget.take();
+      const body = await call(
+        "PUT",
         path,
         {},
+        // Alltid med det gamla antalet (aldrig överskrivning utan jämförelse).
+        { quantity: input.quantity, expectedQuantity: input.expected },
         {
-          quantity: input.quantity,
-          [write.expectedField]: input.expected,
+          headers: { "idempotency-key": input.idempotencyKey },
+          onResponse: (r) => budget.observe(r.headers, r.status),
         },
       );
+      const out = parseStockWrite(body);
+      // Svaret ska gälla just den här skrivningen: antalet vi skickade, från antalet vi läste.
+      // Annars räknas facket inte som skrivet (och inget skrivs om på gissning).
+      if (out.quantity !== input.quantity || out.previousQuantity !== input.expected) {
+        throw new VndyError(
+          "format",
+          "Vndy svarade med ett annat antal än det som skickades. Antalen läses om.",
+        );
+      }
+      return out;
     },
   };
 }

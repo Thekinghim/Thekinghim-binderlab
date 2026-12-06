@@ -15,6 +15,7 @@
  *   schemat når inte synken    "Den schemalagda hämtningen från Awish går inte igenom"
  *   Nayax per källa            "Hämtningen från Nayax är stoppad" m.fl. (./nayax.ts)
  *   Vndy per källa             "Köpen har inte hämtats från Vndy sedan …" (./vndy.ts)
+ *                              "Påfyllningen i en automat har inte nått Vndy" (./vndy.ts)
  *
  * Rent: inga anrop, ingen klocka. Texterna är enkel svenska, det viktigaste först.
  */

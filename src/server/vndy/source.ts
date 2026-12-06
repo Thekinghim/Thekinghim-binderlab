@@ -12,7 +12,7 @@ import { sql } from "drizzle-orm";
 
 import type { Db, Tx } from "@/db/client";
 
-import { createVndyClient, vndyWriteConfigFromEnv, type VndyApi } from "./client";
+import { createVndyClient, type VndyApi } from "./client";
 
 type Row = Record<string, unknown>;
 
@@ -36,7 +36,7 @@ export function defaultVndyConnect(
   env: Record<string, string | undefined> = process.env,
 ): VndyApi {
   const baseUrl = env.VNDY_API_BASE_URL?.trim() || undefined;
-  return createVndyClient(token, { baseUrl, write: vndyWriteConfigFromEnv(env) });
+  return createVndyClient(token, { baseUrl });
 }
 
 /** En aktiv Vndy-källa (inte arkiverad, inte en demo). */

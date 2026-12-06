@@ -8,6 +8,10 @@
  *   fel efter senaste lyckade hämtningen, i 15 min      kritisk
  *   ingen lyckad hämtning på 30 min                     kritisk
  *
+ * Och påfyllningar som inte har nått Vndy (sändningen felade, nyckel `vndy:push:<källa>`):
+ *
+ *   en automat väntar på Vndy i mer än 30 min           kritisk
+ *
  * Rent: inga anrop, ingen klocka.
  */
 
@@ -24,7 +28,17 @@ export interface VndySourceFacts {
   readonly lastErrorAt: string | null;
   /** Felet på svenska, utan hemligheter. */
   readonly lastError: string | null;
+  /**
+   * Automater vars antal inte har nått Vndy: när sändningen började fela (ISO), en per
+   * automat. Saknas = inga.
+   */
+  readonly pushPendingSince?: readonly string[];
 }
+
+/** En påfyllning som har väntat på Vndy så här länge larmar (cron försöker var 5–60 min). */
+export const VNDY_PUSH_MAX_MINUTES = 30;
+/** Cron försöker så här länge (VNDY_RETRY_WINDOW_MS i src/server/vndy/push.ts). */
+export const VNDY_PUSH_AUTO_RETRY_HOURS = 24;
 
 /** Fel som har hållit i sig så här länge efter senaste lyckade hämtningen larmar. */
 export const VNDY_ERROR_MINUTES = 15;
@@ -67,11 +81,38 @@ export function vndyLine(f: VndySourceFacts, now: Date, when: WhenText): WatchLi
   return null;
 }
 
+/** Raden för påfyllningar som inte har nått Vndy, eller null när inget väntar länge. */
+export function vndyPushLine(f: VndySourceFacts, now: Date, when: WhenText): WatchLine | null {
+  const waiting = (f.pushPendingSince ?? [])
+    .map((at) => ({ at, minutes: minutesSince(at, now) }))
+    .filter((p): p is { at: string; minutes: number } => p.minutes !== null);
+  const late = waiting.filter((p) => p.minutes > VNDY_PUSH_MAX_MINUTES);
+  if (late.length === 0) return null;
+  const oldest = late.reduce((a, b) => (b.minutes > a.minutes ? b : a));
+  const n = waiting.length;
+  const stopped = oldest.minutes > VNDY_PUSH_AUTO_RETRY_HOURS * 60;
+  return {
+    key: `vndy:push:${f.id}`,
+    level: "critical",
+    href: "/datakallor#vndy",
+    action: "Öppna Datakällor",
+    title:
+      n === 1
+        ? "Påfyllningen i en automat har inte nått Vndy"
+        : `Påfyllningarna i ${n} automater har inte nått Vndy`,
+    detail: stopped
+      ? `Sparat i Binderlab, väntar sedan ${when(oldest.at)}. Binderlab har slutat försöka själv (äldre än ett dygn). Kontrollera antalet och tryck Försök igen under Datakällor → Vndy, eller fyll i antalet i Vndy.`
+      : `Sparat i Binderlab, väntar sedan ${when(oldest.at)}. Binderlab försöker igen själv. Tryck Försök igen under Datakällor → Vndy, eller fyll i antalet i Vndy.`,
+  };
+}
+
 /** Vndy-raderna för organisationens källor. */
 export function vndyLines(
   sources: readonly VndySourceFacts[],
   now: Date,
   when: WhenText,
 ): WatchLine[] {
-  return sources.map((s) => vndyLine(s, now, when)).filter((l): l is WatchLine => l !== null);
+  return sources
+    .flatMap((s) => [vndyLine(s, now, when), vndyPushLine(s, now, when)])
+    .filter((l): l is WatchLine => l !== null);
 }

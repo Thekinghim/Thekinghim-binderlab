@@ -4,12 +4,19 @@
  *
  *   GET /api/v1/me, /machines, /machines/:id/slots, /diagnostics, /transactions
  *   (status=settled|unsettled|all, since, before=<createdAt>,<tradeNo>, limit; nyast först).
- *   PUT /api/v1/machines/:id/slots/:slotNo/stock med {quantity, expectedQuantity}: 409 när
- *   det gamla antalet inte stämmer (som Vndys "med det gamla värdet").
+ *   PUT /api/v1/machines/:id/slots/:slotNo/stock med {quantity, expectedQuantity} och
+ *   Idempotency-Key, som Vndys bekräftade kontrakt (docs/vndy-api.md):
+ *     - utan giltig nyckel (8–128 av A–Z, a–z, 0–9, _ och -): 400 idempotency_key_required;
+ *     - samma nyckel igen: samma svar, ingen ny skrivning;
+ *     - antal som inte är ett heltal 0–999: 400 invalid_quantity;
+ *     - expectedQuantity saknas: 400 (Binderlab skriver aldrig över utan jämförelse);
+ *     - fel gammalt antal: 409 quantity_changed med currentQuantity;
+ *     - högst 30 skrivningar per 60 s: 429 (ratelimit-*-huvuden på varje skrivning).
  *
  * Fel token ger 401, en automat utanför token 404 JSON och en okänd adress Express-404 (HTML).
- * `writes: "missing"` låter skrivadressen saknas (som om Vndy inte har den). Testerna anropar
- * aldrig riktiga Vndy.
+ * `writes: "missing"` låter skrivadressen saknas (som om Vndy inte har den),
+ * `dropNextWriteResponse` skriver men svarar aldrig (som en timeout) och `sellBeforeNextWrite`
+ * gör ett köp i facket strax före skrivningen (ger 409). Testerna anropar aldrig riktiga Vndy.
  */
 
 import { createServer, type IncomingMessage, type Server } from "node:http";
@@ -66,6 +73,8 @@ export interface FakeVndyCall {
   readonly path: string;
   readonly query: Record<string, string>;
   readonly body: unknown;
+  /** Idempotency-Key-huvudet, om det skickades. */
+  readonly idempotencyKey: string | null;
 }
 
 export interface FakeVndy {
@@ -80,8 +89,17 @@ export interface FakeVndy {
   failWith: number | null;
   /** "ok" (standard) eller "missing" (skrivadressen finns inte, Express-404). */
   writes: "ok" | "missing";
-  /** Ett köp sker i facket strax före nästa skrivning (ger 409 en gång). */
-  sellBeforeNextWrite: { machineId: string; slotNo: number } | null;
+  /**
+   * Ett köp sker i facket strax före nästa skrivning till facket (ger 409); `times` (standard 1)
+   * gör det så många skrivningar i rad.
+   */
+  sellBeforeNextWrite: { machineId: string; slotNo: number; times?: number } | null;
+  /** Nästa skrivning sparas men får aldrig något svar (anslutningen bryts, som en timeout). */
+  dropNextWriteResponse: boolean;
+  /** Skrivningar som faktiskt ändrade ett fack (inte upprepade nycklar eller nekade). */
+  readonly appliedWrites: number;
+  /** Skrivgränsen (Vndy: 30 per 60 s). */
+  writeLimit: number;
   close(): Promise<void>;
 }
 
@@ -170,7 +188,12 @@ export async function startFakeVndy(token: string): Promise<FakeVndy> {
     calls: [] as FakeVndyCall[],
     failWith: null as number | null,
     writes: "ok" as "ok" | "missing",
-    sellBeforeNextWrite: null as { machineId: string; slotNo: number } | null,
+    sellBeforeNextWrite: null as { machineId: string; slotNo: number; times?: number } | null,
+    dropNextWriteResponse: false,
+    appliedWrites: 0,
+    writeLimit: 30,
+    writeTimes: [] as number[],
+    replays: new Map<string, { status: number; body: unknown }>(),
   };
   const server: Server = createServer((req, res) => {
     void (async () => {
@@ -181,13 +204,24 @@ export async function startFakeVndy(token: string): Promise<FakeVndy> {
         path: url.pathname,
         query: Object.fromEntries(url.searchParams),
         body,
+        idempotencyKey:
+          typeof req.headers["idempotency-key"] === "string"
+            ? req.headers["idempotency-key"]
+            : null,
       });
+      const isWrite = req.method === "PUT";
       const send = (status: number, json: unknown) => {
+        const writesNow = state.writeTimes.length;
         res.writeHead(status, {
           "content-type": "application/json; charset=utf-8",
-          "ratelimit-limit": "120",
-          "ratelimit-remaining": "119",
-          "ratelimit-reset": "60",
+          ...(isWrite
+            ? {
+                "ratelimit-limit": String(state.writeLimit),
+                "ratelimit-policy": `${state.writeLimit};w=60`,
+                "ratelimit-remaining": String(Math.max(0, state.writeLimit - writesNow)),
+                "ratelimit-reset": "60",
+              }
+            : { "ratelimit-limit": "120", "ratelimit-remaining": "119", "ratelimit-reset": "60" }),
         });
         res.end(JSON.stringify(json));
       };
@@ -299,6 +333,29 @@ export async function startFakeVndy(token: string): Promise<FakeVndy> {
         return;
       }
       if (w && req.method === "PUT" && state.writes === "ok") {
+        // Skrivgränsen: 30 per 60 s (alla skrivanrop räknas).
+        const t = Date.now();
+        state.writeTimes = state.writeTimes.filter((at) => at > t - 60_000);
+        if (state.writeTimes.length >= state.writeLimit) {
+          send(429, { error: "rate_limited", message: "Too many write requests." });
+          return;
+        }
+        state.writeTimes.push(t);
+        const key = req.headers["idempotency-key"];
+        if (typeof key !== "string" || !/^[A-Za-z0-9_-]{8,128}$/.test(key)) {
+          send(400, {
+            error: "idempotency_key_required",
+            message:
+              "Send an Idempotency-Key header: 8 to 128 characters of A-Z, a-z, 0-9, _ or -.",
+          });
+          return;
+        }
+        const replayKey = `${machineId}:${key}`;
+        const replay = state.replays.get(replayKey);
+        if (replay) {
+          send(replay.status, replay.body);
+          return;
+        }
         const slotNo = Number(w[2]);
         const slot = (state.slots.get(machineId) ?? []).find((s) => s.slotNo === slotNo);
         if (!slot) {
@@ -306,16 +363,27 @@ export async function startFakeVndy(token: string): Promise<FakeVndy> {
           return;
         }
         const b = (body ?? {}) as Record<string, unknown>;
-        if (!Number.isInteger(b.quantity) || (b.quantity as number) < 0) {
-          send(400, { error: "quantity must be a non-negative integer" });
+        if (
+          !Number.isInteger(b.quantity) ||
+          (b.quantity as number) < 0 ||
+          (b.quantity as number) > 999
+        ) {
+          send(400, {
+            error: "invalid_quantity",
+            message: "quantity must be a whole number of units from 0 to 999.",
+          });
           return;
         }
-        if (
-          state.sellBeforeNextWrite &&
-          state.sellBeforeNextWrite.machineId === machineId &&
-          state.sellBeforeNextWrite.slotNo === slotNo
-        ) {
-          state.sellBeforeNextWrite = null;
+        if (!Number.isInteger(b.expectedQuantity)) {
+          // Riktiga Vndy skriver över utan jämförelse med behörigheten lanes:overwrite;
+          // Binderlab gör aldrig det, så låtsas-Vndy nekar.
+          send(400, { error: "expected_quantity_required", message: "Send expectedQuantity." });
+          return;
+        }
+        const sale = state.sellBeforeNextWrite;
+        if (sale && sale.machineId === machineId && sale.slotNo === slotNo) {
+          const left = (sale.times ?? 1) - 1;
+          state.sellBeforeNextWrite = left > 0 ? { ...sale, times: left } : null;
           slot.quantity = Math.max(0, (slot.quantity ?? 0) - 1);
           // Köpet syns också bland köpen (som hos Vndy).
           const at = Math.floor(Date.now() / 1000);
@@ -338,11 +406,33 @@ export async function startFakeVndy(token: string): Promise<FakeVndy> {
           state.transactions.set(machineId, list);
         }
         if (b.expectedQuantity !== slot.quantity) {
-          send(409, { error: "stale", current: slot.quantity });
+          send(409, {
+            error: "quantity_changed",
+            message: "The slot's count is not the one this request expected; nothing was changed.",
+            currentQuantity: slot.quantity,
+          });
           return;
         }
+        const previousQuantity = slot.quantity;
         slot.quantity = b.quantity as number;
-        send(200, { machineId, slot: slotJson(slot) });
+        state.appliedWrites += 1;
+        const answer = {
+          machineId,
+          slotNo,
+          quantity: slot.quantity,
+          previousQuantity,
+          state: "stored",
+          catalogRefresh: "queued",
+          catalogCommandId: 4700 + state.appliedWrites,
+        };
+        state.replays.set(replayKey, { status: 200, body: answer });
+        if (state.dropNextWriteResponse) {
+          // Sparat, men svaret når aldrig fram (som en timeout).
+          state.dropNextWriteResponse = false;
+          res.destroy();
+          return;
+        }
+        send(200, answer);
         return;
       }
       express404();
@@ -382,8 +472,23 @@ export async function startFakeVndy(token: string): Promise<FakeVndy> {
     get sellBeforeNextWrite() {
       return state.sellBeforeNextWrite;
     },
-    set sellBeforeNextWrite(v: { machineId: string; slotNo: number } | null) {
+    set sellBeforeNextWrite(v: { machineId: string; slotNo: number; times?: number } | null) {
       state.sellBeforeNextWrite = v;
+    },
+    get dropNextWriteResponse() {
+      return state.dropNextWriteResponse;
+    },
+    set dropNextWriteResponse(v: boolean) {
+      state.dropNextWriteResponse = v;
+    },
+    get appliedWrites() {
+      return state.appliedWrites;
+    },
+    get writeLimit() {
+      return state.writeLimit;
+    },
+    set writeLimit(v: number) {
+      state.writeLimit = v;
     },
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };

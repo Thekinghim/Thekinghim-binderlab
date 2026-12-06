@@ -22,6 +22,7 @@ import { pgErrorOf } from "@/server/errors";
 
 import type { VndyApi } from "./client";
 import { retitleVndyOrders } from "./import";
+import { pushStockToVndy, vndyMachinesOf } from "./push";
 import { vndyPushEnabled } from "./push-flag";
 import { findVndySourceId, query, vndySourceId, vndyState, vndyMachineState } from "./source";
 import {
@@ -399,6 +400,54 @@ export async function testVndyConnectionFor(
     { db: deps.serviceDb ?? getServiceDb(), connect: deps.connect, now: deps.now, env: deps.env },
     id,
   );
+}
+
+export const retryVndyPushSchema = z.object({
+  machineId: z.string().uuid("Ogiltig automat."),
+});
+
+/**
+ * "Försök igen" i Vndy-kortet: skickar automatens antal till Vndy en gång till (samma väg som
+ * efter en påfyllning; planen räknas om mot Vndys antal nu). Ägare och admin, aldrig i en demo
+ * och bara organisationens egna Vndy-automater.
+ */
+export async function retryVndyPushFor(
+  viewer: Viewer,
+  input: z.infer<typeof retryVndyPushSchema>,
+  deps: VndyDeps = {},
+): Promise<{ ok: boolean; message: string }> {
+  await requireVndyOperator(viewer);
+  const org = viewer.organization.id;
+  const db = deps.serviceDb ?? getServiceDb();
+  const env = deps.env ?? process.env;
+  if (!vndyPushEnabled(env)) {
+    return { ok: false, message: "Sändningen till Vndy är avstängd (VNDY_PUSH_ENABLED)." };
+  }
+  if ((await vndyMachinesOf(db, org, [input.machineId])).length === 0) {
+    throw new VndySetupError("Automaten är inte kopplad till Vndy.");
+  }
+  const r = await pushStockToVndy(org, [input.machineId], {
+    serviceDb: db,
+    connect: deps.connect,
+    env,
+    now: deps.now,
+    actorId: viewer.user.userId,
+  });
+  const m = r.status === "done" ? r.machines[0] : undefined;
+  if (!m) return { ok: false, message: "Ingen token från Vndy är sparad." };
+  if (m.status === "error") {
+    return {
+      ok: false,
+      message: `Till Vndy gick det inte: ${(m.error ?? "okänt fel").replace(/[.!\s]+$/, "")}. Appen försöker igen själv.`,
+    };
+  }
+  return {
+    ok: true,
+    message:
+      m.status === "pushed"
+        ? `Skickat till Vndy (${m.slotsUpdated} fack).`
+        : "Vndy hade redan rätt antal.",
+  };
 }
 
 /** "Hämta nu": samma som cron, men direkt. */

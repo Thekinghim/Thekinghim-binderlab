@@ -42,20 +42,72 @@ i appen hålls kvar (högst 24 h) tills Vndy visar den, så att samma pack inte 
 Synken körs i `/api/cron/awish` (pg_cron var femte minut) efter Nayax, med en egen tidsgräns.
 Vakten (`src/analytics/watch/vndy.ts`) larmar när hämtningen står still eller svarar med fel.
 
-## Sändning till Vndy: AV som standard
+## Sändning till Vndy: PÅ som standard
 
-`PUT /machines/{id}/slots/{slotNo}/stock` finns i Vndys API-beskrivning, men kroppen är inte
-dokumenterad. Därför skickar appen ingenting till Vndy om inte `VNDY_PUSH_ENABLED` är exakt
-`true`. Avstängt:
+Efter en påfyllning eller inventering i appen (Fyll på, Lager, Att göra, personalens /pafyll)
+skickas antalet i facken till Vndy (`src/server/vndy/push.ts`). Beskedet säger "Sparat och
+skickat till Vndy (N fack)", eller att det inte gick fram och att appen försöker igen.
+`VNDY_PUSH_ENABLED=false` (eller `0`, `off`, `no`, `nej`) stänger av sändningen; då säger
+beskedet "Vndy uppdateras inte härifrån – fyll i antalet i Vndy också", och en påfyllning i
+appen hålls kvar tills Vndy visar den (högst 24 timmar).
 
-- Påfyllning och inventering sparas i Binderlab; beskedet säger "Vndy uppdateras inte
-  härifrån – fyll i antalet i Vndy också". Inget påstår att något skickades.
-- Vndys antal i facken läses var femte minut. En påfyllning i appen hålls kvar tills den
-  fyllts i hos Vndy (högst 24 timmar), sedan gäller Vndys antal.
-- Behörigheten `slots:write:stock` krävs inte.
+### Skrivanropet (bekräftat mot riktiga Vndy 2026-12-06)
 
-Påslaget (efter att Vndy bekräftat kroppen) kan skrivvägen ställas in med
-`VNDY_STOCK_WRITE_METHOD`, `VNDY_STOCK_WRITE_PATH` och `VNDY_STOCK_EXPECTED_FIELD`.
+```
+PUT /machines/{machineId}/slots/{slotNo}/stock
+Authorization: Bearer <token>
+Content-Type: application/json
+Idempotency-Key: <8–128 tecken av A–Z, a–z, 0–9, _ och ->
+
+{"quantity": <heltal 0–999>, "expectedQuantity": <antalet vi läste>}
+```
+
+| Svar | Kropp                                                                   | Binderlab                                       |
+| ---- | ----------------------------------------------------------------------- | ----------------------------------------------- |
+| 200  | `{quantity, previousQuantity, state: "stored", catalogRefresh, …}`      | Facket skrivet (svaret ska matcha anropet)      |
+| 409  | `{error: "quantity_changed", currentQuantity}`                          | Facket ändrades (köp): läs om och räkna om      |
+| 400  | `{error: "invalid_quantity"}` / `{error: "idempotency_key_required"}`   | Felaktigt anrop: skickas aldrig om (`rejected`) |
+| 429  | skrivgränsen (30 per 60 s, `ratelimit-*`-huvuden, skild från läsningen) | Väntar till nästa försök                        |
+
+- **Alltid jämför-och-sätt.** `expectedQuantity` skickas alltid. Token har också
+  `lanes:overwrite` (skulle tillåta att utelämna det), men Binderlab skriver aldrig över utan
+  jämförelse.
+- **Antalet kontrolleras före anropet**: heltal 0–999 (ett mål över 999 blir 999), annars skickas
+  inget.
+- **Idempotency-Key** är densamma för samma försök: sändningens id (raden i `vndy_pushes`),
+  facket, det gamla och det nya antalet och försöket (`bl_<id>_<fack>_<från>_<till>_<försök>`).
+  Svarar Vndy inte (timeout, bruten anslutning) skickas samma anrop med samma nyckel en gång
+  till: gick det första fram svarar Vndy samma 200 utan en andra skrivning. En skrivning som
+  aldrig bekräftades sparas med sin nyckel (`lanes[].key`, `unconfirmed`), och nästa sändning
+  använder samma nyckel för samma fack och antal. Ett nytt försök efter 409 får en ny nyckel.
+- **409 (oftast ett köp under sändningen).** Köpen och facken läses om (köpet blir en order och
+  dras från saldot) och målet räknas om, en gång:
+  - påfyllning: Vndys antal nu + påfyllningen (skillnaden i planen). Köpet står kvar och
+    påfyllningen läggs bara till en gång;
+  - inventering: det räknade antalet (planen mot saldot, köp som lästs in efter inventeringen
+    avdragna), med Vndys antal nu som `expectedQuantity`.
+    Ett andra 409 lämnar automaten väntande ("Facket ändrades i Vndy igen under sändningen"),
+    och cron försöker igen om 5 minuter med en ny läsning.
+- **Skrivgränsen** (30 per 60 s): klienten räknar skrivningarna (och läser `ratelimit-remaining`
+  / `ratelimit-reset`) och slutar innan gränsen; cron delar en klient per token i hela körningen.
+  Det som inte hinns med väntar till nästa försök.
+
+### Väntande sändningar
+
+Utfallet sparas i `vndy_pushes` (facken från och till, inga kronor). Gick det inte fram försöker
+cron (`/api/cron/awish`) igen efter 5, 10, 20, 40 och 60 min (saknad adress, nekad behörighet
+eller nekat anrop: 60 min), högst ett dygn. Under tiden:
+
+- påfyllningen hålls kvar i saldot: Vndys gamla antal skriver inte över den;
+- kortet Vndy under Datakällor visar "Väntar: antalet gick inte fram till Vndy …" per automat,
+  med **Försök igen** (ägare och admin; `retryVndyPush`);
+- vakten larmar (`vndy:push:<källa>`, kritisk) när en automat har väntat i mer än 30 min, och
+  larmet syns på Drift och i Att göra. Det stängs när sändningen gått fram;
+- Fyll på visar beskedet med Försök igen (samma väg, `retryAwishPush` går till Vndy för en
+  Vndy-automat).
+
+Behörigheten `slots:write:stock` krävs när sändningen är påslagen (kortet säger till om den
+saknas).
 
 ## Token och koppling
 
@@ -72,4 +124,12 @@ Påslaget (efter att Vndy bekräftat kroppen) kan skrivvägen ställas in med
 ## Tester
 
 Testerna går mot låtsas-Vndy (`src/server/vndy/testing/fake-vndy.ts`), aldrig riktiga Vndy:
-`vitest.db.config.ts` pekar `VNDY_API_BASE_URL` på en stängd port.
+`vitest.db.config.ts` pekar `VNDY_API_BASE_URL` på en stängd port. Låtsas-Vndy följer
+skrivkontraktet ovan: nyckeln krävs (400), samma nyckel ger samma svar utan ny skrivning, 409
+`quantity_changed` med `currentQuantity`, 400 `invalid_quantity` och 30 skrivningar per 60 s.
+Den kan också spara en skrivning utan att svara (timeout) och göra ett köp just före en
+skrivning (409).
+
+Miljön: `VNDY_API_BASE_URL` (bara tester och låtsasservern) och `VNDY_PUSH_ENABLED`
+(påslaget om inte `false`). De tidigare `VNDY_STOCK_WRITE_METHOD`, `VNDY_STOCK_WRITE_PATH` och
+`VNDY_STOCK_EXPECTED_FIELD` finns inte längre (skrivvägen är bekräftad).

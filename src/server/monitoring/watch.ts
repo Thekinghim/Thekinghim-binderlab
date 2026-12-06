@@ -193,13 +193,32 @@ function later(a: string | null, b: string | null): string | null {
 export async function loadVndyFacts(db: Db, orgId: string): Promise<VndySourceFacts[]> {
   const found = Array.from(
     await db.execute(
-      sql`select ds.id::text as id, ds.created_at, ds.config -> 'vndy' as vndy
+      sql`select ds.id::text as id, ds.created_at, ds.config -> 'vndy' as vndy,
+                 (
+                   -- Automater vars senaste sändning till Vndy felade: när felen började.
+                   select coalesce(jsonb_agg(w.since order by w.since), '[]'::jsonb)
+                   from (
+                     select min(p.created_at) as since
+                     from public.vndy_pushes p
+                     join public.machines m
+                       on m.organization_id = p.organization_id and m.id = p.machine_id
+                      and m.archived_at is null
+                     where p.organization_id = ds.organization_id and p.data_source_id = ds.id
+                       and p.status = 'failed'
+                       and p.created_at > coalesce((
+                             select max(q.created_at) from public.vndy_pushes q
+                             where q.organization_id = p.organization_id
+                               and q.machine_id = p.machine_id and q.status in ('ok', 'nothing')
+                           ), '-infinity'::timestamptz)
+                     group by p.machine_id
+                   ) w
+                 ) as push_pending
           from public.data_sources ds
           where ds.organization_id = ${orgId}::uuid and ds.provider = 'vndy'
             and ds.archived_at is null and ds.status <> 'paused' and ds.secret_ref is not null
           order by ds.created_at`,
     ),
-  ) as { id: string; created_at: unknown; vndy: unknown }[];
+  ) as { id: string; created_at: unknown; vndy: unknown; push_pending: unknown }[];
   return found.map((r) => {
     const v = (r.vndy && typeof r.vndy === "object" ? r.vndy : {}) as Record<string, unknown>;
     const token = (v.token && typeof v.token === "object" ? v.token : {}) as Record<
@@ -213,6 +232,13 @@ export async function loadVndyFacts(db: Db, orgId: string): Promise<VndySourceFa
       lastOkAt: str(v.lastOkAt),
       lastErrorAt: str(v.lastErrorAt),
       lastError: str(v.lastError)?.slice(0, 300) ?? null,
+      pushPendingSince: (Array.isArray(r.push_pending)
+        ? (r.push_pending as unknown[])
+        : []
+      ).flatMap((at) => {
+        const t = iso(at);
+        return t ? [t] : [];
+      }),
     };
   });
 }
@@ -538,6 +564,7 @@ const SIBLINGS: Readonly<Record<string, string>> = {
 function recoveryTitle(key: string): string | null {
   if (key.startsWith("synk:")) return "Försäljningen hämtas från Awish igen";
   if (key.startsWith("nayax:")) return "Köpen hämtas från Nayax igen";
+  if (key.startsWith("vndy:push:")) return "Alla påfyllningar har nått Vndy";
   if (key.startsWith("vndy:")) return "Köpen hämtas från Vndy igen";
   return RECOVERY_TITLE[key] ?? null;
 }
@@ -685,7 +712,9 @@ export async function syncWatchAlerts(
       const watchedNayax = new Set(
         (loaded.facts.nayax ?? []).filter((n) => n.channels.length > 0).map((n) => `nayax:${n.id}`),
       );
-      const watchedVndy = new Set((loaded.facts.vndy ?? []).map((v) => `vndy:${v.id}`));
+      const watchedVndy = new Set(
+        (loaded.facts.vndy ?? []).flatMap((v) => [`vndy:${v.id}`, `vndy:push:${v.id}`]),
+      );
       const unwatched = (key: string) =>
         (key.startsWith("nayax:") && !watchedNayax.has(key)) ||
         (key.startsWith("vndy:") && !watchedVndy.has(key)) ||

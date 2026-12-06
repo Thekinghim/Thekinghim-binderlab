@@ -13,7 +13,13 @@ import { formatInt } from "@/lib/format";
 import type { VndyMachinePanel, VndyPanelData, VndyProductPanel } from "@/server/vndy/manage";
 
 import { formatWhen, plural } from "../_lib/display";
-import { mapVndyProduct, pollVndyNow, saveVndyToken, testVndyConnection } from "../vndy-actions";
+import {
+  mapVndyProduct,
+  pollVndyNow,
+  retryVndyPush,
+  saveVndyToken,
+  testVndyConnection,
+} from "../vndy-actions";
 
 /** Vndys egen adminsida (fack, varor, token). */
 const VNDY_ADMIN_URL = "https://api.vndy.se/admin";
@@ -47,7 +53,20 @@ function machineStatus(m: VndyMachinePanel): Status {
   return m.machine ? "ok" : "neutral";
 }
 
-function MachineRow({ m, when }: { m: VndyMachinePanel; when: (iso: string | null) => string }) {
+function MachineRow({
+  m,
+  when,
+  onRetry,
+  retrying,
+  disabled,
+}: {
+  m: VndyMachinePanel;
+  when: (iso: string | null) => string;
+  /** "Försök igen" för en sändning som inte gick fram (saknas när sändningen är avstängd). */
+  onRetry?: (machineId: string) => void;
+  retrying: boolean;
+  disabled: boolean;
+}) {
   const parts: string[] = [];
   parts.push(
     m.connected === false ? "Inte ansluten" : m.connected ? "Ansluten" : "Anslutning okänd",
@@ -88,9 +107,24 @@ function MachineRow({ m, when }: { m: VndyMachinePanel; when: (iso: string | nul
           className={`pl-6 text-xs ${m.lastPush.status === "failed" ? "text-v2-crit-text" : "text-subtle"}`}
         >
           {m.lastPush.status === "failed"
-            ? `Antalen gick inte fram till Vndy ${when(m.lastPush.at)}${m.lastPush.error ? `: ${m.lastPush.error}` : ""}. Appen försöker igen själv.`
-            : `Antalen skickade till Vndy ${when(m.lastPush.at)}.`}
+            ? `Väntar: antalet gick inte fram till Vndy ${when(m.lastPush.at)}${m.lastPush.error ? ` (${m.lastPush.error.replace(/[.!\s]+$/, "")})` : ""}. Sparat i Binderlab; appen försöker igen själv.`
+            : m.lastPush.status === "ok"
+              ? `Antalet skickat till Vndy ${when(m.lastPush.at)}.`
+              : `Vndy hade rätt antal ${when(m.lastPush.at)}.`}
         </p>
+      ) : null}
+      {m.lastPush?.status === "failed" && m.machine && onRetry ? (
+        <div className="pl-6">
+          <Button
+            type="button"
+            size="sm"
+            loading={retrying}
+            disabled={disabled}
+            onClick={() => onRetry(m.machine!.id)}
+          >
+            Försök igen
+          </Button>
+        </div>
       ) : null}
     </li>
   );
@@ -245,7 +279,7 @@ export function VndyCard({
           Automater från Vndy: köpen blir order, antalen i facken blir inventeringar och
           anslutningen syns under Drift. Hämtas automatiskt var femte minut.
           {source?.pushEnabled
-            ? " Påfyllningar och inventeringar i appen skickas till Vndy."
+            ? " Påfyllningar och inventeringar i appen skickas till Vndy direkt (antalet i facket)."
             : " Bara läsning: påfyllningar i appen skickas inte till Vndy."}
         </p>
         <Row status={status}>
@@ -379,7 +413,24 @@ export function VndyCard({
           <h4 className="text-sm font-[650] text-v2-ink">Automater</h4>
           <ul className="flex flex-col gap-2">
             {source.machines.map((m) => (
-              <MachineRow key={m.id} m={m} when={when} />
+              <MachineRow
+                key={m.id}
+                m={m}
+                when={when}
+                retrying={busy === `retry:${m.machine?.id ?? ""}`}
+                disabled={pending}
+                onRetry={
+                  source.pushEnabled
+                    ? (machineId) =>
+                        run(`retry:${machineId}`, async () => {
+                          const r = await retryVndyPush({ machineId });
+                          return r.ok
+                            ? { ok: true, message: r.data.message }
+                            : { ok: false, message: r.error };
+                        })
+                    : undefined
+                }
+              />
             ))}
           </ul>
           {source.machines.some((m) => !m.machine) ? (

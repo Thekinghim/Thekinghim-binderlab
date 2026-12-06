@@ -409,8 +409,8 @@ export const VNDY_NEEDED_SCOPES = [
 ] as const;
 
 /**
- * Behörigheterna som behövs nu: skrivningen bara när sändningen är påslagen
- * (VNDY_PUSH_ENABLED=true), annars räcker läsningen.
+ * Behörigheterna som behövs nu: skrivningen när sändningen är påslagen (standard), annars
+ * räcker läsningen (VNDY_PUSH_ENABLED=false).
  */
 export function vndyNeededScopes(env: Record<string, string | undefined> = process.env): string[] {
   return VNDY_NEEDED_SCOPES.filter((s) => vndyPushEnabled(env) || !s.includes(":write"));

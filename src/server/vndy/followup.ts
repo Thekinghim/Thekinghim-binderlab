@@ -3,9 +3,10 @@
  * personalens /pafyll): samma andra steg som för Awish (src/server/awish/refill-followup.ts
  * pushSavedMachines), men till Vndy.
  *
- * Sändningen är AVSTÄNGD som standard (./push-flag.ts: bara VNDY_PUSH_ENABLED=true slår på
- * den, eftersom Vndys skrivanrop inte är dokumenterat). Då skickas ingenting, och beskedet
- * säger det rakt ut: Vndys antal är facit och nästa läsning skriver över saldot, så antalet
+ * Sändningen är PÅSLAGEN som standard (./push-flag.ts): antalet skickas till Vndy och
+ * beskedet säger "Sparat och skickat till Vndy". Gick det inte fram säger beskedet det, och
+ * automaten väntar (cron försöker igen; Datakällor och vakten visar den, med Försök igen).
+ * Avstängd (VNDY_PUSH_ENABLED=false) skickas ingenting, och beskedet säger det rakt ut: antalet
  * ska fyllas i hos Vndy också. Beskedet påstår aldrig att något skickades när det inte gjorts.
  */
 
@@ -17,7 +18,7 @@ import { summariseAwishPush, type AwishPushStatus } from "@/server/awish/push-st
 import { pushStockToVndy, vndyMachinesOf, type VndyPushDeps } from "./push";
 import { vndyPushEnabled } from "./push-flag";
 
-/** Beskedet när sändningen till Vndy är avstängd (standard). */
+/** Beskedet när sändningen till Vndy är avstängd (VNDY_PUSH_ENABLED=false). */
 export const VNDY_MANUAL_MESSAGE =
   "Sparat i Binderlab. Vndy uppdateras inte härifrån – fyll i antalet i Vndy också.";
 

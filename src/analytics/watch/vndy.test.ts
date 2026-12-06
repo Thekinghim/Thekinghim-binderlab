@@ -4,6 +4,7 @@ import {
   VNDY_ERROR_MINUTES,
   VNDY_STALE_MINUTES,
   vndyLine,
+  vndyPushLine,
   watchLines,
   type VndySourceFacts,
 } from "./index";
@@ -67,5 +68,34 @@ describe("vakten för Vndy", () => {
       when,
     );
     expect(lines.map((l) => l.key)).toContain("vndy:v1");
+  });
+
+  it("påfyllningar som inte nått Vndy: larmar efter 30 min, med Försök igen", () => {
+    expect(vndyPushLine(source(), NOW, when)).toBeNull();
+    expect(vndyPushLine(source({ pushPendingSince: [ago(10)] }), NOW, when)).toBeNull();
+    const line = vndyPushLine(source({ pushPendingSince: [ago(45), ago(5)] }), NOW, when);
+    expect(line).toMatchObject({
+      key: "vndy:push:v1",
+      level: "critical",
+      href: "/datakallor#vndy",
+      title: "Påfyllningarna i 2 automater har inte nått Vndy",
+    });
+    expect(line?.detail).toContain("försöker igen själv");
+    expect(line?.detail).toContain("Försök igen");
+    const stopped = vndyPushLine(source({ pushPendingSince: [ago(25 * 60)] }), NOW, when);
+    expect(stopped?.detail).toContain("slutat försöka");
+    expect(
+      watchLines(
+        {
+          reach: null,
+          selfCheck: null,
+          sync: [],
+          alertRun: null,
+          vndy: [source({ pushPendingSince: [ago(45)] })],
+        },
+        NOW,
+        when,
+      ).map((l) => l.key),
+    ).toContain("vndy:push:v1");
   });
 });
