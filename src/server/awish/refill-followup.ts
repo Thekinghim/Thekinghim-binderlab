@@ -1,0 +1,258 @@
+/**
+ * Efter en sparad påfyllning eller inventering i en automat: antalet till Awish (batch 1,
+ * "varje påfyllning når Awish, eller säger tydligt att den inte gjorde det").
+ *
+ * Samma väg för Fyll på, Lager och Att göra:
+ * 1. Sparat i Binderlab → markAwishMachinesPending: automater som läses från Awish markeras
+ *    som väntande direkt. Stängs telefonen innan sändningen hinner göras tar det automatiska
+ *    försöket (cron) den, och nästa läsning av facken sänker inte saldot till Awishs gamla
+ *    antal.
+ * 2. Sändningen i ett eget anrop (pushSavedMachines), så att Klar svarar direkt och raden
+ *    "Skickar till Awish…" sedan blir skickat eller inte.
+ * 3. Ångra efter Klar (recordUndoForAwish): Awish kan bara höjas, så ångringen sparas
+ *    ('awish_undo') och användaren får veta vad Awish fortfarande visar.
+ *
+ * Testbart utan Next (test/db/b1-pafyllning-awish.test.ts).
+ */
+
+import "server-only";
+
+import { sql } from "drizzle-orm";
+
+import { getServiceDb, type Db } from "@/db/client";
+import type { SessionUser } from "@/server/access";
+import { isDemoFor } from "@/server/demo/guard";
+import {
+  logAwishPushManual,
+  logAwishPushOutcomes,
+  markAwishPushesPending,
+  recordAwishUndo,
+} from "@/server/varde/log";
+
+import { pushRefillToAwish, type RefillPushDeps } from "./control/refill-push";
+import { refillAwishStatus, type AwishPushStatus } from "./push-status";
+import { recordAwishPushFailure } from "./web-service";
+
+/** Vem som skickar (rollen är redan kontrollerad av anroparen). */
+export interface FollowupActor {
+  readonly organizationId: string;
+  readonly user: SessionUser;
+}
+
+export type FollowupDeps = Omit<RefillPushDeps, "withPending" | "actorId"> & {
+  /** Sändningen till Awish; injiceras i tester. */
+  readonly push?: typeof pushRefillToAwish;
+};
+
+/** Automaterna (av `machineIds`) som har lästs från Awish (stock_locations.awish_synced_at). */
+async function awishMachines(
+  db: Db,
+  organizationId: string,
+  machineIds: readonly string[],
+): Promise<string[]> {
+  if (machineIds.length === 0) return [];
+  const rows = Array.from(
+    await db.execute(sql`
+      select l.machine_id::text as machine_id
+      from public.stock_locations l
+      where l.organization_id = ${organizationId}::uuid
+        and l.awish_synced_at is not null
+        and l.machine_id in (
+          select jsonb_array_elements_text(${JSON.stringify([...new Set(machineIds)])}::jsonb)::uuid)`),
+  ) as Array<{ machine_id: string }>;
+  return rows.map((r) => r.machine_id);
+}
+
+/**
+ * Sparat i Binderlab, inte skickat än: automater som läses från Awish väntar tills
+ * sändningen gått fram. Demo och automater utan Awish markeras aldrig. Kastar aldrig.
+ */
+export async function markAwishMachinesPending(
+  actor: FollowupActor,
+  machineIds: readonly string[],
+  deps: Pick<FollowupDeps, "serviceDb"> = {},
+): Promise<void> {
+  try {
+    if (machineIds.length === 0) return;
+    if (await isDemoFor(actor.user, actor.organizationId)) return;
+    const db = deps.serviceDb ?? getServiceDb();
+    const ids = await awishMachines(db, actor.organizationId, machineIds);
+    if (ids.length > 0) await markAwishPushesPending(db, actor.organizationId, ids);
+  } catch (error) {
+    console.error("Kunde inte markera påfyllningen som väntande på Awish.", error);
+  }
+}
+
+/** Beskedet när sändningen inte gick att göra alls. */
+const PUSH_FAILED: Omit<AwishPushStatus, "failedMachineIds"> = {
+  state: "error",
+  kind: "error",
+  message: "Kunde inte skicka till Awish just nu. Appen försöker igen själv.",
+};
+
+/**
+ * Skickar de sparade automaternas antal till Awish (bara de här automaterna, aldrig andra
+ * som väntar). Svarar beskedet för Fyll på, Lager och Att göra; undefined när
+ * organisationen inte har Awish. Kastar aldrig: ett fel sparas så att det syns och försöks
+ * igen.
+ */
+export async function pushSavedMachines(
+  actor: FollowupActor,
+  machineIds: readonly string[],
+  deps: FollowupDeps = {},
+): Promise<AwishPushStatus | undefined> {
+  const ids = [...new Set(machineIds)].filter(Boolean);
+  if (ids.length === 0) return undefined;
+  const orgId = actor.organizationId;
+  const db = deps.serviceDb ?? getServiceDb();
+  try {
+    // Demo för kunder: inga anrop till Awish.
+    if (await isDemoFor(actor.user, orgId)) return undefined;
+    const send = deps.push ?? pushRefillToAwish;
+    const pushed = await send(orgId, ids, {
+      ...deps,
+      withPending: false,
+      actorId: actor.user.userId,
+    });
+    if (pushed.status === "off") {
+      // Inget skickar antalet: automaterna slutar vänta (läsningen gäller igen), och
+      // avstängd sändning sparas som "Awish uppdateras inte automatiskt".
+      await logAwishPushOutcomes(
+        db,
+        orgId,
+        ids.map((machineId) => ({ machineId, status: "nothing", slotsUpdated: 0 })),
+      );
+      if (pushed.reason !== "no_source") await logAwishPushManual(db, orgId, ids);
+    }
+    return refillAwishStatus(pushed, ids);
+  } catch (error) {
+    console.error("Kunde inte skicka påfyllningen till Awish.", error);
+    await recordAwishPushFailure(orgId, ids, { serviceDb: db }).catch(() => {});
+    return { ...PUSH_FAILED, failedMachineIds: ids };
+  }
+}
+
+/** En titel som Awish fortfarande visar efter Ångra. */
+export interface UndoAwishLine {
+  readonly machineId: string;
+  readonly machineCode: string;
+  readonly titleName: string;
+  /** Antalet som Awish visar (saldot nu + de ångrade packen). */
+  readonly awishShows: number;
+}
+
+/** "Awish visar fortfarande 8 Surging Sparks i BL-001 – rätta facket i Awish." */
+export function undoAwishText(lines: readonly UndoAwishLine[]): string | undefined {
+  if (lines.length === 0) return undefined;
+  const parts = lines.map((l) => `${l.awishShows} ${l.titleName} i ${l.machineCode}`);
+  return `Awish visar fortfarande ${parts.join(", ")} – rätta facket i Awish.`;
+}
+
+/**
+ * Inskick (klient-id) som går att ångra, per automat och titel: läses FÖRE ångringen, så att
+ * bara de som ångras nu räknas.
+ */
+export async function undoableSubmissions(
+  organizationId: string,
+  clientIds: readonly string[],
+  deps: Pick<FollowupDeps, "serviceDb"> = {},
+): Promise<Array<{ machineId: string; titleId: string; units: number }>> {
+  if (clientIds.length === 0) return [];
+  const db = deps.serviceDb ?? getServiceDb();
+  const rows = Array.from(
+    await db.execute(sql`
+      select f.machine_id::text as machine_id, f.title_id::text as title_id,
+             sum(e.quantity)::int as units
+      from public.field_submissions f
+      join public.stock_events e
+        on e.organization_id = f.organization_id and e.id = f.stock_event_id
+      where f.organization_id = ${organizationId}::uuid
+        and f.undone_at is null
+        and f.client_id in (
+          select jsonb_array_elements_text(${JSON.stringify([...clientIds])}::jsonb)::uuid)
+      group by f.machine_id, f.title_id`),
+  ) as Array<{ machine_id: string; title_id: string; units: number | string }>;
+  return rows
+    .map((r) => ({ machineId: r.machine_id, titleId: r.title_id, units: Number(r.units) }))
+    .filter((r) => r.units > 0);
+}
+
+/**
+ * Efter en lyckad ångring: sparar 'awish_undo' för automater som läses från Awish (en
+ * sändning kan bara höja ett fack, så Awish har kvar packen) och svarar vad Awish visar.
+ * Kastar aldrig.
+ */
+export async function recordUndoForAwish(
+  actor: FollowupActor,
+  undone: ReadonlyArray<{ machineId: string; titleId: string; units: number }>,
+  deps: Pick<FollowupDeps, "serviceDb"> = {},
+): Promise<UndoAwishLine[]> {
+  try {
+    if (undone.length === 0) return [];
+    if (await isDemoFor(actor.user, actor.organizationId)) return [];
+    const db = deps.serviceDb ?? getServiceDb();
+    const synced = new Set(
+      await awishMachines(
+        db,
+        actor.organizationId,
+        undone.map((u) => u.machineId),
+      ),
+    );
+    const lines = undone.filter((u) => synced.has(u.machineId));
+    if (lines.length === 0) return [];
+    await recordAwishUndo(db, actor.organizationId, lines);
+    const rows = Array.from(
+      await db.execute(sql`
+        select r.machine_id, r.title_id, m.code, t.name,
+               coalesce(sl.quantity, 0)::int as quantity
+        from jsonb_to_recordset(${JSON.stringify(
+          lines.map((l) => ({ machine_id: l.machineId, title_id: l.titleId })),
+        )}::jsonb) as r(machine_id uuid, title_id uuid)
+        join public.machines m on m.organization_id = ${actor.organizationId}::uuid and m.id = r.machine_id
+        join public.titles t on t.organization_id = m.organization_id and t.id = r.title_id
+        left join public.stock_locations l
+          on l.organization_id = m.organization_id and l.machine_id = m.id
+        left join public.stock_levels sl
+          on sl.organization_id = m.organization_id and sl.location_id = l.id
+         and sl.title_id = r.title_id`),
+    ) as Array<{
+      machine_id: string;
+      title_id: string;
+      code: string;
+      name: string;
+      quantity: number | string;
+    }>;
+    return rows.map((r) => {
+      const units = lines.find((l) => l.machineId === r.machine_id && l.titleId === r.title_id)!;
+      return {
+        machineId: r.machine_id,
+        machineCode: r.code,
+        titleName: r.name,
+        awishShows: Math.max(0, Number(r.quantity)) + units.units,
+      };
+    });
+  } catch (error) {
+    console.error("Kunde inte spara ångringen för Awish.", error);
+    return [];
+  }
+}
+
+/**
+ * Inventering i en automat som läses från Awish: räknat färre än saldot (som Awish visade).
+ * En sändning kan bara höja ett fack, så Awish har kvar de överskjutande packen. De sparas
+ * som en ångring ('awish_undo'), så att nästa läsning inte skriver tillbaka Awishs antal och
+ * inte drar skillnaden ur vårt lager. Svarar vad Awish visar. Kastar aldrig.
+ */
+export async function recordCountForAwish(
+  actor: FollowupActor,
+  count: { machineId: string; titleId: string; previous: number; counted: number },
+  deps: Pick<FollowupDeps, "serviceDb"> = {},
+): Promise<UndoAwishLine[]> {
+  const units = Math.max(0, count.previous) - count.counted;
+  if (units <= 0) return [];
+  return recordUndoForAwish(
+    actor,
+    [{ machineId: count.machineId, titleId: count.titleId, units }],
+    deps,
+  );
+}

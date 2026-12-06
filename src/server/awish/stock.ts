@@ -78,6 +78,7 @@ import {
   type StockGap,
 } from "./stock-gap";
 import { awishRefillNote, refillDeductions } from "./refill-deduction";
+import { clearAwishUndos, pendingAwishUndos, recordAwishUndo } from "@/server/varde/log";
 import { webStockFallback, type StockFallback } from "./stock-web-fallback";
 import {
   AWISH_CATCH_UP_DAYS,
@@ -261,6 +262,48 @@ export async function unsentRefillTitles(
         )`,
   );
   return new Set(rows.map((r) => r.title_id));
+}
+
+/**
+ * Ångringar som väntar på Awish (automation_log 'awish_undo'), avstämda mot läsningen nu.
+ * Svarar titel → ångrade pack som Awish fortfarande visar (de räknas bort från påfyllningen
+ * och från inventeringen). Visar Awish inte fler pack än saldot stängs ångringen; visar Awish
+ * färre extra pack än ångringen gäller bara de som syns.
+ */
+export async function settleAwishUndos(
+  tx: Tx | Db,
+  input: {
+    org: string;
+    machineId: string;
+    syncedBefore: boolean;
+    wanted: ReadonlyMap<string, { units: number }>;
+    level: ReadonlyMap<string, { quantity: number; last_counted_at: unknown }>;
+  },
+): Promise<Map<string, number>> {
+  const held = new Map<string, number>();
+  if (!input.syncedBefore) return held;
+  const pending = await pendingAwishUndos(tx, input.org, input.machineId);
+  if (pending.size === 0) return held;
+  const cleared: string[] = [];
+  const shrunk: { machineId: string; titleId: string; units: number }[] = [];
+  for (const [titleId, undone] of pending) {
+    const w = input.wanted.get(titleId);
+    const l = input.level.get(titleId);
+    const extra =
+      w && l && l.last_counted_at !== null ? w.units - Math.max(0, Number(l.quantity)) : 0;
+    if (extra <= 0) {
+      cleared.push(titleId);
+      continue;
+    }
+    if (extra < undone) {
+      cleared.push(titleId);
+      shrunk.push({ machineId: input.machineId, titleId, units: extra });
+    }
+    held.set(titleId, Math.min(extra, undone));
+  }
+  if (cleared.length > 0) await clearAwishUndos(tx, input.org, input.machineId, cleared);
+  if (shrunk.length > 0) await recordAwishUndo(tx, input.org, shrunk);
+  return held;
 }
 
 /** Titlar för varornas namn via alias (samma fråga som importen), okända skapas. */
@@ -474,6 +517,17 @@ export async function applyMachineStock(
     // Påfyllt i appen men inte framme i Awish (sändningen misslyckades): sänk inte saldot.
     const unsent = await unsentRefillTitles(tx, org, input.machineId, location.id);
     let heldBack = 0;
+    // Ångrat efter Klar, men Awish visar fortfarande packen (en sändning höjer bara ett fack):
+    // inget nytt uttag ur vårt lager och ingen inventering upp till Awishs antal för de
+    // ångrade packen. Visar Awish inte längre packen (rättat i Awish, eller sändningen gick
+    // aldrig fram) slutar ångringen vänta.
+    const undoHeld = await settleAwishUndos(tx, {
+      org,
+      machineId: input.machineId,
+      syncedBefore: location.synced !== null && location.synced !== undefined,
+      wanted,
+      level,
+    });
 
     // Produktbyte: fack som bytt titel sedan förra läsningen (./product-swap).
     const syncedBefore = location.synced !== null && location.synced !== undefined;
@@ -519,6 +573,7 @@ export async function applyMachineStock(
       awish: new Map(
         [...wanted].map(([titleId, w]) => [titleId, w.units - (unseen.get(titleId) ?? 0)]),
       ),
+      undone: undoHeld,
     });
     const moving = swaps.filter((w) => w.returned > 0 || w.taken > 0);
     // Automatens "Fylls på från" (ett aktivt eget lager), annars standardlagret.
@@ -571,6 +626,7 @@ export async function applyMachineStock(
         salePrices,
         excluded: new Set([
           ...unsent,
+          ...undoHeld.keys(),
           ...createdIds,
           ...swaps.flatMap((w) => [w.fromTitleId, w.toTitleId]),
           ...classified.renamed.flatMap((r) => [r.fromTitleId, r.toTitleId]),
@@ -687,8 +743,12 @@ export async function applyMachineStock(
         heldBack += 1;
         continue;
       }
-      if (!l || l.last_counted_at === null || Number(l.quantity) !== w.units) {
-        counts.push({ titleId, quantity: w.units });
+      // Ångrade pack som Awish ännu visar räknas inte in i automatens saldo.
+      const undone = undoHeld.get(titleId) ?? 0;
+      if (undone > 0) heldBack += 1;
+      const units = w.units - undone;
+      if (!l || l.last_counted_at === null || Number(l.quantity) !== units) {
+        counts.push({ titleId, quantity: units });
       }
     }
     // Saldo på platsen för en titel som Awish inte listar: den finns inte i automaten.

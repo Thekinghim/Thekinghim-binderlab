@@ -32,6 +32,8 @@ export class LagerError extends Error {
 }
 
 export interface RegisterResult {
+  /** Samma id som en tidigare påfyllning (svaret försvann): inget nytt sparades. */
+  readonly duplicate?: boolean;
   /** Saldot före registreringen. */
   readonly previous: number;
   /** Nytt saldo på platsen. */
@@ -156,14 +158,29 @@ export async function registerRefillFor(
     await assertTitle(tx, orgId, input.titleId);
     const machineLocation = await locationId(tx, orgId, { machineId: input.machineId });
     const previous = machineLocation ? await level(tx, orgId, machineLocation, input.titleId) : 0;
+    let duplicate = false;
     try {
-      await tx.execute(
-        sql`select public.register_refill(
-              ${orgId}::uuid, ${input.machineId}::uuid, ${input.titleId}::uuid,
-              ${input.quantity}::integer, ${input.fromWarehouse}::boolean, null,
-              ${input.note && input.note !== "" ? input.note : null}::text,
-              ${input.fromLocationId ?? null}::uuid)`,
-      );
+      if (input.clientId) {
+        // Med dialogens id: samma påfyllning två gånger (svaret försvann) blir en.
+        const rows = await tx.execute(
+          sql`select duplicate from public.register_refill_once(
+                ${orgId}::uuid, ${input.clientId}::uuid, ${input.machineId}::uuid,
+                ${input.titleId}::uuid, ${input.quantity}::integer,
+                ${input.fromWarehouse}::boolean, null,
+                ${input.note && input.note !== "" ? input.note : null}::text,
+                ${input.fromWarehouse ? (input.fromLocationId ?? null) : null}::uuid)`,
+        );
+        duplicate =
+          (Array.from(rows)[0] as { duplicate?: boolean } | undefined)?.duplicate === true;
+      } else {
+        await tx.execute(
+          sql`select public.register_refill(
+                ${orgId}::uuid, ${input.machineId}::uuid, ${input.titleId}::uuid,
+                ${input.quantity}::integer, ${input.fromWarehouse}::boolean, null,
+                ${input.note && input.note !== "" ? input.note : null}::text,
+                ${input.fromLocationId ?? null}::uuid)`,
+        );
+      }
     } catch (error) {
       rethrowKnown(error);
     }
@@ -176,6 +193,7 @@ export async function registerRefillFor(
         ? input.fromLocationId
         : await refillSourceFor(tx, orgId, input.machineId);
     return {
+      ...(duplicate ? { duplicate } : {}),
       previous,
       onHand: await level(tx, orgId, location, input.titleId),
       warehouseOnHand: source ? await level(tx, orgId, source, input.titleId) : null,
