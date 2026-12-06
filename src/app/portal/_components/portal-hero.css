@@ -1203,9 +1203,11 @@
       height: 260px;
       margin: 0 92px;
     }
+    /* Vndy: Betalningens etikett (höger) är bredast, så automaten står till vänster om mitten.
+       160 px hög ryms med etiketterna i ett 320 px brett fönster (uppmätt). */
     .pt-sp-glyph[data-look="vndy"] {
-      height: 180px;
-      margin: 0 92px 0 52px;
+      height: 160px;
+      margin: 0 106px 0 62px;
     }
     .pt-sp-sel {
       align-items: center;

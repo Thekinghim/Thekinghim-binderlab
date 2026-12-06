@@ -33,6 +33,7 @@
 
 import { fillUnitsOf } from "@/analytics/fleet-status";
 import { inPlace, pickPlace } from "@/components/stock/place-text";
+import { slotNoFields } from "@/components/v2/machine-glyph-model";
 import { mysteryBatch, mysteryCapacityShort, mysteryRefillQty } from "@/domain";
 import { sv, type Messages } from "@/i18n/sv";
 import { formatInt, NBSP } from "@/lib/format";
@@ -43,6 +44,9 @@ export interface AwishFillEntry {
   readonly capacity: number;
   readonly channels: number;
   readonly empty: number;
+  /** Facknumren (Vndy) och de tomma av dem. Awish skriver dem inte. */
+  readonly slot_nos?: readonly number[];
+  readonly empty_slot_nos?: readonly number[];
 }
 
 export interface FillMachineInput {
@@ -107,6 +111,11 @@ export interface FillRow {
   readonly suggested: number;
   /** Tomma fack för titeln. */
   readonly emptySlots: number;
+  /** Antal fack titeln står i (ur läsningen), utelämnat = okänt. Bilden av automaten. */
+  readonly lanes?: number;
+  /** Facknumren (Vndy) och de tomma av dem vid läsningen. Bilden av automaten. */
+  readonly slotNos?: readonly number[];
+  readonly emptySlotNos?: readonly number[];
   /** Sålda pack de senaste SALES_WINDOW_DAYS dagarna. */
   readonly sold: number;
   readonly status: RowStatus;
@@ -368,11 +377,19 @@ export function machineRows(machine: FillMachineInput, input: FillInput): FillRo
         f && now <= f.units && (batchSize === null || now === 0) ? Math.max(0, f.empty) : 0,
       sold,
       status: rowStatus(now, sold, capacity, batchSize),
+      ...(f ? lanesOf(f) : {}),
       ...(batchSize !== null ? { batchSize } : {}),
       ...(unregistered > 0 ? { unregistered } : {}),
     });
   }
   return rows.sort(rowOrder);
+}
+
+/** Fackens antal och nummer ur läsningen (bara för bilden av automaten). */
+function lanesOf(f: AwishFillEntry): Pick<FillRow, "lanes" | "slotNos" | "emptySlotNos"> {
+  const lanes = Math.max(1, Math.trunc(Number(f.channels) || 1));
+  const nos = slotNoFields(f.slot_nos, f.empty_slot_nos);
+  return { lanes, ...nos };
 }
 
 /** Summorna för en automat ur raderna. */

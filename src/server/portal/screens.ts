@@ -15,6 +15,7 @@
 import { sql } from "drizzle-orm";
 
 import type { AwishFillRow } from "@/analytics/fleet-status";
+import { slotNosOf } from "@/components/v2/machine-glyph-model";
 import type { Db } from "@/db/client";
 import { machineLookOf, type MachineLook } from "@/lib/machine-look";
 
@@ -27,6 +28,9 @@ export interface PortalScreenSlot {
   /** Antal fack för titeln och tomma av dem (Vndy-bilden ritar facken). */
   readonly lanes?: number;
   readonly emptyLanes?: number;
+  /** Facknumren (Vndy) och de tomma av dem: titeln ritas i just de facken. */
+  readonly slotNos?: readonly number[];
+  readonly emptySlotNos?: readonly number[];
 }
 
 export type PortalScreenStatus = "ok" | "refill" | "empty";
@@ -78,7 +82,15 @@ export function portalScreenOf(input: {
   let empty = 0;
   const byTitle = new Map<
     string,
-    { units: number; capacity: number; empty: boolean; lanes: number; emptyLanes: number }
+    {
+      units: number;
+      capacity: number;
+      empty: boolean;
+      lanes: number;
+      emptyLanes: number;
+      slotNos: number[];
+      emptySlotNos: number[];
+    }
   >();
   for (const r of rows) {
     const u = Math.max(0, Math.trunc(Number(r.units) || 0));
@@ -98,6 +110,8 @@ export function portalScreenOf(input: {
       empty: (prev?.empty ?? false) || e > 0 || u <= 0,
       lanes: (prev?.lanes ?? 0) + Math.max(1, ch),
       emptyLanes: (prev?.emptyLanes ?? 0) + (u <= 0 ? Math.max(1, ch) : e),
+      slotNos: [...(prev?.slotNos ?? []), ...(slotNosOf(r.slot_nos) ?? [])],
+      emptySlotNos: [...(prev?.emptySlotNos ?? []), ...(slotNosOf(r.empty_slot_nos) ?? [])],
     });
   }
   const slots: PortalScreenSlot[] = [...byTitle].map(([title, s]) => ({
@@ -106,6 +120,14 @@ export function portalScreenOf(input: {
     empty: s.empty || s.units <= 0,
     lanes: s.lanes,
     emptyLanes: s.units <= 0 ? s.lanes : Math.min(s.lanes, s.emptyLanes),
+    ...(s.slotNos.length > 0
+      ? {
+          slotNos: [...new Set(s.slotNos)].sort((a, b) => a - b),
+          emptySlotNos: [...new Set(s.emptySlotNos)]
+            .filter((n) => s.slotNos.includes(n))
+            .sort((a, b) => a - b),
+        }
+      : {}),
   }));
   const status: PortalScreenStatus =
     units <= 0

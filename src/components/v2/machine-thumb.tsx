@@ -26,6 +26,12 @@ const GLYPH_SIZE: Readonly<Record<MachineThumbSize, GlyphSize>> = {
   lg: "m",
 };
 
+/** Vndy (bred, glasfront): redan 64 px bär m-bildens hyllor, sidopanel och ordmärke. */
+const VNDY_GLYPH_SIZE: Readonly<Record<MachineThumbSize, GlyphSize>> = {
+  ...GLYPH_SIZE,
+  md: "m",
+};
+
 export function MachineThumb({
   size = "sm",
   look,
@@ -44,7 +50,11 @@ export function MachineThumb({
       className={cn("v2-mthumb", size, className)}
       data-look={look ?? DEFAULT_MACHINE_LOOK}
     >
-      <MachineGlyph decorative look={look} size={GLYPH_SIZE[size]} />
+      <MachineGlyph
+        decorative
+        look={look}
+        size={(look === "vndy" ? VNDY_GLYPH_SIZE : GLYPH_SIZE)[size]}
+      />
     </span>
   );
 }

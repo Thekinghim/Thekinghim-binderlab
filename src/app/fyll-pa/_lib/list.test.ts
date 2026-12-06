@@ -70,11 +70,40 @@ describe("skärmen på bilden", () => {
       { id: "A", fill: [f("a", 5, 10), f("b", 0, 8, 1)], channels: { A1: "b", A2: "a" } },
     ]);
     expect(glyphSlotsOf(m!)).toEqual([
-      { title: "Titel b", fill: 0, empty: true },
-      { title: "Titel a", fill: 0.5, empty: false },
+      { title: "Titel b", fill: 0, empty: true, lanes: 1, emptyLanes: 1 },
+      { title: "Titel a", fill: 0.5, empty: false, lanes: 1, emptyLanes: 0 },
     ]);
     expect(glyphStatusFor(m!, null)).toBe("empty");
     expect(glyphStatusFor(m!, "offline")).toBe("offline");
+  });
+
+  it("Vndy: fackens antal och nummer som på de andra sidorna", () => {
+    const [m] = machines([
+      {
+        id: "V",
+        fill: [
+          {
+            title_id: "a",
+            units: 6,
+            capacity: 0,
+            channels: 3,
+            empty: 1,
+            slot_nos: [12, 13, 14],
+            empty_slot_nos: [14],
+          },
+          { title_id: "b", units: 4, capacity: 0, channels: 2, empty: 0 },
+        ],
+      },
+    ]);
+    const slots = glyphSlotsOf(m!);
+    expect(slots.find((s) => s.title === "Titel a")).toMatchObject({
+      lanes: 3,
+      emptyLanes: 1,
+      slotNos: [12, 13, 14],
+      emptySlotNos: [14],
+    });
+    expect(slots.find((s) => s.title === "Titel b")).toMatchObject({ lanes: 2, emptyLanes: 0 });
+    expect(slots.find((s) => s.title === "Titel b")).not.toHaveProperty("slotNos");
   });
 
   it("läget: fyll på när något ska fyllas, ok när allt är fullt", () => {

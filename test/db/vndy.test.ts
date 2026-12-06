@@ -458,6 +458,20 @@ describe("Vndy från token till order, saldo och sändning", () => {
     expect(r.stock?.counts).toBeGreaterThan(0);
     expect(await level(st, st.titleA)).toBe(5);
     expect(await level(st, st.titleB)).toBe(3);
+    // Facknumren följer med till bilden av automaten (glasfronten).
+    const fill = await one<{
+      fill: { title_id: string; slot_nos: number[]; empty_slot_nos: number[] }[];
+    }>(
+      db(),
+      sql`select awish_fill as fill from public.stock_locations
+          where organization_id = ${st.orgId}::uuid and id = ${st.locationId}::uuid`,
+    );
+    expect(fill.fill.find((f) => f.title_id === st.titleA)).toMatchObject({
+      channels: 1,
+      slot_nos: [1],
+      empty_slot_nos: [],
+    });
+    expect(fill.fill.find((f) => f.title_id === st.titleB)).toMatchObject({ slot_nos: [2] });
 
     const events = await rows<{ kind: string; source: string | null; location_id: string }>(
       db(),

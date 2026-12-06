@@ -123,7 +123,7 @@ function Tile({
             : "inget att jämföra med, räkna automaten"
       }`}
     >
-      <span className="sv-fig">
+      <span className="sv-fig" data-look={screen?.appearance ?? "stjarnor"}>
         <MachineGlyph
           look={screen?.appearance}
           size="m"

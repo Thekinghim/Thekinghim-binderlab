@@ -10,7 +10,7 @@ import {
   type FleetStatus,
   type FleetStatusTone,
 } from "@/analytics/fleet-status";
-import type { GlyphSlot } from "@/components/v2/machine-glyph-model";
+import { slotNoFields, type GlyphSlot } from "@/components/v2/machine-glyph-model";
 import { cityLabel } from "@/lib/format";
 import type { MachineLook } from "@/lib/machine-look";
 
@@ -27,6 +27,9 @@ export interface AutoSlot {
   readonly slots: number;
   /** Tomma fack. */
   readonly empty: number;
+  /** Facknumren (Vndy) och de tomma av dem. Saknas för Awish. */
+  readonly slotNos?: readonly number[];
+  readonly emptySlotNos?: readonly number[];
 }
 
 export interface AutoEconomy {
@@ -329,6 +332,7 @@ export function glyphSlotsOf(slots: readonly AutoSlot[]): GlyphSlot[] {
       // Antal fack och tomma fack: Vndy-bilden ritar titeln i så många fack.
       lanes,
       emptyLanes: s.units <= 0 ? lanes : Math.min(lanes, Math.max(0, s.empty)),
+      ...slotNoFields(s.slotNos, s.emptySlotNos),
     };
   });
 }

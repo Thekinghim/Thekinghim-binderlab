@@ -19,6 +19,7 @@ import type { AppContext } from "@/server/data/core";
 import { loadFleetState, loadFleetStatus } from "@/server/data/v2/fleet";
 import type { FleetStatus, FleetStatusTone } from "@/analytics/fleet-status";
 import type { MachineLook } from "@/lib/machine-look";
+import { slotNoFields } from "@/components/v2/machine-glyph-model";
 
 import { loadOverview } from "./data";
 import { currentViewer } from "./session";
@@ -60,11 +61,12 @@ async function loadSlots(
     const [fillRows, levelRows, originRows] = await Promise.all([
       tx.execute(sql`
         select l.machine_id::text as machine_id, f.title_id, t.name, f.units, f.capacity,
-               f.channels, f.empty, c.channels as names
+               f.channels, f.empty, f.slot_nos, f.empty_slot_nos, c.channels as names
         from public.stock_locations l
         cross join lateral jsonb_to_recordset(
           case when jsonb_typeof(l.awish_fill) = 'array' then l.awish_fill else '[]'::jsonb end
-        ) as f(title_id uuid, units int, capacity int, channels int, empty int)
+        ) as f(title_id uuid, units int, capacity int, channels int, empty int,
+                slot_nos jsonb, empty_slot_nos jsonb)
         join public.titles t on t.organization_id = l.organization_id and t.id = f.title_id
         left join public.machine_slot_capacity c
           on c.organization_id = l.organization_id and c.machine_id = l.machine_id
@@ -106,6 +108,8 @@ async function loadSlots(
         capacity: Math.max(0, num(r.capacity) ?? 0) || null,
         slots: Math.max(1, num(r.channels) ?? 1),
         empty: Math.max(0, num(r.empty) ?? 0),
+        // Vndy: facknumren (glasfronten ritar titeln i just de facken).
+        ...slotNoFields(r.slot_nos, r.empty_slot_nos),
       });
     }
     for (const r of Array.from(levelRows) as Row[]) {

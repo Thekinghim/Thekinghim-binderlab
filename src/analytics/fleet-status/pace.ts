@@ -17,6 +17,9 @@ export interface AwishFillRow {
   readonly capacity: number;
   readonly channels: number;
   readonly empty: number;
+  /** Facknumren (Vndy): titelns fack, och de tomma av dem. Awish skriver dem inte. */
+  readonly slot_nos?: readonly number[];
+  readonly empty_slot_nos?: readonly number[];
 }
 
 /** Automatens fyllnad enligt Awish. */

@@ -41,13 +41,28 @@ export function listGroups(machines: readonly FillMachine[]): ListGroups {
 
 /** Facket på skärmen för en rad: fyllnad (null = okänd) och tomt. */
 export function glyphSlotOf(
-  r: Pick<FillRow, "name" | "now" | "capacity" | "status" | "emptySlots">,
+  r: Pick<FillRow, "name" | "now" | "capacity" | "status" | "emptySlots"> &
+    Partial<Pick<FillRow, "lanes" | "slotNos" | "emptySlotNos">>,
 ): GlyphSlot {
   const fill =
     r.capacity !== null && r.capacity > 0
       ? Math.max(0, Math.min(1, Math.max(0, r.now) / r.capacity))
       : null;
-  return { title: r.name, fill, empty: r.status === "empty" || r.emptySlots > 0 };
+  const empty = r.status === "empty" || r.emptySlots > 0;
+  const slot: GlyphSlot = { title: r.name, fill, empty };
+  if (r.lanes === undefined) return slot;
+  // Fackens antal (och nummer för Vndy) som på de andra sidorna. Påfyllt i appen = inga
+  // tomma fack kvar, även om läsningen hade några.
+  const lanes = Math.max(1, r.lanes);
+  const emptyLanes = r.now <= 0 ? lanes : Math.min(lanes, Math.max(0, r.emptySlots));
+  return {
+    ...slot,
+    lanes,
+    emptyLanes,
+    ...(r.slotNos && r.slotNos.length > 0
+      ? { slotNos: r.slotNos, emptySlotNos: r.emptySlots > 0 ? (r.emptySlotNos ?? []) : [] }
+      : {}),
+  };
 }
 
 /** Skärmens fack i automatens fackordning. */

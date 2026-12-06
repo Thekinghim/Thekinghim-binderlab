@@ -56,6 +56,35 @@ export interface GlyphSlot {
   readonly emptyLanes?: number;
   /** Facknummer (1–60) när de är kända: titeln ritas i just de facken (Vndy). */
   readonly slotNos?: readonly number[];
+  /** De tomma facken av slotNos (Vndy). Saknas = de sista `emptyLanes` av dem. */
+  readonly emptySlotNos?: readonly number[];
+}
+
+/**
+ * Facknummer ur awish_fill (Vndy skriver slot_nos och empty_slot_nos): heltal 1–60, sorterade
+ * och unika. Inget giltigt = undefined (Awish skriver inga facknummer).
+ */
+export function slotNosOf(value: unknown): number[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const nos = [
+    ...new Set(
+      value
+        .map((v) => Number(v))
+        .filter((n) => Number.isInteger(n) && n >= 1 && n <= VNDY_LANE_COUNT),
+    ),
+  ].sort((a, b) => a - b);
+  return nos.length > 0 ? nos : undefined;
+}
+
+/** Facknumren som GlyphSlot-fält (utelämnas när de inte är kända). */
+export function slotNoFields(
+  slotNos: unknown,
+  emptySlotNos: unknown,
+): Pick<GlyphSlot, "slotNos" | "emptySlotNos"> {
+  const nos = slotNosOf(slotNos);
+  if (!nos) return {};
+  const empties = (slotNosOf(emptySlotNos) ?? []).filter((n) => nos.includes(n));
+  return { slotNos: nos, emptySlotNos: empties };
 }
 
 /** Flottans läge → bildens läge. Startklar, ström av, tom snart och i drift = ok. */
@@ -94,6 +123,7 @@ export function slotsFromFill(
       empty: r.empty > 0 || r.units <= 0,
       lanes,
       emptyLanes: r.units <= 0 ? lanes : Math.min(lanes, Math.max(0, Math.trunc(r.empty || 0))),
+      ...slotNoFields(r.slot_nos, r.empty_slot_nos),
     });
   }
   return out;
@@ -179,7 +209,7 @@ export interface LaneCell {
 
 /**
  * Titlarna → Vndy-automatens 60 fack (index 0 = fack 01). Med facknummer (slotNos) hamnar
- * titeln i just de facken; annars fylls facken i titlarnas ordning, `lanes` fack per titel
+ * titeln i just de facken, och emptySlotNos säger vilka av dem som är tomma; annars fylls facken i titlarnas ordning, `lanes` fack per titel
  * (de tomma sist). Fack utan titel (dolda breda fack, oanvända) = null: tom spiral.
  * Titlar som inte får plats ritas inte.
  */
@@ -196,9 +226,15 @@ export function vndyLanes(slots: readonly GlyphSlot[] | undefined): (LaneCell | 
       placed.push({ slot, cell });
       continue;
     }
+    // Tomma fack efter nummer när de är kända, annars de sista av titelns fack.
+    const emptySet =
+      cell.empty && slot.emptySlotNos && slot.emptySlotNos.length > 0
+        ? new Set(slot.emptySlotNos)
+        : null;
     const empties = emptyLaneCount(slot, cell, nos.length);
     nos.forEach((n, i) => {
-      out[n - 1] = laneOf(cell, i >= nos.length - empties);
+      const empty = emptySet ? emptySet.has(n) || slot.fill === 0 : i >= nos.length - empties;
+      out[n - 1] = laneOf(cell, empty);
     });
   }
   let next = 0;

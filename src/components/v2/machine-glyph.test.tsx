@@ -177,6 +177,43 @@ describe("vndyLanes", () => {
     expect(lanes[59]).toMatchObject({ title: "B" });
     expect(lanes[1]).toMatchObject({ title: "A", tone: "low" });
   });
+  it("tomma fack efter nummer när de är kända", () => {
+    const lanes = vndyLanes([
+      { title: "A", fill: null, empty: true, slotNos: [37, 38, 45], emptySlotNos: [37] },
+    ]);
+    expect(lanes[36]).toMatchObject({ title: "A", empty: true });
+    expect(lanes[37]).toMatchObject({ title: "A", empty: false });
+    expect(lanes[44]).toMatchObject({ title: "A", empty: false });
+    expect(lanes.filter((l) => l !== null)).toHaveLength(3);
+  });
+  it("awish_fill med Vndys facknummer → titlarna i rätt fack bakom glaset", () => {
+    const names: Record<string, string> = { t1: "Black Bolt", t2: "White Flare" };
+    const slots = slotsFromFill(
+      [
+        {
+          title_id: "t1",
+          units: 6,
+          capacity: 0,
+          channels: 2,
+          empty: 1,
+          slot_nos: [38, 37],
+          empty_slot_nos: [38],
+        },
+        { title_id: "t2", units: 4, capacity: 0, channels: 1, empty: 0, slot_nos: [5] },
+        { title_id: "t3", units: 2, capacity: 0, channels: 1, empty: 0 },
+      ],
+      (id) => names[id] ?? "Okänd",
+    );
+    expect(slots[0]).toMatchObject({ slotNos: [37, 38], emptySlotNos: [38] });
+    expect(slots[2]).not.toHaveProperty("slotNos");
+    const lanes = vndyLanes(slots);
+    expect(lanes[36]).toMatchObject({ title: "Black Bolt", empty: false });
+    expect(lanes[37]).toMatchObject({ title: "Black Bolt", empty: true });
+    expect(lanes[4]).toMatchObject({ title: "White Flare", empty: false });
+    // Utan nummer: första lediga facket.
+    expect(lanes[0]).toMatchObject({ title: "Okänd" });
+    expect(lanes.filter((l) => l !== null)).toHaveLength(4);
+  });
   it("fler fack än 60 ritas inte, inga titlar = bara spiraler", () => {
     expect(vndyLanes([{ title: "A", fill: null, lanes: 80 }]).every((l) => l !== null)).toBe(true);
     expect(vndyLanes(undefined).every((l) => l === null)).toBe(true);
@@ -226,10 +263,38 @@ describe("MachineGlyph", () => {
     expect(tiny).not.toContain("/packs/");
     expect(tiny).not.toContain("PUSH");
   });
-  it("Vndy offline: släckt skärm med wifi-av", () => {
-    const html = renderToStaticMarkup(<MachineGlyph look="vndy" size="l" status="offline" />);
+  it("Vndy offline: släckt skärm med wifi-av och mörkt glas", () => {
+    const slots: GlyphSlot[] = [{ title: "Prismatic Evolutions", fill: 0.8, lanes: 2 }];
+    const html = renderToStaticMarkup(
+      <MachineGlyph look="vndy" size="l" status="offline" slots={slots} />,
+    );
+    const on = renderToStaticMarkup(<MachineGlyph look="vndy" size="l" slots={slots} />);
     expect(html).toContain('data-status="offline"');
+    // Wifi-av-märket (rött snedstreck) bara offline.
     expect(html).toContain("#E22C38");
+    expect(on).not.toContain("#E22C38");
+    // Glaset släckt och facken dämpade.
+    expect(html).toContain('fill="#08080A"');
+    expect(html).toContain('opacity="0.55"');
+    expect(on).not.toContain('fill="#08080A"');
+    expect(on).not.toContain('opacity="0.55"');
+  });
+  it("Vndy i små storlekar: läget fyller sidopanelens övre halva, offline släcks glaset", () => {
+    const ok = renderToStaticMarkup(<MachineGlyph look="vndy" size="xs" status="refill" />);
+    expect(ok).toMatch(/<rect x="143" y="14" width="50" height="120"[^>]*fill="#[0-9A-Fa-f]{6}"/);
+    const off = renderToStaticMarkup(<MachineGlyph look="vndy" size="xs" status="offline" />);
+    expect(off).toContain('opacity="0.12"');
+    expect(ok).not.toContain('opacity="0.12"');
+  });
+  it("Vndy: ordmärkets text och PUSH bara i xl (mindre = list och skåra)", () => {
+    for (const size of ["m", "l"] as const) {
+      const html = renderToStaticMarkup(<MachineGlyph look="vndy" size={size} />);
+      expect(html).not.toContain("PUSH");
+      expect(html).not.toContain(">binder<");
+    }
+    const xl = renderToStaticMarkup(<MachineGlyph look="vndy" size="xl" />);
+    expect(xl).toContain("PUSH");
+    expect(xl).toContain(">binder<");
   });
   it("dekorativ = dold för skärmläsare", () => {
     const html = renderToStaticMarkup(<MachineGlyph size="xs" decorative />);

@@ -44,6 +44,21 @@ describe("portalScreenOf", () => {
     expect(s.status).toBe("refill");
   });
 
+  it("Vndy: facknumren följer med, sammanslagna per titel", () => {
+    const s = portalScreenOf({
+      ...base,
+      appearance: "vndy",
+      fill: [
+        { ...row("a", 5, 0, 2, 1), slot_nos: [21, 22], empty_slot_nos: [22] },
+        { ...row("b", 3, 0, 1, 0), slot_nos: [3] },
+        row("c", 4, 0, 1, 0),
+      ],
+    });
+    expect(s.slots[0]).toMatchObject({ slotNos: [21, 22], emptySlotNos: [22] });
+    expect(s.slots[1]).toMatchObject({ slotNos: [3], emptySlotNos: [] });
+    expect(s.slots[2]).not.toHaveProperty("slotNos");
+  });
+
   it("allt fullt = ok, nästan tomt = fyll på, inga pack = tom", () => {
     expect(portalScreenOf({ ...base, appearance: null, fill: [row("a", 9, 10)] }).status).toBe(
       "ok",

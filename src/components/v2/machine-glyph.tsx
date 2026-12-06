@@ -71,7 +71,14 @@ export function MachineGlyph({
   const px = GLYPH_VIEW_H / height;
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const label = glyphAriaLabel({ look: kind, status, slots, name });
-  const screen = kind === "gul" ? GUL_SCREEN : kind === "vndy" ? VNDY_SCREEN : STAR_SCREEN;
+  const screen =
+    kind === "gul"
+      ? GUL_SCREEN
+      : kind === "vndy"
+        ? tiny
+          ? VNDY_TINY_SCREEN
+          : VNDY_SCREEN
+        : STAR_SCREEN;
 
   return (
     <svg
@@ -630,6 +637,8 @@ const VNDY_STRIP_H = 3.6;
 const VNDY_DRAWER: Box = { x: 36, y: 221, w: 68, h: 29 };
 const VNDY_SCREEN: Box = { x: 148.5, y: 49, w: 38.5, h: 78 };
 const VNDY_BEZEL: Box = { x: 145.5, y: 45.5, w: 44.5, h: 85 };
+/** Små storlekar: läget fyller sidopanelens övre halva (skärmen ensam blir för liten). */
+const VNDY_TINY_SCREEN: Box = { x: 143, y: 14, w: 50, h: 120 };
 
 // Vår stjärndekor på sidopanelen och under glaset (x, y, radie).
 const VNDY_STARS: readonly (readonly [number, number, number])[] = [
@@ -672,11 +681,11 @@ const VNDY_TINY_STARS: readonly (readonly [number, number, number])[] = [
 // Strålarna: från skärmen på sidopanelen och från luckan under glaset (grader, bredd, färg).
 const VNDY_SIDE_RAYS: readonly (readonly [number, number, "b" | "y"])[] = [
   [-60, 5, "y"],
-  [-110, 2, "b"],
+  [-128, 2, "b"],
   [-20, 2, "b"],
   [20, 1.6, "b"],
   [60, 2.2, "b"],
-  [96, 5.5, "y"],
+  [108, 5.5, "y"],
   [124, 2, "b"],
   [160, 1.6, "b"],
   [200, 2, "b"],
@@ -828,8 +837,8 @@ function VndyBody({
       <Lanes px={px} tiny={tiny} size={size} offline={offline} slots={slots} />
       <rect x={G.x} y={G.y} width={G.w} height={G.h} fill={`url(#${glassShade})`} />
 
-      {/* PUSH och luckan */}
-      {tiny ? null : (
+      {/* PUSH och luckan (texten bara i xl: mindre blir den en grå fläck) */}
+      {size !== "xl" ? null : (
         <text
           x={D.x + D.w / 2}
           y={D.y - 3.2}
@@ -885,8 +894,9 @@ function VndyBody({
       {tiny ? null : (
         <g>
           <circle cx={168} cy={18.5} r={2.3} fill="#0B0B0D" stroke="#4B4B52" strokeWidth={thin} />
-          {size === "m" ? (
-            <rect x={154} y={28} width={28} height={5} rx={1} fill="#F4F4F6" />
+          {size !== "xl" ? (
+            // Ordmärket som vit list i m och l (texten blir oläslig under ~6 px).
+            <rect x={155} y={28} width={26} height={5} rx={1} fill="#F4F4F6" />
           ) : (
             <text
               x={168}
@@ -950,9 +960,9 @@ function Lanes({
   const shelves = Array.from({ length: VNDY_SHELVES }, (_, i) => i);
   const stripY = (row: number) => VNDY_SHELF_TOP + row * VNDY_ROW_H + VNDY_ROW_H - VNDY_STRIP_H;
   if (tiny) {
-    // Bara hyllkanterna: glaset med sex ljusa streck.
+    // Bara hyllkanterna: glaset med sex ljusa streck. Offline släcks glaset (nästan inga streck).
     return (
-      <g>
+      <g opacity={offline ? 0.12 : 1}>
         {shelves.map((row) => (
           <rect
             key={row}
@@ -960,7 +970,7 @@ function Lanes({
             y={stripY(row)}
             width={VNDY_SHELF_W}
             height={Math.max(VNDY_STRIP_H, 1.2 * px)}
-            fill={offline ? "#5A5A61" : "#C9CBD0"}
+            fill="#C9CBD0"
           />
         ))}
       </g>
@@ -1092,7 +1102,27 @@ function Lane({
           preserveAspectRatio="xMidYMid meet"
         />
       ) : (
-        <rect x={px0} y={py0} width={packW} height={packH} rx={0.6} fill="#7C86AD" />
+        // Pack utan bild: neutral folie med ljusare svets upptill och nertill.
+        <g>
+          <rect x={px0} y={py0} width={packW} height={packH} rx={0.6} fill="#A9ADB7" />
+          <rect x={px0} y={py0} width={packW} height={packH * 0.14} rx={0.6} fill="#DCDEE3" />
+          <rect
+            x={px0}
+            y={py0 + packH * 0.9}
+            width={packW}
+            height={packH * 0.1}
+            rx={0.6}
+            fill="#C6C9D0"
+          />
+          <rect
+            x={px0 + packW * 0.18}
+            y={py0 + packH * 0.3}
+            width={packW * 0.64}
+            height={packH * 0.42}
+            rx={0.8}
+            fill="#8D929E"
+          />
+        </g>
       )}
       {spiral}
     </g>
@@ -1148,7 +1178,8 @@ function Screen({
           <path
             d={`M${x + w * 0.22} ${y + h * 0.72}L${x + w * 0.78} ${y + h * 0.28}`}
             stroke="#9A9AA2"
-            strokeWidth={1.4 * px}
+            // Vndy: snedstrecket syns även på den smala sidopanelen.
+            strokeWidth={(look === "vndy" ? 2.5 : 1.4) * px}
             strokeLinecap="round"
           />
         ) : null}

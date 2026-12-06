@@ -262,15 +262,29 @@ export async function applyVndyStock(
           where sl.organization_id = ${org}::uuid and sl.id = ${locationId}::uuid`,
     );
     const syncedBefore = loc?.synced !== null && loc?.synced !== undefined;
-    const wanted = new Map<string, { units: number; lanes: number; empty: number }>();
+    const wanted = new Map<
+      string,
+      { units: number; lanes: number; empty: number; slotNos: number[]; emptySlotNos: number[] }
+    >();
     const prices = new Map<string, number[]>();
     for (const s of input.slots) {
       const titleId = s.productId ? titles.get(s.productId) : null;
       if (!titleId || !s.quantityKnown) continue;
-      const w = wanted.get(titleId) ?? { units: 0, lanes: 0, empty: 0 };
+      const w = wanted.get(titleId) ?? {
+        units: 0,
+        lanes: 0,
+        empty: 0,
+        slotNos: [],
+        emptySlotNos: [],
+      };
       w.units += s.quantity;
       w.lanes += 1;
-      if (s.quantity === 0) w.empty += 1;
+      // Facknumren följer med till bilden av automaten (glasfronten ritar titeln i just de facken).
+      w.slotNos.push(s.slotNo);
+      if (s.quantity === 0) {
+        w.empty += 1;
+        w.emptySlotNos.push(s.slotNo);
+      }
       wanted.set(titleId, w);
       if (s.priceOre && s.priceOre > 0) {
         prices.set(titleId, [...(prices.get(titleId) ?? []), s.priceOre]);
@@ -398,6 +412,8 @@ export async function applyVndyStock(
                     capacity: 0,
                     channels: w.lanes,
                     empty: w.empty,
+                    slot_nos: [...w.slotNos].sort((a, b) => a - b),
+                    empty_slot_nos: [...w.emptySlotNos].sort((a, b) => a - b),
                   }))
                   .slice(0, 500),
               )}::jsonb

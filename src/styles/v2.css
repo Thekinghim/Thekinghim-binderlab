@@ -3604,8 +3604,10 @@
     flex: none;
     vertical-align: middle;
   }
-  /* Den breda Vndy-automaten krymper hellre än att gå utanför sin ruta (smala telefoner). */
-  .v2-mglyph[data-look="vndy"] {
+  /* Den breda Vndy-automaten krymper hellre än att gå utanför sin ruta (smala telefoner).
+     :where = ingen specificitet: en ruta som själv sätter bildens mått (miniatyren,
+     felanmälans automat) vinner alltid, oavsett rutans proportioner. */
+  :where(.v2-mglyph[data-look="vndy"]) {
     max-width: 100%;
     height: auto;
   }

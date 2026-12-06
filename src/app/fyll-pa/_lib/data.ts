@@ -180,6 +180,15 @@ function cleanFill(raw: unknown): AwishFillEntry[] | null {
       capacity: n(r.capacity),
       channels: n(r.channels),
       empty: n(r.empty),
+      // Vndy: facknumren (bilden av automaten ritar titeln i just de facken).
+      ...(Array.isArray(r.slot_nos)
+        ? {
+            slot_nos: r.slot_nos.filter((v): v is number => Number.isInteger(v)),
+            empty_slot_nos: Array.isArray(r.empty_slot_nos)
+              ? r.empty_slot_nos.filter((v): v is number => Number.isInteger(v))
+              : [],
+          }
+        : {}),
     });
   }
   return out;

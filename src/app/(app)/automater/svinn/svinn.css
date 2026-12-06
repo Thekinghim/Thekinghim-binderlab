@@ -72,6 +72,11 @@
     color: #fff;
     box-shadow: 0 0 0 2px rgb(255 255 255 / 0.9);
   }
+  /* Vndy: skärmen sitter på sidopanelen till höger (bilden kan ha krympt, så i procent). */
+  .sv-fig[data-look="vndy"] .sv-mark {
+    left: 86%;
+    top: 20%;
+  }
   .sv-mark.ok {
     background: var(--v2-profit);
   }
