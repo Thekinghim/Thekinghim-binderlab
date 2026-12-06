@@ -186,6 +186,10 @@ med fel. Tiden har datum när den inte är från i dag ("i går 23:10"). Lager o
 14:50" (gult efter 30 min, rött efter 2 h) och korten "läst för 3 h sedan". På Datakällor blir Awish- och
 Nayax-korten röda efter 15 min utan hämtning ("Har inte hämtat sedan 08:12 – schemat går inte"), även när
 senaste körningen lyckades.
+Tiden som visas är Awish-hämtningen (samma som bannern). En orderlista som laddas upp medan Awish står
+still ändrar inte läget, men "Vinst i dag" och rapporterna räknar till uppladdningen (`SyncInfo.syncedAt`,
+senaste import från någon källa; `fetchedAt` är tiden som visas). Skalet ritas inte om vid navigering i
+appen: bannern skickar sin läsning till skalet, så att chipet och bannern aldrig säger olika saker.
 
 **Gör så här när en rad syns:**
 
