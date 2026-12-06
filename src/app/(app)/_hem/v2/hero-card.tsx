@@ -18,7 +18,7 @@ import { ProgressRing, RingKey } from "@/components/v2/progress-ring";
 import { cn } from "@/lib/cn";
 import { formatInt, NBSP } from "@/lib/format";
 import { OUR_PART_LABEL } from "@/lib/store-share";
-import { parseScope, type SearchParamsInput } from "@/components/shell/period-state";
+import { showStoreShare, type SearchParamsInput } from "@/components/shell/period-state";
 import { StoreShareSegment } from "@/components/shell/store-share-toggle";
 import type { KpiBandTile } from "@/server/data/v2/analytics/kpi-band";
 import { loadContext, requestStoreShareState } from "@/server/data/core";
@@ -239,8 +239,7 @@ export async function HemHero({ sp }: { sp: SearchParamsInput }) {
   if (!h) return null;
   // Före andel / Efter andel vid talen (samma val som på Lönsamhet, sparat på personen). Med
   // vald butik eller ägare dras andelen alltid, och utan andel i perioden behövs ingen knapp.
-  const scope = parseScope(sp);
-  const fixedShare = Boolean(scope.butik || scope.agare) && !scope.automat;
+  const fixedShare = showStoreShare(sp, false);
   const segment = h.hasStoreShare && !fixedShare;
   const shareHead =
     segment || h.storeShareOre !== null ? (

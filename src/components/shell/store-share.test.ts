@@ -12,6 +12,7 @@ import {
   STORE_SHARE_SEGMENTS,
   STORE_SHARE_URL_HEADER,
   storeShareHint,
+  storeShareQueryAfterSave,
   storeShareSyncAction,
   storeShareViewOf,
   withStoreShareView,
@@ -110,5 +111,25 @@ describe("vyknappen följer personen mellan enheter (sparat val före kakan)", (
     expect(storeShareSyncAction(true, false)).toEqual({ kind: "cookie", on: true });
     expect(storeShareSyncAction(null, true)).toEqual({ kind: "save", on: true });
     expect(storeShareSyncAction(null, false)).toEqual({ kind: "none" });
+  });
+});
+
+describe("vyknappen när valet inte kunde sparas på personen", () => {
+  it("adressen säger läget uttryckligen, så att det sparade valet inte tar över (av → ?andel=0)", () => {
+    // Sparat val "på", personen väljer "av" men sparandet misslyckas: utan ?andel=0 skulle
+    // servern räkna med det sparade valet (på) medan knappen visar av.
+    const off = storeShareQueryAfterSave(new URLSearchParams("period=30d"), false, false);
+    expect(off?.toString()).toBe("period=30d&andel=0");
+    expect(
+      resolveStoreShareView({ url: readStoreShareParam(off!), saved: true, cookie: false }).on,
+    ).toBe(false);
+    const on = storeShareQueryAfterSave(new URLSearchParams(""), true, false);
+    expect(on?.toString()).toBe("andel=1");
+  });
+  it("sparat: ?andel tas bort (personens val gäller), annars bara omräkning (null)", () => {
+    expect(
+      storeShareQueryAfterSave(new URLSearchParams("andel=0&period=7d"), true, true)?.toString(),
+    ).toBe("period=7d");
+    expect(storeShareQueryAfterSave(new URLSearchParams("period=7d"), true, true)).toBeNull();
   });
 });

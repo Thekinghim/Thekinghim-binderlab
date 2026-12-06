@@ -64,10 +64,12 @@ export function marginPercent(bp: number | null): string {
 
 /**
  * Fotnoten när butikernas andel är dragen från vinsten och marginalen (knappen "Efter andel",
- * sparad på personen och samma på alla enheter). null före andelen.
+ * sparad på personen och samma på alla enheter). Med vald butik eller ägare (`storeSelected`)
+ * dras andelen alltid och knappen syns inte: då säger fotnoten det i stället. null före andelen.
  */
-export function storeShareNote(storeShareDeducted: boolean): string | null {
+export function storeShareNote(storeShareDeducted: boolean, storeSelected = false): string | null {
   if (!storeShareDeducted) return null;
+  if (storeSelected) return "Vinst och marginal är efter andelen för vald butik eller ägare.";
   return "Vinst och marginal är efter butikernas andel (Efter andel är valt).";
 }
 
@@ -89,10 +91,15 @@ export function storeShareLine(ore: number, periodName: string): string {
 }
 
 /** Fotnoterna under nyckeltalen: andelen först, sedan intäktens grund. null utan någon. */
-export function kpiNote(storeShareDeducted: boolean, unpricedRevenueOre: number): string | null {
-  const notes = [storeShareNote(storeShareDeducted), revenueBasisNote(unpricedRevenueOre)].filter(
-    (n): n is string => n !== null,
-  );
+export function kpiNote(
+  storeShareDeducted: boolean,
+  unpricedRevenueOre: number,
+  storeSelected = false,
+): string | null {
+  const notes = [
+    storeShareNote(storeShareDeducted, storeSelected),
+    revenueBasisNote(unpricedRevenueOre),
+  ].filter((n): n is string => n !== null);
   return notes.length > 0 ? notes.join(" ") : null;
 }
 

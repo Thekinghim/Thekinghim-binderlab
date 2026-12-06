@@ -486,6 +486,28 @@ export function storeShareSyncAction(
 }
 
 /**
+ * Adressen efter ett klick på vyknappen (useStoreShareView), när servern har svarat på
+ * sparandet. Sparat: en ?andel i adressen tas bort (annars går den före personens val),
+ * utan ?andel räcker en omräkning (null). Inte sparat: läget skrivs uttryckligen i adressen
+ * (?andel=1 eller ?andel=0), så att personens tidigare sparade val inte tar över och siffrorna
+ * följer knappen på den här sidan.
+ */
+export function storeShareQueryAfterSave(
+  current: SearchParamsInput,
+  on: boolean,
+  saved: boolean,
+): URLSearchParams | null {
+  const next = toURLSearchParams(current);
+  if (!saved) {
+    next.set(STORE_SHARE_PARAM, on ? "1" : "0");
+    return next;
+  }
+  if (!next.has(STORE_SHARE_PARAM)) return null;
+  next.delete(STORE_SHARE_PARAM);
+  return next;
+}
+
+/**
  * Knappens två lägen på Hem (StoreShareSegment): vår marginal före butikernas andel, och
  * marginalen efter andelen (det som blir kvar åt oss). Samma val som "Visa butikernas andel".
  */

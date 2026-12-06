@@ -149,6 +149,15 @@ describe("marginalen på Hem: samma etikett och format i alla kort (telefon och 
     expect(storeShareNote(true)).not.toMatch(/webbläsare/);
     expect(storeShareNote(true)).toMatch(/Efter andel/);
   });
+  it("med vald butik eller ägare säger fotnoten inte att Efter andel är valt", () => {
+    // Andelen dras alltid med en vald butik (knappen syns inte då), oavsett personens val.
+    const note = storeShareNote(true, true);
+    expect(note).toMatch(/^Vinst och marginal är efter /);
+    expect(note).not.toMatch(/Efter andel är valt/);
+    expect(note).toMatch(/vald/);
+    expect(kpiNote(true, 0, true)).toBe(note);
+    expect(storeShareNote(false, true)).toBeNull();
+  });
   it("fotnoterna står efter varandra (andelen först), eller null", () => {
     expect(kpiNote(false, 0)).toBeNull();
     expect(kpiNote(true, 0)).toBe(storeShareNote(true));

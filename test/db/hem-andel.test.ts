@@ -124,4 +124,29 @@ describe("vyknappen sparas på personen (alla enheter)", () => {
     expect(own.ok).toBe(true);
     expect(await choiceOf(viewer)).toBe(true);
   });
+  it("en annan organisation varken läser eller ändrar valet", async () => {
+    const other = await seedTenantFixture();
+    await saveStoreShareChoiceFor(await viewerFor(F.owner, F.orgId), true);
+    const seen = await asUser(other.owner, (tx) =>
+      tx.execute(
+        sql`select store_share_view from public.profiles
+            where organization_id = ${F.orgId}::uuid`,
+      ),
+    );
+    expect(Array.from(seen)).toHaveLength(0);
+    const res = await asUser(other.owner, (tx) =>
+      attempt(tx, (sp) =>
+        sp.execute(
+          sql`update public.profiles set store_share_view = false
+              where organization_id = ${F.orgId}::uuid and user_id = ${F.owner.id}::uuid`,
+        ),
+      ),
+    );
+    // RLS: raden syns inte, inget ändras (eller nekas).
+    if (res.ok) expect(await choiceOf(F.owner)).toBe(true);
+    expect(await choiceOf(F.owner)).toBe(true);
+    // Den andra organisationens egna val påverkar inte den här.
+    await saveStoreShareChoiceFor(await viewerFor(other.owner, other.orgId), false);
+    expect(await choiceOf(F.owner)).toBe(true);
+  });
 });

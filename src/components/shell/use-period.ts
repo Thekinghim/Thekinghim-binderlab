@@ -22,11 +22,10 @@ import {
   periodQuery,
   withPeriodHref,
   STORE_SHARE_COOKIE,
-  STORE_SHARE_PARAM,
   VMB_PARAM,
   withPeriod,
   withScope,
-  withStoreShareView,
+  storeShareQueryAfterSave,
   withVmbView,
   type ParseOptions,
   type PeriodDescription,
@@ -224,7 +223,7 @@ export function readStoreShareCookie(): boolean {
  * Ett klick sparar valet på personen (`save`, saveStoreShareView), så att datorn och telefonen
  * visar samma tal, skriver kakan (snabb kopia) och räknar om sidan. En ?andel i adressen
  * tas bort, annars skulle länken gå före valet. Går valet inte att spara gäller det ändå
- * den här sidan (?andel=1, som förut).
+ * den här sidan (?andel=1 eller ?andel=0, storeShareQueryAfterSave).
  */
 export function useStoreShareView(
   serverOn: boolean,
@@ -247,15 +246,9 @@ export function useStoreShareView(
       void save({ on: next })
         .catch(() => ({ ok: false as const }))
         .then((saved) => {
-          if (!saved.ok) {
-            replace(withStoreShareView(sp, next));
-          } else if (sp.has(STORE_SHARE_PARAM)) {
-            const q = new URLSearchParams(sp);
-            q.delete(STORE_SHARE_PARAM);
-            replace(q);
-          } else {
-            startTransition(() => router.refresh());
-          }
+          const q = storeShareQueryAfterSave(sp, next, saved.ok);
+          if (q) replace(q);
+          else startTransition(() => router.refresh());
         });
     },
     [replace, router, save, sp],

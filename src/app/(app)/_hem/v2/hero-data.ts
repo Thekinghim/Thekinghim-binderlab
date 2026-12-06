@@ -15,6 +15,7 @@ import "server-only";
 import {
   compareText,
   periodNameInline,
+  showStoreShare,
   type SearchParamsInput,
 } from "@/components/shell/period-state";
 import { middleOut } from "@/components/v2/empty";
@@ -232,6 +233,8 @@ async function heroNow(sp: SearchParamsInput, ctx: AppContext): Promise<HemHeroD
     kpiNote: kpiNote(
       home?.model.showStoreShare ?? false,
       money?.model.bridge.unpricedRevenueOre ?? 0,
+      // Vald butik eller ägare: andelen dras alltid (inte personens val).
+      showStoreShare(sp, false),
     ),
     ...storeShareFigures(money?.model.bridge.compensationOre ?? null, ctx.canEdit && !demo),
   };
