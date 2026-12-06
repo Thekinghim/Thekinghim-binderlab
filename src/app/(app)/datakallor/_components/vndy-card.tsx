@@ -15,6 +15,9 @@ import type { VndyMachinePanel, VndyPanelData, VndyProductPanel } from "@/server
 import { formatWhen, plural } from "../_lib/display";
 import { mapVndyProduct, pollVndyNow, saveVndyToken, testVndyConnection } from "../vndy-actions";
 
+/** Vndys egen adminsida (fack, varor, token). */
+const VNDY_ADMIN_URL = "https://api.vndy.se/admin";
+
 function kr(ore: number): string {
   return `${new Intl.NumberFormat("sv-SE", { maximumFractionDigits: 2 }).format(ore / 100)} kr`;
 }
@@ -227,7 +230,17 @@ export function VndyCard({
   return (
     <Panel className="flex flex-col gap-4" id="vndy">
       <div className="flex flex-col gap-1">
-        <h3 className="text-v2-md font-[650] text-v2-ink">Vndy</h3>
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h3 className="text-v2-md font-[650] text-v2-ink">Vndy</h3>
+          <a
+            href={VNDY_ADMIN_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-11 items-center text-sm text-fg underline underline-offset-4"
+          >
+            Öppna Vndys adminsida ↗
+          </a>
+        </div>
         <p className="text-sm text-muted">
           Automater från Vndy: köpen blir order, antalen i facken blir inventeringar och
           anslutningen syns under Drift. Hämtas automatiskt var femte minut.
