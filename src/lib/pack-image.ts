@@ -5,11 +5,13 @@
  * Regeln är att aldrig visa FEL bild: hellre plattan än en gissning. Därför, i ordning:
  *   1. Ett uttryckligt register över titlarnas namn (TITLE_KEYS, normaliserade): varje aktiv
  *      titel står där med sin bild.
- *   2. Regler som känner till slaget av vara. En titel med bundle/box/display/tin/ETB får
- *      aldrig packbilden för sin serie, och PSA-slabbar och tillbehör (sleeves, toploaders,
- *      slab guard) bara sin egen bild. Volymer (Gem pack vol N, 151C Journey/Surprise/
- *      Gathering/Hope) måste stämma exakt. Språket måste stämma: en kinesisk eller japansk
- *      titel får aldrig den engelska packbilden.
+ *   2. Regler som känner till slaget av vara. En titel med bundle/box/display/tin/ETB (även
+ *      i plural och hopskrivet, "Boosterbox") får aldrig packbilden för sin serie, behållare i
+ *      behållare ("Booster Box Case") ingen bild, PSA-slabbar bara sin egen bild och tillbehör
+ *      bara via registret. Volymer (Gem pack vol N, 151C Journey/Surprise/Gathering/Hope)
+ *      måste stämma exakt. Språket måste stämma: en kinesisk, japansk, koreansk (…) titel får
+ *      aldrig den engelska packbilden, traditionell kinesiska aldrig den förenklade. En titel
+ *      som nämner två serier ("Black Bolt / White Flare") får ingen bild.
  *   3. Annars null (plattan). En aktiv titel utan bild blir en punkt i Att göra för ägaren
  *      ("Titeln X saknar bild", titlesWithoutImage).
  *
@@ -22,10 +24,10 @@
 
 /** Nycklarna som har en bild i public/packs/<nyckel>.webp, med bildens mått (px). */
 export const PACK_IMAGES = {
-  "151-jp": [118, 240],
+  "151-jp": [115, 240],
   "151-mini-tin": [154, 240],
   "151c-gathering-box-cn": [134, 240],
-  "151c-gathering-cn": [121, 240],
+  "151c-gathering-cn": [127, 240],
   "151c-hope-box-cn": [129, 240],
   "151c-journey-box-cn": [131, 240],
   "151c-journey-cn": [129, 240],
@@ -39,9 +41,9 @@ export const PACK_IMAGES = {
   "black-bolt": [131, 240],
   "chaos-rising": [132, 240],
   "cosmic-eclipse": [131, 240],
-  "delta-reign": [132, 240],
+  "delta-reign": [140, 240],
   "destined-rivals-bundle": [179, 240],
-  "destined-rivals": [131, 240],
+  "destined-rivals": [135, 240],
   "evolving-skies": [132, 240],
   "fusion-strike": [131, 240],
   "gem-pack-vol1-box-cn": [132, 240],
@@ -197,102 +199,192 @@ const TITLE_KEYS: Readonly<Record<string, PackKey>> = {
  */
 const PLACEHOLDER_TITLES: ReadonlySet<string> = new Set(["goods", "test"]);
 
-type Lang = "en" | "jp" | "cn";
+/**
+ * Språk: "cn" är förenklad kinesiska (eller bara "kinesisk"), "tc" traditionell kinesiska och
+ * "other" alla andra (koreanska, thai, indonesiska, europeiska …) eller flera språk i samma
+ * titel. Ingen regel har "tc" eller "other", så sådana titlar får aldrig någon bild.
+ */
+type Lang = "en" | "jp" | "cn" | "tc" | "other";
+
+const LANG_JP = /\b(jp|jpn|jap\w*|japansk\w*)\b|日本|日版/;
+const LANG_TC = /\b(traditional|tc|t-chinese|trad)\b|繁體|繁体|繁中/;
+const LANG_CN =
+  /\b(cn|ch|chn|chi|chinese|kines\w*|zh|sc|s-chinese|simplified)\b|中文|简体|簡體|简中/;
+const LANG_OTHER =
+  /\b(kr|kor|korean|koreansk\w*|thai|th|thailand\w*|indonesian|indonesisk\w*|id|indo|de|ger|german|tysk\w*|fr|french|fransk\w*|it|ita|italian|italiensk\w*|es|spa|spanish|spansk\w*|pt|portuguese|portugisisk\w*)\b|한국|韓|泰/;
+const LANG_EN = /\b(en|eng|english|engelsk\w*)\b/;
 
 /** Språket titeln anger, eller null när den inte säger något. */
 function langOf(t: string): Lang | null {
-  if (/\b(jp|jpn|jap\w*|japansk\w*)\b|日本|日版/.test(t)) return "jp";
-  if (/\b(cn|ch|chi|chinese|kines\w*|simplified|traditional)\b|中文|简体|繁體|繁体/.test(t))
-    return "cn";
-  if (/\b(en|eng|english|engelsk\w*)\b/.test(t)) return "en";
-  return null;
+  const found = new Set<Lang>();
+  if (LANG_JP.test(t)) found.add("jp");
+  if (LANG_TC.test(t)) found.add("tc");
+  else if (LANG_CN.test(t)) found.add("cn");
+  if (LANG_OTHER.test(t)) found.add("other");
+  if (LANG_EN.test(t)) found.add("en");
+  if (found.size === 0) return null;
+  // Två språk i samma titel: oklart vilken utgåva det är.
+  if (found.size > 1) return "other";
+  return [...found][0]!;
+}
+
+/** Packets språk stämmer: samma språk, eller inget angivet när regeln tillåter det. */
+function langFits(lang: Lang | null, ruleLang: Lang, implicit: boolean): boolean {
+  return lang === ruleLang || (lang === null && implicit);
 }
 
 /**
- * En regel för ett enskilt pack: `lang` är packets språk och `implicit` att regeln också
+ * En regel för ett enskilt pack: `serie` säger vilken serie regeln hör till (en titel som
+ * nämner två serier får ingen bild), `lang` är packets språk och `implicit` att regeln också
  * gäller titlar som inte anger något språk (seriens vanliga utgåva hos oss).
  */
 interface PackRule {
+  readonly serie: string;
   readonly re: RegExp;
   readonly key: PackKey;
   readonly lang: Lang;
   readonly implicit: boolean;
 }
 
-const en = (re: RegExp, key: PackKey): PackRule => ({ re, key, lang: "en", implicit: true });
+const en = (serie: string, re: RegExp, key: PackKey): PackRule => ({
+  serie,
+  re,
+  key,
+  lang: "en",
+  implicit: true,
+});
 /** Serier som bara finns på japanska (titeln behöver inte säga "JP"). */
-const jpOnly = (re: RegExp, key: PackKey): PackRule => ({ re, key, lang: "jp", implicit: true });
+const jpOnly = (serie: string, re: RegExp, key: PackKey): PackRule => ({
+  serie,
+  re,
+  key,
+  lang: "jp",
+  implicit: true,
+});
 /** Den japanska utgåvan av en serie som också finns på engelska: titeln måste säga JP. */
-const jp = (re: RegExp, key: PackKey): PackRule => ({ re, key, lang: "jp", implicit: false });
+const jp = (serie: string, re: RegExp, key: PackKey): PackRule => ({
+  serie,
+  re,
+  key,
+  lang: "jp",
+  implicit: false,
+});
+
+const RE_DESTINED = /\bdestin(ed)?\s*rivals?\b/;
+
+/**
+ * "Mega Evolution" är också förnamnet på delserierna (Phantasmal Flames, Pitch Black …): den
+ * räknas inte som en andra serie när titeln nämner en av dem (seriesOf).
+ */
+const MEGA_EVOLUTION = "mega-evolution";
 
 /** Enskilda pack. Ordningen spelar roll: första träffen vinner. */
 const PACK_RULES: readonly PackRule[] = [
-  jp(/\b151\b|ポケモンカード151/, "151-jp"),
-  en(/\b151\b/, "scarlet-violet-151"),
-  jp(/\b30th\b/, "30th-celebration-jp"),
-  en(/\b30th\b/, "30th-celebration"),
-  jp(/\bop[\s-]?13\b/, "op13-jp"),
-  en(/\bop[\s-]?13\b/, "op13-en"),
+  jp("151", /\b151\b|ポケモンカード151/, "151-jp"),
+  en("151", /\b151\b/, "scarlet-violet-151"),
+  jp("30th", /\b30th\b/, "30th-celebration-jp"),
+  en("30th", /\b30th\b/, "30th-celebration"),
+  jp("op13", /\bop[\s-]?13\b/, "op13-jp"),
+  en("op13", /\bop[\s-]?13\b/, "op13-en"),
   // Den förenklat kinesiska utgåvan av Terastal Festival heter "Terastal Grand Gathering".
   {
+    serie: "terastal-gathering",
     re: /terastal\s*(grand\s*)?gathering|太晶盛聚/,
     key: "terastal-grand-gathering-cn",
     lang: "cn",
     implicit: true,
   },
-  jpOnly(/terastal\s*festival/, "terastal-festival"),
-  jpOnly(/mega\s*dream/, "mega-dream-ex-jp"),
-  jpOnly(/emeralda|storm\s*emerald/, "mega-storm-emeralda-jp"),
-  jpOnly(/inferno/, "mega-inferno-jp"),
-  en(/prismatic/, "prismatic-evolutions"),
-  en(/black\s*bolt/, "black-bolt"),
-  en(/white\s*fla/, "white-flare"),
-  en(/ascended/, "ascended-heroes"),
-  // "Destin Rivals" och andra stavningar i Awish.
-  en(/destin/, "destined-rivals"),
-  en(/phantasmal/, "phantasmal-flames"),
-  en(/surging/, "surging-sparks"),
-  en(/fusion\s*strike/, "fusion-strike"),
-  en(/delta\s*reign/, "delta-reign"),
-  en(/perfect\s*order/, "perfect-order"),
-  en(/chaos\s*rising/, "chaos-rising"),
-  en(/pitch\s*black/, "pitch-black"),
-  en(/journey\s*together/, "journey-together"),
-  en(/obsidian/, "obsidian-flames"),
-  en(/paldea\s*evolved/, "paldea-evolved"),
-  en(/paldean\s*fates/, "paldean-fates"),
-  en(/paradox/, "paradox-rift"),
-  en(/temporal/, "temporal-forces"),
-  en(/twilight/, "twilight-masquerade"),
-  en(/cosmic\s*eclipse/, "cosmic-eclipse"),
-  en(/lost\s*origin/, "lost-origin"),
-  en(/shrouded\s*fable/, "shrouded-fable"),
-  en(/evolving\s*skies/, "evolving-skies"),
-  en(/roaring\s*skies/, "roaring-skies"),
-  // Efter Prismatic Evolutions: XY Evolutions.
-  en(/\bevolutions\b/, "xy-evolutions"),
-  // Efter alla "Mega Evolution …"-serier (Phantasmal Flames, Pitch Black …).
-  en(/mega\s*evolution/, "mega-evolution"),
-  en(/inklands/, "lorcana-into-the-inklands"),
-  en(/romance\s*dawn/, "op01-romance-dawn"),
+  jpOnly("terastal-festival", /terastal\s*festival/, "terastal-festival"),
+  jpOnly("mega-dream", /mega\s*dream/, "mega-dream-ex-jp"),
+  jpOnly("storm-emeralda", /emeralda|storm\s*emerald/, "mega-storm-emeralda-jp"),
+  jpOnly("inferno", /inferno/, "mega-inferno-jp"),
+  en("prismatic", /prismatic/, "prismatic-evolutions"),
+  en("black-bolt", /black\s*bolt/, "black-bolt"),
+  en("white-flare", /white\s*fla/, "white-flare"),
+  en("ascended", /ascended/, "ascended-heroes"),
+  en("destined", RE_DESTINED, "destined-rivals"),
+  en("phantasmal", /phantasmal/, "phantasmal-flames"),
+  en("surging", /surging/, "surging-sparks"),
+  en("fusion-strike", /fusion\s*strike/, "fusion-strike"),
+  en("delta-reign", /delta\s*reign/, "delta-reign"),
+  en("perfect-order", /perfect\s*order/, "perfect-order"),
+  en("chaos-rising", /chaos\s*rising/, "chaos-rising"),
+  en("pitch-black", /pitch\s*black/, "pitch-black"),
+  en("journey-together", /journey\s*together/, "journey-together"),
+  en("obsidian", /obsidian/, "obsidian-flames"),
+  en("paldea-evolved", /paldea\s*evolved/, "paldea-evolved"),
+  en("paldean-fates", /paldean\s*fates/, "paldean-fates"),
+  en("paradox", /paradox/, "paradox-rift"),
+  en("temporal", /temporal/, "temporal-forces"),
+  en("twilight", /twilight/, "twilight-masquerade"),
+  en("cosmic-eclipse", /cosmic\s*eclipse/, "cosmic-eclipse"),
+  en("lost-origin", /lost\s*origin/, "lost-origin"),
+  en("shrouded-fable", /shrouded\s*fable/, "shrouded-fable"),
+  en("evolving-skies", /evolving\s*skies/, "evolving-skies"),
+  en("roaring-skies", /roaring\s*skies/, "roaring-skies"),
+  // Efter delserierna ovan (Phantasmal Flames, Pitch Black …), som också heter "Mega Evolution".
+  en(MEGA_EVOLUTION, /\bmega\s*evolutions?\b/, "mega-evolution"),
+  // XY Evolutions: bara "Evolutions" först i titeln eller efter "XY", aldrig "Mega Evolutions",
+  // "Prismatic Evolutions" eller "Paldea Evolutions".
+  en("xy-evolutions", /(^|\bxy\s*)evolutions\b/, "xy-evolutions"),
+  en("inklands", /inklands/, "lorcana-into-the-inklands"),
+  en("romance-dawn", /romance\s*dawn/, "op01-romance-dawn"),
 ];
 
-/** Lådor, bundles och tin: bara den exakta varan, aldrig packbilden. */
-const CONTAINER_RE =
-  /\b(bundle|box|boxes|display|tin|etb|elite\s*trainer|collection|case|blister|kit)\b|ボックス|盒/;
+/** Serierna (PACK_RULES) som titeln nämner. */
+function seriesOf(t: string): Set<string> {
+  const found = new Set(PACK_RULES.filter((r) => r.re.test(t)).map((r) => r.serie));
+  if (found.size > 1) found.delete(MEGA_EVOLUTION);
+  return found;
+}
 
-/** Lådor, bundles och tin med egen bild (lådans slag måste stämma). */
+/**
+ * Slagen av låda, bundle, tin och liknande (globalt, för att räkna dem). Plural och
+ * hopskrivet ("Bundles", "Boosterbox") räknas också; "tin" bara som eget ord (inte "Destin").
+ */
+const CONTAINER_KINDS: ReadonlyArray<readonly [string, RegExp]> = [
+  ["bundle", /bundles?\b/],
+  ["box", /box(es)?\b|ボックス|盒/],
+  ["display", /displays?\b/],
+  ["case", /cases?\b/],
+  ["tin", /\b(mini\s*)?tins?\b|minitins?\b/],
+  ["etb", /\b(etbs?|elite\s*trainer)\b/],
+  ["blister", /blisters?\b/],
+  ["kit", /kits?\b/],
+  ["collection", /collections?\b/],
+  ["pouch", /\bpouch(es)?\b/],
+  ["checklane", /\bcheck\s*lanes?\b/],
+];
+
+/** Flera av samma vara ("3 pack", "2-pack", "x2", "Multipack"): ingen bild, det är en annan vara. */
+const RE_MULTIPLE =
+  /\b\d{1,2}\s*-?\s*packs?\b|\bx\s*[2-9]\d*\b|\b[2-9]\d*\s*x\b|\bmulti\s*-?\s*packs?\b/;
+
+/** Slagen av behållare titeln nämner ("Booster Box Case" → box och case). */
+function containerKinds(t: string): Set<string> {
+  // En "Elite Trainer Box" är ett slag, inte två.
+  const s = t.replace(/elite\s*trainer\s*box(es)?/g, "etb");
+  return new Set(CONTAINER_KINDS.filter(([, re]) => re.test(s)).map(([k]) => k));
+}
+
+/**
+ * Lådor, bundles och tin med egen bild: [serie, slag, språk, nyckel]. Slaget skrivs i
+ * singular; plural ("Booster Bundles", "Mini Tins") får ingen bild, eftersom det kan vara
+ * flera i en förpackning.
+ */
 const CONTAINER_RULES: ReadonlyArray<readonly [RegExp, RegExp, Lang, PackKey]> = [
-  // [serie, slag, språk, nyckel]
-  [/\b151\b/, /bundle/, "en", "scarlet-violet-151-bundle"],
-  [/\b151\b/, /mini\s*tin/, "en", "151-mini-tin"],
-  [/\b30th\b/, /bundle/, "en", "30th-celebration-bundle"],
-  [/ascended/, /bundle/, "en", "ascended-heroes-bundle"],
-  [/destin/, /bundle/, "en", "destined-rivals-bundle"],
-  [/prismatic/, /bundle/, "en", "prismatic-evolutions-bundle"],
-  [/shrouded\s*fable/, /bundle/, "en", "shrouded-fable-bundle"],
-  [/mega\s*dream/, /\bbox\b/, "jp", "mega-dream-ex-box-jp"],
+  [/\b151\b/, /bundle\b/, "en", "scarlet-violet-151-bundle"],
+  [/\b151\b/, /\bmini\s*tin\b/, "en", "151-mini-tin"],
+  [/\b30th\b/, /bundle\b/, "en", "30th-celebration-bundle"],
+  [/ascended/, /bundle\b/, "en", "ascended-heroes-bundle"],
+  [RE_DESTINED, /bundle\b/, "en", "destined-rivals-bundle"],
+  [/prismatic/, /bundle\b/, "en", "prismatic-evolutions-bundle"],
+  [/shrouded\s*fable/, /bundle\b/, "en", "shrouded-fable-bundle"],
+  [/mega\s*dream/, /box\b/, "jp", "mega-dream-ex-box-jp"],
 ];
+
+/** En enda (singular) booster box, med kinesiskt 盒 eller box. */
+const SINGLE_BOX = /box\b|盒/;
 
 /** 151C (förenklad kinesiska 收集啦151): fyra varianter, var och en med pack och låda. */
 const VARIANTS_151C: ReadonlyArray<readonly [RegExp, string]> = [
@@ -302,38 +394,41 @@ const VARIANTS_151C: ReadonlyArray<readonly [RegExp, string]> = [
   [/hope|望/, "hope"],
 ];
 
-function key151c(t: string, container: boolean): PackKey | null {
+function key151c(t: string, container: boolean, lang: Lang | null): PackKey | null {
+  // 151C finns bara på förenklad kinesiska.
+  if (lang !== "cn" && lang !== null) return null;
   const found = VARIANTS_151C.filter(([re]) => re.test(t));
   // Ingen eller flera varianter: oklart vilken vara det är.
   if (found.length !== 1) return null;
+  if (container && !SINGLE_BOX.test(t)) return null;
   const candidate = `151c-${found[0]![1]}${container ? "-box" : ""}-cn`;
-  if (container && !/\bbox\b|盒/.test(t)) return null;
   return candidate in PACK_IMAGES ? (candidate as PackKey) : null;
 }
 
-function keyGemPack(t: string, container: boolean): PackKey | null {
+function keyGemPack(t: string, container: boolean, lang: Lang | null): PackKey | null {
+  // Gem pack finns bara på förenklad kinesiska.
+  if (lang !== "cn" && lang !== null) return null;
   const m = /gem\s*pack\s*(?:vol(?:ume)?\.?\s*)?(\d+)\b/.exec(t);
   if (!m) return null;
-  if (container && !/\bbox\b|盒/.test(t)) return null;
+  if (container && !SINGLE_BOX.test(t)) return null;
   const candidate = `gem-pack-vol${Number(m[1])}${container ? "-box" : ""}-cn`;
   return candidate in PACK_IMAGES ? (candidate as PackKey) : null;
 }
 
 function keyPsa(t: string): PackKey | null {
-  const grade = /\b(?:psa)\s*(10|9)\b/.exec(t)?.[1];
+  // "PSA 9.5" är inte PSA 9.
+  const grade = /\bpsa\s*(10|9)(?![.,\d])/.exec(t)?.[1];
   if (!grade || langOf(t) !== "jp" || !/art\s*rare/.test(t)) return null;
-  if (/piplup/.test(t)) return grade === "10" ? "psa-piplup-10-jp" : "psa-piplup-9-jp";
-  if (/psyduck/.test(t)) return grade === "10" ? "psa-psyduck-10-jp" : "psa-psyduck-9-jp";
-  return null;
+  const piplup = /piplup/.test(t);
+  const psyduck = /psyduck/.test(t);
+  if (piplup === psyduck) return null;
+  if (piplup) return grade === "10" ? "psa-piplup-10-jp" : "psa-piplup-9-jp";
+  return grade === "10" ? "psa-psyduck-10-jp" : "psa-psyduck-9-jp";
 }
 
-function keyAccessory(t: string): PackKey | null {
-  if (!/tcg\s*picks/.test(t)) return null;
-  if (/slab\s*guard/.test(t)) return "tcg-picks-slab-guard";
-  if (/toploader/.test(t)) return "tcg-picks-toploaders";
-  if (/sleeve/.test(t)) return "tcg-picks-sleeves";
-  return null;
-}
+/** 151 med en 151C-variant ("151 C Journey", "151 Surprise") är 151C, inte engelska 151. */
+const RE_151C = /\b151\s*c\b|收集啦/;
+const RE_151C_VARIANT = /gathering|surprise|journey|hope/;
 
 /** Titelns bildnyckel, eller null när det inte finns någon (säker) bild. */
 export function packKey(title: string | null | undefined): PackKey | null {
@@ -341,35 +436,55 @@ export function packKey(title: string | null | undefined): PackKey | null {
   if (!t) return null;
   if (Object.hasOwn(TITLE_KEYS, t)) return TITLE_KEYS[t]!;
 
-  // Graderade kort och tillbehör: bara sin egen bild.
+  if (RE_MULTIPLE.test(t)) return null;
+  // Graderade kort: bara sin egen bild.
   if (/\b(psa|cgc|bgs|beckett|graded)\b|graderad/.test(t)) return keyPsa(t);
-  if (/sleeve|toploader|top\s*loader|slab|card\s*saver|binder|pärm|portfolio|deck\s*box/.test(t))
-    return keyAccessory(t);
+  // Tillbehör: bara de exakta titlarna i registret (TCG Picks), aldrig en gissning, så att
+  // t.ex. "Penny Sleeves" eller en "Magnetic Toploader" inte får fel bild. Normaliserat
+  // namn, alltså "parm" för "pärm".
+  if (
+    /sleeve|toploader|top\s*loader|slab|card\s*saver|binder|\bparm\b|\bmapp\b|portfolio|deck\s*box|tcg\s*picks/.test(
+      t,
+    )
+  )
+    return null;
 
   // Våra egna produkter.
   if (/mystery/.test(t)) {
-    if (/premium/.test(t)) return "mystery-pack-premium";
-    // Mystery pack PLUS (och andra varianter) har ingen egen bild ännu.
+    // Mystery pack PLUS (och andra varianter) har ingen egen bild ännu, även "Premium PLUS".
     if (/\bplus\b|\+|\bdeluxe\b|\bxl\b/.test(t)) return null;
+    if (/^mystery\s*pack\s*premium$/.test(t)) return "mystery-pack-premium";
     return /^mystery\s*pack$/.test(t) ? "mystery-pack" : null;
   }
-  if (/\brandom\s*ex\b|slumpat\s*ex/.test(t)) return "random-ex";
+  if (/\brandom\s*ex\b|slumpat\s*ex/.test(t))
+    return /^random\s*ex(-kort)?$/.test(t) ? "random-ex" : null;
 
-  const container = CONTAINER_RE.test(t);
-  if (/\b151c\b|收集啦/.test(t)) return key151c(t, container);
-  if (/gem\s*pack/.test(t)) return keyGemPack(t, container);
-
+  const kinds = containerKinds(t);
+  // Behållare i behållare ("Booster Box Case", "Bundle Display"): bara den exakta varan.
+  if (kinds.size > 1) return null;
+  const container = kinds.size === 1;
   const lang = langOf(t);
+  const series = seriesOf(t);
+
+  const is151c = RE_151C.test(t) || (/\b151\b/.test(t) && RE_151C_VARIANT.test(t));
+  const isGem = /gem\s*pack/.test(t);
+  // Två produkter i samma titel ("Black Bolt / White Flare"): ingen bild.
+  const products =
+    series.size + (is151c ? 1 : 0) + (isGem ? 1 : 0) - (is151c && series.has("151") ? 1 : 0);
+  if (products > 1) return null;
+  if (is151c) return key151c(t, container, lang);
+  if (isGem) return keyGemPack(t, container, lang);
+
   if (container) {
     for (const [serie, kind, ruleLang, key] of CONTAINER_RULES) {
       if (!serie.test(t) || !kind.test(t)) continue;
-      return lang === ruleLang || lang === null ? key : null;
+      return langFits(lang, ruleLang, true) ? key : null;
     }
     return null;
   }
   for (const rule of PACK_RULES) {
     if (!rule.re.test(t)) continue;
-    if (lang === rule.lang || (lang === null && rule.implicit)) return rule.key;
+    if (langFits(lang, rule.lang, rule.implicit)) return rule.key;
     // Samma serie på ett annat språk kan ha en egen regel längre ner.
   }
   return null;

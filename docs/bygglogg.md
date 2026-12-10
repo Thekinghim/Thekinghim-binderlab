@@ -545,3 +545,17 @@ Vägval och det som är kvar:
 - **Tester:** `src/lib/pack-image.test.ts` har alla 77 aktiva titlar med exakt nyckel, de tidigare felen, lådor och
   fel språk som ska ge plattan, att varje nyckel har en fil (och tvärtom) och att måtten stämmer med filen.
   `model.test.ts` (Att göra) prövar raden och texten.
+- **Granskningen rättade bilder och regler.** Bilder: 151 (JP) hade hål i den vita förpackningen (bakgrunden
+  togs bort genom glipor i mönstret); nu beskärs den till packets kanter utan hål. 151C Gathering var fel
+  variant (packet med 20 kort och svarta kanter) och är nu 5-kortspacket med guldkanter som säljs i automaten
+  (Vndys bild). Delta Reign och Destined Rivals visar nu samma motiv som i automaten (Vndys bilder: Mega
+  Rayquaza respektive Giovanni/Mewtwo). Regler (titlar som inte står i registret): plural och hopskrivna
+  behållare ("Booster Bundles", "Mini Tins", "Boosterbox", "Displays", "Cases", "Pouch", "Checklane"), flera av
+  samma vara ("3 pack", "2-pack", "x2") och behållare i behållare ("Booster Box Case", "Bundle Display") får ingen
+  bild; koreanska, thai, indonesiska, europeiska språk och traditionell kinesiska ("TC") får ingen bild, och
+  "CHN", "ZH" och "SC" räknas som förenklad kinesiska; Gem pack, 151C och Terastal Gathering bara på förenklad
+  kinesiska; "Mega Evolutions" och "Paldea Evolutions" får inte XY Evolutions; "Shining Destiny" får inte
+  Destined Rivals; "Mystery Pack Premium PLUS" får ingen bild; tillbehör bara via registret (inte "Penny
+  Sleeves" eller "Pärm"); "PSA 9.5" är inte PSA 9; "151 Journey" och "151 C Journey" är 151C; en titel med två
+  serier ("Black Bolt / White Flare") får ingen bild. Testerna prövar nu också Vndy-namnen (ingen bild eller
+  titelns bild) och att ingen bild har genomskinliga hål i varan. Att göra-raden länkar till Inköpspriser.

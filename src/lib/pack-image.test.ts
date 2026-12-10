@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
+import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -101,6 +102,60 @@ const ACTIVE_TITLES: ReadonlyArray<readonly [string, PackKey | null]> = [
   ["蜜雪冰城", null],
 ];
 
+/**
+ * Vndy-produkterna som är kopplade till titlarna ovan (namn i Vndy → titel). Ett Vndy-namn får
+ * antingen ingen bild eller samma bild som sin titel, aldrig en annan.
+ */
+const VNDY_PRODUCTS: ReadonlyArray<readonly [string, string]> = [
+  ["151 Booster Bundle", "151 Booster Bundle"],
+  ["151 Mini Tin", "151 Mini Tin"],
+  ["151C Gathering (Chinese)", "151C Gathering (Chinese)"],
+  ["151C Gathering Booster Box (Chinese)", "151C Gathering Booster Box (Chinese)"],
+  ["151C Hope Booster Box (Chinese)", "151C Hope Booster Box (Chinese)"],
+  ["151C Journey (Chinese)", "151C Journey (Chinese)"],
+  ["151C Journey Booster Box (Chinese)", "151C Journey Booster Box (Chinese)"],
+  ["151C Surprise (Chinese)", "151C Surprise (Chinese)"],
+  ["151C Surprise Booster Box (Chinese)", "151C Surprise Booster Box (Chinese)"],
+  ["30th Celebration Booster", "30th Celebration"],
+  ["30th Celebration Booster Bundle", "30th Celebration Booster Bundle"],
+  ["Ascended Heroes Booster Pack", "Ascended Heroes"],
+  ["Ascended Heroes Booster Bundle", "Ascended Heroes Booster Bundle"],
+  ["Delta Reign Boosterpack", "Delta Reign"],
+  ["Destined Rival Booster", "Destin Rivals"],
+  ["Destined Rivals Booster Bundle", "Destined Rivals Booster Bundle"],
+  ["Gem pack vol 1 Booster Box", "Gem pack vol 1 Booster Box"],
+  ["Gem pack vol 2", "Gem pack vol 2"],
+  ["Gem pack vol 3", "Gem pack vol 3"],
+  ["Gem pack vol 3 Booster Box", "Gem pack vol 3 Booster Box"],
+  ["Gem pack vol 4 Booster Box", "Gem pack vol 4 Booster Box"],
+  ["Gem pack vol 5 Booster Box", "Gem pack vol 5 Booster Box"],
+  ["Gem pack vol 6 Booster Box", "Gem pack vol 6 Booster Box"],
+  ["Gem pack vol 7", "Gem pack vol 7"],
+  ["Gem pack vol 7 Booster Box", "Gem pack vol 7 Booster Box"],
+  ["Lost Origin", "Lost Origin Booster"],
+  ["Lost Origin Booster", "Lost Origin Booster"],
+  ["Mega Dream Japanska Booster", "Mega Dream ex"],
+  ["Mega Dream ex Booster Box (Japansk)", "Mega Dream ex Booster Box (Japansk)"],
+  ["Mega Storm Emeralda (Japansk)", "Mega Storm Emeralda (Japansk)"],
+  ["Mystery Pack", "Mystery Pack"],
+  ["Mystery pack premium", "Mystery pack premium"],
+  ["OP-13 (EN)", "One Piece OP 13"],
+  ["OP-13 (JP)", "Op 13 Japanese"],
+  ["Phantasmal Flames", "Phantasmal Flames"],
+  ["Phantasmal Flames Boosterpack", "Phantasmal Flames"],
+  ["Piplup Art Rare PSA 10 (JP)", "Piplup Art Rare PSA 10 (JP)"],
+  ["Piplup Art Rare PSA 9 (JP)", "Piplup Art Rare PSA 9 (JP)"],
+  ["Prismatic Evolutions Booster Pack", "Prismatic Evolution"],
+  ["Prismatic Evolutions Booster Bundle", "Prismatic Evolutions Booster Bundle"],
+  ["Psyduck Art Rare PSA 10 (JP)", "Psyduck Art Rare PSA 10 (JP)"],
+  ["Psyduck Art Rare PSA 9 (JP)", "Psyduck Art Rare PSA 9 (JP)"],
+  ["Random EX-kort", "Random EX-kort"],
+  ["151 Booster", "Scarlet & Violet 151"],
+  ["Shrouded Fable Booster Bundle", "Shrouded Fable Booster Bundle"],
+  ["Surging Sparks Booster", "Surging Sparks"],
+  ["TCG Picks Premium Slab Guard", "TCG Picks Premium Slab Guard"],
+];
+
 /** Bredd och höjd ur en webp-fil (VP8, VP8L eller VP8X). */
 function webpSize(file: string): [number, number] {
   const b = readFileSync(file);
@@ -178,7 +233,16 @@ describe("packKey: aldrig fel bild", () => {
     ["Pokemon 151", "scarlet-violet-151"],
     ["  POKÉMON   151 ", "scarlet-violet-151"],
     ["Piplup Art Rare PSA 10 JP", "psa-piplup-10-jp"],
-    ["TCG Picks Sleeves", "tcg-picks-sleeves"],
+    ["Piplup Art Rare PSA 10 (Japanese)", "psa-piplup-10-jp"],
+    ["Mega Evolution", "mega-evolution"],
+    ["Mega Evolutions Booster", "mega-evolution"],
+    ["Evolutions (EN)", "xy-evolutions"],
+    ["Destined Rivals", "destined-rivals"],
+    ["Destined Rivals (ENG) Booster Bundle", "destined-rivals-bundle"],
+    ["151 C Journey", "151c-journey-cn"],
+    ["151 Journey", "151c-journey-cn"],
+    ["151 Surprise Booster Box", "151c-surprise-box-cn"],
+    ["Mega Inferno X", "mega-inferno-jp"],
   ] as const)("%s → %s", (title, key) => {
     expect(packKey(title)).toBe(key);
   });
@@ -214,8 +278,54 @@ describe("packKey: aldrig fel bild", () => {
     "Black Bolt sleeves",
     "Ultra Pro Toploaders",
     "Surging Sparks slab",
+    "Prismatic Evolutions Pärm",
+    "Pokemon binder",
+    "TCG Picks Sleeves",
+    "TCG Picks Penny Sleeves",
+    "TCG Picks Magnetic Toploader",
+    "Piplup Art Rare PSA 9.5 (JP)",
+    "Psyduck Art Rare PSA 10 (JP) x2",
+    // Plural, hopskrivet och fler slag av behållare: aldrig packbilden.
+    "151 Mini Tins",
+    "Destined Rivals Booster Bundles",
+    "30th Celebration Bundles",
+    "Surging Sparks Boosterbox",
+    "Prismatic Evolutions Booster Displays",
+    "Prismatic Evolutions Cases",
+    "Prismatic Evolutions 2-pack",
+    "Surging Sparks 3 pack",
+    "Prismatic Evolutions Pouch",
+    "Surging Sparks Checklane",
+    "Mega Inferno X Booster Box",
+    // Behållare i behållare: bara den exakta varan.
+    "Mega Dream ex Booster Box Case",
+    "Destined Rivals Booster Bundle Display",
+    "151 Mini Tin Display",
+    "Gem pack vol 7 Booster Box Case",
+    // Andra språk än engelska, japanska och förenklad kinesiska.
+    "Scarlet & Violet 151 Korean",
+    "Pokemon 151 (KR)",
+    "Pokemon 151 (TC)",
+    "Pokemon 151 (SC)",
+    "Pokemon 151 CHN",
+    "Black Bolt Thai",
+    "Prismatic Evolutions Indonesian",
+    "Prismatic Evolutions (ID)",
+    "Gem pack vol 3 English",
+    "Terastal Gathering Traditional Chinese",
+    "Mega Dream ex English",
+    // Fel serie av ett liknande namn.
+    "Paldea Evolutions",
+    "Shining Destiny",
+    "Destiny Deoxys",
+    // Två produkter i samma titel.
+    "Black Bolt / White Flare",
+    "Black Bolt White Flare Booster Bundle",
+    "Prismatic Evolutions & Surging Sparks",
     // Egna produkter utan bild.
     "Mystery pack PLUS",
+    "Mystery Pack Premium PLUS",
+    "Mystery pack premium+",
     "Mystery pack 151",
     // Okänt.
     "Palworld",
@@ -232,6 +342,13 @@ describe("packKey: aldrig fel bild", () => {
     expect(packKey(undefined)).toBeNull();
     expect(packImageSrc("Okänd")).toBeNull();
     expect(packImageSrc("Black Bolt")).toBe("/packs/black-bolt.webp");
+  });
+});
+
+describe("packKey: Vndy-namnen", () => {
+  it.each(VNDY_PRODUCTS)("%s (titeln %s): ingen bild eller titelns bild", (vndy, title) => {
+    const key = packKey(vndy);
+    if (key !== null) expect(key).toBe(packKey(title));
   });
 });
 
@@ -252,6 +369,33 @@ describe("PACK_IMAGES och public/packs", () => {
     // Högst ungefär kvadratisk (PackImage ritar bredare bilder mindre, MAX_FRAME_ASPECT).
     expect(w / h).toBeLessThanOrEqual(1);
   });
+
+  /**
+   * Inga hål i varan: en bakgrundsborttagning som läcker in i ett vitt pack (som den japanska
+   * 151:an) ger genomskinliga fläckar. Den inre 80 % av bilden får vara genomskinlig till högst
+   * 1 % för ett pack och 2 % för lådor, bundles, slabbar och kort (lock och hörn). TCG Picks
+   * undantas: plastförpackningen och fönstret är genomskinliga på riktigt.
+   */
+  it.each(Object.keys(PACK_IMAGES).filter((k) => !k.startsWith("tcg-picks-")))(
+    "%s: inga genomskinliga hål i varan",
+    async (key) => {
+      const { data, info } = await sharp(path.join(PACKS_DIR, `${key}.webp`))
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      const { width, height, channels } = info;
+      let holes = 0;
+      let total = 0;
+      for (let y = Math.floor(height * 0.1); y < Math.floor(height * 0.9); y++) {
+        for (let x = Math.floor(width * 0.1); x < Math.floor(width * 0.9); x++) {
+          total++;
+          if (data[(y * width + x) * channels + 3]! < 128) holes++;
+        }
+      }
+      const container = /box|bundle|tin|psa-|random-ex/.test(key);
+      expect(holes / total).toBeLessThan(container ? 0.02 : 0.01);
+    },
+  );
 
   it("varje bild används av minst en regel eller titel", () => {
     // Bilder som ingen aktiv titel har i dag, men som reglerna ger (äldre serier).
