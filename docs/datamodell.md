@@ -233,6 +233,18 @@ först, och bara `authenticated` får köra dem.
 | `lager_performers(org)` (RPC)     | `20261102120412_lager_performers.sql`, `…141131_lager_performers_fallback.sql`        | Visningsnamn för dem som utfört lagerhändelser (profil → metadata i `auth.users` → rollnamn). Inga e-postadresser eller belopp.                                                                                      | Ä/A/L/P                                                                                                                  |
 | `lager_slot_periods(org)` (RPC)   | `20261102201500_lager_slot_periods.sql`                                               | Sortimentets perioder (automat, titel, från, till) ur `machine_slots`. Lager räknar en titel vars sista period passerat som utgången: ingen status, ingen påfyllning. Inga antal platser, anteckningar eller belopp. | Ä/A/L/P                                                                                                                  |
 
+#### Vndy-fack: kapacitet, räknestatus och historik (`20270107000000_fack_vakt.sql`)
+
+- `vndy_lane_settings`: Binderlabs uppgifter per fack i en Vndy-automat (automat + facknummer):
+  `capacity` (1–999 pack, null = okänd), `count_status` (`raknat`, `uppskattat`, `behover_raknas`),
+  `count_reason` (`manuell`, `inventering`, `needs_refund`), `count_trade_no`. Tid och person för
+  statusen (`count_status_at`, `count_status_by`) sätts av en trigger, inte av klienten. Inga kronor.
+  Läses av Ä/A/P/L, skrivs av Ä/A/P (butiker och butikspåfyllare ser inget). Audit.
+- `vndy_lane_events`: historik per fack (vara, pris, dold, tillgänglig, nytt/borttaget fack, stora
+  oförklarade hopp i antalet, avbrutna köp `kop_avbrutet`), med källan `binderlab` (vår sändning,
+  `push_id`), `kop` eller `utanfor`. Har priser: bara Ä/A läser; bara servern skriver. Rader äldre
+  än 400 dagar tas bort vid läsningen. Vanliga köp sparas inte.
+
 ### Rapporter
 
 | Tabell eller funktion                        | Migrering                                       | Innehåll och regler                                                                                                                                                                                  | Roller                           |

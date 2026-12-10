@@ -339,6 +339,9 @@ describe("tabeller", () => {
         // Att göra: avbockade punkter (20261102113602_att_gora_todo_dismissals.sql).
         "todo_dismissals",
         // Vndy: varor, köp, ordernas varor, fack och sändningar (20270105005100_vndy.sql).
+        // Fackvakt: historik, kapacitet och räknestatus per fack (20270107000000_fack_vakt.sql).
+        "vndy_lane_events",
+        "vndy_lane_settings",
         "vndy_lanes",
         "vndy_order_products",
         "vndy_products",
@@ -681,6 +684,8 @@ describe("policyer", () => {
       "todo_assignments",
       // Fas 3 Att göra: bara avbockningar av lagerpunkter (refill:, stale-machine:), utan belopp.
       "todo_dismissals",
+      // Vndy: kapacitet och räknestatus per fack (antal pack, inga belopp).
+      "vndy_lane_settings",
     ]);
   });
 });

@@ -794,3 +794,22 @@ describe("visitFacts: besökets pack och hela packlistan", () => {
     expect(bringPacks({ packs: null, planPacks: null })).toBeNull();
   });
 });
+
+describe("Vndy: Räkna fack", () => {
+  it("en rad per automat med fack att räkna, länken till facken i Fyll på", async () => {
+    const { vndyCountHref } = await import("./model");
+    const extras = extraTodos({
+      bokforingMonth: null,
+      newMachines: 0,
+      vndyToCount: [
+        { machineId: "m1", code: "BL-007", slotNos: [52, 51] },
+        { machineId: "m2", code: "BL-008", slotNos: [] },
+      ],
+    });
+    expect(extras.map((e) => [e.key, e.title, e.level])).toEqual([
+      ["vndy-count:m1", "Räkna fack 51 och 52 i BL-007", "soon"],
+    ]);
+    expect(vndyCountHref(extras[0]!.key)).toBe("/fyll-pa/m1/fack");
+    expect(vndyCountHref("vndy-products")).toBeNull();
+  });
+});

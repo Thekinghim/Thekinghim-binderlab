@@ -749,6 +749,13 @@ export const ACTIONS: ActionSpec[] = [
     allowed: OP,
     args: (c) => [crypto.randomUUID(), [c.A.machineId]],
   },
+  // Vndy-fack: kapacitet och räknestatus (ägare, admin, påfyllare)
+  {
+    module: "@/app/(app)/automater/[automat]/fack-actions",
+    name: "saveLaneSettings",
+    allowed: FIELD,
+    args: (c) => [{ machineId: c.A.machineId, lanes: [{ slotNo: 1, capacity: 11 }] }],
+  },
   // Uppdatera i Fyll på: läser facken i Awish nu (spärr per organisation)
   {
     module: "@/app/fyll-pa/actions",

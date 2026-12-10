@@ -922,6 +922,15 @@ export async function seedTenantFixture(ownerArg?: TestUser): Promise<TenantFixt
       titleId: title!.id,
       alertAtUnits: 0,
     });
+    // Fackvakt (20270107000000_fack_vakt.sql): kapacitet och räknestatus för ett Vndy-fack.
+    await tx.insert(s.vndyLaneSettings).values({
+      ...org,
+      machineId: machine!.id,
+      slotNo: 1,
+      capacity: 8,
+      countStatus: "raknat",
+      countReason: "manuell",
+    });
     // Fyllnadsgrad (20261104163000_fack_kapacitet.sql): kapacitet från Awish. Bara synken
     // (databasägaren) skriver tabellen.
     await tx.execute(sql`set local role postgres`);

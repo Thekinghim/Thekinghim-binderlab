@@ -54,6 +54,8 @@ export const countSchema = z.discriminatedUnion(
         titleId: uuid,
         counted: packs(0, "Ange räknat antal, 0 eller mer."),
         note,
+        /** Uppskattat, inte räknat exakt (Vndy-facken får räknestatusen 'uppskattat'). */
+        estimate: z.boolean().optional(),
       },
       { error: INVALID },
     ),

@@ -24,9 +24,13 @@
  *   inte, och ingen titel räknas ner till 0.
  * - En titel med saldo i automaten som inget fack har inventeras till 0, men bara när varje
  *   fack med pack har en titel (annars kan packen stå i ett fack utan titel).
- * - stock_locations.awish_synced_at och awish_fill (pack per titel, fack och tomma fack;
- *   kapaciteten är okänd i Vndy, 0) sätts som för Awish, så att Lager och Fyll på vet att
- *   saldot i automaten är läst. Priset per titel går till machine_sale_prices (målandelen).
+ * - stock_locations.awish_synced_at och awish_fill (pack per titel, fack och tomma fack)
+ *   sätts som för Awish, så att Lager och Fyll på vet att saldot i automaten är läst.
+ *   Kapaciteten kommer från Binderlabs inställning per fack (vndy_lane_settings, Vndy vet den
+ *   inte): summan över titelns fack, och 0 (okänd) om något av facken saknar kapacitet
+ *   (./lane-settings.ts). Priset per titel går till machine_sale_prices (målandelen).
+ * - Historik per fack (./lane-history.ts): varje läsning jämförs med förra innan facken
+ *   skrivs över, och ändringarna sparas i vndy_lane_events.
  */
 
 import "server-only";
@@ -40,6 +44,9 @@ import { writeMachineSalePrices } from "@/server/purchasing/customer-target";
 
 import type { VndySlot } from "./client";
 import { ensureVndyProducts, lockVndySource, productsInSlots, type VndySourceRef } from "./import";
+import { previousLanes, recordLaneHistory, type VndyPushInProgress } from "./lane-history";
+import { vndyTitleCapacity } from "./lane-model";
+import { laneCapacities } from "./lane-settings";
 import { query } from "./source";
 
 /** Hur länge en ändring i appen hålls kvar mot Vndys antal medan sändningen väntar. */
@@ -62,7 +69,11 @@ export interface VndyStockResult {
   readonly stale: boolean;
 }
 
-/** Facken i vndy_lanes (ersätter förra läsningen för automaten). */
+/**
+ * Facken i vndy_lanes (ersätter förra läsningen för automaten). Ändringarna mot förra
+ * läsningen sparas i historiken (./lane-history.ts). `push`: skrivningarna i en pågående
+ * sändning (./push.ts), som då räknas som Binderlabs.
+ */
 export async function saveVndyLanes(
   tx: Tx,
   input: {
@@ -71,11 +82,13 @@ export async function saveVndyLanes(
     sourceMachineId: string;
     slots: readonly VndySlot[];
     at: Date;
+    push?: VndyPushInProgress;
   },
 ): Promise<void> {
   const { org, sourceId, sourceMachineId } = input;
   // Ett tomt svar ersätter inte förra läsningen (inte att lita på, se applyVndyStock).
   if (input.slots.length === 0) return;
+  const before = await previousLanes(tx, org, sourceMachineId);
   const keep = input.slots.map((s) => s.slotNo);
   // Ett fack utan antal behåller förra läsningens rad.
   const payload = input.slots
@@ -111,6 +124,25 @@ export async function saveVndyLanes(
               hidden = excluded.hidden, available = excluded.available,
               read_at = excluded.read_at, data_source_id = excluded.data_source_id`,
   );
+  await recordLaneHistory(tx, {
+    org,
+    sourceId,
+    sourceMachineId,
+    before: before.lanes,
+    beforeReadAt: before.readAt,
+    after: input.slots.map((s) => ({
+      slotNo: s.slotNo,
+      productId: s.productId,
+      name: s.name,
+      quantity: s.quantity,
+      priceOre: s.priceOre,
+      hidden: s.hidden,
+      available: s.available,
+      quantityKnown: s.quantityKnown,
+    })),
+    at: input.at,
+    push: input.push,
+  });
 }
 
 /** Automatens lagerplats (skapas om den saknas). */
@@ -427,7 +459,9 @@ export async function applyVndyStock(
       at: input.at,
     });
 
-    // Lager och Fyll på: saldot i automaten är läst (samma kolumner som Awish).
+    // Lager och Fyll på: saldot i automaten är läst (samma kolumner som Awish). Kapaciteten
+    // från Binderlabs inställning per fack.
+    const capacities = await laneCapacities(tx, org, machineId);
     await tx.execute(
       sql`update public.stock_locations
           set awish_synced_at = ${input.at.toISOString()}::timestamptz,
@@ -436,7 +470,7 @@ export async function applyVndyStock(
                   .map(([titleId, w]) => ({
                     title_id: titleId,
                     units: w.units,
-                    capacity: 0,
+                    capacity: vndyTitleCapacity(w.slotNos, capacities),
                     channels: w.lanes,
                     empty: w.empty,
                     slot_nos: [...w.slotNos].sort((a, b) => a - b),

@@ -891,3 +891,63 @@ describe("Preliminärt saldo (tillfälligt)", () => {
     expect(counted.machines[0]!.rows[0]!).toMatchObject({ now: 6, unregistered: 0 });
   });
 });
+
+describe("Vndy: kapacitet och räknestatus per fack", () => {
+  const vndy = (capacity: number, units: number): FillMachineInput["fill"] => [
+    {
+      title_id: T1,
+      units,
+      capacity,
+      channels: 2,
+      empty: 0,
+      slot_nos: [51, 52],
+      empty_slot_nos: [],
+    },
+  ];
+
+  it("känd kapacitet: Fullt och förslaget kapacitet − nu (högst lagret)", () => {
+    const [full] = fillMachines(input({ machines: [machine("m1", "BL-1", vndy(12, 12))] }));
+    expect(full!.rows[0]).toMatchObject({ capacity: 12, now: 12, suggested: 0, status: null });
+    const [m] = fillMachines(
+      input({ machines: [machine("m1", "BL-1", vndy(12, 5))], home: new Map([[T1, 4]]) }),
+    );
+    expect(m!.rows[0]).toMatchObject({ capacity: 12, suggested: 4 });
+    expect(m!.fillPct).toBe(42);
+  });
+
+  it("okänd kapacitet (0): som förut, aldrig fullt", () => {
+    const [m] = fillMachines(input({ machines: [machine("m1", "BL-1", vndy(0, 12))] }));
+    expect(m!.rows[0]!.capacity).toBeNull();
+    expect(m!.fillPct).toBeNull();
+  });
+
+  it("räknestatusen är den sämsta bland titelns fack", () => {
+    const [m] = fillMachines(
+      input({
+        machines: [
+          {
+            ...machine("m1", "BL-1", vndy(12, 5)),
+            laneStatus: { 51: "raknat", 52: "behover_raknas" },
+          },
+        ],
+      }),
+    );
+    expect(m!.rows[0]).toMatchObject({ countStatus: "behover_raknas", toCountSlots: [52] });
+  });
+
+  it("Awish-poster (utan facknummer) får ingen räknestatus", () => {
+    const [m] = fillMachines(
+      input({
+        machines: [
+          {
+            ...machine("m1", "BL-1", [
+              { title_id: T1, units: 3, capacity: 10, channels: 1, empty: 0 },
+            ]),
+            laneStatus: { 1: "behover_raknas" },
+          },
+        ],
+      }),
+    );
+    expect(m!.rows[0]!.countStatus).toBeUndefined();
+  });
+});

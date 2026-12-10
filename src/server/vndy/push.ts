@@ -65,6 +65,7 @@ import {
   readVndyToken,
   type VndySourceRow,
 } from "./source";
+import type { VndyPushInProgress } from "./lane-history";
 import { machineLocation, saveVndyLanes, unsentVndyChanges, VNDY_HOLD_MS } from "./stock";
 import { syncVndyMachineTransactions } from "./sync";
 
@@ -269,6 +270,8 @@ async function planFor(
     at: Date;
     /** Redan skrivet i den här sändningen, per titel. */
     applied: ReadonlyMap<string, number>;
+    /** Skrivningarna hittills i sändningen (historiken per fack räknar dem som Binderlabs). */
+    push?: VndyPushInProgress;
   },
 ): Promise<{
   writes: LaneWrite[];
@@ -289,6 +292,7 @@ async function planFor(
       sourceMachineId: input.row.source_machine_id,
       slots: input.slots,
       at: input.at,
+      push: input.push,
     });
     const titles = await ensureVndyProducts(
       tx,
@@ -491,7 +495,20 @@ async function pushOne(
           lanesLog.push({ ...w, ok: false, error: "conflict", current: error.current });
           await syncVndyMachineTransactions({ db, now }, source, sm, api, { maxPages: 1 });
           const fresh = await api.slots(row.external_id);
-          plan = await planFor(db, { org, source, row, slots: fresh, at: now(), applied });
+          // Det som redan skrivits syns i den nya läsningen: historiken räknar det som vårt.
+          const written = new Map<number, number>();
+          for (const l of lanesLog) {
+            if (l.ok) written.set(l.slotNo, (written.get(l.slotNo) ?? 0) + (l.to - l.from));
+          }
+          plan = await planFor(db, {
+            org,
+            source,
+            row,
+            slots: fresh,
+            at: now(),
+            applied,
+            push: { pushId, written },
+          });
           plannedSeq = plan.plannedSeq;
           queue = [...plan.writes];
           continue;

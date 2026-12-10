@@ -3,7 +3,7 @@
  * funktion: texterna kommer från Att göras extraTodos, så att Hem och Att göra säger samma.
  */
 
-import { extraTodos } from "../att-gora/_lib/model";
+import { extraTodos, vndyCountHref } from "../att-gora/_lib/model";
 import { monthText } from "../ekonomi/_lib/view";
 import type { HomeExtraTodo } from "./model";
 
@@ -33,6 +33,8 @@ export function homeExtraTodos(input: {
   vndyUnmatched?: number;
   /** Aktiva titlar utan packbild. */
   titlesWithoutImage?: readonly string[];
+  /** Vndy-fack som behöver räknas, per automat. */
+  vndyToCount?: readonly { machineId: string; code: string; slotNos: readonly number[] }[];
 }): HomeExtraTodo[] {
   return extraTodos({
     bokforingMonth: input.bokforingMonth ? monthText(input.bokforingMonth) : null,
@@ -42,11 +44,12 @@ export function homeExtraTodos(input: {
     missingSales: input.missingSales ?? 0,
     vndyUnmatched: input.vndyUnmatched ?? 0,
     titlesWithoutImage: input.titlesWithoutImage ?? [],
+    vndyToCount: input.vndyToCount ?? [],
   }).map((e) => ({
     ...e,
     href:
       e.key === "startklar" && input.startklar
         ? input.startklar.href
-        : (EXTRA_HREF[e.key] ?? "/att-gora"),
+        : (vndyCountHref(e.key) ?? EXTRA_HREF[e.key] ?? "/att-gora"),
   }));
 }

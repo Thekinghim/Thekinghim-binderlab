@@ -63,6 +63,8 @@ const REFILLER_ALLOWLIST = [
   // V2: ändringar i dagens rutt och produktbyten (antal pack, inga belopp).
   "route_day_changes",
   "product_swaps",
+  // Vndy: kapacitet och räknestatus per fack (antal pack, inga belopp).
+  "vndy_lane_settings",
 ];
 /** Påfyllaren ser bara sin egen rad. */
 const OWN_ROW_ONLY = ["profiles", "memberships"];
@@ -122,6 +124,8 @@ const VIEWER_OWN_ROWS_ONLY = [
   // Vndy: varor, köp, fack och sändningar, bara ägare och admin (vndy.test.ts testar rollerna
   // med rader).
   "vndy_lanes",
+  // Fackvakt: historiken per fack har priser (fack-vakt.test.ts testar med rader).
+  "vndy_lane_events",
   "vndy_order_products",
   "vndy_products",
   "vndy_pushes",

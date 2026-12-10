@@ -26,6 +26,7 @@ import { loadAwishExpiryFor } from "@/server/awish/expiry-notice";
 import { loadMissingSalesTodayFor } from "@/server/awish/stock-gap-notice";
 import { readyPackageFor } from "@/server/bokforing/stored";
 import { loadNewMachinesFor } from "@/server/machines/new-machines";
+import { loadVndyToCountFor, type VndyToCount } from "@/server/vndy/lane-settings";
 import { loadVndyUnmatchedFor } from "@/server/vndy/unmatched-notice";
 import { loadTitlesWithoutImageFor } from "@/server/titles/missing-image";
 import { readinessTodo, type ReadinessTodo } from "@/server/onboarding/machine-ready";
@@ -164,9 +165,11 @@ export async function loadTodoExtrasFor(viewer: Viewer): Promise<{
   vndyUnmatched: number;
   /** Aktiva titlar utan packbild (bara ägare och admin, annars tom). */
   titlesWithoutImage: string[];
+  /** Vndy-fack som behöver räknas, per automat (ägare, admin, påfyllare). */
+  vndyToCount: VndyToCount[];
 }> {
-  const [ready, found, awishExpiry, startklar, missing, vndyUnmatched, noImage] = await Promise.all(
-    [
+  const [ready, found, awishExpiry, startklar, missing, vndyUnmatched, noImage, vndyToCount] =
+    await Promise.all([
       readyPackageFor(viewer).catch(degradedNull),
       loadNewMachinesFor(viewer).catch(degradedNull),
       loadAwishExpiryFor(viewer).catch(degradedNull),
@@ -174,8 +177,8 @@ export async function loadTodoExtrasFor(viewer: Viewer): Promise<{
       loadMissingSalesTodayFor(viewer).catch(degradedNull),
       loadVndyUnmatchedFor(viewer).catch(degradedNull),
       loadTitlesWithoutImageFor(viewer).catch(degradedNull),
-    ],
-  );
+      loadVndyToCountFor(viewer).catch(degradedNull),
+    ]);
   return {
     bokforingMonth: ready?.month ?? null,
     newMachines: found?.machines.length ?? 0,
@@ -184,6 +187,7 @@ export async function loadTodoExtrasFor(viewer: Viewer): Promise<{
     missingSales: missing ?? 0,
     vndyUnmatched: vndyUnmatched ?? 0,
     titlesWithoutImage: noImage ?? [],
+    vndyToCount: vndyToCount ?? [],
   };
 }
 
@@ -229,7 +233,8 @@ export async function loadTodoCount(): Promise<number> {
       (extras.startklar ? 1 : 0) +
       (extras.missingSales > 0 ? 1 : 0) +
       (extras.vndyUnmatched > 0 ? 1 : 0) +
-      (extras.titlesWithoutImage.length > 0 ? 1 : 0)
+      (extras.titlesWithoutImage.length > 0 ? 1 : 0) +
+      extras.vndyToCount.length
     );
   });
 }
@@ -259,7 +264,8 @@ export async function loadTodoCountFor(viewer: Viewer, now: Date = new Date()): 
     (extras.startklar ? 1 : 0) +
     (extras.missingSales > 0 ? 1 : 0) +
     (extras.vndyUnmatched > 0 ? 1 : 0) +
-    (extras.titlesWithoutImage.length > 0 ? 1 : 0)
+    (extras.titlesWithoutImage.length > 0 ? 1 : 0) +
+    extras.vndyToCount.length
   );
 }
 

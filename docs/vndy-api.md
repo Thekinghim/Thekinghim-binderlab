@@ -134,6 +134,41 @@ kvarhållningen räkna de gamla packen som en påfyllning och dra dem ur lagret)
 Behörigheten `slots:write:stock` krävs när sändningen är påslagen (kortet säger till om den
 saknas).
 
+## Fackvakt: kapacitet, räknestatus och historik per fack
+
+Migrering `20270107000000_fack_vakt.sql`, koden `src/server/vndy/lane-model.ts` (regler),
+`lane-history.ts`, `lane-settings.ts` och `lanes-view.ts`.
+
+- **Kapacitet.** Vndy vet inte hur många pack som får plats i ett fack. Ägaren, admin eller
+  påfyllaren skriver in den per fack (automatens sida → Lager → "Fack i Vndy", eller Fyll på →
+  "Ändra fack", `/fyll-pa/<automat>/fack`). Synken skriver titelns kapacitet till
+  `stock_locations.awish_fill` (summan över titelns fack; saknas den för något fack är den 0 =
+  okänd, så att Fyll på aldrig säger "Fullt" på halva uppgifter). När kapaciteten sparas skrivs
+  den direkt. Fyll på visar då "Fullt", "Fyll alla" och "ta med N st" som för Awish.
+  Kapaciteten skickas **inte** till Vndy än: `PUT /machines/{id}/slots/{n}/par` (behörigheten
+  `slots:write:par`) är ett senare steg.
+- **Räknestatus.** `raknat`, `uppskattat` eller `behover_raknas`, som ett märke i Fyll på och på
+  automatens sida. En inventering av titeln i automaten (Lager eller Fyll på → "Fel antal i
+  automaten?") gör titelns fack `raknat`, eller `uppskattat` med rutan "Uppskattat, inte räknat
+  exakt". Ett köp som Vndy markerar `NEEDS_REFUND` gör köpets fack `behover_raknas` (bara när
+  köpets status ändras, så ett fack som redan räknats markeras inte igen när köpet läses om) och
+  ger raden "Räkna fack 51 i BL-007" i Att göra (ägare, admin, påfyllare). Raden försvinner när
+  facket räknats eller statusen ändrats.
+- **Historik.** Varje läsning av facken (synken och sändningens egen läsning) jämförs med förra
+  läsningen innan `vndy_lanes` skrivs över. Ny vara, nytt pris, dolt, tillgängligt, nytt eller
+  borttaget fack sparas med källan "Utanför Binderlab" (Binderlab skriver bara antal). Antalet:
+  köpen sedan förra läsningen och våra sändningar (`vndy_pushes`, från 15 minuter före förra
+  läsningen, varje sändning en gång per fack) förklarar ändringen. Vår sändning ger en rad med
+  källan "Binderlab" och sändningens id; mitt i en sändning (läsningen efter ett 409) finns raden i
+  `vndy_pushes` inte än, så skrivningarna skickas med till läsningen. Ett oförklarat hopp på minst
+  3 pack (till exempel att någon nollar facket i Vndy som nödstopp, eller fyller på där) ger en
+  rad "Utanför Binderlab", men **inget larm och ingen Att göra-punkt**. Vanliga köp ger inga rader.
+  `NEEDS_REFUND` ger raden "köp avbrutet" (källan "Köp"). Historiken visas på automatens sida, bara
+  för ägare och admin (priserna). Rader äldre än 400 dagar tas bort.
+- **Kvar att veta:** att nolla facket i Vndy som nödstopp och sedan fylla på igen läses fortfarande
+  som en Vndy-påfyllning av saldot (dras ur lagret, se Facken ovan). Fackvakten nollar aldrig
+  något och lägger inte till något sådant.
+
 ## Token och koppling
 
 - `public.vndy_save_token(p_organization_id uuid, p_data_source_id uuid, p_token text)`:

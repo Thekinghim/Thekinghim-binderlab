@@ -19,6 +19,7 @@ import type { Tx } from "@/db/client";
 import { requireRoleFor, withUserDbFor } from "@/server/access";
 import { pgErrorOf } from "@/server/errors";
 import type { Viewer } from "@/server/data/core/loaders";
+import { markVndyLanesAfterCount } from "@/server/vndy/lane-settings";
 
 import { REGISTER_ROLES } from "./data";
 import type { CountInput, RefillInput, WasteInput } from "./schemas";
@@ -236,6 +237,15 @@ export async function registerCountFor(viewer: Viewer, input: CountInput): Promi
       performedBy: viewer.user.userId,
       note: input.note && input.note !== "" ? input.note : "Inventering",
     });
+    // Vndy: titelns fack blir räknade (eller uppskattade). Ingen ändring för Awish.
+    if (input.location === "machine") {
+      await markVndyLanesAfterCount(tx, {
+        orgId,
+        machineId: input.machineId,
+        titleId: input.titleId,
+        estimate: input.estimate === true,
+      });
+    }
     return {
       previous,
       onHand: await level(tx, orgId, location, input.titleId),

@@ -48,6 +48,7 @@ import { currentViewer } from "../_lib/session";
 import { loadMachineScreens, type MachineScreen } from "../_lib/v2-data";
 import { MachineHero, type HeroRefill } from "./hero";
 import { StaffAccessCard } from "./_components/staff-access-card";
+import { VndyLanesCard } from "./_components/vndy-lanes-card";
 import { StyrLink } from "./styr/_components/styr-link";
 import { withUserDbFor } from "@/server/access";
 import { queryRefillSources } from "@/server/data/core/places";
@@ -360,7 +361,21 @@ export default async function MachinePage({
               <TitlesAndHours data={data} days={days} />
             </>
           ) : null}
-          {tab === "lager" ? <StockSection data={data} /> : null}
+          {tab === "lager" ? (
+            <>
+              <StockSection data={data} />
+              {/* Vndy: kapacitet, räknestatus och historik per fack. */}
+              <Suspense fallback={null}>
+                <VndyLanesCard
+                  user={sessionUser}
+                  orgId={ctx.organization.id}
+                  machineId={machine.id}
+                  timeZone={ctx.timeZone}
+                  now={ctx.now}
+                />
+              </Suspense>
+            </>
+          ) : null}
           {tab === "order" ? <OrdersSection data={data} /> : null}
           {tab === "ekonomi" ? (
             <>

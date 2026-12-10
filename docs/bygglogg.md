@@ -559,3 +559,23 @@ Vägval och det som är kvar:
   Sleeves" eller "Pärm"); "PSA 9.5" är inte PSA 9; "151 Journey" och "151 C Journey" är 151C; en titel med två
   serier ("Black Bolt / White Flare") får ingen bild. Testerna prövar nu också Vndy-namnen (ingen bild eller
   titelns bild) och att ingen bild har genomskinliga hål i varan. Att göra-raden länkar till Inköpspriser.
+
+## 10 dec. – fackvakt för Vndy: kapacitet och räknestatus, historik per fack
+
+- **Kapacitet per fack** (`vndy_lane_settings`, `20270107000000_fack_vakt.sql`, bara tillägg). Vndy vet inte
+  hur många pack som får plats, så kapaciteten var 0 för Vndy-automater och Fyll på sa aldrig "Fullt" eller "ta
+  med N st". Nu skriver ägaren, admin eller påfyllaren in den per fack (automatens sida → Lager → "Fack i Vndy",
+  eller Fyll på → "Ändra fack"). Synken räknar titelns kapacitet som summan över facken, men bara när alla
+  titelns fack har en kapacitet. Inget skickas till Vndy (par-anropet är ett senare steg).
+- **Räknestatus per fack:** Räknat, Uppskattat eller Behöver räknas. En inventering i Lager eller Fyll på gör
+  facken räknade (rutan "Uppskattat, inte räknat exakt" ger Uppskattat). Ett köp som Vndy markerar NEEDS_REFUND
+  gör facket "Behöver räknas" en gång och ger raden "Räkna fack 51 i BL-007" i Att göra.
+- **Historik per fack** (`vndy_lane_events`). Förut skrevs facken över vid varje läsning, så ingen kunde svara på
+  när fack 51 fick fel vara eller pris. Nu sparas ändringarna (vara, pris, dold, tillgänglig, stora hopp i
+  antalet) med källan Binderlab (vår sändning), Köp eller Utanför Binderlab. Vanliga köp sparas inte. Att nolla ett
+  fack i Vndy ger en rad men inget larm. Bara ägare och admin ser historiken (den har priser).
+- **Tester:** `lane-model.test.ts`, `lane-text.test.ts`, Fyll på- och Att göra-modellerna, och
+  `test/db/fack-vakt.test.ts` (kapacitet i Fyll på, NEEDS_REFUND och inventering, historikens källor, nollat
+  fack utan larm, RLS). Fixturerna och listorna i `catalog`, `rls-roles`, `rls-isolation` och rödteamet har de
+  nya tabellerna och åtgärden `saveLaneSettings`.
+- **Inte i den här omgången:** prisvakten (larm när ett fack säljer under inköpspris) byggs separat.

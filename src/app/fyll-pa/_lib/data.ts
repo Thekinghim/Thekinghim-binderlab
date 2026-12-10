@@ -6,7 +6,7 @@
 
 import "server-only";
 
-import { and, count, eq, gte, isNull, lte, or, sql } from "drizzle-orm";
+import { and, count, eq, gte, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 
 import { connectivityView } from "@/analytics/health";
 import { isMine } from "@/analytics/team";
@@ -29,6 +29,7 @@ import {
 import { cityLabel, storeNameLabel } from "@/lib/format";
 import { machineLookOf, type MachineLook } from "@/lib/machine-look";
 import { queryResponsibles } from "@/server/data/team";
+import { isVndyCountStatus, type VndyCountStatus } from "@/server/vndy/lane-model";
 
 import {
   fillMachines,
@@ -382,6 +383,28 @@ export async function loadFillDataFor(viewer: Viewer, now: Date = new Date()): P
       }
     }
 
+    // Vndy: räknestatus per fack (inga kronor; påfyllaren läser tabellen).
+    const laneRows = await tx
+      .select({
+        machineId: s.vndyLaneSettings.machineId,
+        slotNo: s.vndyLaneSettings.slotNo,
+        countStatus: s.vndyLaneSettings.countStatus,
+      })
+      .from(s.vndyLaneSettings)
+      .where(
+        and(
+          eq(s.vndyLaneSettings.organizationId, orgId),
+          isNotNull(s.vndyLaneSettings.countStatus),
+        ),
+      );
+    const laneStatus = new Map<string, Record<number, VndyCountStatus>>();
+    for (const r of laneRows) {
+      if (!isVndyCountStatus(r.countStatus)) continue;
+      const m = laneStatus.get(r.machineId) ?? {};
+      m[r.slotNo] = r.countStatus;
+      laneStatus.set(r.machineId, m);
+    }
+
     const list = fillMachines({
       machines: machines.map((m) => {
         const loc = locationOf.get(m.id);
@@ -394,6 +417,7 @@ export async function loadFillDataFor(viewer: Viewer, now: Date = new Date()): P
           fill: cleanFill(loc?.fill ?? null),
           channels: cleanChannels(loc?.channels ?? null),
           mine: isMine(responsibles.get(m.id), me),
+          ...(laneStatus.has(m.id) ? { laneStatus: laneStatus.get(m.id) } : {}),
         };
       }),
       titles: new Map(titles.map((t) => [t.id, t.name])),

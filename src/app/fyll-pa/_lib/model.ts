@@ -6,6 +6,9 @@
  *   påfyllningar som registrerats sedan dess). Ett negativt saldo visas som 0.
  * - Kapacitet: summan av fackens kapacitet enligt senaste Awish-läsningen
  *   (stock_locations.awish_fill). Okänd före första läsningen ("Fyllnad: väntar på Awish").
+ *   Vndy: Binderlabs kapacitet per fack (vndy_lane_settings, skrivs till awish_fill av
+ *   synken); saknas den för något av titelns fack är kapaciteten okänd.
+ * - Räknestatus (Vndy): den sämsta bland titelns fack visas som ett märke på raden.
  * - Sålt: pack sålda de senaste 14 hela dagarna (t.o.m. i går), som Att göra.
  * - Läge per titel: "slut" (0 pack), "snart slut" (räcker under 2,5 dagar vid snittet,
  *   samma regel som Att göra), annars inget. Ett fullt fack (känd kapacitet, nu ≥ kapacitet)
@@ -36,6 +39,7 @@ import { inPlace, pickPlace } from "@/components/stock/place-text";
 import { slotNoFields } from "@/components/v2/machine-glyph-model";
 import { mysteryBatch, mysteryCapacityShort, mysteryRefillQty } from "@/domain";
 import { sv, type Messages } from "@/i18n/sv";
+import { worstCountStatus, type VndyCountStatus } from "@/server/vndy/lane-model";
 import { formatInt, NBSP } from "@/lib/format";
 
 export interface AwishFillEntry {
@@ -62,6 +66,8 @@ export interface FillMachineInput {
   readonly mine?: boolean;
   /** Awish kanal → titel vid senaste läsningen ({"A3": title_id}), för fackens ordning. */
   readonly channels?: Readonly<Record<string, string>> | null;
+  /** Vndy: räknestatus per facknummer (vndy_lane_settings). Utelämnat = ingen. */
+  readonly laneStatus?: Readonly<Record<number, VndyCountStatus>>;
 }
 
 export interface FillInput {
@@ -119,6 +125,13 @@ export interface FillRow {
   /** Sålda pack de senaste SALES_WINDOW_DAYS dagarna. */
   readonly sold: number;
   readonly status: RowStatus;
+  /**
+   * Vndy: den sämsta räknestatusen bland titelns fack (behöver räknas, uppskattat, räknat).
+   * Utelämnat = ingen status.
+   */
+  readonly countStatus?: VndyCountStatus;
+  /** Vndy: facken som behöver räknas. */
+  readonly toCountSlots?: readonly number[];
   /** Mystery pack: pack per omgång (fylls bara på när facket är tomt), annars null. */
   readonly batchSize?: number | null;
   /**
@@ -365,6 +378,7 @@ export function machineRows(machine: FillMachineInput, input: FillInput): FillRo
     const sold = Math.max(0, input.sold?.get(key) ?? 0);
     const batchSize = mysteryBatch(input.mystery?.get(titleId));
     const unregistered = input.machineStock.has(key) ? (input.unregistered?.get(key) ?? 0) : 0;
+    const counting = laneCounting(f, machine.laneStatus);
     rows.push({
       titleId,
       name,
@@ -380,9 +394,22 @@ export function machineRows(machine: FillMachineInput, input: FillInput): FillRo
       ...(f ? lanesOf(f) : {}),
       ...(batchSize !== null ? { batchSize } : {}),
       ...(unregistered > 0 ? { unregistered } : {}),
+      ...counting,
     });
   }
   return rows.sort(rowOrder);
+}
+
+/** Vndy: titelns sämsta räknestatus och facken som behöver räknas. */
+function laneCounting(
+  f: AwishFillEntry | undefined,
+  status: Readonly<Record<number, VndyCountStatus>> | undefined,
+): Pick<FillRow, "countStatus" | "toCountSlots"> {
+  if (!f?.slot_nos || !status) return {};
+  const worst = worstCountStatus(f.slot_nos.map((n) => status[n]));
+  if (!worst) return {};
+  const toCount = f.slot_nos.filter((n) => status[n] === "behover_raknas");
+  return { countStatus: worst, ...(toCount.length > 0 ? { toCountSlots: toCount } : {}) };
 }
 
 /** Fackens antal och nummer ur läsningen (bara för bilden av automaten). */

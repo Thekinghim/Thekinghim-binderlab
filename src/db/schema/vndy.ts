@@ -110,3 +110,50 @@ export const vndyPushes = pgTable("vndy_pushes", {
   plannedSeq: bigint("planned_seq", { mode: "number" }),
   ...stamps(),
 });
+
+/** Binderlabs kapacitet och räknestatus per Vndy-fack (20270107000000_fack_vakt.sql). Inga kronor. */
+export const vndyLaneSettings = pgTable("vndy_lane_settings", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").notNull(),
+  machineId: uuid("machine_id").notNull(),
+  slotNo: integer("slot_no").notNull(),
+  /** Pack som får plats (1–999); null = okänd. */
+  capacity: integer("capacity"),
+  countStatus: text("count_status").$type<"raknat" | "uppskattat" | "behover_raknas">(),
+  countStatusAt: ts("count_status_at"),
+  countStatusBy: uuid("count_status_by"),
+  countReason: text("count_reason").$type<"manuell" | "inventering" | "needs_refund">(),
+  countTradeNo: text("count_trade_no"),
+  ...stamps(),
+});
+
+/** Historik per Vndy-fack (20270107000000_fack_vakt.sql). Har priser: bara ägare och admin. */
+export const vndyLaneEvents = pgTable("vndy_lane_events", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").notNull(),
+  dataSourceId: uuid("data_source_id").notNull(),
+  sourceMachineId: uuid("source_machine_id").notNull(),
+  slotNo: integer("slot_no").notNull(),
+  kind: text("kind")
+    .$type<
+      "vara" | "pris" | "dold" | "tillganglig" | "antal" | "nytt" | "borttaget" | "kop_avbrutet"
+    >()
+    .notNull(),
+  source: text("source").$type<"binderlab" | "kop" | "utanfor">().notNull(),
+  oldProductId: text("old_product_id"),
+  newProductId: text("new_product_id"),
+  oldName: text("old_name"),
+  newName: text("new_name"),
+  oldPriceOre: bigint("old_price_ore", { mode: "number" }),
+  newPriceOre: bigint("new_price_ore", { mode: "number" }),
+  oldFlag: boolean("old_flag"),
+  newFlag: boolean("new_flag"),
+  oldQuantity: integer("old_quantity"),
+  newQuantity: integer("new_quantity"),
+  explainedUnits: integer("explained_units"),
+  pushId: uuid("push_id"),
+  tradeNo: text("trade_no"),
+  prevReadAt: ts("prev_read_at"),
+  readAt: ts("read_at").notNull(),
+  ...stamps(),
+});

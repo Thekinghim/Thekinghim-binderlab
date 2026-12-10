@@ -1,6 +1,6 @@
 /**
  * Vndy (20270105005100_vndy.sql): en datakälla, en automat hos Vndy kopplad till fixturens
- * automat, en vara, ett köp, ett fack och en sändning, så att varje Vndy-tabell har en rad per
+ * automat, en vara, ett köp, ett fack, en rad i fackets historik och en sändning, så att varje Vndy-tabell har en rad per
  * organisation i isoleringstesterna. Bara i de testerna, inte i den delade fixturen.
  */
 import { sql } from "drizzle-orm";
@@ -49,6 +49,12 @@ export async function seedVndy(f: TenantFixture): Promise<void> {
             slot_no, product_id, name, quantity, price_ore, read_at)
           values (${f.orgId}::uuid, ${source}::uuid, ${sm}::uuid, 1, 'prod_fixtur', 'Fixturvara',
             4, 8900, '2025-03-12T10:05:00Z')`,
+    );
+    await tx.execute(
+      sql`insert into public.vndy_lane_events (organization_id, data_source_id, source_machine_id,
+            slot_no, kind, source, old_price_ore, new_price_ore, read_at)
+          values (${f.orgId}::uuid, ${source}::uuid, ${sm}::uuid, 1, 'pris', 'utanfor', 8900, 7900,
+            '2025-03-12T10:05:00Z')`,
     );
     await tx.execute(
       sql`insert into public.vndy_pushes (organization_id, data_source_id, machine_id, status,

@@ -2077,7 +2077,7 @@ function MachineScreen({
     setTouched(true);
     setQty(Object.fromEntries(m.rows.map((r) => [r.titleId, fillAllQty(r, qty[r.titleId] ?? 0)])));
   };
-  const onCount = async (r: FillRow, value: number) => {
+  const onCount = async (r: FillRow, value: number, estimate = false) => {
     if (!online) {
       toast({
         title: t.fill.needsNet,
@@ -2093,7 +2093,8 @@ function MachineScreen({
           machineId: m.id,
           titleId: r.titleId,
           counted: value,
-          note: "Räkna om (Fyll på)",
+          note: estimate ? "Uppskattat (Fyll på)" : "Räkna om (Fyll på)",
+          ...(estimate ? { estimate: true } : {}),
         }),
       (error) => ({ ok: false as const, error }),
     );
@@ -2182,6 +2183,12 @@ function MachineScreen({
             <button type="button" className="fillall" onClick={fillAll}>
               Fyll alla
             </button>
+          ) : null}
+          {/* Vndy: kapacitet och räknestatus per fack. */}
+          {m.rows.some((r) => (r.slotNos?.length ?? 0) > 0) ? (
+            <Link className="fillall" href={`/fyll-pa/${m.id}/fack`} prefetch={false}>
+              {t.fill.editLanes}
+            </Link>
           ) : null}
         </div>
         {places.length > 1 ? (
@@ -2275,7 +2282,7 @@ function MachineScreen({
                 onToggle={() =>
                   setCounting((c) => (c === sheetRow.titleId ? null : sheetRow.titleId))
                 }
-                onCount={(value) => onCount(sheetRow, value)}
+                onCount={(value, estimate) => onCount(sheetRow, value, estimate)}
               />
             }
           />
@@ -2597,6 +2604,9 @@ function TitleRow({
           </span>
           {/* TILLFÄLLIGT (Preliminärt saldo): saldot minus köp som Awish inte registrerat. */}
           <PreliminaryBadge unregistered={r.unregistered} />
+          {r.countStatus ? (
+            <span className="label text-muted">{t.fill.countStatus[r.countStatus]}</span>
+          ) : null}
           {r.status === "empty" ? (
             <span className="label text-signal-fg">{t.fill.statusEmpty}</span>
           ) : r.emptySlots > 0 ? (
@@ -2869,12 +2879,15 @@ function CountForm({
   row: FillRow;
   counting: boolean;
   onToggle: () => void;
-  onCount: (value: number) => Promise<void>;
+  onCount: (value: number, estimate?: boolean) => Promise<void>;
 }) {
   const t = useT();
   const [draft, setDraft] = useState(String(r.now));
   const [saving, setSaving] = useState(false);
   const [invalid, setInvalid] = useState(false);
+  // Vndy: ett uppskattat antal ger facken räknestatusen "Uppskattat" (annars "Räknat").
+  const [estimate, setEstimate] = useState(false);
+  const vndy = (r.slotNos?.length ?? 0) > 0;
   const inputId = `raknat-${r.titleId}`;
   const errorId = `${inputId}-fel`;
   if (!counting) {
@@ -2907,7 +2920,7 @@ function CountForm({
         setInvalid(false);
         setSaving(true);
         try {
-          await onCount(n);
+          await onCount(n, vndy && estimate);
         } finally {
           setSaving(false);
         }
@@ -2943,6 +2956,17 @@ function CountForm({
       <Button size="lg" variant="quiet" onClick={onToggle}>
         {t.common.cancel}
       </Button>
+      {vndy ? (
+        <label className="flex min-h-11 w-full items-center gap-2 text-v2-sm text-v2-mute">
+          <input
+            type="checkbox"
+            checked={estimate}
+            onChange={(e) => setEstimate(e.target.checked)}
+            className="size-5"
+          />
+          {t.fill.estimateToggle}
+        </label>
+      ) : null}
       {invalid ? (
         <p id={errorId} role="alert" className="w-full text-v2-sm text-v2-crit-text">
           {t.fill.countInvalid(MAX_MACHINE_COUNT)}

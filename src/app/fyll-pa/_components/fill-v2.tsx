@@ -404,6 +404,7 @@ export function SlotTile({
   hasSource: boolean;
   onTap: () => void;
 }) {
+  const t = useT();
   const v = tileView(r, value);
   const cap = r.capacity;
   const short = value > 0 ? shortAtHome(r, value, hasSource) : 0;
@@ -417,6 +418,7 @@ export function SlotTile({
     r.unregistered
       ? `${PRELIMINARY_LABEL.toLowerCase()}: ${preliminaryHint(r.unregistered)}`
       : null,
+    r.countStatus ? t.fill.countStatus[r.countStatus].toLowerCase() : null,
     value > 0 ? `fyller på ${formatInt(value)}` : null,
     short > 0 ? `${formatInt(short)} utan uttag` : null,
   ]
@@ -469,6 +471,20 @@ export function SlotTile({
         // TILLFÄLLIGT (Preliminärt saldo): antalet är saldot minus köp som Awish inte registrerat.
         <span className="chips" aria-hidden="true">
           <Badge title={preliminaryHint(r.unregistered)}>{PRELIMINARY_LABEL}</Badge>
+        </span>
+      ) : r.countStatus === "behover_raknas" || r.countStatus === "uppskattat" ? (
+        // Vndy: facket behöver räknas (eller antalet är uppskattat).
+        <span className="chips" aria-hidden="true">
+          <Badge
+            tone={r.countStatus === "behover_raknas" ? "warning" : "info"}
+            title={
+              r.toCountSlots && r.toCountSlots.length > 0
+                ? t.fill.laneBadge(r.toCountSlots.join(", "))
+                : undefined
+            }
+          >
+            {t.fill.countStatus[r.countStatus]}
+          </Badge>
         </span>
       ) : null}
     </button>

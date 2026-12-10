@@ -40,6 +40,7 @@ import {
   VNDY_UNKNOWN_PRODUCT,
 } from "./parse";
 import { matchVndyProductName, type VndyTitleCandidate } from "./match";
+import { markVndyLanesNeedCount } from "./lane-history";
 import { query } from "./source";
 
 export const VNDY_PARSER_VERSION = "vndy-v1";
@@ -492,6 +493,19 @@ export async function importVndyTransactions(
       );
       // Ingen ändring hos Vndy: inget att göra (samma köp igen).
       if (!stored) continue;
+      // NEEDS_REFUND: packet kom kanske inte ut. Facken behöver räknas (en gång per ny status,
+      // så ett fack som redan räknats markeras inte igen när köpet läses om).
+      if (isNeedsRefund(t.status)) {
+        await markVndyLanesNeedCount(tx, {
+          org,
+          sourceId,
+          sourceMachineId: sm.id,
+          machineId,
+          slots: t.items.map((i) => i.slotNo),
+          tradeNo: t.tradeNo,
+          at: new Date(),
+        });
+      }
       const delivered = cls === "sale" || cls === "free";
       // NEEDS_REFUND: pack som lämnades ut (null = inte NEEDS_REFUND eller okänt).
       const partial = vndyDeliveredPart(t);

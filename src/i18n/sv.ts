@@ -170,6 +170,10 @@ export const sv = {
       room === null ? `Förslag ${suggested}.` : `Förslag ${suggested}. Plats för ${room}.`,
     countLabel: "Så många pack är i automaten nu",
     wrongCount: "Fel antal i automaten?",
+    estimateToggle: "Uppskattat, inte räknat exakt",
+    countStatus: { raknat: "Räknat", uppskattat: "Uppskattat", behover_raknas: "Räkna facket" },
+    laneBadge: (slots: string) => `Räkna fack ${slots}`,
+    editLanes: "Ändra fack",
     countInvalid: (max: number) => `Skriv ett heltal från 0 till ${f.int(max)}.`,
     /** Talet bredvid stegaren i arket: så många blir det i automaten. */
     becomes: (n: string) => `Blir ${n}`,

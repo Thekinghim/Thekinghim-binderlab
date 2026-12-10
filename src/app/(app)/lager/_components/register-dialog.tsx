@@ -87,6 +87,8 @@ export function RegisterDialog({
   const [alertError, setAlertError] = useState<string | undefined>();
   const [alertPending, startAlert] = useTransition();
   const [fromWarehouse, setFromWarehouse] = useState(true);
+  // Vndy: ett uppskattat antal ger facken räknestatusen "Uppskattat" (Awish: ingen skillnad).
+  const [estimate, setEstimate] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [result, setResult] = useState<
     (RegisterResult & { mode: Mode; awishNote?: string }) | null
@@ -217,6 +219,7 @@ export function RegisterDialog({
                         machineId: target.machine.id,
                         titleId: target.title.id,
                         counted: n,
+                        ...(estimate ? { estimate: true } : {}),
                       }
                     : { location: "warehouse", titleId: target.title.id, counted: n },
                 ),
@@ -463,6 +466,18 @@ export function RegisterDialog({
                 Ta från vårt lager{" "}
                 <span className="tnum text-muted">({packs(warehouseOnHand)} där)</span>
               </span>
+            </label>
+          ) : null}
+
+          {isMachine && mode === "count" ? (
+            <label className="flex min-h-11 cursor-pointer items-center gap-3 text-base">
+              <input
+                type="checkbox"
+                className="size-5 accent-current"
+                checked={estimate}
+                onChange={(e) => setEstimate(e.target.checked)}
+              />
+              <span>Uppskattat, inte räknat exakt</span>
             </label>
           ) : null}
 
