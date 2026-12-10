@@ -2757,3 +2757,42 @@
     min-height: 40px;
   }
 }
+
+/* Genvägar överst (Rapporter, Inköpspriser): två stora knappar, en kolumn på smal skärm. */
+.hem2 .hem-sc {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.hem2 .hem-sc-a {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 14px 16px;
+  border-radius: var(--v2-r-lg);
+  box-shadow: 0 0 0 1px var(--v2-line);
+  background: var(--v2-panel);
+  color: inherit;
+  text-decoration: none;
+  min-height: 44px;
+}
+.hem2 .hem-sc-a:hover {
+  background: var(--v2-hover);
+}
+.hem2 .hem-sc-a:focus-visible {
+  outline: 2px solid var(--v2-ink);
+  outline-offset: 2px;
+}
+.hem2 .hem-sc-t {
+  font-weight: 600;
+}
+.hem2 .hem-sc-s {
+  color: var(--v2-mute);
+  font-size: 13px;
+}
+@media (max-width: 520px) {
+  .hem2 .hem-sc {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

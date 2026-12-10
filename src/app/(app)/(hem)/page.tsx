@@ -50,6 +50,7 @@ import {
 import { HemAskRow } from "../_hem/v2/ask-row";
 import { HemHero } from "../_hem/v2/hero-card";
 import { HemHeroSkeleton } from "../_hem/v2/hero-skeleton";
+import { HemShortcuts } from "../_hem/v2/shortcuts";
 import { ActionsCard, LiveCard, RouteCard, TodayLine, TodoCard } from "../_hem/v2/today";
 import { SalePrompt } from "../_hem/v2/sale-prompt";
 import { loadHemToday } from "../_hem/v2/today-data";
@@ -124,6 +125,9 @@ export default async function HemPage({ searchParams }: { searchParams: Promise<
       <SafeSuspense fallback={null}>
         <AwishOrdersBanner className="mb-3" />
       </SafeSuspense>
+
+      {/* Genvägar till det ägaren använder mest (Rapporter, Inköpspriser). */}
+      {economy && ctx.canEdit ? <HemShortcuts /> : null}
 
       {/* Hjältekortet (visuellt/02): vinst, pallen och månadens mål, nyckeltalen kompakt under
           (ersätter KPI-bandet; _hem/v2/hero-card.tsx). Bara ekonomiroller. */}
