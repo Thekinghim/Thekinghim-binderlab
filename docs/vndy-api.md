@@ -150,10 +150,14 @@ Migrering `20270107000000_fack_vakt.sql`, koden `src/server/vndy/lane-model.ts` 
 - **Räknestatus.** `raknat`, `uppskattat` eller `behover_raknas`, som ett märke i Fyll på och på
   automatens sida. En inventering av titeln i automaten (Lager eller Fyll på → "Fel antal i
   automaten?") gör titelns fack `raknat`, eller `uppskattat` med rutan "Uppskattat, inte räknat
-  exakt". Ett köp som Vndy markerar `NEEDS_REFUND` gör köpets fack `behover_raknas` (bara när
-  köpets status ändras, så ett fack som redan räknats markeras inte igen när köpet läses om) och
-  ger raden "Räkna fack 51 i BL-007" i Att göra (ägare, admin, påfyllare). Raden försvinner när
-  facket räknats eller statusen ändrats.
+  exakt" (rutan visas bara för Vndy-automater). Ett köp som Vndy markerar `NEEDS_REFUND` gör
+  köpets fack `behover_raknas` och ger raden "Räkna fack 51 i BL-007" i Att göra (ägare, admin,
+  påfyllare; länken går till automaten i Fyll på, där antalet räknas). Bara när köpets status
+  ändras, bara för ett köp som är högst 48 timmar gammalt (den första läsningen av en automat läser
+  hela historiken) och bara när köpet är nyare än fackets senaste räknestatus. Raden försvinner när
+  facket räknats eller statusen ändrats. Orsaken `needs_refund` och köpet (`count_trade_no`) sätts
+  bara av servern; en användare kan inte skriva dem (`20270107000200_fack_vakt_granskning.sql`).
+  Kapaciteten räknas över alla titelns fack, även fack som saknade antal i senaste läsningen.
 - **Historik.** Varje läsning av facken (synken och sändningens egen läsning) jämförs med förra
   läsningen innan `vndy_lanes` skrivs över. Ny vara, nytt pris, dolt, tillgängligt, nytt eller
   borttaget fack sparas med källan "Utanför Binderlab" (Binderlab skriver bara antal). Antalet:
@@ -163,8 +167,15 @@ Migrering `20270107000000_fack_vakt.sql`, koden `src/server/vndy/lane-model.ts` 
   `vndy_pushes` inte än, så skrivningarna skickas med till läsningen. Ett oförklarat hopp på minst
   3 pack (till exempel att någon nollar facket i Vndy som nödstopp, eller fyller på där) ger en
   rad "Utanför Binderlab", men **inget larm och ingen Att göra-punkt**. Vanliga köp ger inga rader.
-  `NEEDS_REFUND` ger raden "köp avbrutet" (källan "Köp"). Historiken visas på automatens sida, bara
-  för ägare och admin (priserna). Rader äldre än 400 dagar tas bort.
+  `NEEDS_REFUND` ger raden "köp avbrutet" (källan "Köp", köpets tid, en gång per köp och fack); i
+  antalet räknas bara den utlämnade delen (`delivered_units`), och är den okänd blir ett hopp i
+  facket ingen rad. En sändning som skrev samma fack före och efter ett 409 förklaras helt (resten
+  läggs till på sändningens rad). Pågår en sändning till automaten (lånet i
+  `private.vndy_push_locks`), eller sparades en efter att läsningen började, sparar synken varken
+  facken eller historiken (nästa läsning tar det). Blev läsningen av köpen inte klar sparas inga
+  hopp i antalet den gången. Att Vndy sätter facket otillgängligt när det säljs slut (eller
+  tillgängligt vid påfyllning) ger ingen rad. Historiken visas på automatens sida, bara för ägare
+  och admin (priserna). Rader äldre än 400 dagar tas bort.
 - **Kvar att veta:** att nolla facket i Vndy som nödstopp och sedan fylla på igen läses fortfarande
   som en Vndy-påfyllning av saldot (dras ur lagret, se Facken ovan). Fackvakten nollar aldrig
   något och lägger inte till något sådant.
@@ -174,8 +185,9 @@ Migrering `20270107000000_fack_vakt.sql`, koden `src/server/vndy/lane-model.ts` 
 Migrering `20270107000100_prisvakt.sql`, koden `src/server/vndy/price-guard.ts` (läser och larmar),
 `price-guard-model.ts` (reglerna) och `price-ack.ts` ("OK, avsiktligt").
 
-- **När:** efter varje läsning av facken i synken (inte vid "Testa anslutningen" och inte i
-  sändningen). Kastar aldrig.
+- **När:** efter varje läsning av facken i synken och efter varje sändning (som läser facken),
+  inte vid "Testa anslutningen". Kastar aldrig. Larm för automater som inte längre läses från
+  Vndy (okopplade eller avvecklade) stängs vid varje synk.
 - **Vilka fack:** inte dolda, med vara och pris, där varan är kopplad till en titel, i en automat som
   inte är avvecklad. Antalet används inte: ett nollat eller påfyllt fack ändrar aldrig vakten.
 - **Regel 1, under inköpspris:** priset i facket (öre) är lägre än titelns inköpspris
@@ -186,8 +198,10 @@ Migrering `20270107000100_prisvakt.sql`, koden `src/server/vndy/price-guard.ts` 
   vanligaste priset för titeln i organisationens andra automater (`machine_sale_prices`) och i
   automatens andra fack med samma titel. Larmar när priset är högst hälften av det. Varning.
 - **Larmet:** `public.alerts`, typen `price_guard`, familjen `system`, nyckeln
-  `price_guard:<automat>:<fack>`. Rubriken "Fack 51 i BL-007 säljer under inköpspris – kontrollera"
-  och texten har inga belopp (läsaren ser systemlarmen; påfyllaren ser inte familjen). Ägare och admin
+  `price_guard:<automat>:<fack>`. Rubriken "Fack 51 i BL-007: priset i Vndy avviker – kontrollera"
+  och texten har inga belopp och säger inget om inköpspriset (läsaren ser systemlarmen; påfyllaren
+  ser inte familjen). Varför (under inköpspris eller långt under vanligt pris) står bara på
+  automatens sida, för ägare och admin. Ägare och admin
   aviseras. Länken går till automatens sida, fliken Lager, vid facket, där ägaren ser priset och
   inköpspriset. Larmet blir en punkt i Att göra ("Kontrollera priset").
 - **Stängs** vid nästa läsning när facket inte längre avviker: nytt pris, ny vara, facket dolt eller

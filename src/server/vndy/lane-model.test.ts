@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   diffLanes,
+  soldAndUncertain,
   soldBySlot,
   VNDY_JUMP_MIN,
   vndyTitleCapacity,
@@ -148,6 +149,70 @@ describe("diffLanes", () => {
       [3, "nytt"],
       [2, "borttaget"],
     ]);
+  });
+
+  it("otillgängligt när facket säljs slut (och tillgängligt vid påfyllning) ger ingen rad", () => {
+    const soldOut = diffLanes(
+      [before(1, { quantity: 3 })],
+      [lane(1, { quantity: 0, available: false })],
+      {
+        sold: new Map([[1, 3]]),
+      },
+    );
+    expect(soldOut).toEqual([]);
+    const refilled = diffLanes(
+      [before(1, { quantity: 0, available: false })],
+      [lane(1, { quantity: 8, available: true })],
+      { pushes: [{ pushId: "push-1", slotNo: 1, delta: 8 }] },
+    );
+    expect(refilled.map((r) => r.kind)).toEqual(["antal"]);
+  });
+
+  it("NEEDS_REFUND med okänd utlämnad del: inget hopp 'utanfor' i facket", () => {
+    const { sold, uncertain } = soldAndUncertain([
+      { cls: "needs_refund", items: [{ slotNo: 1, quantity: 4 }] },
+    ]);
+    expect([...sold]).toEqual([]);
+    expect([...uncertain]).toEqual([1]);
+    // Packen kom inte ut: antalet står still.
+    expect(diffLanes([before(1)], [lane(1)], { sold, uncertain })).toEqual([]);
+    // Eller så kom de ut: inte heller en rad.
+    expect(diffLanes([before(1)], [lane(1, { quantity: 6 })], { sold, uncertain })).toEqual([]);
+  });
+
+  it("NEEDS_REFUND med känd utlämnad del räknar bara de utlämnade packen", () => {
+    const { sold, uncertain } = soldAndUncertain([
+      {
+        cls: "needs_refund",
+        items: [
+          { slotNo: 1, quantity: 2 },
+          { slotNo: 2, quantity: 3 },
+        ],
+        deliveredUnits: 3,
+      },
+    ]);
+    expect([...sold]).toEqual([
+      [1, 2],
+      [2, 1],
+    ]);
+    expect(uncertain.size).toBe(0);
+    // Fack 2 sjönk inte (två pack kom inte ut): ingen rad.
+    expect(diffLanes([before(2)], [lane(2, { quantity: 9 })], { sold, uncertain })).toEqual([]);
+  });
+
+  it("köpen ofullständiga: inga rader för antal, men vara och pris sparas", () => {
+    const rows = diffLanes([before(1)], [lane(1, { quantity: 2, priceOre: 9900 })], {
+      salesComplete: false,
+    });
+    expect(rows.map((r) => r.kind)).toEqual(["pris"]);
+  });
+
+  it("resten av en sändning (efter 409) läggs till på samma sändnings rad", () => {
+    const rows = diffLanes([before(1)], [lane(1, { quantity: 13 })], {
+      pushes: [{ pushId: "push-1", slotNo: 1, delta: 3 }],
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ source: "binderlab", pushId: "push-1", explainedUnits: 3 });
   });
 });
 

@@ -195,19 +195,23 @@ export interface DismissedInput {
   readonly by: string | null;
 }
 
+/** Nyckeln för "Räkna fack …" (följs av automatens id). */
+export const VNDY_COUNT_KEY = "vndy-count:";
+
+/**
+ * Vart "Räkna fack …" leder: automaten i Fyll på, där antalet räknas per titel och sparas
+ * (inventeringen gör facken räknade). Påfyllaren har inte automatens sida.
+ */
+export function vndyCountHref(key: string): string | null {
+  if (!key.startsWith(VNDY_COUNT_KEY)) return null;
+  return `/fyll-pa/${key.slice(VNDY_COUNT_KEY.length)}`;
+}
+
 /**
  * En punkt som inte kommer ur reglerna men står på sidan (bokföringen att ladda ner, en ny
  * automat att koppla). Den räknas i rubriken, så att rubriken aldrig säger "Inget att göra"
  * när sidan visar något att göra.
  */
-/** Nyckeln för "Räkna fack …" (följs av automatens id). */
-export const VNDY_COUNT_KEY = "vndy-count:";
-
-/** Vart "Räkna fack …" leder: facken i Fyll på (påfyllaren har inte automatens sida). */
-export function vndyCountHref(key: string): string | null {
-  if (!key.startsWith(VNDY_COUNT_KEY)) return null;
-  return `/fyll-pa/${key.slice(VNDY_COUNT_KEY.length)}/fack`;
-}
 
 export interface ExtraTodo {
   readonly key: string;
@@ -241,6 +245,7 @@ export function extraTodos(input: {
    * visas i stället för bilden tills en riktig produktbild finns.
    */
   readonly titlesWithoutImage?: readonly string[];
+  /**
    * Vndy-fack som behöver räknas (src/server/vndy/lane-settings.ts): ett köp blev inte helt
    * utlämnat, eller någon satte statusen. En rad per automat; raden försvinner när facket
    * räknats (Fyll på, Lager) eller statusen ändrats.

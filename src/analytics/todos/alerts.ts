@@ -55,7 +55,7 @@ const KIND_RULE: Record<string, string> = {
   payout_unpaid:
     "Belopp från en utbetalning från Nayax är inte markerade som betalda efter så många dagar som står under Inställningar.",
   price_guard:
-    "Vndy-facket säljer under inköpspriset eller långt under titelns vanliga pris (prisvakten).",
+    "Priset i Vndy-facket avviker (prisvakten). Ägare och admin ser varför på automatens sida.",
 };
 
 /** Larmtyper där larmets egen länk (alerts.link) leder till åtgärden. */

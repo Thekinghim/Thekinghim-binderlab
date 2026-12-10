@@ -6,6 +6,8 @@ import {
   priceGuardKey,
   priceGuardLink,
   priceGuardTitle,
+  priceGuardDetail,
+  PRICE_GUARD_RULE,
   type GuardLane,
   type PriceAck,
 } from "./price-guard-model";
@@ -100,9 +102,11 @@ describe("prisvakten", () => {
   it("nyckel, länk och rubrik utan belopp", () => {
     expect(priceGuardKey("m1", 51)).toBe("price_guard:m1:51");
     expect(priceGuardLink("m1", 51)).toBe("/automater/m1?vy=lager#fack-51");
-    const title = priceGuardTitle("BL-007", 51, "under_inkop");
-    expect(title).toBe("Fack 51 i BL-007 säljer under inköpspris – kontrollera");
-    expect(title).not.toMatch(/\bkr\b|öre/);
-    expect(priceGuardTitle("BL-007", 51, "langt_under")).toContain("långt under vanligt pris");
+    const title = priceGuardTitle("BL-007", 51);
+    expect(title).toBe("Fack 51 i BL-007: priset i Vndy avviker – kontrollera");
+    // Läsaren ser larmet: inga belopp och inget om inköpspriset.
+    for (const text of [title, priceGuardDetail(), PRICE_GUARD_RULE]) {
+      expect(text).not.toMatch(/\bkr\b|öre|inköp|kostar/i);
+    }
   });
 });

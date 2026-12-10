@@ -94,6 +94,8 @@ export interface LagerModelInput {
    * per automat. Utelämnad = ingen automat läses från Awish.
    */
   readonly awishSyncedAt?: ReadonlyMap<string, string> | null;
+  /** Automater som läses från Vndy (facken har räknestatus). Utelämnad = ingen. */
+  readonly vndyMachines?: ReadonlySet<string> | null;
   /**
    * Kapacitet per automat och titel från Awish (machine_slot_capacity). Finns den fylls
    * titeln till kapaciteten i stället för 7 dagars försäljning. Utelämnad = okänd.
@@ -536,6 +538,7 @@ export function buildLagerModel(input: LagerModelInput): LagerModel {
       name: m.name,
       storeName: m.storeId ? (storeName.get(m.storeId) ?? null) : null,
       awishSyncedAt: input.awishSyncedAt?.get(m.id) ?? null,
+      vndy: input.vndyMachines?.has(m.id) ?? false,
     })),
     titles: rows.map((r) => ({ id: r.title.id, name: r.title.name })),
     cells: rows.map((r) => r.cells),

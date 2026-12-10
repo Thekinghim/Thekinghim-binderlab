@@ -21,6 +21,8 @@ export interface LagerMachine {
   readonly storeName: string | null;
   /** Senaste läsningen av facken från Awish (ISO 8601), eller null. */
   readonly awishSyncedAt: string | null;
+  /** Läses från Vndy: inventeringen kan märkas "Uppskattat" (räknestatus per fack). */
+  readonly vndy?: boolean;
 }
 
 export interface LagerTitle {

@@ -66,6 +66,7 @@ import {
   type VndySourceRow,
 } from "./source";
 import type { VndyPushInProgress } from "./lane-history";
+import { checkVndyPrices } from "./price-guard";
 import { machineLocation, saveVndyLanes, unsentVndyChanges, VNDY_HOLD_MS } from "./stock";
 import { syncVndyMachineTransactions } from "./sync";
 
@@ -590,6 +591,10 @@ async function pushOne(
     };
   } finally {
     await unlockMachine(db, org, row.machine_id, pushId);
+    // Sändningen läste facken (planFor sparar dem): prisvakten ser samma läsning direkt, så
+    // att ett pris som rättats i Vndy stänger larmet utan att vänta på nästa läsning. Kastar
+    // aldrig.
+    await checkVndyPrices(db, { org, machineId: row.machine_id, now: now() });
   }
 }
 

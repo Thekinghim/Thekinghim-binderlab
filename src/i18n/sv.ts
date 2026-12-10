@@ -171,7 +171,7 @@ export const sv = {
     countLabel: "Så många pack är i automaten nu",
     wrongCount: "Fel antal i automaten?",
     estimateToggle: "Uppskattat, inte räknat exakt",
-    countStatus: { raknat: "Räknat", uppskattat: "Uppskattat", behover_raknas: "Räkna facket" },
+    countStatus: { raknat: "Räknat", uppskattat: "Uppskattat", behover_raknas: "Behöver räknas" },
     laneBadge: (slots: string) => `Räkna fack ${slots}`,
     editLanes: "Ändra fack",
     countInvalid: (max: number) => `Skriv ett heltal från 0 till ${f.int(max)}.`,

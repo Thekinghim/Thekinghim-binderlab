@@ -32,6 +32,8 @@ import { loadRankedTodoStateFor } from "../../src/server/data/todos";
 import { startFakeVndy, type FakeVndy } from "../../src/server/vndy/testing/fake-vndy";
 import { registerCountFor } from "../../src/app/(app)/lager/_lib/register";
 import { loadFillDataFor } from "../../src/app/fyll-pa/_lib/data";
+import { raiseSystemAlert } from "../../src/server/monitoring/system-alerts";
+import { writeVndyMachineState } from "../../src/server/vndy/source";
 
 import {
   asPostgres,
@@ -294,6 +296,52 @@ describe("räknestatus per fack", () => {
     expect((await events()).filter((e) => e.kind === "kop_avbrutet")).toHaveLength(1);
   });
 
+  it("ett gammalt NEEDS_REFUND (första läsningen, hela historiken) markerar inget fack", async () => {
+    const old = sec(new Date()) - 5 * 86_400;
+    fake.transactions.get(VM)!.push({
+      tradeNo: "q_nr_old",
+      status: "NEEDS_REFUND",
+      createdAt: old,
+      totalAmount: 12900,
+      items: [{ slotNo: 53, productId: "p_b", name: "Vara B", price: 12900 }],
+    });
+    // Som när automaten läses första gången: hela historiken läses om.
+    await writeVndyMachineState(db(), sourceId, VM, { txWatermark: null, txResume: null });
+    await poll();
+    expect((await settings()).find((x) => x.slot_no === 53)?.count_status ?? null).not.toBe(
+      "behover_raknas",
+    );
+    expect(await loadVndyToCountFor(await viewerFor(owner, orgId))).toEqual([]);
+    // Historiken har köpet, med köpets tid (inte läsningens).
+    const row = await one<{ read_at: Date; n: number }>(
+      db(),
+      sql`select max(read_at) as read_at, count(*)::int as n from public.vndy_lane_events
+          where organization_id = ${orgId}::uuid and trade_no = 'q_nr_old'`,
+    );
+    expect(row.n).toBe(1);
+    expect(sec(new Date(row.read_at))).toBe(old);
+  });
+
+  it("ett NEEDS_REFUND från före fackets senaste räkning markerar inte om facket", async () => {
+    // Köpet skedde före inventeringen ovan men läses först nu.
+    const countedAt = await one<{ at: Date }>(
+      db(),
+      sql`select count_status_at as at from public.vndy_lane_settings
+          where organization_id = ${orgId}::uuid and machine_id = ${machineId}::uuid
+            and slot_no = 51`,
+    );
+    fake.transactions.get(VM)!.push({
+      tradeNo: "q_nr_before",
+      status: "NEEDS_REFUND",
+      createdAt: sec(new Date(countedAt.at)) - 60,
+      totalAmount: 7900,
+      items: [{ slotNo: 51, productId: "p_a", name: "Vara A", price: 7900 }],
+    });
+    await poll();
+    expect((await settings()).find((x) => x.slot_no === 51)?.count_status).toBe("raknat");
+    expect(await loadVndyToCountFor(await viewerFor(refiller, orgId))).toEqual([]);
+  });
+
   it("ett uppskattat antal ger 'uppskattat'; Awish-automater ändras inte", async () => {
     await registerCountFor(await viewerFor(owner, orgId), {
       location: "machine",
@@ -398,6 +446,43 @@ describe("historik per fack", () => {
     expect((await events()).length).toBe(before + now.length);
   });
 
+  it("en läsning medan en sändning pågår sparar inga fack och ingen historik", async () => {
+    const before = (await events()).length;
+    const lane51 = () =>
+      one<{ quantity: number }>(
+        db(),
+        sql`select l.quantity from public.vndy_lanes l
+            join public.source_machines sm
+              on sm.organization_id = l.organization_id and sm.id = l.source_machine_id
+            where l.organization_id = ${orgId}::uuid and sm.machine_id = ${machineId}::uuid
+              and l.slot_no = 51`,
+      ).then((r) => r.quantity);
+    const was = await lane51();
+    await asPostgres((tx) =>
+      tx.execute(
+        sql`insert into private.vndy_push_locks (organization_id, machine_id, holder, locked_until)
+            values (${orgId}::uuid, ${machineId}::uuid, gen_random_uuid(),
+                    clock_timestamp() + interval '1 minute')`,
+      ),
+    );
+    slot(51).quantity = (slot(51).quantity ?? 0) + 5;
+    try {
+      await poll();
+      expect(await lane51()).toBe(was);
+      expect((await events()).length).toBe(before);
+    } finally {
+      slot(51).quantity = (slot(51).quantity ?? 0) - 5;
+      await asPostgres((tx) =>
+        tx.execute(
+          sql`delete from private.vndy_push_locks
+              where organization_id = ${orgId}::uuid and machine_id = ${machineId}::uuid`,
+        ),
+      );
+    }
+    await poll();
+    expect((await events()).length).toBe(before);
+  });
+
   it("nollat i Vndy: en rad utanför Binderlab, inget larm och inget att räkna", async () => {
     // Påfyllt i Vndy (utanför Binderlab) till 9 pack.
     slot(53).quantity = 9;
@@ -476,7 +561,7 @@ describe("prisvakt", () => {
         incident_key: key(),
         severity: "critical",
         alert_group: "system",
-        title: "Fack 53 i BL-007 säljer under inköpspris – kontrollera",
+        title: "Fack 53 i BL-007: priset i Vndy avviker – kontrollera",
       },
     ]);
     // Samma läge vid nästa läsning: samma larm, inget nytt.
@@ -485,7 +570,7 @@ describe("prisvakt", () => {
     const todos = await loadRankedTodoStateFor(await viewerFor(owner, orgId));
     const item = todos.items.find((t) => t.key === `alert:${key()}`);
     expect(item).toMatchObject({
-      title: "Fack 53 i BL-007 säljer under inköpspris – kontrollera",
+      title: "Fack 53 i BL-007: priset i Vndy avviker – kontrollera",
       link: `/automater/${machineId}?vy=lager#fack-53`,
     });
     // Automatens sida: märket med inköpspriset, bara för ägaren.
@@ -511,6 +596,8 @@ describe("prisvakt", () => {
     const forViewer = await seen(viewer);
     expect(forViewer.length).toBeGreaterThan(0);
     expect(JSON.stringify(forViewer)).not.toMatch(/\bkr\b|600|129|60000|12900/);
+    // Läsaren får bara veta att priset avviker, inte att det är under inköpspriset.
+    expect(JSON.stringify(forViewer)).not.toMatch(/inköp|kostar/i);
     const ref = await loadVndyLanesFor(
       { userId: refiller.id, email: refiller.email },
       orgId,
@@ -597,6 +684,39 @@ describe("prisvakt", () => {
     expect(await openGuard()).toEqual([]);
   });
 
+  it("prislarm för en automat som inte längre läses från Vndy stängs", async () => {
+    const [gone] = await asUser(owner, (tx) =>
+      tx
+        .insert(s.machines)
+        .values({
+          organizationId: orgId,
+          code: "BL-009",
+          name: "Bortkopplad",
+          activeFrom: "2026-01-01",
+        })
+        .returning(),
+    );
+    const k = `price_guard:${gone!.id}:5`;
+    await raiseSystemAlert(db(), {
+      organizationId: orgId,
+      kind: "price_guard",
+      key: k,
+      severity: "warning",
+      title: "Fack 5 i BL-009: priset i Vndy avviker – kontrollera",
+      detail: "Test",
+      rule: "Test",
+      link: "/drift",
+    });
+    await poll();
+    const open = await rows<{ incident_key: string }>(
+      db(),
+      sql`select incident_key from public.alerts
+          where organization_id = ${orgId}::uuid and kind = 'price_guard' and status = 'open'
+            and incident_key = ${k}`,
+    );
+    expect(open).toEqual([]);
+  });
+
   it("godkännandena: bara ägare och admin läser och skriver", async () => {
     const count = (u: TestUser) =>
       asUser(u, (tx) =>
@@ -680,5 +800,55 @@ describe("RLS", () => {
           where organization_id = ${orgId}::uuid and slot_no = 51`,
     );
     expect(by.by).toBe(refiller.id);
+  });
+
+  it("påfyllaren kan inte skriva orsaken 'needs_refund' eller ett köp själv", async () => {
+    const tries = [
+      sql`insert into public.vndy_lane_settings (organization_id, machine_id, slot_no,
+            count_status, count_reason)
+          values (${orgId}::uuid, ${machineId}::uuid, 60, 'behover_raknas', 'needs_refund')`,
+      sql`insert into public.vndy_lane_settings (organization_id, machine_id, slot_no,
+            count_status, count_reason, count_trade_no)
+          values (${orgId}::uuid, ${machineId}::uuid, 61, 'behover_raknas', 'manuell', 'q_falsk')`,
+      sql`update public.vndy_lane_settings set count_reason = 'needs_refund'
+          where organization_id = ${orgId}::uuid and slot_no = 51`,
+    ];
+    for (const q of tries) {
+      const r = await asUser(refiller, (tx) => attempt(tx, (sp) => sp.execute(q)));
+      expect(r.ok).toBe(false);
+    }
+    // created_by skrivs av databasen (den inloggade), inte av klienten.
+    await asUser(refiller, (tx) =>
+      tx.execute(
+        sql`insert into public.vndy_lane_settings (organization_id, machine_id, slot_no,
+              capacity, created_by)
+            values (${orgId}::uuid, ${machineId}::uuid, 62, 4, ${owner.id}::uuid)`,
+      ),
+    );
+    const createdBy = await one<{ by: string | null }>(
+      db(),
+      sql`select created_by::text as by from public.vndy_lane_settings
+          where organization_id = ${orgId}::uuid and machine_id = ${machineId}::uuid
+            and slot_no = 62`,
+    );
+    expect(createdBy.by).toBe(refiller.id);
+    // Kapaciteten går fortfarande att ändra på ett fack som väntar efter ett köp.
+    await asPostgres((tx) =>
+      tx.execute(
+        sql`update public.vndy_lane_settings set count_status = 'behover_raknas',
+              count_reason = 'needs_refund', count_trade_no = 'q_test'
+            where organization_id = ${orgId}::uuid and slot_no = 52`,
+      ),
+    );
+    await saveVndyLaneSettingsFor(
+      await viewerFor(refiller, orgId),
+      { machineId, lanes: [{ slotNo: 52, capacity: 7 }] },
+      { serviceDb: db() },
+    );
+    expect((await settings()).find((x) => x.slot_no === 52)).toMatchObject({
+      capacity: 7,
+      count_status: "behover_raknas",
+      count_reason: "needs_refund",
+    });
   });
 });

@@ -421,6 +421,8 @@ export async function importVndyTransactions(
     sourceMachine: VndySourceMachine;
     transactions: readonly VndyTransaction[];
     trigger?: "schedule" | "webhook";
+    /** Klockan (testerna styr den). */
+    now?: Date;
   },
 ): Promise<VndyImportSummary> {
   const summary = emptyImportSummary();
@@ -493,8 +495,8 @@ export async function importVndyTransactions(
       );
       // Ingen ändring hos Vndy: inget att göra (samma köp igen).
       if (!stored) continue;
-      // NEEDS_REFUND: packet kom kanske inte ut. Facken behöver räknas (en gång per ny status,
-      // så ett fack som redan räknats markeras inte igen när köpet läses om).
+      // NEEDS_REFUND: packet kom kanske inte ut. Facken behöver räknas, men bara för ett färskt
+      // köp som är nyare än fackets senaste räkning (./lane-history.ts).
       if (isNeedsRefund(t.status)) {
         await markVndyLanesNeedCount(tx, {
           org,
@@ -503,7 +505,8 @@ export async function importVndyTransactions(
           machineId,
           slots: t.items.map((i) => i.slotNo),
           tradeNo: t.tradeNo,
-          at: new Date(),
+          tradeAt: t.completedAt ?? t.createdAt,
+          now: input.now ?? new Date(),
         });
       }
       const delivered = cls === "sale" || cls === "free";

@@ -44,7 +44,7 @@ import {
   writeVndyState,
   type VndySourceRow,
 } from "./source";
-import { checkVndyPrices } from "./price-guard";
+import { checkVndyPrices, resolveOrphanPriceGuards } from "./price-guard";
 import { applyVndyStock, type VndyStockResult } from "./stock";
 import { vndyPushEnabled } from "./push-flag";
 
@@ -158,6 +158,7 @@ export async function syncVndyMachineTransactions(
       source: ref,
       sourceMachine: sm,
       transactions: [...res.transactions].reverse(),
+      now: now(),
     });
     addImportSummary(total, s);
     before = res.nextBefore;
@@ -272,9 +273,12 @@ export async function pollVndySource(
       done += 1;
       const patch: Record<string, unknown> = { info: machineInfo(m) };
       // En simulerad automat (Vndys testautomat): inga köp (inga order, ingen intäkt).
+      // Falskt: köp kan saknas, så historiken per fack sparar inga hopp i antalet den här gången.
+      let salesComplete = true;
       if (!m.isSimulated) {
         const tx = await syncVndyMachineTransactions(deps, source, sm, api);
         fetched += tx.fetched;
+        salesComplete = tx.complete;
         if (!tx.complete) complete = false;
         addImportSummary(summary, tx.summary);
       }
@@ -294,6 +298,7 @@ export async function pollVndySource(
           // fyller i antalet i Vndy också), så att påfyllningen inte räknas bort och sedan
           // dras ur lagret en gång till.
           holdUnsent: true,
+          salesComplete,
         });
         // Prisvakten: fack som säljer under inköpspriset blir larm (./price-guard.ts). Läser
         // bara det som just sparades; kastar aldrig. Ett tomt svar ändrar inga fack.
@@ -323,6 +328,8 @@ export async function pollVndySource(
       }
       await writeVndyMachineState(deps.db, source.id, m.id, patch);
     }
+    // Prislarm för automater som inte längre läses (okopplade eller arkiverade) stängs.
+    await resolveOrphanPriceGuards(deps.db, source.organization_id, now());
     await writeVndyState(
       deps.db,
       source.id,

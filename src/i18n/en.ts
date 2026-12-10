@@ -305,7 +305,7 @@ export const en: Messages = {
     countLabel: "This many packs are in the machine now",
     wrongCount: "Wrong count in the machine?",
     estimateToggle: "Estimated, not counted exactly",
-    countStatus: { raknat: "Counted", uppskattat: "Estimated", behover_raknas: "Count the slot" },
+    countStatus: { raknat: "Counted", uppskattat: "Estimated", behover_raknas: "Needs counting" },
     laneBadge: (slots: string) => `Count slot ${slots}`,
     editLanes: "Edit slots",
     countInvalid: (max: number) => `Enter a whole number from 0 to ${f.int(max)}.`,

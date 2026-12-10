@@ -117,18 +117,19 @@ export function priceGuardLink(machineId: string, slotNo: number): string {
   return `/automater/${encodeURIComponent(machineId)}?vy=lager#fack-${slotNo}`;
 }
 
-/** Larmets rubrik. Inga belopp: läsaren ser systemlarmen. */
-export function priceGuardTitle(code: string, slotNo: number, rule: PriceGuardRule): string {
-  return rule === "under_inkop"
-    ? `Fack ${slotNo} i ${code} säljer under inköpspris – kontrollera`
-    : `Fack ${slotNo} i ${code} säljer långt under vanligt pris – kontrollera`;
+/**
+ * Larmets rubrik. Läsaren ser systemlarmen, så rubriken och texten säger bara att priset
+ * avviker: inga belopp och inget om inköpspriset. Varför (under inköpspris eller långt under
+ * vanligt pris) står bara på automatens sida, för ägare och admin. Regeln ger bara
+ * allvarlighetsgraden.
+ */
+export function priceGuardTitle(code: string, slotNo: number): string {
+  return `Fack ${slotNo} i ${code}: priset i Vndy avviker – kontrollera`;
 }
 
-export function priceGuardDetail(rule: PriceGuardRule): string {
-  return rule === "under_inkop"
-    ? "Priset i Vndy är lägre än vad packet kostar oss. Ändra priset i Vndy eller tryck OK, avsiktligt på automatens sida."
-    : "Priset i Vndy är högst hälften av titelns vanliga pris i de andra automaterna. Ändra priset i Vndy eller tryck OK, avsiktligt på automatens sida.";
+export function priceGuardDetail(): string {
+  return "Priset i Vndy avviker. Kontrollera facket på automatens sida: ändra priset i Vndy eller tryck OK, avsiktligt.";
 }
 
 export const PRICE_GUARD_RULE =
-  "Vndy-facket säljer under inköpspriset eller högst hälften av titelns vanliga pris (prisvakten). Stängs när priset eller varan ändras, eller när ägaren trycker OK, avsiktligt.";
+  "Prisvakten: priset i ett Vndy-fack avviker. Stängs när priset eller varan ändras, eller när ägaren trycker OK, avsiktligt.";

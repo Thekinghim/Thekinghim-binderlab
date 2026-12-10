@@ -83,6 +83,8 @@ export async function saveVndyLanes(
     slots: readonly VndySlot[];
     at: Date;
     push?: VndyPushInProgress;
+    /** Falskt: köpen sedan förra läsningen kan saknas (historiken sparar inga hopp i antalet). */
+    salesComplete?: boolean;
   },
 ): Promise<void> {
   const { org, sourceId, sourceMachineId } = input;
@@ -142,6 +144,7 @@ export async function saveVndyLanes(
     })),
     at: input.at,
     push: input.push,
+    salesComplete: input.salesComplete,
   });
 }
 
@@ -241,6 +244,8 @@ export async function applyVndyStock(
     readStartedAt?: Date;
     /** Hålla kvar ändringar i appen som inte nått Vndy (sändningen är påslagen). */
     holdUnsent?: boolean;
+    /** Falskt: läsningen av köpen blev inte klar (historiken sparar inga hopp i antalet). */
+    salesComplete?: boolean;
   },
 ): Promise<VndyStockResult> {
   const org = input.source.organization_id;
@@ -267,13 +272,37 @@ export async function applyVndyStock(
       );
       if (Number(had?.n ?? 0) > 0 || input.machineId) return { ...empty, stale: true };
     }
-    await saveVndyLanes(tx, {
-      org,
-      sourceId,
-      sourceMachineId: input.sourceMachineId,
-      slots: input.slots,
-      at: input.at,
-    });
+    // En sändning till automaten pågår (lånet i private.vndy_push_locks) eller sparades efter
+    // att läsningen började: läsningen kan visa en del av sändningen innan den finns i
+    // vndy_pushes. Facken (och historiken) lämnas då som de var; sändningen läser själv facken
+    // och nästa läsning jämför med dem, så ändringen blir Binderlabs och inte 'utanfor'.
+    const [busy] = input.machineId
+      ? await query<{ busy: boolean }>(
+          tx,
+          sql`select exists (
+                   select 1 from private.vndy_push_locks k
+                   where k.organization_id = ${org}::uuid
+                     and k.machine_id = ${input.machineId}::uuid
+                     and k.locked_until > clock_timestamp())
+                 or exists (
+                   select 1 from public.vndy_pushes p
+                   where p.organization_id = ${org}::uuid
+                     and p.machine_id = ${input.machineId}::uuid
+                     and p.lanes <> '[]'::jsonb
+                     and p.created_at > ${(input.readStartedAt ?? input.at).toISOString()}::timestamptz)
+                 as busy`,
+        )
+      : [];
+    if (!busy?.busy) {
+      await saveVndyLanes(tx, {
+        org,
+        sourceId,
+        sourceMachineId: input.sourceMachineId,
+        slots: input.slots,
+        at: input.at,
+        salesComplete: input.salesComplete,
+      });
+    }
     const titles = await ensureVndyProducts(tx, org, sourceId, productsInSlots(input.slots));
     const unmappedSlots = input.slots.filter(
       (s) => s.quantityKnown && s.quantity > 0 && (!s.productId || !titles.get(s.productId)),
@@ -462,6 +491,13 @@ export async function applyVndyStock(
     // Lager och Fyll på: saldot i automaten är läst (samma kolumner som Awish). Kapaciteten
     // från Binderlabs inställning per fack.
     const capacities = await laneCapacities(tx, org, machineId);
+    const unknownSlotsByTitle = new Map<string, number[]>();
+    for (const u of unknown) {
+      const t = u.productId ? titles.get(u.productId) : null;
+      if (t) unknownSlotsByTitle.set(t, [...(unknownSlotsByTitle.get(t) ?? []), u.slotNo]);
+    }
+    const capacitySlots = (titleId: string, known: readonly number[]): number[] =>
+      [...new Set([...known, ...(unknownSlotsByTitle.get(titleId) ?? [])])].sort((a, b) => a - b);
     await tx.execute(
       sql`update public.stock_locations
           set awish_synced_at = ${input.at.toISOString()}::timestamptz,
@@ -470,11 +506,14 @@ export async function applyVndyStock(
                   .map(([titleId, w]) => ({
                     title_id: titleId,
                     units: w.units,
-                    capacity: vndyTitleCapacity(w.slotNos, capacities),
+                    // Kapaciteten räknas över alla titelns fack, även fack utan antal i
+                    // svaret; annars jämförs ett helt saldo med en halv kapacitet.
+                    capacity: vndyTitleCapacity(capacitySlots(titleId, w.slotNos), capacities),
                     channels: w.lanes,
                     empty: w.empty,
                     slot_nos: [...w.slotNos].sort((a, b) => a - b),
                     empty_slot_nos: [...w.emptySlotNos].sort((a, b) => a - b),
+                    capacity_slot_nos: capacitySlots(titleId, w.slotNos),
                   }))
                   .slice(0, 500),
               )}::jsonb

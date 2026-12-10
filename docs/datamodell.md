@@ -238,7 +238,9 @@ först, och bara `authenticated` får köra dem.
 - `vndy_lane_settings`: Binderlabs uppgifter per fack i en Vndy-automat (automat + facknummer):
   `capacity` (1–999 pack, null = okänd), `count_status` (`raknat`, `uppskattat`, `behover_raknas`),
   `count_reason` (`manuell`, `inventering`, `needs_refund`), `count_trade_no`. Tid och person för
-  statusen (`count_status_at`, `count_status_by`) sätts av en trigger, inte av klienten. Inga kronor.
+  statusen (`count_status_at`, `count_status_by`) sätts av en trigger, inte av klienten, och en
+  användare kan aldrig skriva orsaken `needs_refund` eller ett köp (bara servern,
+  `20270107000200_fack_vakt_granskning.sql`). Inga kronor.
   Läses av Ä/A/P/L, skrivs av Ä/A/P (butiker och butikspåfyllare ser inget). Audit.
 - `vndy_lane_events`: historik per fack (vara, pris, dold, tillgänglig, nytt/borttaget fack, stora
   oförklarade hopp i antalet, avbrutna köp `kop_avbrutet`), med källan `binderlab` (vår sändning,

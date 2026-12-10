@@ -54,6 +54,7 @@ interface FillEntry {
   title_id?: unknown;
   capacity?: unknown;
   slot_nos?: unknown;
+  capacity_slot_nos?: unknown;
   [key: string]: unknown;
 }
 
@@ -78,7 +79,9 @@ export async function refreshVndyFillCapacity(
     let changed = false;
     const next = (loc.fill as FillEntry[]).map((f) => {
       if (!f || typeof f !== "object" || !Array.isArray(f.slot_nos)) return f;
-      const slots = f.slot_nos.filter((n): n is number => typeof n === "number");
+      // Alla titelns fack (även fack utan antal i senaste läsningen, ./stock.ts).
+      const all = Array.isArray(f.capacity_slot_nos) ? f.capacity_slot_nos : f.slot_nos;
+      const slots = all.filter((n): n is number => typeof n === "number");
       const capacity = vndyTitleCapacity(slots, capacities);
       if (capacity === f.capacity) return f;
       changed = true;
@@ -221,8 +224,10 @@ export async function markVndyLanesAfterCount(
   );
   if (!loc || !Array.isArray(loc.fill)) return 0;
   const entry = (loc.fill as FillEntry[]).find((f) => f && f.title_id === input.titleId);
-  const slots = Array.isArray(entry?.slot_nos)
-    ? entry.slot_nos.filter((n): n is number => typeof n === "number" && Number.isInteger(n))
+  // Alla titelns fack (även ett fack utan antal i senaste läsningen).
+  const all = Array.isArray(entry?.capacity_slot_nos) ? entry.capacity_slot_nos : entry?.slot_nos;
+  const slots = Array.isArray(all)
+    ? all.filter((n): n is number => typeof n === "number" && Number.isInteger(n))
     : [];
   if (slots.length === 0) return 0;
   const status: VndyCountStatus = input.estimate ? "uppskattat" : "raknat";

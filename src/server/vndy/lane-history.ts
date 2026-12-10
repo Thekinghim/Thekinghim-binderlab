@@ -22,8 +22,9 @@ import type { Tx } from "@/db/client";
 import { classifyVndyStatus, isNeedsRefund } from "./parse";
 import {
   diffLanes,
-  soldBySlot,
+  soldAndUncertain,
   VNDY_HISTORY_DAYS,
+  VNDY_NEEDS_REFUND_MAX_AGE_MS,
   VNDY_PUSH_LOOKBACK_MS,
   type LaneAfter,
   type LaneBefore,
@@ -95,43 +96,62 @@ export async function recordLaneHistory(
     after: readonly LaneAfter[];
     at: Date;
     push?: VndyPushInProgress;
+    /** Falskt: köpen kan saknas (inga rader för hopp i antalet). */
+    salesComplete?: boolean;
   },
 ): Promise<number> {
   const { org, sourceMachineId } = input;
   let events: LaneEvent[] = [];
   if (input.before.length > 0 && input.after.length > 0 && input.beforeReadAt) {
     const since = input.beforeReadAt;
-    const txs = await query<{ vndy_status: string; items: unknown }>(
+    const txs = await query<{
+      vndy_status: string;
+      items: unknown;
+      delivered_units: number | null;
+    }>(
       tx,
-      sql`select vndy_status, items from public.vndy_transactions
+      sql`select vndy_status, items, delivered_units from public.vndy_transactions
           where organization_id = ${org}::uuid and source_machine_id = ${sourceMachineId}::uuid
             and created_at_source > ${since.toISOString()}::timestamptz`,
     );
-    const sold = soldBySlot(
+    const { sold, uncertain } = soldAndUncertain(
       txs.map((t) => ({
         cls: isNeedsRefund(t.vndy_status) ? "needs_refund" : classifyVndyStatus(t.vndy_status),
         items: t.items,
+        deliveredUnits: t.delivered_units === null ? null : Number(t.delivered_units),
       })),
     );
+    // Våra skrivningar per (sändning, fack) minus det som redan står i historiken för samma
+    // sändning och fack. En sändning som skrev samma fack både före och efter ett 409 har
+    // en rad med första delen; resten förklaras här (och läggs till på samma rad).
     const pushRows = await query<{ push_id: string; slot_no: number; delta: number }>(
       tx,
-      sql`select p.id::text as push_id, (l ->> 'slotNo')::int as slot_no,
-                 sum((l ->> 'to')::int - (l ->> 'from')::int)::int as delta
-          from public.vndy_pushes p
-          join public.source_machines sm
-            on sm.organization_id = p.organization_id and sm.machine_id = p.machine_id
-          cross join lateral jsonb_array_elements(p.lanes) l
-          where p.organization_id = ${org}::uuid and sm.id = ${sourceMachineId}::uuid
-            and p.created_at > ${since.toISOString()}::timestamptz
-                               - make_interval(secs => ${VNDY_PUSH_LOOKBACK_MS / 1000})
-            and jsonb_typeof(l) = 'object' and (l ->> 'ok') = 'true'
-            and (l ->> 'slotNo') ~ '^[0-9]+$' and (l ->> 'to') ~ '^-?[0-9]+$'
-            and (l ->> 'from') ~ '^-?[0-9]+$'
-            and not exists (
-              select 1 from public.vndy_lane_events e
-              where e.organization_id = p.organization_id and e.push_id = p.id
-                and e.slot_no = (l ->> 'slotNo')::int)
-          group by 1, 2`,
+      sql`with w as (
+            select p.id as push_id, (l ->> 'slotNo')::int as slot_no,
+                   sum((l ->> 'to')::int - (l ->> 'from')::int)::int as delta
+            from public.vndy_pushes p
+            join public.source_machines sm
+              on sm.organization_id = p.organization_id and sm.machine_id = p.machine_id
+            cross join lateral jsonb_array_elements(p.lanes) l
+            where p.organization_id = ${org}::uuid and sm.id = ${sourceMachineId}::uuid
+              and p.machine_id = sm.machine_id
+              and p.created_at > ${since.toISOString()}::timestamptz
+                                 - make_interval(secs => ${VNDY_PUSH_LOOKBACK_MS / 1000})
+              and jsonb_typeof(l) = 'object' and (l ->> 'ok') = 'true'
+              and (l ->> 'slotNo') ~ '^[0-9]+$' and (l ->> 'to') ~ '^-?[0-9]+$'
+              and (l ->> 'from') ~ '^-?[0-9]+$'
+            group by 1, 2
+          )
+          select w.push_id::text as push_id, w.slot_no,
+                 (w.delta - coalesce(e.explained, 0))::int as delta
+          from w
+          left join lateral (
+            select sum(x.explained_units)::int as explained, count(*) as n
+            from public.vndy_lane_events x
+            where x.organization_id = ${org}::uuid and x.push_id = w.push_id
+              and x.slot_no = w.slot_no
+          ) e on true
+          where coalesce(e.n, 0) = 0 or w.delta <> coalesce(e.explained, 0)`,
     );
     const pushes: LanePushWrite[] = pushRows.map((r) => ({
       pushId: r.push_id,
@@ -140,18 +160,26 @@ export async function recordLaneHistory(
     }));
     if (input.push) {
       const known = new Set(pushes.map((w) => `${w.pushId}:${w.slotNo}`));
-      const done = await query<{ slot_no: number }>(
+      const done = await query<{ slot_no: number; explained: number | null }>(
         tx,
-        sql`select slot_no from public.vndy_lane_events
-            where organization_id = ${org}::uuid and push_id = ${input.push.pushId}::uuid`,
+        sql`select slot_no, sum(explained_units)::int as explained from public.vndy_lane_events
+            where organization_id = ${org}::uuid and push_id = ${input.push.pushId}::uuid
+            group by slot_no`,
       );
-      const recorded = new Set(done.map((d) => Number(d.slot_no)));
+      const recorded = new Map(done.map((d) => [Number(d.slot_no), Number(d.explained ?? 0)]));
       for (const [slotNo, delta] of input.push.written) {
-        if (recorded.has(slotNo) || known.has(`${input.push.pushId}:${slotNo}`)) continue;
-        pushes.push({ pushId: input.push.pushId, slotNo, delta });
+        if (known.has(`${input.push.pushId}:${slotNo}`)) continue;
+        const left = delta - (recorded.get(slotNo) ?? 0);
+        if (recorded.has(slotNo) && left === 0) continue;
+        pushes.push({ pushId: input.push.pushId, slotNo, delta: left });
       }
     }
-    events = diffLanes(input.before, input.after, { sold, pushes });
+    events = diffLanes(input.before, input.after, {
+      sold,
+      uncertain,
+      pushes,
+      salesComplete: input.salesComplete,
+    });
   }
   if (events.length > 0) {
     await tx.execute(
@@ -171,7 +199,10 @@ export async function recordLaneHistory(
                  old_name text, new_name text, old_price_ore bigint, new_price_ore bigint,
                  old_flag boolean, new_flag boolean, old_quantity int, new_quantity int,
                  explained_units int, push_id uuid)
-          on conflict do nothing`,
+          on conflict (organization_id, push_id, slot_no) where push_id is not null do update
+            set explained_units = coalesce(vndy_lane_events.explained_units, 0)
+                                  + coalesce(excluded.explained_units, 0),
+                new_quantity = excluded.new_quantity`,
     );
   }
   // Gamla rader tas bort (historiken växer inte för alltid).
@@ -207,8 +238,13 @@ function toRecord(e: LaneEvent) {
 /**
  * Ett köp som Vndy markerat NEEDS_REFUND (packet kom kanske inte ut): facken behöver räknas.
  * En rad 'kop_avbrutet' (källan 'kop') i historiken och räknestatusen 'behover_raknas'.
- * Anropas bara när köpets status just ändrades (./import.ts), så ett räknat fack markeras inte
- * om när samma köp läses igen.
+ * Anropas bara när köpets status just ändrades (./import.ts).
+ *
+ * - Historikraden får köpets tid (inte läsningens) och sparas en gång per köp och fack.
+ * - Facket markeras bara för ett färskt köp (högst VNDY_NEEDS_REFUND_MAX_AGE_MS gammalt) som
+ *   är nyare än fackets senaste räknestatus. Den första läsningen av en automat (hela
+ *   historiken) eller ett gammalt köp som läses om gör alltså inga räknade fack till
+ *   "Behöver räknas" och ger inga falska rader i Att göra.
  */
 export async function markVndyLanesNeedCount(
   tx: Tx,
@@ -219,7 +255,9 @@ export async function markVndyLanesNeedCount(
     machineId: string | null;
     slots: readonly (number | null)[];
     tradeNo: string;
-    at: Date;
+    /** Köpets tid hos Vndy (klart, annars skapat). */
+    tradeAt: Date;
+    now: Date;
   },
 ): Promise<void> {
   const slots = [
@@ -229,16 +267,24 @@ export async function markVndyLanesNeedCount(
     .slice(0, 50);
   if (slots.length === 0) return;
   const tradeNo = input.tradeNo.slice(0, 120);
+  const tradeAt = Number.isNaN(input.tradeAt.getTime()) ? input.now : input.tradeAt;
   await tx.execute(
     sql`insert into public.vndy_lane_events
           (organization_id, data_source_id, source_machine_id, slot_no, kind, source, trade_no,
            read_at)
         select ${input.org}::uuid, ${input.sourceId}::uuid, ${input.sourceMachineId}::uuid,
                (e #>> '{}')::int, 'kop_avbrutet', 'kop', ${tradeNo},
-               ${input.at.toISOString()}::timestamptz
-        from jsonb_array_elements(${JSON.stringify(slots)}::jsonb) e`,
+               ${tradeAt.toISOString()}::timestamptz
+        from jsonb_array_elements(${JSON.stringify(slots)}::jsonb) e
+        where not exists (
+          select 1 from public.vndy_lane_events x
+          where x.organization_id = ${input.org}::uuid
+            and x.source_machine_id = ${input.sourceMachineId}::uuid
+            and x.slot_no = (e #>> '{}')::int and x.kind = 'kop_avbrutet'
+            and x.trade_no = ${tradeNo})`,
   );
   if (!input.machineId) return;
+  if (input.now.getTime() - tradeAt.getTime() > VNDY_NEEDS_REFUND_MAX_AGE_MS) return;
   await tx.execute(
     sql`insert into public.vndy_lane_settings
           (organization_id, machine_id, slot_no, count_status, count_reason, count_trade_no)
@@ -247,6 +293,8 @@ export async function markVndyLanesNeedCount(
         from jsonb_array_elements(${JSON.stringify(slots)}::jsonb) e
         on conflict (organization_id, machine_id, slot_no) do update
           set count_status = 'behover_raknas', count_reason = 'needs_refund',
-              count_trade_no = excluded.count_trade_no`,
+              count_trade_no = excluded.count_trade_no
+          where vndy_lane_settings.count_status_at is null
+             or vndy_lane_settings.count_status_at < ${tradeAt.toISOString()}::timestamptz`,
   );
 }

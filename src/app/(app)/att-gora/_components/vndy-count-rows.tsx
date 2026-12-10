@@ -1,7 +1,7 @@
 /**
  * "Räkna fack 51 i BL-007" överst på Att göra: Vndy-fack med räknestatusen "Behöver räknas"
- * (src/server/vndy/lane-settings.ts). Länken går till facken i Fyll på, där antalet räknas
- * och statusen ändras. Ägare, admin och påfyllare.
+ * (src/server/vndy/lane-settings.ts). Länken går till automaten i Fyll på, där antalet räknas
+ * och sparas (då blir facken räknade). Ägare, admin och påfyllare.
  */
 
 import Link from "next/link";

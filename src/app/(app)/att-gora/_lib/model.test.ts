@@ -809,7 +809,7 @@ describe("Vndy: Räkna fack", () => {
     expect(extras.map((e) => [e.key, e.title, e.level])).toEqual([
       ["vndy-count:m1", "Räkna fack 51 och 52 i BL-007", "soon"],
     ]);
-    expect(vndyCountHref(extras[0]!.key)).toBe("/fyll-pa/m1/fack");
+    expect(vndyCountHref(extras[0]!.key)).toBe("/fyll-pa/m1");
     expect(vndyCountHref("vndy-products")).toBeNull();
   });
 });

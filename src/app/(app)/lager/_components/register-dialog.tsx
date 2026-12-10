@@ -219,7 +219,7 @@ export function RegisterDialog({
                         machineId: target.machine.id,
                         titleId: target.title.id,
                         counted: n,
-                        ...(estimate ? { estimate: true } : {}),
+                        ...(estimate && target.machine.vndy ? { estimate: true } : {}),
                       }
                     : { location: "warehouse", titleId: target.title.id, counted: n },
                 ),
@@ -469,7 +469,7 @@ export function RegisterDialog({
             </label>
           ) : null}
 
-          {isMachine && mode === "count" ? (
+          {isMachine && mode === "count" && target.machine.vndy ? (
             <label className="flex min-h-11 cursor-pointer items-center gap-3 text-base">
               <input
                 type="checkbox"

@@ -105,6 +105,25 @@ async function queryAwishSynced(tx: Tx, orgId: string): Promise<Map<string, stri
   return new Map(rows.map((r) => [r.machineId as string, new Date(r.at!).toISOString()]));
 }
 
+/**
+ * Automater som läses från Vndy: fackens poster i awish_fill har facknummer (slot_nos, bara
+ * Vndy skriver dem). Där ger rutan "Uppskattat" en räknestatus per fack.
+ */
+async function queryVndyMachines(tx: Tx, orgId: string): Promise<Set<string>> {
+  const rows = await tx
+    .select({ machineId: s.stockLocations.machineId })
+    .from(s.stockLocations)
+    .where(
+      and(
+        eq(s.stockLocations.organizationId, orgId),
+        sql`${s.stockLocations.machineId} is not null`,
+        sql`jsonb_typeof(${s.stockLocations.awishFill}) = 'array'`,
+        sql`jsonb_path_exists(${s.stockLocations.awishFill}, '$[*].slot_nos')`,
+      ),
+    );
+  return new Set(rows.map((r) => r.machineId as string));
+}
+
 async function queryPerformers(tx: Tx, orgId: string): Promise<Map<string, string | null>> {
   const result = await tx.execute(
     sql`select user_id::text as user_id, display_name from public.lager_performers(${orgId}::uuid)`,
@@ -226,6 +245,7 @@ async function modelFor(viewer: Viewer, scope: DataScope, now: Date) {
     weekShares,
     route,
     unregistered,
+    vndyMachines,
   ] = await Promise.all([
     loadMasterDataFor(viewer, now),
     loadStockFor(viewer),
@@ -245,6 +265,7 @@ async function modelFor(viewer: Viewer, scope: DataScope, now: Date) {
     canSeePreliminaryStock(role)
       ? withUserDbFor(viewer.user, (tx) => queryUnregisteredSales(tx, orgId))
       : Promise.resolve([]),
+    withUserDbFor(viewer.user, (tx) => queryVndyMachines(tx, orgId)),
   ]);
   // TILLFÄLLIGT: Preliminärt saldo i automaterna (saldot minus köp som Awish inte
   // registrerat), src/lib/preliminary-stock.ts. Egna lager påverkas inte.
@@ -266,6 +287,7 @@ async function modelFor(viewer: Viewer, scope: DataScope, now: Date) {
     slotPeriods,
     slotAlerts,
     awishSyncedAt,
+    vndyMachines,
     capacities,
     weekShares,
     routeLimits: route.limits,

@@ -597,3 +597,20 @@ Vägval och det som är kvar:
   `test/db/fack-vakt.test.ts` (larm och punkt, OK avsiktligt, nytt pris och ny vara larmar igen, nollat fack,
   påfyllaren ser inget, läsaren inga belopp, RLS för godkännandena). Åtgärden `acceptLanePrice` finns i
   rödteamets lista.
+- **Granskningens rättningar** (`20270107000200_fack_vakt_granskning.sql`, bara tillägg):
+  - Den första läsningen av en automat (hela köphistoriken) gjorde alla gamla NEEDS_REFUND till "Behöver
+    räknas". Nu markeras ett fack bara för ett köp som är högst 48 timmar gammalt och nyare än fackets senaste
+    räknestatus; historikraden får köpets tid och sparas en gång per köp och fack.
+  - "Räkna fack …" i Att göra leder till automaten i Fyll på (där antalet räknas), inte till fackinställningarna.
+  - En påfyllare kunde via PostgREST skriva orsaken `needs_refund` och ett köp direkt. Nu stoppar triggern
+    båda från användare (bara servern sätter dem); `created_by` skrevs redan om av databasen.
+  - Prislarmet säger bara "priset i Vndy avviker" (läsaren ser systemlarmen); varför står på automatens sida
+    för ägare och admin. Larmtypen heter "Prisvakt" i aviseringsinställningarna.
+  - Historiken: en synk medan en sändning pågår sparar inga fack (gav falska rader "Utanför Binderlab"); en
+    sändning som skrev samma fack före och efter ett 409 förklaras helt; NEEDS_REFUND räknas bara med den
+    utlämnade delen (okänd: inget hopp sparas); ofullständig läsning av köpen ger inga hopp i antalet; att
+    Vndy gör ett slutsålt fack otillgängligt ger ingen rad.
+  - Kapaciteten i Fyll på räknas över alla titelns fack, även fack utan antal i läsningen.
+  - Prisvakten körs också efter en sändning, och larm för okopplade eller avvecklade automater stängs.
+  - "Behöver räknas" heter likadant i Fyll på som på automatens sida; rutan "Uppskattat" visas bara för
+    Vndy-automater i Lager.

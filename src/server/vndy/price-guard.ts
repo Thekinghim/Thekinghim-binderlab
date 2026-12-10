@@ -193,8 +193,8 @@ export async function checkVndyPrices(
             kind: "price_guard",
             key,
             severity: f.severity,
-            title: priceGuardTitle(state.code, f.slotNo, f.rule),
-            detail: priceGuardDetail(f.rule),
+            title: priceGuardTitle(state.code, f.slotNo),
+            detail: priceGuardDetail(),
             rule: PRICE_GUARD_RULE,
             link: priceGuardLink(input.machineId, f.slotNo),
             now,
@@ -206,5 +206,41 @@ export async function checkVndyPrices(
       return { flagged: state.flags.length, resolved };
     },
     { flagged: 0, resolved: 0 },
+  );
+}
+
+/**
+ * Stänger prislarm för automater som inte längre läses från Vndy: arkiverade automater och
+ * automater som inte är kopplade till någon automat hos en Vndy-källa. Annars skulle deras
+ * larm stå öppna för alltid (prisvakten körs bara för kopplade automater). Kastar aldrig.
+ */
+export async function resolveOrphanPriceGuards(
+  db: Db,
+  org: string,
+  now: Date = new Date(),
+): Promise<number> {
+  return safely(
+    "prisvakten för Vndy (larm utan automat)",
+    async () => {
+      const rows = Array.from(
+        await db.execute<{ id: string }>(sql`
+          update public.alerts a
+          set status = 'closed', closed_at = ${now.toISOString()}::timestamptz
+          where a.organization_id = ${org}::uuid
+            and a.kind = 'price_guard' and a.alert_group = 'system' and a.status = 'open'
+            and not exists (
+              select 1 from public.source_machines sm
+              join public.data_sources ds
+                on ds.organization_id = sm.organization_id and ds.id = sm.data_source_id
+              join public.machines m
+                on m.organization_id = sm.organization_id and m.id = sm.machine_id
+              where sm.organization_id = a.organization_id and m.archived_at is null
+                and ds.provider = 'vndy' and ds.archived_at is null
+                and m.id::text = split_part(a.incident_key, ':', 2))
+          returning a.id`),
+      );
+      return rows.length;
+    },
+    0,
   );
 }
