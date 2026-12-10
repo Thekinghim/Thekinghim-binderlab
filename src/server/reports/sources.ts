@@ -27,7 +27,6 @@ import {
   STORE_VAT_RATE_BP,
   brandOf,
   contractForPeriod,
-  paymentsFromSettlements,
   type AgreementForm,
   type BasisRecipient,
   type LedgerAccount,
@@ -37,7 +36,6 @@ import {
   type StoreBasis,
 } from "@/reports";
 import { readCompanyDetails, readReportBasisSettings } from "@/server/contracts/operator";
-import { parseCorrections } from "@/server/settlements/model";
 import {
   COUNTED_ORDER,
   queryAgreements,
@@ -366,91 +364,6 @@ export async function queryStoreBasis(
   }>;
   const agreementForm: AgreementForm | null =
     storeRow?.form === "oral" || storeRow?.form === "written" ? storeRow.form : null;
-  // Betalda avräkningar för rapportens månader (bara läsning: avräkningarna ändras aldrig
-  // härifrån). Beloppet som betalades, när det sparas skilt från avräkningens belopp. Också
-  // senare avräkningar med en rättelse för en av rapportens månader: rättelsen räknas som
-  // betald för sin månad, inte för avräkningens (paymentsFromSettlements).
-  const firstMonth = period.start.slice(0, 7) as IsoMonth;
-  const lastMonth = period.end.slice(0, 7) as IsoMonth;
-  const paidRows = Array.from(
-    await tx.execute(
-      sql`select ss.paid_on::text as paid_on, ss.month::text as month,
-                 coalesce((to_jsonb(ss) ->> 'paid_amount_ore')::bigint, ss.amount_ore) as amount_ore,
-                 coalesce(to_jsonb(ss) -> 'corrections', '[]'::jsonb) as corrections
-            from public.store_settlements ss
-           where ss.organization_id = ${orgId}::uuid
-             and ss.store_id = ${storeId}::uuid
-             and ss.paid_on is not null
-             and (ss.month between ${monthStart(firstMonth)}::date and ${period.end}::date
-                  or exists (
-                    select 1
-                      from jsonb_array_elements(
-                             case jsonb_typeof(to_jsonb(ss) -> 'corrections')
-                               when 'array' then to_jsonb(ss) -> 'corrections'
-                               else '[]'::jsonb end) c
-                     where c ->> 'month' between ${firstMonth} and ${lastMonth}))
-           order by ss.paid_on, ss.month`,
-    ),
-  ) as Array<{
-    paid_on: string;
-    month: string;
-    amount_ore: string | number;
-    corrections: unknown;
-  }>;
-  // Betalningar för en egen period (store_payments): delarna för rapportens månader, med
-  // sina dagar. För en betald avräkning ingår de i det som betalades (paymentsFromSettlements).
-  // En slutreglerad betalning räknas som det den täcker (settlements/advance.ts), samma belopp
-  // som butiksportalen visar (settled_cover); butiken ser aldrig att den är slutreglerad.
-  const advanceRows = Array.from(
-    await tx.execute(
-      sql`select p.paid_on::text as paid_on, part ->> 'month' as month,
-                 part ->> 'start' as part_start, part ->> 'end' as part_end,
-                 case
-                   when coalesce((to_jsonb(p) ->> 'settled_in_full')::boolean, false)
-                        and (to_jsonb(p) -> 'settled_cover') ? (part ->> 'month')
-                     then ((to_jsonb(p) -> 'settled_cover') ->> (part ->> 'month'))::bigint
-                   else (part ->> 'amountOre')::bigint
-                 end as amount_ore,
-                 (part ->> 'amountOre')::bigint as paid_part_ore
-            from public.store_payments p
-            cross join lateral jsonb_array_elements(p.parts) part
-           where p.organization_id = ${orgId}::uuid
-             and p.store_id = ${storeId}::uuid
-             and part ->> 'month' between ${firstMonth} and ${lastMonth}
-           order by p.paid_on, part ->> 'start', p.id`,
-    ),
-  ) as Array<{
-    paid_on: string;
-    month: string;
-    part_start: string;
-    part_end: string;
-    amount_ore: string | number;
-    paid_part_ore: string | number;
-  }>;
-  // Slutreglerat: en betald avräkning räknas som betald med det delarna täcker.
-  const settledAdjust = new Map<string, number>();
-  for (const r of advanceRows) {
-    const d = Number(r.amount_ore) - Number(r.paid_part_ore);
-    if (d !== 0) settledAdjust.set(r.month, (settledAdjust.get(r.month) ?? 0) + d);
-  }
-  // Avräkningens månad: rapporten räknar bara av det som gäller dess dagar (store-basis).
-  const payments = paymentsFromSettlements(
-    paidRows.map((r) => ({
-      paidOn: r.paid_on as IsoDate,
-      month: r.month.slice(0, 7) as IsoMonth,
-      paidOre: Number(r.amount_ore) + (settledAdjust.get(r.month.slice(0, 7)) ?? 0),
-      corrections: parseCorrections(r.corrections),
-    })),
-    firstMonth,
-    lastMonth,
-    advanceRows.map((r) => ({
-      paidOn: r.paid_on.slice(0, 10) as IsoDate,
-      month: r.month as IsoMonth,
-      start: r.part_start as IsoDate,
-      end: r.part_end as IsoDate,
-      amountOre: Number(r.amount_ore),
-    })),
-  );
   const clean = (v: string | null) => (v && v.trim() ? v.trim() : null);
   const legalName = clean(company.companyName);
   return {
@@ -490,7 +403,9 @@ export async function queryStoreBasis(
     vatMode: settings.reportVatMode,
     vatRateBp: STORE_VAT_RATE_BP,
     vmb: settings.reportVmb,
-    payments,
+    // Rapporten visar bara butikens andel för de valda dagarna (vilka datum som helst),
+    // aldrig vad som betalats tidigare: inga "Redan betalt" eller "Kvar att betala".
+    payments: [],
   };
 }
 
