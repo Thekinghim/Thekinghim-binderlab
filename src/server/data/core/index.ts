@@ -513,9 +513,9 @@ export async function cachedForViewer<T>(
 /**
  * Hur länge (sekunder) ett sparat läge (cachedViewState) används innan det läses om i
  * bakgrunden (sidan får det sparade direkt och nästa sida det nya), och längsta ålder
- * (viewStateTooOld): ett äldre läge läses om innan sidan visas. Ändringarna i appen rensar
- * det direkt och Awish-synken markerar det som gammalt (appDataTag), så det som kan bli äldre
- * än en minut är bara det som enbart beror på klockan.
+ * (viewStateTooOld): ett äldre läge läses om innan sidan visas. Ändringarna i appen och
+ * Awish-synken (var 5:e minut) rensar det direkt (appDataTag), så det som kan bli äldre än
+ * en minut är bara det som enbart beror på klockan.
  *
  * Förut låg ett tidsfack på fem minuter i nyckeln: alla sparade lägen blev kalla på en gång
  * var femte minut, också för den som just läste dem, och nästa periodbyte fick räkna om allt.
@@ -554,10 +554,11 @@ class DegradedRead extends Error {
 }
 
 /**
- * Fungerar React cache() här? Bara i en rendering (serverkomponenter). I en Route Handler
- * (t.ex. /dagens-brief) eller ett jobb anropas funktionen varje gång: då memoiseras varken
- * vem som tittar eller laddarna, och ett sparat läge skulle läsa kakorna inuti
- * unstable_cache (som Next inte tillåter).
+ * Minns cache() här (@/server/request-cache)? I en rendering (serverkomponenter) och i en
+ * Route Handler i runInRequestScope (t.ex. /dagens-brief) ja. I ett jobb, ett skript eller
+ * ett test anropas funktionen varje gång: då memoiseras varken vem som tittar eller
+ * laddarna, och ett sparat läge skulle läsa kakorna inuti unstable_cache (som Next inte
+ * tillåter). Då läses det direkt.
  */
 const renderProbe = cache((): object => ({}));
 function inRender(): boolean {
@@ -578,8 +579,7 @@ function inRender(): boolean {
  * dygnsskifte. Efter VIEW_STATE_REVALIDATE_SECONDS läses det om i bakgrunden (sidan får det
  * sparade), och är det äldre än VIEW_STATE_MAX_AGE_SECONDS läses det om innan sidan visas.
  * Taggen är appDataTag: varje ändring i appen (revalidateAppData) rensar den, så att nästa
- * sida räknar om, och Awish-synken (cron) rensar den vid nya order och markerar den annars
- * som gammal. Värdet kodas (Map, Set, Date …, @/lib/cache-codec) så att en träff ger samma
+ * sida räknar om, och varje Awish-synk (cron) likaså. Värdet kodas (Map, Set, Date …, @/lib/cache-codec) så att en träff ger samma
  * värde som en ny läsning. Utanför en rendering (Route Handler, tester, skript): fn direkt.
  *
  * fn läser som vanligt via de memoiserade laddarna. Vem som tittar och vyknapparna läses här
@@ -669,24 +669,10 @@ export async function cachedViewState<T>(
 
 /**
  * Rensar organisationens sparade tal (appDataTag) utan inloggad kontext: efter Awish-synken
- * (med nya order) och personalens påfyllning, som inte har någon app-kontext.
+ * och personalens påfyllning, som inte har någon app-kontext.
  */
 export function expireAppData(organizationId: string): void {
   expireTag(appDataTag(organizationId));
-}
-
-/**
- * Markerar organisationens sparade tal som gamla (stale-while-revalidate): nästa sida får
- * det sparade direkt och läser om det i bakgrunden. För Awish-synken utan nya order (var
- * femte minut): förut rensades allt då, och nästa sida (ofta ett periodbyte på Hem) fick
- * räkna om varje kort från början.
- */
-export function staleAppData(organizationId: string): void {
-  try {
-    revalidateTag(appDataTag(organizationId), "max");
-  } catch {
-    // Inte i Next.
-  }
 }
 
 /**

@@ -22,7 +22,12 @@ import "server-only";
 import { cache } from "@/server/request-cache";
 
 import { hemActions, hemTodos } from "@/analytics/home-v2";
-import { cachedViewState, loadContext, loadMasterData } from "@/server/data/core";
+import {
+  cachedViewState,
+  loadContext,
+  loadMasterData,
+  markViewStateDegraded,
+} from "@/server/data/core";
 import { loadTodoExtras, loadVisibleTodoState } from "@/server/data/todos";
 import { loadFleetStatus } from "@/server/data/v2/fleet";
 import { loadDayRouteStatus } from "@/server/data/v2/route";
@@ -43,6 +48,8 @@ async function hemMenuCountNow(): Promise<number> {
     loadLossAdviceCount(),
     loadVisibleTodoState().catch((error: unknown) => {
       console.error("[meny] Att göra kunde inte läsas:", error);
+      // Ett för lågt tal sparas inte mellan förfrågningar (bara den här sidan får det).
+      markViewStateDegraded();
       return { items: [], dismissed: [] };
     }),
     loadHemExtras(),

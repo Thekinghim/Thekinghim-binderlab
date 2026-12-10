@@ -29,7 +29,6 @@ import { cronAuthorized } from "@/server/alerts/cron-auth";
 import { runOfflineAlerts } from "@/server/awish/offline-alerts";
 import { resolveAppBaseUrl } from "@/server/request-info";
 import { syncAllAwishSources, TIME_BUDGET_MS } from "@/server/awish/sync";
-import { awishSyncChangedData } from "@/server/awish/sync-changes";
 import {
   pushRefillToAwish,
   refillPushBypassesWebBreaker,
@@ -41,7 +40,7 @@ import { runReminderPushes } from "@/server/assistant/reminders";
 import { CRON_JOBS, withCronMonitor } from "@/server/monitoring/cron-monitor";
 import { syncWatchAlertsForAll } from "@/server/monitoring/watch";
 import { invalidateUnpaidSettlements } from "@/server/settlements/cache";
-import { expireAppData, staleAppData } from "@/server/data/core";
+import { expireAppData } from "@/server/data/core";
 import { pollAllNayaxLoginSources } from "@/server/nayax/login-sync";
 import { NAYAX_POLL_BUDGET_MS, pollAllNayaxSources } from "@/server/nayax/lynx-sync";
 import { retryPendingVndyPushes } from "@/server/vndy/push";
@@ -164,12 +163,10 @@ export async function GET(request: Request): Promise<Response> {
   );
   for (const r of vndy ?? []) {
     if (!r.ok || r.skipped !== null) continue;
-    const sold = (r.summary?.ordersCreated ?? 0) + (r.summary?.refunded ?? 0) > 0;
-    if (sold) invalidateUnpaidSettlements(r.organizationId);
-    // Nya köp eller nya fackantal: rensa. Annars läses det sparade läget om i bakgrunden
-    // (se Awish nedan).
-    if (sold || (r.stock?.counts ?? 0) > 0) expireAppData(r.organizationId);
-    else staleAppData(r.organizationId);
+    if ((r.summary?.ordersCreated ?? 0) + (r.summary?.refunded ?? 0) > 0) {
+      invalidateUnpaidSettlements(r.organizationId);
+    }
+    expireAppData(r.organizationId);
   }
   for (const org of new Set(
     [...(nayax ?? []), ...(nayaxLogin ?? [])]
@@ -235,17 +232,12 @@ export async function GET(request: Request): Promise<Response> {
     invalidateUnpaidSettlements(org);
   }
   // Det sparade läget på Hem (flottan, rutten, Att göra, Vårt lager; cachedViewState) gäller
-  // fram till nästa hämtning. Kom något nytt (order, inventeringar, tomma fack) rensas det:
-  // nästa sida räknar om. Annars markeras det bara som gammalt (en automat kan ha gått
-  // offline): nästa sida får det sparade direkt och läser om det i bakgrunden. Förut rensades
-  // allt var femte minut, och nästa sida (ofta ett periodbyte på Hem) fick räkna om allt.
-  const synced = result.sources.filter((s) => s.skipped === null);
-  const changed = new Set(
-    synced.filter((s) => awishSyncChangedData(s)).map((s) => s.organizationId),
-  );
-  for (const org of changed) expireAppData(org);
-  for (const org of new Set(synced.map((s) => s.organizationId))) {
-    if (!changed.has(org)) staleAppData(org);
+  // fram till nästa hämtning: varje organisation som hämtades räknas om vid nästa sida (även
+  // utan nya order kan en automat ha gått offline eller ett fack ändrats).
+  for (const org of new Set(
+    result.sources.filter((s) => s.skipped === null).map((s) => s.organizationId),
+  )) {
+    expireAppData(org);
   }
   // Påfyllningar som inte nådde Awish (web-service.ts retryPendingAwishPushesForAll): ett nytt
   // försök per organisation med väntetid 5, 10, 20, 40 och 60 min. Påfyllningen är redan

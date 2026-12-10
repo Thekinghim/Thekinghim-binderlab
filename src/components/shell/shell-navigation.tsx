@@ -31,8 +31,8 @@ import { cn } from "@/lib/cn";
  *   laddningsrad överst tills den nya sidan är på plats.
  * - Ett nytt val medan ett annat väntar ersätter det (Next kastar det äldre svaret),
  *   så det sista klicket vinner, även när man klickar tillbaka till där man var.
- * - Står samma navigering kvar i NAV_STALL_MS (servern svarar inte, strömmen har stannat)
- *   laddas adressen om helt, i stället för att den tonade sidan står kvar tills man själv
+ * - Står samma navigering på Hem kvar i NAV_STALL_MS (servern svarar inte, strömmen har
+ *   stannat) laddas adressen om helt, i stället för att den tonade sidan står kvar tills man själv
  *   går till en annan sida och tillbaka.
  */
 export type ShellNavigation = {
@@ -52,6 +52,22 @@ const Ctx = createContext<ShellNavigation | null>(null);
  */
 export const NAV_STALL_MS = 15_000;
 
+/**
+ * Sidorna där vakten gäller: bara de där varje gräns har perioden som nyckel (Hem). Där är en
+ * så lång väntan ett stannat svar. På andra sidor (Försäljning, Bokföring med en lång period)
+ * kan en tung rendering legitimt ta så lång tid, och en hel omladdning tar då bort det man
+ * har skrivit eller öppnat utan förvarning.
+ */
+const STALL_RELOAD_PATHS = new Set(["/"]);
+
+export function stallReloads(target: string): boolean {
+  try {
+    return STALL_RELOAD_PATHS.has(new URL(target, "http://x").pathname);
+  } catch {
+    return false;
+  }
+}
+
 export function ShellNavigationProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -68,7 +84,7 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
   // Vakten: en navigering som inte blir klar laddas om helt (samma som att gå därifrån och
   // tillbaka). Ett nytt val startar om tiden; klar navigering stänger av den.
   useEffect(() => {
-    if (!isPending || target === null) return;
+    if (!isPending || target === null || !stallReloads(target)) return;
     const timer = window.setTimeout(() => window.location.assign(target), NAV_STALL_MS);
     return () => window.clearTimeout(timer);
   }, [isPending, target]);

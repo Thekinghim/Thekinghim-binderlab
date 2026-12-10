@@ -46,6 +46,10 @@ function sinceText(iso: string | null, nowMs: number): string {
   return `${formatInt(Math.floor(h / 24))}${NBSP}dagar sedan`;
 }
 
+// "Visa alla" i modulens minne: Hems kort monteras om vid varje periodbyte (PeriodCard), och
+// listan ska inte fällas ihop då (bara vid en omladdning).
+let showAllActions = false;
+
 /**
  * Kräver åtgärd (V2): en lista, störst förlorad vinst per dag först (för påfyllaren efter
  * brådska, utan kronor). Märket säger vad det gäller; knapparna gör det direkt: Fyll på,
@@ -64,7 +68,12 @@ export function ActionsList({
   /** Automater som redan är med i dagens rutt. */
   inRoute: readonly string[];
 }) {
-  const [all, setAll] = useState(false);
+  const [all, setAllState] = useState(() => showAllActions);
+  const setAll = (next: (v: boolean) => boolean) =>
+    setAllState((v) => {
+      showAllActions = next(v);
+      return showAllActions;
+    });
   const [added, setAdded] = useState<ReadonlySet<string>>(new Set());
   const [pending, start] = useTransition();
   const shown = all ? rows : rows.slice(0, MAX_DESKTOP);

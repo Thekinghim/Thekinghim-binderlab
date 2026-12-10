@@ -45,6 +45,19 @@ function reloadAllowed(): boolean {
   }
 }
 
+/**
+ * Nexts egna styrfel (redirect(), notFound(), forbidden() …) är inga kortfel: de ska vidare
+ * till Nexts gränser (omdirigeringen, 404-sidan), inte fångas här som "Kortet kunde inte
+ * laddas" med omförsök. Känns igen på `digest` (samma prefix som Next själv läser).
+ */
+export function isNavigationError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null || !("digest" in error)) return false;
+  const digest = (error as { digest?: unknown }).digest;
+  if (typeof digest !== "string") return false;
+  const prefix = digest.split(";")[0];
+  return prefix === "NEXT_REDIRECT" || prefix === "NEXT_HTTP_ERROR_FALLBACK";
+}
+
 /** Så många tysta omförsök per kort innan raden med Försök igen visas. */
 const AUTO_RETRIES = 2;
 
@@ -91,6 +104,7 @@ class CardBoundary extends Component<BoundaryProps, BoundaryState> {
 
   private afterCommit() {
     if (this.state.error === null || this.state.retrying || this.timer !== null) return;
+    if (isNavigationError(this.state.error)) return;
     if (!this.listening) {
       this.listening = true;
       window.addEventListener("online", this.onBack);
@@ -151,6 +165,8 @@ class CardBoundary extends Component<BoundaryProps, BoundaryState> {
     if (this.state.error === null) {
       return <Suspense fallback={this.props.fallback}>{this.props.children}</Suspense>;
     }
+    // Vidare till Nexts gränser (se isNavigationError).
+    if (isNavigationError(this.state.error)) throw this.state.error;
     if (this.props.quiet) return null;
     if (this.state.retrying) return this.props.fallback;
     return (

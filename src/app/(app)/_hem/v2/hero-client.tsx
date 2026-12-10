@@ -38,6 +38,10 @@ export function HeroIntro({ children, className }: { children: ReactNode; classN
 /* Visa alla nyckeltal (telefon)                                       */
 /* ------------------------------------------------------------------ */
 
+// Öppen eller stängd, i modulens minne: korten på Hem monteras om vid varje periodbyte
+// (PeriodCard), och valet ska inte slå tillbaka då (bara vid en omladdning).
+let kpisOpen = false;
+
 /**
  * Den kompakta raden: på telefon syns de fyra första; knappen visar resten. På dator syns
  * alltid alla och knappen är dold (hem.css).
@@ -61,7 +65,12 @@ export function KpiRow({
    */
   head?: ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpenState] = useState(() => kpisOpen);
+  const setOpen = (next: (v: boolean) => boolean) =>
+    setOpenState((v) => {
+      kpisOpen = next(v);
+      return kpisOpen;
+    });
   return (
     <div role="group" className={cn("v2-card hh-kpis", open && "open")} aria-label={label}>
       {children}

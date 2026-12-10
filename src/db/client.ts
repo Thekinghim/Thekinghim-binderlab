@@ -247,6 +247,19 @@ export function freshServiceDb(): Promise<Db> {
 }
 
 /**
+ * Ny pool för nytt arbete, utan att stänga den gamla. Används från sidornas väg (withRls):
+ * där kan samma process samtidigt köra ett jobb (Awish-synken, importen, avräkningar) på den
+ * gamla poolen, och ett `end()` skulle avbryta jobbets frågor mitt i (bara en del av stegen
+ * sparade) eller avvisa dess nästa fråga. Den gamla poolen får i stället köra klart det den
+ * har: lediga anslutningar stängs efter IDLE_TIMEOUT_S, och en död anslutning faller på
+ * TCP-keepalive. Kostnaden för ett falskt larm (en långsam men levande pool) är bara några
+ * anslutningar till under en stund.
+ */
+function retireServiceDb(): void {
+  globalForDb.__binderlabDb = undefined;
+}
+
+/**
  * Efter så här lång tystnad (ms) kontrolleras den delade anslutningen innan nästa
  * transaktion (withRls). Kortare än IDLE_TIMEOUT_S: en längre tystnad betyder oftast att
  * funktionen legat fryst (Vercel), och då kan anslutningarna vara döda utan att processen
@@ -314,7 +327,8 @@ function dbGuard(): ReturnType<typeof createIdleGuard> {
     check: () =>
       freshDbWith<Db>({
         get: getServiceDb,
-        drop: () => dropServiceDb(),
+        // Inte dropServiceDb: kontrollen körs från en sida, se retireServiceDb.
+        drop: retireServiceDb,
         ping: (db) => db.execute(sql`select 1`),
         timeoutMs: DB_IDLE_PING_TIMEOUT_MS,
       }),
@@ -324,7 +338,8 @@ function dbGuard(): ReturnType<typeof createIdleGuard> {
 
 /**
  * `run` som avbryts med ett fel om den inte har kommit igång (`started()`) inom `ms`:
- * `onStall` körs då (släpper anslutningarna) och felet kastas, så att kortet visar Försök
+ * `onStall` körs då (markerar transaktionen som övergiven och ger nytt arbete en ny pool) och
+ * felet kastas, så att kortet visar Försök
  * igen i stället för att sidan hänger.
  */
 export function startWithin<T>(
@@ -423,15 +438,31 @@ export async function withRls<T>(claims: RlsClaims, fn: (tx: Tx) => Promise<T>):
   await guard.ready();
   guard.begin();
   let started = false;
+  let abandoned = false;
   const run = withConnectionRetry<Db, T>(
     { get: getServiceDb, drop: (db) => dropServiceDb(db, DROP_GRACE_S) },
     (db, enter) =>
       db.transaction(async (tx) => {
         enter();
+        // Gav anroparen upp innan transaktionen kom igång (startWithin) får `fn` aldrig köras
+        // senare: en ändring som användaren fick ett fel för ska inte sparas i efterhand.
+        if (abandoned) throw new Error("Transaktionen avbröts innan den kom igång.");
         await tx.execute(rlsSetup(db.$client, jwt));
+        if (abandoned) throw new Error("Transaktionen avbröts innan den kom igång.");
         started = true;
         return fn(tx);
       }),
   ).finally(() => guard.end());
-  return startWithin(run, () => started, DB_START_TIMEOUT_MS, () => dropServiceDb());
+  // Kom den inte igång: bara den här transaktionen avbryts, och nytt arbete får en ny pool
+  // (retireServiceDb). Den gamla poolen stängs inte, så andra frågor i processen (jobb,
+  // andra förfrågningar) körs klart; en full pool är oftast bara långsam, inte död.
+  return startWithin(
+    run,
+    () => started,
+    DB_START_TIMEOUT_MS,
+    () => {
+      abandoned = true;
+      retireServiceDb();
+    },
+  );
 }
