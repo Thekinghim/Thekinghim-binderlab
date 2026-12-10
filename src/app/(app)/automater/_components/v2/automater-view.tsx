@@ -529,8 +529,13 @@ function Detail({
               />
               <div className="dgl-t">
                 {m.fillBp === null ? (
-                  // Utan fackdata från Awish: en lugn rad i stället för tomma staplar.
-                  <p className="line mute">Fyllnad okänd – Awish har inte skickat facken än.</p>
+                  // Utan kapacitet: en lugn rad i stället för tomma staplar. Vndy vet inte hur
+                  // många pack som får plats; ägaren skriver in det per fack (Lager → Fack i Vndy).
+                  <p className="line mute">
+                    {m.slots.some((s) => s.slotNos !== undefined)
+                      ? "Fyllnad okänd – skriv in hur många som får plats i varje fack (Lager → Fack i Vndy)."
+                      : "Fyllnad okänd – Awish har inte skickat facken än."}
+                  </p>
                 ) : (
                   <>
                     <div className="bigp">
