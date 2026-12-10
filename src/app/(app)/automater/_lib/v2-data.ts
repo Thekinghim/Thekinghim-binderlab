@@ -100,16 +100,18 @@ async function loadSlots(
     };
     for (const r of Array.from(fillRows) as Row[]) {
       const names = Array.isArray(r.names) ? (r.names as string[]) : [];
+      const nos = slotNoFields(r.slot_nos, r.empty_slot_nos);
       push(String(r.machine_id), {
         titleId: String(r.title_id),
         name: String(r.name ?? ""),
-        channels: names,
+        // Awish: kanalnamnen. Vndy: facknumren ("Fack 41, 42").
+        channels: names.length > 0 ? names : (nos.slotNos ?? []).map(String),
         units: Math.max(0, num(r.units) ?? 0),
         capacity: Math.max(0, num(r.capacity) ?? 0) || null,
         slots: Math.max(1, num(r.channels) ?? 1),
         empty: Math.max(0, num(r.empty) ?? 0),
         // Vndy: facknumren (glasfronten ritar titeln i just de facken).
-        ...slotNoFields(r.slot_nos, r.empty_slot_nos),
+        ...nos,
       });
     }
     for (const r of Array.from(levelRows) as Row[]) {
