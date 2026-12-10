@@ -164,7 +164,7 @@ export default async function HemPage({ searchParams }: { searchParams: Promise<
       {/* "Fråga assistenten …" och tre förslag (telefonen: efter Kräver åtgärd, hem.css). */}
       <HemAskRow role={ctx.role} />
 
-      <div className="work">
+      <div className={economy ? "work one" : "work"}>
         <div className="col">
           <SafeSuspense fallback={<SkeletonCard rows={5} className="o-act" />}>
             <Actions canRoute={canRoute} nowIso={ctx.now} />
@@ -196,14 +196,18 @@ export default async function HemPage({ searchParams }: { searchParams: Promise<
             </SafeSuspense>
           ) : null}
         </div>
-        <div className="col">
-          <SafeSuspense fallback={<SkeletonCard rows={5} className="o-rutt" />}>
-            <Route canRoute={canRoute} />
-          </SafeSuspense>
-          <SafeSuspense fallback={<SkeletonCard rows={3} className="o-todo" />}>
-            <Todo />
-          </SafeSuspense>
-        </div>
+        {/* Dagens rutt och Att göra: bara påfyllaren (utan ekonomi). Ägaren använder dem
+            inte och de tog plats (ägarens begäran, dec. 2026); sidorna finns kvar. */}
+        {!economy ? (
+          <div className="col">
+            <SafeSuspense fallback={<SkeletonCard rows={5} className="o-rutt" />}>
+              <Route canRoute={canRoute} />
+            </SafeSuspense>
+            <SafeSuspense fallback={<SkeletonCard rows={3} className="o-todo" />}>
+              <Todo />
+            </SafeSuspense>
+          </div>
+        ) : null}
       </div>
 
       {!economy ? (

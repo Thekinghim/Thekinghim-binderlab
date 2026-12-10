@@ -42,9 +42,9 @@ describe("huvudflikar", () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
-  it("ägaren ser alla sex med alla underflikar", () => {
+  it("ägaren ser alla sex med alla underflikar (Att göra bara för påfyllaren)", () => {
     expect(tree("owner")).toEqual({
-      hem: ["Översikt", "Att göra"],
+      hem: ["Översikt"],
       automater: [
         "Automater",
         "Drift",
@@ -222,11 +222,10 @@ describe("periodraden", () => {
 });
 
 describe("V2-menyn", () => {
-  it("ägaren ser sju poster; mobilen fem (Butiker och Pengar ligger på Mer)", () => {
+  it("ägaren ser sex poster (ingen Rutt); mobilen fyra (Butiker och Pengar ligger på Mer)", () => {
     expect(v2NavForRole("owner").map((i) => [i.id, i.href])).toEqual([
       ["hem", "/"],
       ["automater", "/automater"],
-      ["rutt", "/rutt"],
       ["vart-lager", "/vart-lager"],
       ["butiker", "/butiker"],
       ["pengar", "/pengar"],
@@ -235,7 +234,6 @@ describe("V2-menyn", () => {
     expect(v2MobileNavForRole("owner").map((i) => i.short ?? i.label)).toEqual([
       "Hem",
       "Automater",
-      "Rutt",
       "Lager",
       "Mer",
     ]);

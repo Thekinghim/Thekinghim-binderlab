@@ -11,6 +11,10 @@
   align-items: start;
   margin-top: 14px;
 }
+/* Utan högerkolumn (ägaren: ingen Dagens rutt eller Att göra): en kolumn över hela bredden. */
+.hem2 .work.one {
+  grid-template-columns: minmax(0, 1fr);
+}
 .hem2 .col {
   display: flex;
   flex-direction: column;

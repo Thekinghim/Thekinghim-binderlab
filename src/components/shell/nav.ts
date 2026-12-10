@@ -574,7 +574,8 @@ export const navSections: ReadonlyArray<NavSection> = [
     id: "hem",
     label: "Hem",
     icon: "overview",
-    tabs: [tab("hem", "Översikt"), tab("att-gora", "Att göra")],
+    // Att göra som flik bara för påfyllaren: ägaren använder den inte (dec. 2026).
+    tabs: [tab("hem", "Översikt"), tab("att-gora", "Att göra", undefined, { roles: ["refiller"] })],
   },
   {
     id: "automater",
@@ -785,9 +786,15 @@ export const v2Nav: ReadonlyArray<V2NavItem> = [
 /** En post i V2-menyn som rollen ser, med adress. */
 export type V2NavLink = V2NavItem & { readonly href: string };
 
+/** Rollerna som ser Rutt i menyn och på Hem (påfyllarna). */
+const FIELD_ROLES: ReadonlySet<Role> = new Set<Role>(["refiller"]);
+
 /** V2-menyns poster för rollen (sidomenyn), med adress till första rutten rollen får se. */
 export function v2NavForRole(role: Role): V2NavLink[] {
   return v2Nav.flatMap((item) => {
+    // Rutt är påfyllarens verktyg: ägaren, admin och läsaren använder det inte (ägarens
+    // begäran, dec. 2026). Sidan finns kvar på /rutt.
+    if (item.id === "rutt" && !FIELD_ROLES.has(role)) return [];
     const route = item.routes.map(routeById).find((r) => r.roles.includes(role));
     return route ? [{ ...item, href: route.href }] : [];
   });

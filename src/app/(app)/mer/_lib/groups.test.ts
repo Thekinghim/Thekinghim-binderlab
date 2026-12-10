@@ -18,7 +18,6 @@ describe("moreGroups (Mer)", () => {
   it("ägaren: grupper efter flik, varje sida en gång", () => {
     const groups = moreGroups("owner", new Set([...SHOWN, "installningar", "datakallor"]));
     expect(groups.map((g) => g.title)).toEqual([
-      "Hem",
       "Automater",
       "Vårt lager",
       "Butiker",
@@ -32,7 +31,7 @@ describe("moreGroups (Mer)", () => {
     expect(ids).not.toContain("automater");
     expect(ids).toContain("assistent");
     // Flikens namn, inte bara ruttens.
-    expect(groups[1]?.links.find((l) => l.id === "lager")?.label).toBe("Lager i automaterna");
+    expect(groups[0]?.links.find((l) => l.id === "lager")?.label).toBe("Lager i automaterna");
   });
 
   it("påfyllaren: inga sidor med pengar", () => {

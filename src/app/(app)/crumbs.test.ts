@@ -61,7 +61,7 @@ describe("tillbaka-pilens mål", () => {
   const back = (path: string) => backTargetFor(path, tabs);
 
   it("ingen pil på flikarnas egna sidor", () => {
-    for (const path of ["/", "/automater", "/rutt", "/vart-lager", "/mer", "/mer/"]) {
+    for (const path of ["/", "/automater", "/vart-lager", "/mer", "/mer/"]) {
       expect(back(path)).toBeNull();
     }
   });
@@ -87,6 +87,7 @@ describe("tillbaka-pilens mål", () => {
     expect(back("/lager")?.href).toBe("/automater");
     expect(back("/att-gora")?.href).toBe("/");
     expect(back("/kom-igang")?.href).toBe("/");
-    expect(back("/drift/besok")?.href).toBe("/rutt");
+    // Ägaren har ingen Rutt i menyn: besöksplanen går tillbaka till Drift.
+    expect(back("/drift/besok")?.href).toBe("/drift");
   });
 });
