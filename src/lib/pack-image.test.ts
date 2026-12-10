@@ -82,6 +82,7 @@ const ACTIVE_TITLES: ReadonlyArray<readonly [string, PackKey | null]> = [
   ["Psyduck Art Rare PSA 10 (JP)", "psa-psyduck-10-jp"],
   ["Psyduck Art Rare PSA 9 (JP)", "psa-psyduck-9-jp"],
   ["Random EX-kort", "random-ex"],
+  ["Random IR-kort", "random-ir"],
   ["Roaring Skies", "roaring-skies"],
   ["Scarlet & Violet 151", "scarlet-violet-151"],
   ["Scarlet & Violet 151 (CH)", null],
@@ -150,6 +151,7 @@ const VNDY_PRODUCTS: ReadonlyArray<readonly [string, string]> = [
   ["Psyduck Art Rare PSA 10 (JP)", "Psyduck Art Rare PSA 10 (JP)"],
   ["Psyduck Art Rare PSA 9 (JP)", "Psyduck Art Rare PSA 9 (JP)"],
   ["Random EX-kort", "Random EX-kort"],
+  ["Random IR-kort", "Random IR-kort"],
   ["151 Booster", "Scarlet & Violet 151"],
   ["Shrouded Fable Booster Bundle", "Shrouded Fable Booster Bundle"],
   ["Surging Sparks Booster", "Surging Sparks"],
@@ -209,6 +211,7 @@ describe("packKey: aldrig fel bild", () => {
     ["SV Terastal Grand Gathering (CH)", "terastal-grand-gathering-cn"],
     ["Scarlet & Violet 151 (JP)", "151-jp"],
     ["Random EX-kort", "random-ex"],
+    ["Random IR-kort", "random-ir"],
     ["Lost Origin Booster", "lost-origin"],
     // Skyddsnätet (titlar som inte står i registret).
     ["Prismatic Evolutions Booster", "prismatic-evolutions"],
@@ -392,7 +395,7 @@ describe("PACK_IMAGES och public/packs", () => {
           if (data[(y * width + x) * channels + 3]! < 128) holes++;
         }
       }
-      const container = /box|bundle|tin|psa-|random-ex/.test(key);
+      const container = /box|bundle|tin|psa-|random-ex|random-ir/.test(key);
       expect(holes / total).toBeLessThan(container ? 0.02 : 0.01);
     },
   );

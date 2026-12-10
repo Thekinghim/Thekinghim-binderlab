@@ -16,7 +16,7 @@
  *      ("Titeln X saknar bild", titlesWithoutImage).
  *
  * Bilderna är riktiga produktbilder (officiella bilder eller butikernas produktfoton), aldrig
- * egna renderingar; undantaget är våra egna produkter (Mystery Pack, Random EX-kort,
+ * egna renderingar; undantaget är våra egna produkter (Mystery Pack, Random EX-kort, Random IR-kort,
  * PSA-slabbarna med riktiga etiketter), vars bilder är de officiella. De är 240 px höga (2×
  * största visade storlek, xl 120 px), beskurna till varan och med genomskinlig bakgrund där
  * källan hade en. Lådor och tillbehör är bredare än ett pack (högst ungefär kvadratiska).
@@ -82,6 +82,7 @@ export const PACK_IMAGES = {
   "psa-psyduck-10-jp": [147, 240],
   "psa-psyduck-9-jp": [147, 240],
   "random-ex": [233, 240],
+  "random-ir": [235, 240],
   "roaring-skies": [132, 240],
   "scarlet-violet-151-bundle": [179, 240],
   "scarlet-violet-151": [131, 240],
@@ -179,6 +180,7 @@ const TITLE_KEYS: Readonly<Record<string, PackKey>> = {
   "psyduck art rare psa 10 (jp)": "psa-psyduck-10-jp",
   "psyduck art rare psa 9 (jp)": "psa-psyduck-9-jp",
   "random ex-kort": "random-ex",
+  "random ir-kort": "random-ir",
   "roaring skies": "roaring-skies",
   "scarlet & violet 151": "scarlet-violet-151",
   "scarlet & violet 151 (jp)": "151-jp",
@@ -458,6 +460,8 @@ export function packKey(title: string | null | undefined): PackKey | null {
   }
   if (/\brandom\s*ex\b|slumpat\s*ex/.test(t))
     return /^random\s*ex(-kort)?$/.test(t) ? "random-ex" : null;
+  if (/\brandom\s*ir\b|slumpat\s*ir/.test(t))
+    return /^random\s*ir(-kort)?$/.test(t) ? "random-ir" : null;
 
   const kinds = containerKinds(t);
   // Behållare i behållare ("Booster Box Case", "Bundle Display"): bara den exakta varan.
