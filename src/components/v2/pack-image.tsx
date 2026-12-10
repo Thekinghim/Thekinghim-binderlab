@@ -17,6 +17,13 @@ export type PackSize = keyof typeof HEIGHT;
 const PLACEHOLDER_ASPECT = 131 / 240;
 
 /**
+ * Bredaste rutan (bredd ÷ höjd) en bild får ta. Lådor, bundles och tillbehör är bredare än
+ * ett pack (upp till ungefär kvadratiska); de ritas mindre i en ruta med samma höjd
+ * (object-fit: contain), så att rutnät och listor inte trycks isär.
+ */
+export const MAX_FRAME_ASPECT = 0.8;
+
+/**
  * Packbilden för en titel (public/packs, via packKey). Dekor: titeln står alltid bredvid, så
  * bilden har tom alt-text. Ingen bild för titeln = en neutral platta i samma format med två
  * bokstäver (namnet som tooltip), eller inget alls med `placeholder={false}`.
@@ -51,7 +58,7 @@ export function PackImage({
     );
   }
   const [w, h] = PACK_IMAGES[key];
-  const width = Math.round((w / h) * height);
+  const width = Math.round(Math.min(w / h, MAX_FRAME_ASPECT) * height);
   return (
     <Image
       src={`/packs/${key}.webp`}

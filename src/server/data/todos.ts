@@ -27,6 +27,7 @@ import { loadMissingSalesTodayFor } from "@/server/awish/stock-gap-notice";
 import { readyPackageFor } from "@/server/bokforing/stored";
 import { loadNewMachinesFor } from "@/server/machines/new-machines";
 import { loadVndyUnmatchedFor } from "@/server/vndy/unmatched-notice";
+import { loadTitlesWithoutImageFor } from "@/server/titles/missing-image";
 import { readinessTodo, type ReadinessTodo } from "@/server/onboarding/machine-ready";
 import { lostSalesSummaryFor } from "@/server/purchasing/lost-sales-summary";
 import type { LostSalesSummary } from "@/server/purchasing/types";
@@ -161,15 +162,20 @@ export async function loadTodoExtrasFor(viewer: Viewer): Promise<{
   missingSales: number;
   /** Vndy-varor utan titel i facken i kopplade automater (bara ägare och admin, annars 0). */
   vndyUnmatched: number;
+  /** Aktiva titlar utan packbild (bara ägare och admin, annars tom). */
+  titlesWithoutImage: string[];
 }> {
-  const [ready, found, awishExpiry, startklar, missing, vndyUnmatched] = await Promise.all([
-    readyPackageFor(viewer).catch(degradedNull),
-    loadNewMachinesFor(viewer).catch(degradedNull),
-    loadAwishExpiryFor(viewer).catch(degradedNull),
-    loadStartklarFor(viewer),
-    loadMissingSalesTodayFor(viewer).catch(degradedNull),
-    loadVndyUnmatchedFor(viewer).catch(degradedNull),
-  ]);
+  const [ready, found, awishExpiry, startklar, missing, vndyUnmatched, noImage] = await Promise.all(
+    [
+      readyPackageFor(viewer).catch(degradedNull),
+      loadNewMachinesFor(viewer).catch(degradedNull),
+      loadAwishExpiryFor(viewer).catch(degradedNull),
+      loadStartklarFor(viewer),
+      loadMissingSalesTodayFor(viewer).catch(degradedNull),
+      loadVndyUnmatchedFor(viewer).catch(degradedNull),
+      loadTitlesWithoutImageFor(viewer).catch(degradedNull),
+    ],
+  );
   return {
     bokforingMonth: ready?.month ?? null,
     newMachines: found?.machines.length ?? 0,
@@ -177,6 +183,7 @@ export async function loadTodoExtrasFor(viewer: Viewer): Promise<{
     startklar,
     missingSales: missing ?? 0,
     vndyUnmatched: vndyUnmatched ?? 0,
+    titlesWithoutImage: noImage ?? [],
   };
 }
 
@@ -221,7 +228,8 @@ export async function loadTodoCount(): Promise<number> {
       (extras.awishExpiry ? 1 : 0) +
       (extras.startklar ? 1 : 0) +
       (extras.missingSales > 0 ? 1 : 0) +
-      (extras.vndyUnmatched > 0 ? 1 : 0)
+      (extras.vndyUnmatched > 0 ? 1 : 0) +
+      (extras.titlesWithoutImage.length > 0 ? 1 : 0)
     );
   });
 }
@@ -250,7 +258,8 @@ export async function loadTodoCountFor(viewer: Viewer, now: Date = new Date()): 
     (extras.awishExpiry ? 1 : 0) +
     (extras.startklar ? 1 : 0) +
     (extras.missingSales > 0 ? 1 : 0) +
-    (extras.vndyUnmatched > 0 ? 1 : 0)
+    (extras.vndyUnmatched > 0 ? 1 : 0) +
+    (extras.titlesWithoutImage.length > 0 ? 1 : 0)
   );
 }
 

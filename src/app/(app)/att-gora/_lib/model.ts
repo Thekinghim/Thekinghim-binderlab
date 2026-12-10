@@ -226,6 +226,11 @@ export function extraTodos(input: {
    * facken räknas inte i saldot och köpen får ingen titel förrän titeln valts.
    */
   readonly vndyUnmatched?: number;
+  /**
+   * Aktiva titlar utan packbild (src/server/titles/missing-image.ts): plattan med initialer
+   * visas i stället för bilden tills en riktig produktbild finns.
+   */
+  readonly titlesWithoutImage?: readonly string[];
 }): ExtraTodo[] {
   const out: ExtraTodo[] = [];
   if (input.awishExpiry) {
@@ -254,6 +259,10 @@ export function extraTodos(input: {
       level: "soon",
     });
   }
+  const noImage = input.titlesWithoutImage ?? [];
+  if (noImage.length > 0) {
+    out.push({ key: "title-images", title: titlesWithoutImageText(noImage), level: "later" });
+  }
   if (input.newMachines > 0) {
     out.push({
       key: "new-machines",
@@ -275,6 +284,24 @@ export function extraTodos(input: {
     });
   }
   return out;
+}
+
+/** Högst så många titlar nämns vid namn i raden "… saknar bild". */
+const NO_IMAGE_NAMED = 3;
+
+/**
+ * "Titeln Palworld saknar bild", "3 titlar saknar bild: A, B och C" eller med fler än tre
+ * "8 titlar saknar bild: A, B, C och 5 till".
+ */
+export function titlesWithoutImageText(names: readonly string[]): string {
+  if (names.length === 1) return `Titeln ${names[0]} saknar bild`;
+  const named = names.slice(0, NO_IMAGE_NAMED);
+  const rest = names.length - named.length;
+  const list =
+    rest > 0
+      ? `${named.join(", ")} och ${rest} till`
+      : `${named.slice(0, -1).join(", ")} och ${named[named.length - 1]}`;
+  return `${plural(names.length, "titel", "titlar")} saknar bild: ${list}`;
 }
 
 /** Det sidan behöver veta om stamdata och lager. */

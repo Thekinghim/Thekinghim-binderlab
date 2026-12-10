@@ -16,6 +16,8 @@ const EXTRA_HREF: Record<string, string> = {
   "stock-gap": "/datakallor#nayax",
   // Vndy-varor utan titel: välj titeln under Datakällor → Vndy (Varor och titlar).
   "vndy-products": "/datakallor#vndy-varor",
+  // Titlar utan packbild: raden står på Att göra.
+  "title-images": "/att-gora",
 };
 
 /** Raderna utanför reglerna som Hem visar dem, med samma texter som Att göra. */
@@ -29,6 +31,8 @@ export function homeExtraTodos(input: {
   missingSales?: number;
   /** Varor utan titel i facken i kopplade Vndy-automater. */
   vndyUnmatched?: number;
+  /** Aktiva titlar utan packbild. */
+  titlesWithoutImage?: readonly string[];
 }): HomeExtraTodo[] {
   return extraTodos({
     bokforingMonth: input.bokforingMonth ? monthText(input.bokforingMonth) : null,
@@ -37,6 +41,7 @@ export function homeExtraTodos(input: {
     startklar: input.startklar ?? null,
     missingSales: input.missingSales ?? 0,
     vndyUnmatched: input.vndyUnmatched ?? 0,
+    titlesWithoutImage: input.titlesWithoutImage ?? [],
   }).map((e) => ({
     ...e,
     href:

@@ -3170,6 +3170,8 @@
   .v2-pod-i > .v2-pk {
     height: var(--h) !important;
     width: auto !important;
+    /* Lådor och tillbehör är bredare än ett pack: samma ruta som PackImage (MAX_FRAME_ASPECT). */
+    max-width: calc(var(--h) * 0.8);
     transform: translate(var(--x), var(--y)) rotate(var(--r));
     filter: drop-shadow(0 1px 1px rgb(26 26 26 / 0.16)) drop-shadow(0 8px 12px rgb(26 26 26 / 0.16));
   }
@@ -3287,6 +3289,8 @@
   .v2-fan-i > .v2-pk {
     height: var(--fh) !important;
     width: auto !important;
+    /* Lådor och tillbehör är bredare än ett pack: samma ruta som PackImage (MAX_FRAME_ASPECT). */
+    max-width: calc(var(--fh) * 0.8);
     filter: brightness(var(--dim)) drop-shadow(0 2px 2px rgb(26 26 26 / 0.16))
       drop-shadow(0 8px 12px rgb(26 26 26 / 0.16));
   }

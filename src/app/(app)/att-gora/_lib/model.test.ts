@@ -23,6 +23,7 @@ import {
   unpricedOf,
   visitFacts,
   type ModelInput,
+  titlesWithoutImageText,
 } from "./model";
 
 const M1 = "11111111-1111-4111-8111-111111111111";
@@ -479,6 +480,32 @@ describe("buildPage", () => {
       extraTodos({ bokforingMonth: null, newMachines: 0, vndyUnmatched: 1 }).map((e) => e.title),
     ).toEqual(["Välj titel för en vara i en Vndy-automat"]);
     expect(extraTodos({ bokforingMonth: null, newMachines: 0, vndyUnmatched: 0 })).toEqual([]);
+  });
+
+  it("aktiva titlar utan packbild blir en rad (efter Vndy-varorna, Senare)", () => {
+    expect(
+      extraTodos({
+        bokforingMonth: null,
+        newMachines: 0,
+        vndyUnmatched: 2,
+        titlesWithoutImage: ["Palworld"],
+      }).map((e) => [e.key, e.title, e.level]),
+    ).toEqual([
+      ["vndy-products", "Välj titel för 2\u00a0varor i Vndy-automaterna", "soon"],
+      ["title-images", "Titeln Palworld saknar bild", "later"],
+    ]);
+    expect(extraTodos({ bokforingMonth: null, newMachines: 0, titlesWithoutImage: [] })).toEqual(
+      [],
+    );
+  });
+
+  it("titlesWithoutImageText nämner högst tre titlar", () => {
+    expect(titlesWithoutImageText(["A"])).toBe("Titeln A saknar bild");
+    expect(titlesWithoutImageText(["A", "B"])).toBe("2\u00a0titlar saknar bild: A och B");
+    expect(titlesWithoutImageText(["A", "B", "C"])).toBe("3\u00a0titlar saknar bild: A, B och C");
+    expect(titlesWithoutImageText(["A", "B", "C", "D", "E"])).toBe(
+      "5\u00a0titlar saknar bild: A, B, C och 2 till",
+    );
   });
 
   it("utan extra rader blir inget kvar", () => {

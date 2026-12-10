@@ -511,3 +511,37 @@ Vägval och det som är kvar:
   på dagen är som förut. (2) Påminnelsen om omstart kom inte när antalen gick fram först vid "Försök igen" (eller i
   bakgrunden), eller bara till en del av facken. Beskedet från Awish säger nu vilka automater som fick nya antal
   (`updatedMachineIds`).
+
+## 10 dec. – Packbilder för alla titlar
+
+- **Regel:** bilderna är alltid riktiga produktbilder (officiella bilder eller butikernas produktfoton), aldrig egna
+  renderingar eller AI-bilder. Undantaget är våra egna produkter (Mystery Pack, Mystery pack premium, Random
+  EX-kort och PSA-slabbarna med riktiga etiketter), vars bilder är de officiella.
+- **38 nya bilder i `public/packs`** (240 px höga, beskurna till varan, genomskinlig bakgrund där källan hade en):
+  Booster Bundles (151, 30th Celebration, Ascended Heroes, Destined Rivals, Prismatic Evolutions, Shrouded Fable),
+  151 Mini Tin, lådorna för 151C (Gathering, Hope, Journey, Surprise), Gem pack vol 1 och 3–7 och Mega Dream ex
+  (JP), packen 151C Journey, Gem pack vol 2 och 3, Lost Origin, Evolutions, Evolving Skies, Roaring Skies, Shrouded
+  Fable, Paldean Fates, Pitch Black, 151 (JP) och Terastal Grand Gathering (förenklad kinesiska), fyra PSA-slabbar
+  (Piplup och Psyduck, 9 och 10), Random EX-kort och tillbehören från TCG Picks (sleeves, toploaders, slab guard).
+  Källorna är Vndys produktbilder (samma som i automaten) och, för pack som saknades där, butikernas produktfoton;
+  två bilder beskars så att butikens vattenstämpel inte kom med.
+- **`src/lib/pack-image.ts` gissar aldrig.** Först ett register över alla aktiva titlars namn (normaliserade:
+  gemener, utan accenter), sedan regler som känner till slaget av vara: en titel med bundle/box/display/tin/ETB
+  får bara lådans egen bild, aldrig packbilden; PSA-slabbar och tillbehör bara sin egen; Gem pack vol N och 151C
+  Journey/Surprise/Gathering/Hope måste stämma exakt; och språket måste stämma (en kinesisk eller japansk titel får
+  aldrig den engelska bilden). Annars plattan med initialer. Rättade fel: 151C Journey fick Surprise-bilden, Gem
+  pack vol 2 och 3 fick vol 7, alla bundles, lådor och tin fick packbilden, Scarlet & Violet 151 (JP och CH) fick
+  den engelska och Terastal Grand Gathering (CH) den japanska Terastal Festival.
+- **Bredare bilder** (lådor, bundles och tillbehör, högst ungefär kvadratiska) ritas i PackImage i en ruta som är
+  högst 0,8 × höjden (`MAX_FRAME_ASPECT`, object-fit: contain), så att listor och rutnät inte trycks isär; samma
+  gräns i solfjädern och prispallen (`v2.css`). Automatbilden och portalens prispall passade redan bilden i rutan.
+- **"Titeln X saknar bild" i Att göra** (ägare och admin, nivå Senare; samma rad i menyns räknare och på Hem):
+  aktiva titlar (inte arkiverade eller sammanslagna, inte platshållarna "goods" och "test") utan bild
+  (`src/server/titles/missing-image.ts`, `titlesWithoutImage`).
+- **Kvar utan bild (9), ägaren behöver svara:** Mystery pack PLUS (egen produkt: den officiella bilden, eller är
+  PLUS samma som premium?), Palworld (vilken produkt?), Scarlet & Violet 151 (CH) (en av 151C-varianterna eller
+  traditionell kinesiska?) och sex kinesiska tedrycker (LINLEE, 丘大叔柠檬茶, 喜茶, 淡马茶坊, 花古香, 蜜雪冰城), som
+  troligen är Awish-maskinens demovaror och bör arkiveras i stället för att få en bild.
+- **Tester:** `src/lib/pack-image.test.ts` har alla 77 aktiva titlar med exakt nyckel, de tidigare felen, lådor och
+  fel språk som ska ge plattan, att varje nyckel har en fil (och tvärtom) och att måtten stämmer med filen.
+  `model.test.ts` (Att göra) prövar raden och texten.
