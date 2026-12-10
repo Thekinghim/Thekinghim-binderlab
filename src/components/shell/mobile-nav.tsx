@@ -218,6 +218,8 @@ export function MobileNav(props: ShellNavProps) {
                         <Link
                           href={withQuery(subTabHref(t), query)}
                           prefetch={false}
+                          // Som flikarna: hämtar i förväg när fingret landar.
+                          onTouchStart={() => router.prefetch(withQuery(subTabHref(t), query))}
                           onClick={() => setOpen(false)}
                           aria-current={active ? "page" : undefined}
                           className={cn(

@@ -152,7 +152,9 @@ export interface HemToday {
 export const loadHemToday = cache(async (): Promise<HemToday> =>
   // Beror inte på vald period: sparad mellan förfrågningar (core/cachedViewState), så att
   // ett periodbyte inte räknar om Kräver åtgärd, Dagens rutt och Att göra.
-  cachedViewState("hem-today", loadHemTodayNow),
+  cachedViewState("hem-today", loadHemTodayNow, {
+    parts: [loadFleetState, loadDayRoute, loadRankedTodoState, loadTodoExtras],
+  }),
 );
 
 async function loadHemTodayNow(): Promise<HemToday> {

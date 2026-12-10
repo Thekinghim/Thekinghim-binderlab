@@ -30,7 +30,7 @@ export interface OpsCard {
 
 /** Driftstatus. Beror inte på vald period: sparad mellan förfrågningar (cachedViewState). */
 export async function loadOps(): Promise<OpsCard> {
-  return cachedViewState("hem-ops", opsNow);
+  return cachedViewState("hem-ops", opsNow, { parts: [loadFleetState] });
 }
 
 async function opsNow(): Promise<OpsCard> {

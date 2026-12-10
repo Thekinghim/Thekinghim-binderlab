@@ -246,6 +246,107 @@ export function freshServiceDb(): Promise<Db> {
   });
 }
 
+/**
+ * Efter så här lång tystnad (ms) kontrolleras den delade anslutningen innan nästa
+ * transaktion (withRls). Kortare än IDLE_TIMEOUT_S: en längre tystnad betyder oftast att
+ * funktionen legat fryst (Vercel), och då kan anslutningarna vara döda utan att processen
+ * vet det. Förut hängde då nästa sida (t.ex. ett periodbyte på Hem) tills funktionen dödades.
+ */
+export const DB_IDLE_CHECK_MS = 10_000;
+/** Så länge kontrollen efter en tystnad får ta (sidorna väntar på den). */
+export const DB_IDLE_PING_TIMEOUT_MS = 2_500;
+/**
+ * Så länge en transaktion får vänta på att komma igång (en ledig anslutning, begin och
+ * RLS-satsen) innan den avbryts med ett fel i stället för att hänga. Själva frågorna har
+ * ingen gräns här (importer och jobb kan ta tid).
+ */
+export const DB_START_TIMEOUT_MS = 15_000;
+
+export interface IdleGuardDeps {
+  readonly now: () => number;
+  readonly idleMs: number;
+  /** Kontrollen (kastar när databasen inte svarar). */
+  readonly check: () => Promise<unknown>;
+}
+
+/**
+ * Kontroll efter tystnad: `ready()` kör `check` (en i taget, delad mellan samtidiga anrop)
+ * när det gått längre än `idleMs` sedan någon transaktion började eller slutade, annars
+ * ingenting. Första gången (nystartad process, nya anslutningar) kontrolleras inget.
+ *
+ * En transaktion som har hängt sig (startad före frysningen) räknas inte som liv: det är
+ * just då kontrollen behövs. Kontrollen går via poolen, där en lång import bara håller en
+ * av anslutningarna.
+ */
+export function createIdleGuard(deps: IdleGuardDeps) {
+  let last: number | null = null;
+  let running: Promise<void> | null = null;
+  const touch = () => {
+    last = deps.now();
+  };
+  return {
+    begin: touch,
+    end: touch,
+    ready(): Promise<void> {
+      if (running) return running;
+      if (last === null || deps.now() - last <= deps.idleMs) return Promise.resolve();
+      running = deps
+        .check()
+        .then(() => {
+          last = deps.now();
+        })
+        .finally(() => {
+          running = null;
+        });
+      return running;
+    },
+  };
+}
+
+const globalForGuard = globalThis as typeof globalThis & {
+  __binderlabDbGuard?: ReturnType<typeof createIdleGuard>;
+};
+
+function dbGuard(): ReturnType<typeof createIdleGuard> {
+  globalForGuard.__binderlabDbGuard ??= createIdleGuard({
+    now: Date.now,
+    idleMs: DB_IDLE_CHECK_MS,
+    check: () =>
+      freshDbWith<Db>({
+        get: getServiceDb,
+        drop: () => dropServiceDb(),
+        ping: (db) => db.execute(sql`select 1`),
+        timeoutMs: DB_IDLE_PING_TIMEOUT_MS,
+      }),
+  });
+  return globalForGuard.__binderlabDbGuard;
+}
+
+/**
+ * `run` som avbryts med ett fel om den inte har kommit igång (`started()`) inom `ms`:
+ * `onStall` körs då (släpper anslutningarna) och felet kastas, så att kortet visar Försök
+ * igen i stället för att sidan hänger.
+ */
+export function startWithin<T>(
+  run: Promise<T>,
+  started: () => boolean,
+  ms: number,
+  onStall: () => void,
+): Promise<T> {
+  run.catch(() => {});
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stalled = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      if (started()) return;
+      onStall();
+      reject(new Error("Databasen svarar inte (transaktionen kom inte igång)."));
+    }, ms);
+    (timer as { unref?: () => void }).unref?.();
+  });
+  stalled.catch(() => {});
+  return Promise.race([run, stalled]).finally(() => clearTimeout(timer));
+}
+
 /** Stänger den delade anslutningen (för skript och tester). */
 export async function closeServiceDb(): Promise<void> {
   const cached = globalForDb.__binderlabDb;
@@ -317,13 +418,20 @@ export async function withRls<T>(claims: RlsClaims, fn: (tx: Tx) => Promise<T>):
     role: "authenticated",
     aud: "authenticated",
   });
-  return withConnectionRetry<Db, T>(
+  // Efter en tystnad (fryst funktion): kontrollera anslutningen först (en rundresa).
+  const guard = dbGuard();
+  await guard.ready();
+  guard.begin();
+  let started = false;
+  const run = withConnectionRetry<Db, T>(
     { get: getServiceDb, drop: (db) => dropServiceDb(db, DROP_GRACE_S) },
     (db, enter) =>
       db.transaction(async (tx) => {
         enter();
         await tx.execute(rlsSetup(db.$client, jwt));
+        started = true;
         return fn(tx);
       }),
-  );
+  ).finally(() => guard.end());
+  return startWithin(run, () => started, DB_START_TIMEOUT_MS, () => dropServiceDb());
 }

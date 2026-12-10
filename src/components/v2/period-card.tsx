@@ -1,13 +1,17 @@
 "use client";
 
 /**
- * Ett kort som visar vald period (Hem): en egen Suspense-gräns med perioden som nyckel.
+ * Ett kort på en sida med periodval (Hem): en egen Suspense-gräns med perioden som nyckel.
  *
- * Ett periodbyte ändrar bara sökparametrarna, så Next återanvänder sidans Suspense-gränser,
- * och React håller då kvar den gamla sidan tills det långsammaste kortet är klart (en
- * gräns som redan visar innehåll döljs aldrig i en transition). Med perioden som nyckel blir
- * gränsen ny vid bytet: kortet visar direkt sin laddningsruta, och övriga kort (och
- * periodens hjältekort först av allt) kommer var för sig när de är klara.
+ * Ett periodbyte ändrar bara sökparametrarna, så Next återanvänder sidans Suspense-gränser
+ * och renderar om hela sidan, och React håller då kvar den gamla sidan tills det
+ * långsammaste kortet är klart (en gräns som redan visar innehåll döljs aldrig i en
+ * transition). Med perioden som nyckel blir gränsen ny vid bytet: kortet visar direkt sin
+ * laddningsruta och kommer för sig när det är klart.
+ *
+ * Det gäller VARJE gräns på sidan, också kort som inte beror på perioden: en enda gräns utan
+ * nyckel räcker för att hela bytet väntar på just det kortet. Sidor med periodval använder
+ * därför PeriodCard för alla sina kort (inte SafeSuspense).
  *
  * Laddningsrutan får det gamla kortets höjd (mätt när bytet börjar, medan det gamla kortet
  * ännu syns), så att sidan inte hoppar. De två dolda markörerna kring kortet tar ingen plats

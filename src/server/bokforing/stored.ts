@@ -88,6 +88,7 @@ export function systemPackageStore(env: Env = process.env): FileStore {
   if (accountingConfig().contractFileStore === "local") {
     return new LocalFileStore(
       path.resolve(
+        /*turbopackIgnore: true*/
         env.BOOKKEEPING_FILE_DIR?.trim() || path.join(process.cwd(), ".data", "bookkeeping"),
       ),
     );
@@ -98,7 +99,10 @@ export function systemPackageStore(env: Env = process.env): FileStore {
 export function systemReceiptStore(env: Env = process.env): FileStore {
   if (accountingConfig().contractFileStore === "local") {
     return new LocalFileStore(
-      path.resolve(env.RECEIPT_FILE_DIR?.trim() || path.join(process.cwd(), ".data", "receipts")),
+      path.resolve(
+        /*turbopackIgnore: true*/ env.RECEIPT_FILE_DIR?.trim() ||
+          path.join(process.cwd(), ".data", "receipts"),
+      ),
     );
   }
   return systemBucket("receipts", env);

@@ -141,10 +141,14 @@ const loadDayRouteInputs = cache(async (): Promise<Omit<DayRouteInput, "fleet">>
  */
 export const loadDayRoute = cache(async (): Promise<DayRoute> =>
   // Beror inte på vald period: sparad mellan förfrågningar (core/cachedViewState).
-  cachedViewState("day-route", async () => {
-    const [inputs, fleet] = await Promise.all([loadDayRouteInputs(), loadFleetState()]);
-    return buildDayRoute({ ...inputs, fleet });
-  }),
+  cachedViewState(
+    "day-route",
+    async () => {
+      const [inputs, fleet] = await Promise.all([loadDayRouteInputs(), loadFleetState()]);
+      return buildDayRoute({ ...inputs, fleet });
+    },
+    { parts: [loadFleetState] },
+  ),
 );
 
 /**

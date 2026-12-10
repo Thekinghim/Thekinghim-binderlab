@@ -27,9 +27,18 @@ import {
   markViewStateDegraded,
   type AppContext,
 } from "@/server/data/core";
-import { hemKey, loadHemCore, loadHemProfit } from "@/server/data/v2/analytics/hem-base";
+import {
+  hemKey,
+  loadHemCore,
+  loadHemProfit,
+  loadHemStock,
+} from "@/server/data/v2/analytics/hem-base";
 import { loadMoneyGoal } from "@/server/data/v2/analytics/goal";
-import { loadKpiBand, type KpiBandTile } from "@/server/data/v2/analytics/kpi-band";
+import {
+  loadHemStockValue,
+  loadKpiBand,
+  type KpiBandTile,
+} from "@/server/data/v2/analytics/kpi-band";
 import { isDemoFor } from "@/server/demo/guard";
 
 import { loadTopCard } from "./cards-data";
@@ -124,8 +133,12 @@ export async function loadHemHero(sp: SearchParamsInput): Promise<HemHeroData | 
   if (!ctx.canSeeEconomy) return null;
   // Sparat mellan förfrågningar per period och filter (cachedViewState; ändringar och
   // Awish-synken rensar det): tillbaka till en period man nyss såg visar vinsten direkt.
-  return cachedViewState(`hem-hero:${p.period.start}:${p.period.end}:${hemKey(sp)}`, () =>
-    heroNow(sp, ctx),
+  // Målet och lagervärdet är egna sparade lägen: startas utanför hjältekortets (parts), annars
+  // sparas de aldrig och räknas om vid varje nytt hjältekort.
+  return cachedViewState(
+    `hem-hero:${p.period.start}:${p.period.end}:${hemKey(sp)}`,
+    () => heroNow(sp, ctx),
+    { parts: [loadMoneyGoal, loadHemStockValue, loadHemStock] },
   );
 }
 

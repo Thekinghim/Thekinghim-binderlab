@@ -10,9 +10,11 @@
  *   rangordnade listan, samma punkter);
  * - försäljningen bakom prisrådens förlust per dag (bara antalet prisråd med förlust räknas).
  *
- * Allt annat är samma laddare som Hem och Rutt, memoiserade per förfrågan (React cache), så
- * på Hem och Rutt läses databasen en gång för både sidan och räknaren. Inget sparas mellan
- * förfrågningar. test/db/hem-menyraknare.test.ts jämför talen med hela Hem och Rutt.
+ * Allt annat är samma laddare som Hem och Rutt, memoiserade per förfrågan (React cache).
+ * Talen sparas dessutom mellan förfrågningar (cachedViewState, samma tagg som Hem: varje
+ * ändring i appen och nya order rensar dem): förut kostade räknarna runt 20 transaktioner
+ * vid varje sidladdning, också på sidor som inte har med dem att göra.
+ * test/db/hem-menyraknare.test.ts jämför talen med hela Hem och Rutt.
  */
 
 import "server-only";
@@ -20,15 +22,19 @@ import "server-only";
 import { cache } from "@/server/request-cache";
 
 import { hemActions, hemTodos } from "@/analytics/home-v2";
-import { loadContext, loadMasterData } from "@/server/data/core";
-import { loadVisibleTodoState } from "@/server/data/todos";
+import { cachedViewState, loadContext, loadMasterData } from "@/server/data/core";
+import { loadTodoExtras, loadVisibleTodoState } from "@/server/data/todos";
 import { loadFleetStatus } from "@/server/data/v2/fleet";
 import { loadDayRouteStatus } from "@/server/data/v2/route";
 
 import { loadHemExtras, loadLossAdviceCount } from "./today-data";
 
 /** Räknaren vid Hem: Kräver åtgärd + Att göra, som hela Hem räknar dem (loadHemCount). */
-export const loadHemMenuCount = cache(async (): Promise<number> => {
+export const loadHemMenuCount = cache(async (): Promise<number> =>
+  cachedViewState("menu-hem-count", hemMenuCountNow, { parts: [loadTodoExtras] }),
+);
+
+async function hemMenuCountNow(): Promise<number> {
   const ctx = await loadContext();
   const economy = ctx.canSeeEconomy;
   const [fleet, route, lossPrices, todoState, extras, master] = await Promise.all([
@@ -52,10 +58,12 @@ export const loadHemMenuCount = cache(async (): Promise<number> => {
     economy,
   });
   return actions.total + (economy ? lossPrices : 0) + todos.total;
-});
+}
 
 /** Räknaren vid Rutt: dagens stopp som inte är klara (samma stopp som loadDayRoute). */
-export const loadRouteMenuCount = cache(async (): Promise<number> => {
-  const route = await loadDayRouteStatus();
-  return route.stops.filter((s) => !s.done).length;
-});
+export const loadRouteMenuCount = cache(async (): Promise<number> =>
+  cachedViewState("menu-route-count", async () => {
+    const route = await loadDayRouteStatus();
+    return route.stops.filter((s) => !s.done).length;
+  }),
+);

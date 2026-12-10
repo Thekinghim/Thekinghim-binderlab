@@ -131,7 +131,8 @@ describe("stamdata", () => {
     expect(g!.hits[0]).toMatchObject({
       label: "BL-001 Centrum",
       meta: ["Mobilia"],
-      href: `/automater/${M1}`,
+      // Kodens adress direkt (förut id:t, som sidan sedan styrde om till koden).
+      href: "/automater/bl-001",
     });
     expect(machineLabel({ code: "BL-003", name: "BL-003 Kiosken" })).toBe("BL-003 Kiosken");
   });

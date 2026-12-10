@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Suspense, type CSSProperties, type ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 
 import {
   isSingleDay,
@@ -8,6 +8,8 @@ import {
   withPeriodHref,
 } from "@/components/shell/period-state";
 import { DaySalesCard } from "@/components/v2/day-sales";
+import { PeriodCard } from "@/components/v2/period-card";
+import { periodCardKey } from "@/components/v2/period-card-key";
 import { SkeletonCard } from "@/components/v2/skeleton";
 import { V2Page, headerDate } from "@/components/v2/shell/page";
 import { DataStatus } from "@/app/(app)/_vakt/data-age-line";
@@ -32,11 +34,28 @@ export const metadata: Metadata = { title: "Pengar" };
 
 type SearchParams = Record<string, string | string[] | undefined>;
 
-/** Ett kort som strömmar för sig, med sin plats i ordningen på smal skärm (`o`). */
-function Slot({ o, rows = 3, children }: { o: number; rows?: number; children: ReactNode }) {
+/**
+ * Ett kort som strömmar för sig, med sin plats i ordningen på smal skärm (`o`). Gränsen har
+ * vald period och filter som nyckel (PeriodCard): vid ett periodbyte visar varje kort direkt
+ * sin laddningsruta, i stället för att hela sidan står kvar på den gamla perioden tills det
+ * långsammaste kortet är klart.
+ */
+function Slot({
+  o,
+  rows = 3,
+  pk,
+  children,
+}: {
+  o: number;
+  rows?: number;
+  pk: string;
+  children: ReactNode;
+}) {
   return (
     <div data-o="" style={{ "--o": o } as CSSProperties} className="min-w-0">
-      <Suspense fallback={<SkeletonCard rows={rows} />}>{children}</Suspense>
+      <PeriodCard periodKey={pk} fallback={<SkeletonCard rows={rows} />}>
+        {children}
+      </PeriodCard>
     </div>
   );
 }
@@ -55,6 +74,7 @@ export default async function MoneyPage({ searchParams }: { searchParams: Promis
   const days = periodDaysText(p.resolved, p.days);
   // "Vad sålde vi i går": en enskild dag får listan per titel och automat under resultatet.
   const singleDay = isSingleDay(p.resolved);
+  const pk = periodCardKey(p, sp);
   return (
     <V2Page
       title="Pengar"
@@ -64,41 +84,41 @@ export default async function MoneyPage({ searchParams }: { searchParams: Promis
     >
       <div className="g4 g4-work" data-testid="pengar-v2">
         <div className="g4-col">
-          <Slot o={1} rows={5}>
+          <Slot pk={pk} o={1} rows={5}>
             <ResultCard sp={sp} />
           </Slot>
           {singleDay ? (
-            <Slot o={1} rows={8}>
+            <Slot pk={pk} o={1} rows={8}>
               <Sold sp={sp} />
             </Slot>
           ) : null}
-          <Slot o={1} rows={6}>
+          <Slot pk={pk} o={1} rows={6}>
             <SplitCard sp={sp} days={days} />
           </Slot>
-          <Slot o={6} rows={7}>
+          <Slot pk={pk} o={6} rows={7}>
             <WaterfallCard sp={sp} days={days} />
           </Slot>
-          <Slot o={3} rows={5}>
+          <Slot pk={pk} o={3} rows={5}>
             <CityCard sp={sp} days={days} />
           </Slot>
-          <Slot o={7} rows={3}>
+          <Slot pk={pk} o={7} rows={3}>
             <WorstCard />
           </Slot>
-          <Slot o={9} rows={8}>
+          <Slot pk={pk} o={9} rows={8}>
             <MonthsCard />
           </Slot>
         </div>
         <div className="g4-col">
-          <Slot o={2} rows={3}>
+          <Slot pk={pk} o={2} rows={3}>
             <PayCard />
           </Slot>
-          <Slot o={5} rows={3}>
+          <Slot pk={pk} o={5} rows={3}>
             <GoalCard />
           </Slot>
-          <Slot o={8} rows={3}>
+          <Slot pk={pk} o={8} rows={3}>
             <PriceCard />
           </Slot>
-          <Slot o={4} rows={5}>
+          <Slot pk={pk} o={4} rows={5}>
             <TopCard sp={sp} days={days} />
           </Slot>
         </div>

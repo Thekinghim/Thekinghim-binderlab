@@ -223,20 +223,25 @@ function profitOf(
  * vald period: sparat mellan förfrågningar (core/cachedViewState), så att ett periodbyte inte
  * läser Vårt lager och historiken igen. null: Vårt lager kunde inte läsas (rutan visar 0).
  */
-const loadHemStockValue = cache(async (): Promise<{ now: number; history: number[] } | null> =>
-  cachedViewState("hem-stock-value", async () => {
-    const [ctx, stock] = await Promise.all([loadContext(), loadHemStock()]);
-    if (!stock) return null;
-    const unitCost = new Map(stock.rows.map((r) => [r.titleId, r.unitCostOre]));
-    const history = await loadStockValueHistory(ctx.today, ctx.timeZone, unitCost).catch(
-      (error: unknown) => {
-        console.error("[hem] Lagervärdets historik kunde inte räknas:", error);
-        markViewStateDegraded();
-        return [];
+export const loadHemStockValue = cache(
+  async (): Promise<{ now: number; history: number[] } | null> =>
+    cachedViewState(
+      "hem-stock-value",
+      async () => {
+        const [ctx, stock] = await Promise.all([loadContext(), loadHemStock()]);
+        if (!stock) return null;
+        const unitCost = new Map(stock.rows.map((r) => [r.titleId, r.unitCostOre]));
+        const history = await loadStockValueHistory(ctx.today, ctx.timeZone, unitCost).catch(
+          (error: unknown) => {
+            console.error("[hem] Lagervärdets historik kunde inte räknas:", error);
+            markViewStateDegraded();
+            return [];
+          },
+        );
+        return { now: stockValueOre(stock.rows) ?? 0, history };
       },
-    );
-    return { now: stockValueOre(stock.rows) ?? 0, history };
-  }),
+      { parts: [loadHemStock] },
+    ),
 );
 
 export async function loadKpiBand(sp: SearchParamsInput): Promise<KpiBandTile[] | null> {

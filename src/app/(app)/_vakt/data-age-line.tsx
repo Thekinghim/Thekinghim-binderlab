@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { Suspense } from "react";
+
 import { cache } from "@/server/request-cache";
 
 import { loadSyncInfo, requireViewer } from "@/server/data/core";
@@ -137,8 +139,15 @@ export function DataStatus({
 }) {
   return (
     <>
-      <AwishOrdersBanner />
-      {stock ? <AwishStockLine timeZone={timeZone} now={now} /> : null}
+      {/* Egen gräns: bannern (oftast ingenting) håller inte upp resten av sidan. */}
+      <Suspense fallback={null}>
+        <AwishOrdersBanner />
+      </Suspense>
+      {stock ? (
+        <Suspense fallback={null}>
+          <AwishStockLine timeZone={timeZone} now={now} />
+        </Suspense>
+      ) : null}
     </>
   );
 }

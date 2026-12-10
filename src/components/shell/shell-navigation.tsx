@@ -19,9 +19,11 @@ import { cn } from "@/lib/cn";
  * Skalets navigering inom sidan (period och filter i URL:en).
  *
  * Ett periodbyte ändrar bara sökparametrarna, så Next återanvänder sidans
- * Suspense-gränser och visar den gamla sidan tills hela serverrenderingen är klar.
- * Utan det här syntes ingenting förrän servern svarat (3–7 s i drift). Här körs
- * router.replace i en transition vars väntetillstånd hela skalet ser:
+ * Suspense-gränser och visar den gamla sidan tills varje gräns som redan visar innehåll har
+ * nytt innehåll (React döljer aldrig sådan i en transition). Sidor med periodval ger därför
+ * varje kort perioden som nyckel (PeriodCard): då byts sidan så fort skalet är klart och
+ * korten laddas var för sig. Här körs router.replace i en transition vars väntetillstånd
+ * hela skalet ser:
  *
  * - `target` är adressen som väntar. Periodväljaren, periodraden, filtren och
  *   länkarna läser den i stället för URL:en, så valet syns direkt.
@@ -29,6 +31,9 @@ import { cn } from "@/lib/cn";
  *   laddningsrad överst tills den nya sidan är på plats.
  * - Ett nytt val medan ett annat väntar ersätter det (Next kastar det äldre svaret),
  *   så det sista klicket vinner, även när man klickar tillbaka till där man var.
+ * - Står samma navigering kvar i NAV_STALL_MS (servern svarar inte, strömmen har stannat)
+ *   laddas adressen om helt, i stället för att den tonade sidan står kvar tills man själv
+ *   går till en annan sida och tillbaka.
  */
 export type ShellNavigation = {
   /** En navigering väntar på servern. */
@@ -39,6 +44,13 @@ export type ShellNavigation = {
 };
 
 const Ctx = createContext<ShellNavigation | null>(null);
+
+/**
+ * Så länge (ms) en navigering inom sidan får vänta innan adressen laddas om helt. Korten
+ * laddas var för sig (PeriodCard), så den nya sidan ska komma på någon sekund; en så här
+ * lång väntan betyder att svaret har stannat.
+ */
+export const NAV_STALL_MS = 15_000;
 
 export function ShellNavigationProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
@@ -52,6 +64,14 @@ export function ShellNavigationProvider({ children }: { children: ReactNode }) {
     },
     [router],
   );
+
+  // Vakten: en navigering som inte blir klar laddas om helt (samma som att gå därifrån och
+  // tillbaka). Ett nytt val startar om tiden; klar navigering stänger av den.
+  useEffect(() => {
+    if (!isPending || target === null) return;
+    const timer = window.setTimeout(() => window.location.assign(target), NAV_STALL_MS);
+    return () => window.clearTimeout(timer);
+  }, [isPending, target]);
 
   const value = useMemo<ShellNavigation>(
     // Klart (eller misslyckat): URL:en gäller igen.

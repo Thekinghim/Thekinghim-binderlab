@@ -58,6 +58,7 @@ export function campaignImageStore(env: Env = process.env): FileStore {
   if (campaignStoreKind(env) === "local") {
     return new LocalFileStore(
       path.resolve(
+        /*turbopackIgnore: true*/
         env.CAMPAIGN_STORAGE_DIR?.trim() || path.join(process.cwd(), ".data", "campaigns"),
       ),
     );

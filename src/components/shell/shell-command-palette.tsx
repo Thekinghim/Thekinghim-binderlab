@@ -20,7 +20,9 @@ import { useCarriedQuery, usePeriod, useScope } from "./use-period";
  * Skalets egen kommandopalett (när appen inte har en egen, t.ex. /design och /datamodell).
  * Egen fil: AppShell laddar den först när den öppnas första gången.
  */
-const defaultMachineHref = (m: ShellMachine) => `/automater/${encodeURIComponent(m.id)}`;
+// Kodens adress (/automater/bl-001), som automatsidan annars styr om till.
+const defaultMachineHref = (m: ShellMachine) =>
+  `/automater/${encodeURIComponent(m.code ? m.code.toLowerCase() : m.id)}`;
 
 export function ShellCommandPalette({
   open,

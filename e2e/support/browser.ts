@@ -92,6 +92,13 @@ export interface ConsoleMessage {
 
 export interface BrowserContext {
   newPage(): Promise<Page>;
+  /** Svarar själv på förfrågningar till adressen (t.ex. Dagens brief, se openPage). */
+  route(
+    url: string,
+    handler: (route: {
+      fulfill(response: { json?: unknown; status?: number }): Promise<void>;
+    }) => unknown,
+  ): Promise<void>;
   addInitScript(script: string): Promise<void>;
   addCookies(cookies: { name: string; value: string; url: string }[]): Promise<void>;
   clearCookies(options?: { name?: string }): Promise<void>;
@@ -170,6 +177,11 @@ export interface PageOptions {
   readonly device?: string;
   /** Webbläsarens språk (Accept-Language). Standard sv-SE. */
   readonly locale?: string;
+  /**
+   * Visa Dagens brief (rutan som öppnas första gången appen öppnas varje dag). Standard nej:
+   * rutan lägger sig över sidan och tar klicken som testerna gör.
+   */
+  readonly brief?: boolean;
 }
 
 /** Gömmer Nexts utvecklingsmärke (elementet nextjs-portal) när sidan har laddats. */
@@ -219,6 +231,12 @@ export async function openPage(
   // mobilmenyn så att klicket aldrig når den. Det är inte en del av appen: göms i testerna.
   // Fel i appen fångas ändå, som sidfel och konsolfel (nedan).
   await context.addInitScript(HIDE_DEV_BADGE);
+  // Dagens brief: ett tomt svar, så att rutan aldrig öppnas mitt i ett test (opt-in: brief).
+  if (!options.brief) {
+    await context.route("**/dagens-brief", (route) =>
+      route.fulfill({ json: { day: null, cards: [] } }),
+    );
+  }
   const page = await context.newPage();
   // Dev-servern kompilerar sidor vid första besöket; det kan ta tid.
   page.setDefaultTimeout(Number(process.env.E2E_TIMEOUT_MS ?? 60_000));

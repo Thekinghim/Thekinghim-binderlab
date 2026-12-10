@@ -11,7 +11,7 @@ import {
 import { simpleHomeFor } from "@/components/shell/simple-view";
 import { DaySalesCard } from "@/components/v2/day-sales";
 import { PeriodCard } from "@/components/v2/period-card";
-import { SafeSuspense } from "@/components/v2/safe-suspense";
+import { periodCardKey } from "@/components/v2/period-card-key";
 import { V2Page, headerDate } from "@/components/v2/shell/page";
 import { Skeleton, SkeletonCard } from "@/components/v2/skeleton";
 import { messages } from "@/i18n";
@@ -99,10 +99,15 @@ export default async function HemPage({ searchParams }: { searchParams: Promise<
   // och automat direkt under bandet. Påfyllaren får listan för alla perioder (bara antal),
   // under det som är att göra.
   const soldTop = economy && isSingleDay(p.resolved);
-  // Periodkorten har vald period och filter som nyckel (PeriodCard): vid ett byte visar de
-  // direkt sin laddningsruta och kommer var för sig, i stället för att hela sidan väntar på
-  // det långsammaste kortet. Korten som inte beror på perioden behåller sin gräns och läses
-  // ur det sparade läget (cachedViewState), så att de inte håller upp bytet.
+  // ALLA kort på sidan har vald period och filter som nyckel (PeriodCard), också de som inte
+  // beror på perioden. Ett periodbyte ändrar bara sökparametrarna: Next återanvänder då
+  // sidans Suspense-gränser och renderar om hela sidan på servern, och React visar aldrig
+  // laddningsrutan för en gräns som redan visar innehåll i en transition. En enda gräns utan
+  // nyckel höll därför kvar hela den gamla sidan (tonad, gammal period) tills det
+  // långsammaste kortet var klart, i drift ofta många sekunder ("hänger sig" vid I går → I
+  // dag). Med nyckeln blir varje gräns ny vid bytet: sidan byts direkt, varje kort visar sin
+  // laddningsruta och kommer för sig. Korten som inte beror på perioden läses ur det sparade
+  // läget (cachedViewState) och kommer oftast direkt.
   const pk = periodCardKey(p, sp);
 
   return (
@@ -115,29 +120,32 @@ export default async function HemPage({ searchParams }: { searchParams: Promise<
       // och Dagens rutt först. Fördelning ligger direkt under vinsten på ägarens begäran.
       className={economy ? "hem2 hem-eco" : "hem2"}
       sub={
-        <SafeSuspense fallback={<Skeleton width="min(320px, 85%)" height={16} />}>
+        <PeriodCard
+          periodKey={pk}
+          sized={false}
+          fallback={<Skeleton width="min(320px, 85%)" height={16} />}
+        >
           <TodaySub />
-        </SafeSuspense>
+        </PeriodCard>
       }
     >
       {/* Försäljningen har inte hämtats på 30 min (Awish svarar inte): orderlistan i
           Datakällor är reserven. Bara ägare och admin; ingenting när allt fungerar. */}
-      <SafeSuspense fallback={null}>
+      <PeriodCard periodKey={pk} sized={false} fallback={null}>
         <AwishOrdersBanner className="mb-3" />
-      </SafeSuspense>
+      </PeriodCard>
 
       {/* Genvägar till det ägaren använder mest (Rapporter, Inköpspriser). */}
       {economy && ctx.canEdit ? <HemShortcuts /> : null}
 
       {/* Hjältekortet (visuellt/02): vinst, pallen och månadens mål, nyckeltalen kompakt under
           (ersätter KPI-bandet; _hem/v2/hero-card.tsx). Bara ekonomiroller. */}
-      {/* Hjältekortet har ingen periodnyckel: vid ett byte väntar sidan på den nya vinsten
-          (sparad per period, oftast kort) och visar den direkt, i stället för en laddningsruta
-          som React sedan håller kvar i minst 300 ms innan siffran får visas. */}
+      {/* Hjältekortet har också periodnyckeln: utan den väntade hela bytet på den nya vinsten
+          (för I dag dessutom 30-dagarsrutan), och på varje annat kort utan nyckel. */}
       {economy ? (
-        <SafeSuspense fallback={<HemHeroSkeleton />}>
+        <PeriodCard periodKey={pk} sized={false} fallback={<HemHeroSkeleton />}>
           <HemHero sp={sp} />
-        </SafeSuspense>
+        </PeriodCard>
       ) : null}
 
       {/* "Vem pengarna är till" (Min andel, partnern, butikernas bolag): högt upp, direkt under
@@ -170,20 +178,20 @@ export default async function HemPage({ searchParams }: { searchParams: Promise<
 
       <div className={economy ? "work one" : "work"}>
         <div className="col">
-          <SafeSuspense fallback={<SkeletonCard rows={5} className="o-act" />}>
+          <PeriodCard periodKey={pk} fallback={<SkeletonCard rows={5} className="o-act" />}>
             <Actions canRoute={canRoute} nowIso={ctx.now} />
-          </SafeSuspense>
+          </PeriodCard>
           {/* Påfyllaren (utan ekonomi) har ingen analys: Driftstatus bor då under Kräver åtgärd,
               så att den inte blir ett ensamt kort i en egen sektion och lämnar ett hål här. */}
           {!economy ? (
-            <SafeSuspense fallback={<SkeletonCard rows={3} className="x-c x-ops" />}>
+            <PeriodCard periodKey={pk} fallback={<SkeletonCard rows={3} className="x-c x-ops" />}>
               <OpsCardView timeZone={ctx.timeZone} field={ctx.role === "refiller"} />
-            </SafeSuspense>
+            </PeriodCard>
           ) : null}
           {economy ? (
-            <SafeSuspense fallback={<SkeletonCard rows={4} className="o-live" />}>
+            <PeriodCard periodKey={pk} fallback={<SkeletonCard rows={4} className="o-live" />}>
               <Live nowIso={ctx.now} />
-            </SafeSuspense>
+            </PeriodCard>
           ) : null}
           {/* Resultat bor i vänsterkolumnen (under Senaste köp), så att den inte lämnar ett hål
               bredvid Att göra. Under 1240 px ligger den efter Senaste köp (hem.css). */}
@@ -195,21 +203,21 @@ export default async function HemPage({ searchParams }: { searchParams: Promise<
           {/* "Få notis vid varje försäljning": sist i kolumnen (inte bråttom), så att rutan inte
               flyttar korten ovanför när den dyker upp. */}
           {ctx.role === "owner" ? (
-            <SafeSuspense fallback={null}>
+            <PeriodCard periodKey={pk} sized={false} fallback={null}>
               <SalePromptSlot />
-            </SafeSuspense>
+            </PeriodCard>
           ) : null}
         </div>
         {/* Dagens rutt och Att göra: bara påfyllaren (utan ekonomi). Ägaren använder dem
             inte och de tog plats (ägarens begäran, dec. 2026); sidorna finns kvar. */}
         {!economy ? (
           <div className="col">
-            <SafeSuspense fallback={<SkeletonCard rows={5} className="o-rutt" />}>
+            <PeriodCard periodKey={pk} fallback={<SkeletonCard rows={5} className="o-rutt" />}>
               <Route canRoute={canRoute} />
-            </SafeSuspense>
-            <SafeSuspense fallback={<SkeletonCard rows={3} className="o-todo" />}>
+            </PeriodCard>
+            <PeriodCard periodKey={pk} fallback={<SkeletonCard rows={3} className="o-todo" />}>
               <Todo />
-            </SafeSuspense>
+            </PeriodCard>
           </div>
         ) : null}
       </div>
@@ -238,42 +246,26 @@ export default async function HemPage({ searchParams }: { searchParams: Promise<
             <PeriodCard periodKey={pk} fallback={<SkeletonCard rows={6} className="x-c" />}>
               <TopCardView sp={sp} />
             </PeriodCard>
-            <SafeSuspense fallback={<SkeletonCard rows={6} className="x-c" />}>
+            <PeriodCard periodKey={pk} fallback={<SkeletonCard rows={6} className="x-c" />}>
               <WorstCardView />
-            </SafeSuspense>
-            <SafeSuspense fallback={<SkeletonCard rows={6} className="x-c" />}>
+            </PeriodCard>
+            <PeriodCard periodKey={pk} fallback={<SkeletonCard rows={6} className="x-c" />}>
               <StockCardView />
-            </SafeSuspense>
+            </PeriodCard>
             <PeriodCard periodKey={pk} fallback={<SkeletonCard rows={6} className="x-c" />}>
               <LossCardView sp={sp} />
             </PeriodCard>
             <PeriodCard periodKey={pk} fallback={<SkeletonCard rows={6} className="x-c" />}>
               <ShopsCardView sp={sp} withSplit={ctx.canEdit} canEdit={ctx.canEdit} />
             </PeriodCard>
-            <SafeSuspense fallback={<SkeletonCard rows={3} className="x-c x-ops" />}>
+            <PeriodCard periodKey={pk} fallback={<SkeletonCard rows={3} className="x-c x-ops" />}>
               <OpsCardView timeZone={ctx.timeZone} />
-            </SafeSuspense>
+            </PeriodCard>
           </div>
         </section>
       ) : null}
     </V2Page>
   );
-}
-
-/**
- * Nyckeln för periodkorten: den tolkade perioden (samma period kan stå olika i adressen) och
- * alla sökparametrar (filter och vyknappar), i fast ordning.
- */
-function periodCardKey(
-  p: { key: string; period: { start: string; end: string } },
-  sp: SearchParams,
-) {
-  const params = Object.entries(sp)
-    .flatMap(([k, v]) =>
-      Array.isArray(v) ? v.map((x) => [k, x]) : v === undefined ? [] : [[k, v]],
-    )
-    .sort(([a = "", x = ""], [b = "", y = ""]) => a.localeCompare(b) || x.localeCompare(y));
-  return [p.key, p.period.start, p.period.end, new URLSearchParams(params).toString()].join("|");
 }
 
 async function Sold({ sp, economy }: { sp: SearchParams; economy: boolean }) {

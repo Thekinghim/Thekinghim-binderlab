@@ -11,6 +11,7 @@
 import "server-only";
 
 import { unstable_rethrow } from "next/navigation";
+import { cache } from "react";
 
 import { monthOf, unitMargin } from "@/domain";
 import {
@@ -49,12 +50,13 @@ const MONTHS = [
   "december",
 ];
 
-export async function loadMoneyGoal(): Promise<MoneyGoal | null> {
+/** Månadens mål, en gång per förfrågan (Hems hjältekort och Pengar läser samma). */
+export const loadMoneyGoal = cache(async (): Promise<MoneyGoal | null> => {
   const ctx = await loadContext();
   if (!ctx.canSeeEconomy) return null;
   // Beror inte på vald period: sparad mellan förfrågningar (core/cachedViewState).
   return cachedViewState("money-goal", () => moneyGoalNow(ctx));
-}
+});
 
 async function moneyGoalNow(ctx: AppContext): Promise<MoneyGoal | null> {
   const month = monthOf(ctx.today);

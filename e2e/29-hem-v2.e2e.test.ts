@@ -96,15 +96,56 @@ describe("Hem V2 på iPhone 15, tillbaka till Hem", () => {
     await page.locator(".v2-mperiod").getByRole("button", { name: "I går" }).click();
     await page.waitForURL((url) => url.searchParams.get("period") === "igar");
     await page.locator("main:not([aria-busy])").waitFor();
+    // Hjältekortet har periodnyckeln: efter bytet visar det först sin laddningsruta (.hh-skel).
+    await page.locator(".hem2 .hh:not(.hh-skel)").waitFor();
     const widths = await page.evaluate(() => {
-      const hh = document.querySelector(".hem2 .hh");
+      const hh = document.querySelector(".hem2 .hh:not(.hh-skel)");
       if (!hh) return null;
-      const full = hh.getBoundingClientRect().width;
+      // På telefonen är .hh display: contents (hem.css, ekonomirollernas ordning): korten
+      // ligger då direkt i sidans spalt, och spaltens innerbredd är hela bredden.
+      let box: Element | null = hh;
+      while (box && box.getBoundingClientRect().width === 0) box = box.parentElement;
+      if (!box) return null;
+      const css = getComputedStyle(box);
+      const full =
+        box === hh
+          ? hh.getBoundingClientRect().width
+          : box.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
       return [...hh.children]
         .filter((c) => c.getBoundingClientRect().width > 0)
         .map((c) => Math.round(full - c.getBoundingClientRect().width));
     });
     expect(widths?.length).toBeGreaterThan(0);
     for (const gap of widths ?? []) expect(gap).toBe(0);
+  });
+});
+
+describe("Hem V2 på datorn, periodbyte", () => {
+  // Ägarens fel: I går → I dag "hängde sig" (sidan stod kvar tonad på I går tills man gick till
+  // en annan sida och tillbaka). Ett periodbyte ändrar bara sökparametrarna, och varje
+  // Suspense-gräns utan periodnyckel höll då kvar hela den gamla sidan tills dess kort var
+  // klart. Nu har alla kort på Hem periodnyckeln (PeriodCard): sidan byts direkt.
+  it("I går → I dag → 7 dagar byter adress och hjältekort direkt, utan att gå via en annan sida", async () => {
+    // Dagens brief är avstängd i testerna (openPage), så att rutan inte tar klicken.
+    const page = await pageFor(e2e().users.owner, { viewport: "desktop" });
+    await page.goto("/?period=igar");
+    const profit = page.locator(".hem2 section.hh-profit");
+    await expect.poll(() => profit.getAttribute("aria-label")).toMatch(/i går/);
+    await page.waitForLoadState("networkidle");
+    const seg = page.locator(".v2-seg-period:visible").first();
+    for (const [button, key, label] of [
+      ["I dag", "idag", /i dag/],
+      ["I går", "igar", /i går/],
+      ["7 d", "7d", /7 dagar/],
+    ] as const) {
+      const started = Date.now();
+      // Knappen kan ha både långa och korta namnet ("7 dagar" / "7 d"): början räcker.
+      await seg.getByRole("button", { name: new RegExp(`^${button}`) }).click();
+      await page.waitForURL((url) => url.searchParams.get("period") === key, { timeout: 5_000 });
+      await expect.poll(() => profit.getAttribute("aria-label"), { timeout: 8_000 }).toMatch(label);
+      await page.locator("main:not([aria-busy])").waitFor({ timeout: 5_000 });
+      // Dev-servern kan kompilera vid första bytet: generöst, men långt under "hänger sig".
+      expect(Date.now() - started).toBeLessThan(8_000);
+    }
   });
 });

@@ -109,22 +109,26 @@ export async function queryOlderMissingSettlements(
   orgId: string,
   beforeMonth: IsoMonth,
 ): Promise<{ month: IsoMonth; storeIds: string[] }[]> {
-  const [placements, days, existing] = await Promise.all([
+  // Avräkningarna först: utan några finns inget äldre som saknas, och annars behövs bara
+  // order från den första avräknade månaden (förut lästes hela historiken varje gång).
+  const existing = await tx.execute(sql`
+      select store_id, to_char(month, 'YYYY-MM') as month
+      from public.store_settlements where organization_id = ${orgId}::uuid`);
+  const existingRows = Array.from(existing) as { store_id: string; month: string }[];
+  const have = new Set(existingRows.map((r) => `${r.store_id}|${r.month}`));
+  const firstMonth = existingRows.map((r) => r.month).sort()[0];
+  if (firstMonth === undefined) return [];
+  if (firstMonth >= beforeMonth) return [];
+  const [placements, days] = await Promise.all([
     queryEffectivePlacements(tx, orgId),
     tx.execute(sql`
       select distinct o.machine_id, o.business_date::text as day
       from public.orders o
       where o.organization_id = ${orgId}::uuid and o.machine_id is not null
         and o.test_purchase_at is null and o.amount_ore > 0
+        and o.business_date >= ${`${firstMonth}-01`}::date
         and o.business_date < ${`${beforeMonth}-01`}::date`),
-    tx.execute(sql`
-      select store_id, to_char(month, 'YYYY-MM') as month
-      from public.store_settlements where organization_id = ${orgId}::uuid`),
   ]);
-  const existingRows = Array.from(existing) as { store_id: string; month: string }[];
-  const have = new Set(existingRows.map((r) => `${r.store_id}|${r.month}`));
-  const firstMonth = existingRows.map((r) => r.month).sort()[0];
-  if (firstMonth === undefined) return [];
   const index = new PlacementIndex(placements);
   const byMonth = new Map<string, Set<string>>();
   for (const r of Array.from(days) as { machine_id: string; day: string }[]) {

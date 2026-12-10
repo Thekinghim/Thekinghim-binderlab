@@ -47,6 +47,7 @@ import {
 import { withUserDbFor } from "@/server/access";
 import { redirectStoreUserToPortal } from "@/server/portal/session";
 import { guardSimpleView } from "@/server/simple-view-guard";
+import { viewStateTooOld } from "./view-state-age";
 import { cachedUnpaidSettlements, invalidateUnpaidSettlements } from "@/server/settlements/cache";
 import { queryUnpaidSettlements } from "@/server/settlements/queries";
 
@@ -511,12 +512,16 @@ export async function cachedForViewer<T>(
 
 /**
  * Hur länge (sekunder) ett sparat läge (cachedViewState) används innan det läses om i
- * bakgrunden, och längsta ålder (nytt tidsfack i nyckeln var VIEW_STATE_BUCKET_SECONDS).
- * Awish-synken (var 5:e minut) och ändringarna i appen rensar det ändå direkt (appDataTag),
- * så det som kan bli äldre än en minut är bara det som enbart beror på klockan.
+ * bakgrunden (sidan får det sparade direkt och nästa sida det nya), och längsta ålder
+ * (viewStateTooOld): ett äldre läge läses om innan sidan visas. Ändringarna i appen rensar
+ * det direkt och Awish-synken markerar det som gammalt (appDataTag), så det som kan bli äldre
+ * än en minut är bara det som enbart beror på klockan.
+ *
+ * Förut låg ett tidsfack på fem minuter i nyckeln: alla sparade lägen blev kalla på en gång
+ * var femte minut, också för den som just läste dem, och nästa periodbyte fick räkna om allt.
  */
 export const VIEW_STATE_REVALIDATE_SECONDS = 60;
-export const VIEW_STATE_BUCKET_SECONDS = 300;
+export { VIEW_STATE_MAX_AGE_SECONDS } from "./view-state-age";
 
 const notCacheableWarned = new Set<string>();
 
@@ -549,21 +554,50 @@ class DegradedRead extends Error {
 }
 
 /**
+ * Fungerar React cache() här? Bara i en rendering (serverkomponenter). I en Route Handler
+ * (t.ex. /dagens-brief) eller ett jobb anropas funktionen varje gång: då memoiseras varken
+ * vem som tittar eller laddarna, och ett sparat läge skulle läsa kakorna inuti
+ * unstable_cache (som Next inte tillåter).
+ */
+const renderProbe = cache((): object => ({}));
+function inRender(): boolean {
+  try {
+    return renderProbe() === renderProbe();
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Ett läge som inte beror på vald period (flottan, dagens rutt, Att göra, Vårt lager …),
  * sparat mellan förfrågningar för den inloggade, så att ett periodbyte på Hem inte läser
  * om det.
  *
- * Nyckeln är användaren, organisationen, rollen, dagens datum, språket, vyknapparna (VMB,
- * butikernas andel) och ett tidsfack på VIEW_STATE_BUCKET_SECONDS: inget delas mellan
- * användare eller roller och inget lever kvar över ett dygnsskifte. Taggen är appDataTag:
- * varje ändring i appen (revalidateAppData) och varje Awish-synk (cron) rensar den, så att
- * nästa sida räknar om. Värdet kodas (Map, Set, Date …, @/lib/cache-codec) så att en träff
- * ger samma värde som en ny läsning. Utanför Next (tester, skript): fn direkt.
+ * Nyckeln är användaren, organisationen, rollen, dagens datum, språket och vyknapparna (VMB,
+ * butikernas andel): inget delas mellan användare eller roller och inget lever kvar över ett
+ * dygnsskifte. Efter VIEW_STATE_REVALIDATE_SECONDS läses det om i bakgrunden (sidan får det
+ * sparade), och är det äldre än VIEW_STATE_MAX_AGE_SECONDS läses det om innan sidan visas.
+ * Taggen är appDataTag: varje ändring i appen (revalidateAppData) rensar den, så att nästa
+ * sida räknar om, och Awish-synken (cron) rensar den vid nya order och markerar den annars
+ * som gammal. Värdet kodas (Map, Set, Date …, @/lib/cache-codec) så att en träff ger samma
+ * värde som en ny läsning. Utanför en rendering (Route Handler, tester, skript): fn direkt.
  *
  * fn läser som vanligt via de memoiserade laddarna. Vem som tittar och vyknapparna läses här
  * först, så att inget i fn behöver kakor eller headers (som unstable_cache inte tillåter).
+ *
+ * `parts`: andra sparade lägen som fn läser (t.ex. flottan i dagens rutt). Ett sparat läge
+ * som läses INUTI ett annat sparas aldrig (Next hoppar över en unstable_cache i en annan),
+ * så de startas här först, utanför: fn får sedan samma memoiserade läsning, som då sparas.
  */
-export async function cachedViewState<T>(name: string, fn: () => Promise<T>): Promise<T> {
+export async function cachedViewState<T>(
+  name: string,
+  fn: () => Promise<T>,
+  options: { parts?: readonly (() => Promise<unknown>)[] } = {},
+): Promise<T> {
+  if (!inRender()) return fn();
+  for (const part of options.parts ?? []) {
+    part().catch(() => {});
+  }
   const [viewer, ctx, vmb, storeShare] = await Promise.all([
     requireViewer(),
     loadContext(),
@@ -572,11 +606,11 @@ export async function cachedViewState<T>(name: string, fn: () => Promise<T>): Pr
   ]);
   const { userId } = viewer.user;
   const { id: orgId, role } = viewer.organization;
-  const bucket = Math.floor(requestNow().getTime() / (VIEW_STATE_BUCKET_SECONDS * 1000));
   // Läst i den här förfrågan men inte sparbart (t.ex. en klassinstans): ges tillbaka som det är.
   let fresh: { value: T } | null = null;
   let ran = false;
-  type Entry = { ok: true; v: ReturnType<typeof encodeForCache> } | { ok: false };
+  type Entry =
+    { ok: true; v: ReturnType<typeof encodeForCache>; at?: number } | { ok: false; at?: number };
   let entry: Entry;
   try {
     const load = unstable_cache(
@@ -588,7 +622,7 @@ export async function cachedViewState<T>(name: string, fn: () => Promise<T>): Pr
           throw new DegradedRead();
         }
         try {
-          return { ok: true as const, v: encodeForCache(value) };
+          return { ok: true as const, v: encodeForCache(value), at: Date.now() };
         } catch (error) {
           if (!(error instanceof NotCacheableError)) throw error;
           if (!notCacheableWarned.has(name)) {
@@ -596,11 +630,11 @@ export async function cachedViewState<T>(name: string, fn: () => Promise<T>): Pr
             console.warn(`[cache] ${name} sparas inte mellan förfrågningar: ${error.message}`);
           }
           fresh = { value };
-          return { ok: false as const };
+          return { ok: false as const, at: Date.now() };
         }
       },
       [
-        "view-state:v1",
+        "view-state:v2",
         // Bygget: datacachen lever kvar över en driftsättning, och ett läge som ett äldre
         // bygge sparade kan ha en annan form eller räkning än den här koden.
         BUILD_ID,
@@ -612,7 +646,6 @@ export async function cachedViewState<T>(name: string, fn: () => Promise<T>): Pr
         ctx.locale,
         vmb ? "vmb" : "-",
         storeShare ? "andel" : "-",
-        String(bucket),
       ],
       { revalidate: VIEW_STATE_REVALIDATE_SECONDS, tags: [appDataTag(orgId)] },
     );
@@ -628,16 +661,32 @@ export async function cachedViewState<T>(name: string, fn: () => Promise<T>): Pr
   }
   const kept = fresh as { value: T } | null;
   if (kept) return kept.value;
-  if (!entry.ok) return fn();
+  // För gammalt (ingen har läst det på länge): läs om innan sidan visas. Det sparade läses
+  // samtidigt om i bakgrunden (unstable_cache), med samma memoiserade laddare.
+  if (!entry.ok || viewStateTooOld(entry.at, Date.now())) return fn();
   return decodeFromCache(entry.v) as T;
 }
 
 /**
  * Rensar organisationens sparade tal (appDataTag) utan inloggad kontext: efter Awish-synken
- * och personalens påfyllning, som inte har någon app-kontext.
+ * (med nya order) och personalens påfyllning, som inte har någon app-kontext.
  */
 export function expireAppData(organizationId: string): void {
   expireTag(appDataTag(organizationId));
+}
+
+/**
+ * Markerar organisationens sparade tal som gamla (stale-while-revalidate): nästa sida får
+ * det sparade direkt och läser om det i bakgrunden. För Awish-synken utan nya order (var
+ * femte minut): förut rensades allt då, och nästa sida (ofta ett periodbyte på Hem) fick
+ * räkna om varje kort från början.
+ */
+export function staleAppData(organizationId: string): void {
+  try {
+    revalidateTag(appDataTag(organizationId), "max");
+  } catch {
+    // Inte i Next.
+  }
 }
 
 /**

@@ -340,5 +340,7 @@ describe("körningens tidsgräns i klienten", () => {
       fake.state.paging = "full";
       api.close();
     }
-  });
+    // Den dynamiska importen av synken och gRPC-anropen tar ~3 s ensam och mer när hela
+    // sviten körs parallellt: standardgränsen på 5 s gav slumpvisa fel.
+  }, 20_000);
 });

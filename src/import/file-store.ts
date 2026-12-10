@@ -56,7 +56,7 @@ export class LocalFileStore implements FileStore {
   readonly root: string;
 
   constructor(root = path.join(process.cwd(), ".data", "imports")) {
-    this.root = path.resolve(root);
+    this.root = path.resolve(/*turbopackIgnore: true*/ root);
   }
 
   private resolve(storagePath: string): string {

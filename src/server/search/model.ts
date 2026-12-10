@@ -147,7 +147,8 @@ function machineHit(m: MachineRecord, role: MemberRole, storeName: string | null
   // Påfyllaren har inte Automater: lagret filtrerat på automaten.
   return role === "refiller"
     ? { ...base, href: `/lager?automat=${encodeURIComponent(m.id)}`, carry: "period" }
-    : { ...base, href: `/automater/${encodeURIComponent(m.id)}`, carry: "all" };
+    : // Automatens kod är sidans adress (/automater/bl-001): ingen omväg via id:t.
+      { ...base, href: `/automater/${encodeURIComponent(m.code.toLowerCase())}`, carry: "all" };
 }
 
 function storeHit(s: StoreRecord, role: MemberRole, machineCount: number): SearchHit {

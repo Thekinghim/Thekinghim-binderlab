@@ -58,6 +58,7 @@ export function accountingConfig(env: NodeJS.ProcessEnv = process.env): Accounti
         ? rawProvider
         : null,
     outboxDir: path.resolve(
+      /*turbopackIgnore: true*/
       env.ACCOUNTING_OUTBOX_DIR?.trim() || path.join(process.cwd(), ".data", "outbox", "bokforing"),
     ),
     payoutSource: pick(env.PAYOUT_SOURCE, PAYOUT_SOURCES, "csv"),
@@ -67,6 +68,7 @@ export function accountingConfig(env: NodeJS.ProcessEnv = process.env): Accounti
       devAuth ? "local" : "supabase",
     ),
     contractFileDir: path.resolve(
+      /*turbopackIgnore: true*/
       env.CONTRACT_FILE_DIR?.trim() || path.join(process.cwd(), ".data", "contracts"),
     ),
   };

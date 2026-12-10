@@ -130,7 +130,10 @@ export async function receiptFileStore(
 ): Promise<FileStore> {
   if (config.contractFileStore === "local") {
     return new LocalFileStore(
-      path.resolve(env.RECEIPT_FILE_DIR?.trim() || path.join(process.cwd(), ".data", "receipts")),
+      path.resolve(
+        /*turbopackIgnore: true*/ env.RECEIPT_FILE_DIR?.trim() ||
+          path.join(process.cwd(), ".data", "receipts"),
+      ),
     );
   }
   return userBucketStore("receipts", "kvitton");
