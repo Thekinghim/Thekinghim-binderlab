@@ -560,7 +560,7 @@ Vägval och det som är kvar:
   serier ("Black Bolt / White Flare") får ingen bild. Testerna prövar nu också Vndy-namnen (ingen bild eller
   titelns bild) och att ingen bild har genomskinliga hål i varan. Att göra-raden länkar till Inköpspriser.
 
-## 10 dec. – fackvakt för Vndy: kapacitet och räknestatus, historik per fack
+## 10 dec. – fackvakt för Vndy: prisvakt, kapacitet och räknestatus, historik per fack
 
 - **Kapacitet per fack** (`vndy_lane_settings`, `20270107000000_fack_vakt.sql`, bara tillägg). Vndy vet inte
   hur många pack som får plats, så kapaciteten var 0 för Vndy-automater och Fyll på sa aldrig "Fullt" eller "ta
@@ -578,4 +578,22 @@ Vägval och det som är kvar:
   `test/db/fack-vakt.test.ts` (kapacitet i Fyll på, NEEDS_REFUND och inventering, historikens källor, nollat
   fack utan larm, RLS). Fixturerna och listorna i `catalog`, `rls-roles`, `rls-isolation` och rödteamet har de
   nya tabellerna och åtgärden `saveLaneSettings`.
-- **Inte i den här omgången:** prisvakten (larm när ett fack säljer under inköpspris) byggs separat.
+- **Prisvakt** (`vndy_price_acks`, `20270107000100_prisvakt.sql`, bara tillägg; koden
+  `src/server/vndy/price-guard.ts` och reglerna i `price-guard-model.ts`). En låda för 799 kr hamnade i ett fack
+  som kostade 29 kr, och Vndy kontrollerar aldrig om ett pris är rimligt. Nu jämförs priset i varje fack med
+  titelns inköpspris efter varje läsning. Säljer facket under inköpspriset (eller högst hälften av titelns
+  vanliga pris i de andra automaterna, när inköpspris saknas eller inte slår till) blir det ett larm på Drift och
+  en punkt i Att göra: "Fack 51 i BL-007 säljer under inköpspris – kontrollera". Kritiskt under halva
+  inköpspriset, annars en varning. Bara ägare och admin aviseras och ser beloppen (märket "Under inköpspris
+  (kostar 600 kr)" på automatens sida); larmets rubrik och text har inga belopp, så läsaren ser bara att något
+  avviker och påfyllaren ser inget. Ägaren kan trycka "OK, avsiktligt": då larmar facket inte förrän varan eller
+  priset ändras. Inget stoppas i automaten och inget skrivs till Vndy. Antalet i facket används inte, så ett
+  nollat fack ger inget prislarm.
+- **Kampanjer** syns inte i Vndys fack (bara i köpen), så de kan inte räknas bort. Ett avsiktligt lågt pris
+  godkänns med "OK, avsiktligt". Titlar utan inköpspris och utan pris i andra automater granskas inte. Varje
+  Vndy-vara räknas som ett pack.
+- **Tester (prisvakten):** `price-guard-model.test.ts` (under inköp, långt under, öre mot öre, dolda fack,
+  godkänt och nytt pris), `lane-text.test.ts`, `alerts-own-link.test.ts` (punkten i Att göra) och
+  `test/db/fack-vakt.test.ts` (larm och punkt, OK avsiktligt, nytt pris och ny vara larmar igen, nollat fack,
+  påfyllaren ser inget, läsaren inga belopp, RLS för godkännandena). Åtgärden `acceptLanePrice` finns i
+  rödteamets lista.

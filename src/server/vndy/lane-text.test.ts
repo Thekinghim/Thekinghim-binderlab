@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { NBSP } from "@/lib/format";
 
-import { countTodoTitle, laneEventText, type LaneEventTextInput } from "./lane-text";
+import { countTodoTitle, laneEventText, priceFlagText, type LaneEventTextInput } from "./lane-text";
 
 const e = (over: Partial<LaneEventTextInput>): LaneEventTextInput => ({
   kind: "pris",
@@ -51,5 +51,19 @@ describe("countTodoTitle", () => {
   it("ett eller flera fack", () => {
     expect(countTodoTitle("BL-007", [51])).toBe("Räkna fack 51 i BL-007");
     expect(countTodoTitle("BL-007", [53, 51, 52])).toBe("Räkna fack 51, 52 och 53 i BL-007");
+  });
+});
+
+describe("prisvaktens märke", () => {
+  it("visar inköpspriset eller det vanliga priset", () => {
+    expect(priceFlagText({ rule: "under_inkop", unitCostOre: 60000, refPriceOre: null })).toBe(
+      "Under inköpspris (kostar 600 kr)",
+    );
+    expect(priceFlagText({ rule: "langt_under", unitCostOre: null, refPriceOre: 79900 })).toBe(
+      "Långt under vanligt pris (brukar vara 799 kr)",
+    );
+    expect(priceFlagText({ rule: "under_inkop", unitCostOre: null, refPriceOre: null })).toBe(
+      "Under inköpspris",
+    );
   });
 });

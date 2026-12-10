@@ -2,8 +2,9 @@
  * Facken i en Vndy-automat på automatens sida (fliken Lager): kapacitet, räknestatus och
  * historik per fack.
  *
- * - Ägare och admin: Vndys fack (vara, antal, pris), inställningarna och historiken (priser
- *   bara här; vndy_lanes och vndy_lane_events syns bara för dem i databasen).
+ * - Ägare och admin: Vndys fack (vara, antal, pris), inställningarna, prisvakten (under
+ *   inköpspris, "OK, avsiktligt", ./price-guard.ts) och historiken (priser bara här;
+ *   vndy_lanes, vndy_price_acks och vndy_lane_events syns bara för dem i databasen).
  * - Påfyllaren: facknumren och titlarna från automatens senaste läsning (awish_fill), och
  *   inställningarna. Inga kronor, ingen historik. Får ändra kapacitet och räknestatus.
  * - Läsaren: som påfyllaren men bara läsa.
@@ -23,6 +24,8 @@ import {
   type LaneEventSource,
   type VndyCountStatus,
 } from "./lane-model";
+import { loadPriceGuard } from "./price-guard";
+import type { PriceGuardRule } from "./price-guard-model";
 import { query } from "./source";
 
 export interface VndyLaneView {
@@ -34,11 +37,24 @@ export interface VndyLaneView {
   readonly quantity: number | null;
   /** Priset i öre (bara ägare och admin, annars utelämnat). */
   readonly priceOre?: number | null;
+  /** Varan i Vndy (bara ägare och admin, för "OK, avsiktligt"). */
+  readonly productId?: string | null;
+  /** Prisvakten (bara ägare och admin): facket säljer under inköpspris eller vanligt pris. */
+  readonly priceFlag?: VndyLanePriceFlag | null;
+  /** Prisvakten (bara ägare och admin): priset är godkänt ("OK, avsiktligt") för varan nu. */
+  readonly priceAcked?: boolean;
   readonly hidden: boolean;
   readonly capacity: number | null;
   readonly countStatus: VndyCountStatus | null;
   readonly countReason: string | null;
   readonly countAt: string | null;
+}
+
+export interface VndyLanePriceFlag {
+  readonly rule: PriceGuardRule;
+  readonly severity: "critical" | "warning";
+  readonly unitCostOre: number | null;
+  readonly refPriceOre: number | null;
 }
 
 export interface VndyLaneHistoryRow {
@@ -78,6 +94,7 @@ export async function loadVndyLanesFor(
   user: SessionUser,
   orgId: string,
   machineId: string,
+  now: Date = new Date(),
 ): Promise<VndyLanesData | null> {
   const role = await getRoleFor(user, orgId);
   if (role !== "owner" && role !== "admin" && role !== "refiller" && role !== "viewer") {
@@ -124,13 +141,35 @@ export async function loadVndyLanesFor(
             where l.organization_id = ${orgId}::uuid and sm.machine_id = ${machineId}::uuid
             order by l.slot_no`,
       );
+      // Prisvakten med samma regler som larmet (som användaren: ägare och admin läser allt).
+      const guard = await loadPriceGuard(tx, orgId, machineId, now);
+      const flags = new Map((guard?.flags ?? []).map((f) => [f.slotNo, f]));
+      const guardLanes = new Map((guard?.lanes ?? []).map((g) => [g.slotNo, g]));
       for (const l of lanes) {
-        base.set(Number(l.slot_no), {
-          slotNo: Number(l.slot_no),
+        const slotNo = Number(l.slot_no);
+        const flag = flags.get(slotNo);
+        const g = guardLanes.get(slotNo);
+        const ack = guard?.acks.get(slotNo);
+        base.set(slotNo, {
+          slotNo,
           title: l.title,
           product: l.name,
           quantity: Number(l.quantity),
           priceOre: num(l.price_ore),
+          productId: g?.productId ?? null,
+          priceFlag: flag
+            ? {
+                rule: flag.rule,
+                severity: flag.severity,
+                unitCostOre: flag.unitCostOre,
+                refPriceOre: flag.refPriceOre,
+              }
+            : null,
+          priceAcked:
+            ack !== undefined &&
+            g !== undefined &&
+            ack.productId === g.productId &&
+            ack.priceOre === g.priceOre,
           hidden: l.hidden === true,
         });
       }
@@ -222,7 +261,13 @@ export async function loadVndyLanesFor(
           countReason: s?.count_reason ?? null,
           countAt: iso(s?.count_status_at),
         };
-        if (!operator) delete (view as { priceOre?: unknown }).priceOre;
+        if (!operator) {
+          const v = view as { priceOre?: unknown; productId?: unknown; priceFlag?: unknown };
+          delete v.priceOre;
+          delete v.productId;
+          delete v.priceFlag;
+          delete (view as { priceAcked?: unknown }).priceAcked;
+        }
         return view;
       });
     return { canEdit: role !== "viewer", showPrices: operator, lanes, history };

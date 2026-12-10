@@ -62,6 +62,8 @@ export const ALERT_GROUP: Record<AlertKind, AlertGroup> = {
   order_attention: "system",
   // Påminnelse om obetalda belopp från Nayax-utbetalningar (src/server/payouts/reminders.ts).
   payout_unpaid: "system",
+  // Prisvakten för Vndy-fack (src/server/vndy/price-guard.ts). Påfyllaren ser inte familjen.
+  price_guard: "system",
 };
 
 /** Rang för allvar: högre är allvarligare. */
@@ -81,6 +83,7 @@ const KIND_RANK: Record<AlertKind, number> = {
   self_check: 0,
   order_attention: 0,
   payout_unpaid: 0,
+  price_guard: 0,
 };
 
 const MINUTE_MS = 60_000;

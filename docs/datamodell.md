@@ -244,6 +244,11 @@ först, och bara `authenticated` får köra dem.
   oförklarade hopp i antalet, avbrutna köp `kop_avbrutet`), med källan `binderlab` (vår sändning,
   `push_id`), `kop` eller `utanfor`. Har priser: bara Ä/A läser; bara servern skriver. Rader äldre
   än 400 dagar tas bort vid läsningen. Vanliga köp sparas inte.
+- `vndy_price_acks` (`20270107000100_prisvakt.sql`): prisvaktens "OK, avsiktligt", en rad per fack
+  (automat + facknummer) med varan (`product_id`), priset (`price_ore`) och en valfri anteckning.
+  Prisvakten larmar inte så länge facket har samma vara och pris. Bara Ä/A läser och skriver. Audit.
+- Larmtypen `price_guard` (familjen `system`, nyckeln `price_guard:<automat>:<fack>`) skrivs av
+  prisvakten (`src/server/vndy/price-guard.ts`). Rubrik och text utan belopp.
 
 ### Rapporter
 

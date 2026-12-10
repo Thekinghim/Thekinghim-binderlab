@@ -16,8 +16,9 @@ import { formatInt, formatSek, NBSP } from "@/lib/format";
 import type { VndyCountStatus } from "@/server/vndy/lane-model";
 import { COUNT_STATUS_LABEL } from "@/server/vndy/lane-text";
 import type { VndyLaneView } from "@/server/vndy/lanes-view";
+import { priceFlagText } from "@/server/vndy/lane-text";
 
-import { saveLaneSettings } from "../fack-actions";
+import { acceptLanePrice, saveLaneSettings } from "../fack-actions";
 
 const TONE: Record<VndyCountStatus, BadgeTone> = {
   raknat: "success",
@@ -94,9 +95,36 @@ export function VndyLaneEditor({
   };
 
   const showPrice = lanes.some((l) => l.priceOre !== undefined);
+  const flagged = lanes.filter((l) => l.priceFlag);
+
+  const accept = (l: VndyLaneView) => {
+    if (l.productId === null || l.productId === undefined) return;
+    if (l.priceOre === null || l.priceOre === undefined) return;
+    const productId = l.productId;
+    const priceOre = l.priceOre;
+    start(async () => {
+      const r = await acceptLanePrice({ machineId, slotNo: l.slotNo, productId, priceOre });
+      if (r.ok) {
+        setMessage({
+          tone: "success",
+          text: `Priset i fack ${l.slotNo} är godkänt. Prisvakten larmar igen om varan eller priset ändras.`,
+        });
+        router.refresh();
+      } else {
+        setMessage({ tone: "critical", text: r.error });
+      }
+    });
+  };
 
   return (
     <div className="flex flex-col gap-3">
+      {flagged.length > 0 ? (
+        <Notice tone="warning">
+          {flagged.length === 1
+            ? `Fack ${flagged[0]!.slotNo} säljer under inköpspris eller långt under vanligt pris. Ändra priset i Vndy eller tryck OK, avsiktligt.`
+            : `${formatInt(flagged.length)} fack säljer under inköpspris eller långt under vanligt pris. Ändra priset i Vndy eller tryck OK, avsiktligt.`}
+        </Notice>
+      ) : null}
       <div className="overflow-x-auto">
         <table className="v2-table w-full text-v2-sm">
           <thead>
@@ -135,6 +163,27 @@ export function VndyLaneEditor({
                       {l.priceOre === null || l.priceOre === undefined
                         ? "–"
                         : formatSek(l.priceOre / 100)}
+                      {l.priceFlag ? (
+                        <span className="mt-1 flex flex-col items-end gap-1">
+                          <Badge
+                            tone={l.priceFlag.severity === "critical" ? "critical" : "warning"}
+                          >
+                            {priceFlagText(l.priceFlag)}
+                          </Badge>
+                          {canEdit ? (
+                            <Button
+                              variant="quiet"
+                              size="sm"
+                              pending={pending}
+                              onClick={() => accept(l)}
+                            >
+                              OK, avsiktligt
+                            </Button>
+                          ) : null}
+                        </span>
+                      ) : l.priceAcked ? (
+                        <span className="block text-v2-xs text-v2-mute">OK, avsiktligt</span>
+                      ) : null}
                     </td>
                   ) : null}
                   <td>

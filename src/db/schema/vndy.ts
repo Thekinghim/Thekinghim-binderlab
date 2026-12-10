@@ -157,3 +157,18 @@ export const vndyLaneEvents = pgTable("vndy_lane_events", {
   readAt: ts("read_at").notNull(),
   ...stamps(),
 });
+
+/**
+ * Prisvakten: "OK, avsiktligt" per Vndy-fack (20270107000100_prisvakt.sql). Larmar inte så
+ * länge facket har samma vara och pris. Har priser: bara ägare och admin.
+ */
+export const vndyPriceAcks = pgTable("vndy_price_acks", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").notNull(),
+  machineId: uuid("machine_id").notNull(),
+  slotNo: integer("slot_no").notNull(),
+  productId: text("product_id").notNull(),
+  priceOre: bigint("price_ore", { mode: "number" }).notNull(),
+  note: text("note"),
+  ...stamps(),
+});

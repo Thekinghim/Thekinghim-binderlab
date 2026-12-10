@@ -40,6 +40,7 @@ export type SystemAlertKind = Extract<
   | "self_check"
   | "order_attention"
   | "payout_unpaid"
+  | "price_guard"
 >;
 
 export interface SystemAlertInput {

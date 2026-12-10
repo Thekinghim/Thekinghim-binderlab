@@ -71,3 +71,22 @@ export function countTodoTitle(code: string, slotNos: readonly number[]): string
       : `${list.slice(0, -1).join(", ")} och ${list[list.length - 1]}`;
   return `Räkna fack ${joined} i ${code}`;
 }
+
+/**
+ * Prisvaktens märke på automatens sida (bara ägare och admin får beloppen):
+ * "Under inköpspris (kostar 600 kr)", "Långt under vanligt pris (brukar vara 799 kr)".
+ */
+export function priceFlagText(flag: {
+  readonly rule: "under_inkop" | "langt_under";
+  readonly unitCostOre: number | null;
+  readonly refPriceOre: number | null;
+}): string {
+  if (flag.rule === "under_inkop") {
+    return flag.unitCostOre === null
+      ? "Under inköpspris"
+      : `Under inköpspris (kostar ${formatSek(flag.unitCostOre / 100)})`;
+  }
+  return flag.refPriceOre === null
+    ? "Långt under vanligt pris"
+    : `Långt under vanligt pris (brukar vara ${formatSek(flag.refPriceOre / 100)})`;
+}

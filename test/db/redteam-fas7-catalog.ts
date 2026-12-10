@@ -756,6 +756,13 @@ export const ACTIONS: ActionSpec[] = [
     allowed: FIELD,
     args: (c) => [{ machineId: c.A.machineId, lanes: [{ slotNo: 1, capacity: 11 }] }],
   },
+  // Prisvakten: "OK, avsiktligt" för priset i ett Vndy-fack (ägare, admin)
+  {
+    module: "@/app/(app)/automater/[automat]/fack-actions",
+    name: "acceptLanePrice",
+    allowed: OP,
+    args: (c) => [{ machineId: c.A.machineId, slotNo: 1, productId: "prod_x", priceOre: 100 }],
+  },
   // Uppdatera i Fyll på: läser facken i Awish nu (spärr per organisation)
   {
     module: "@/app/fyll-pa/actions",

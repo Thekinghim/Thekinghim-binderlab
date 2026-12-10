@@ -45,7 +45,13 @@ export type AlertKind =
    * Belopp från en Nayax-utbetalning som inte är markerade som betalda efter
    * organization_settings.payout_reminder_days dagar (skrivs av src/server/payouts/reminders.ts).
    */
-  | "payout_unpaid";
+  | "payout_unpaid"
+  /**
+   * Prisvakten: ett Vndy-fack säljer under inköpspriset eller långt under titelns vanliga pris
+   * (skrivs av src/server/vndy/price-guard.ts). Stängs när priset eller varan ändras eller
+   * när ägaren godkänner priset. Rubriken har inga belopp.
+   */
+  | "price_guard";
 
 /**
  * Familj av larm. Typerna i en familj delar incident (t.ex. misstänkt fel som blir offline är

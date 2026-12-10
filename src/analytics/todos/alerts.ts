@@ -36,6 +36,8 @@ export const ACTION_ALERT_KINDS: ReadonlySet<string> = new Set([
   "order_attention",
   // Obetalda belopp från Nayax-utbetalningar (src/server/payouts/reminders.ts).
   "payout_unpaid",
+  // Prisvakten (src/server/vndy/price-guard.ts): ett Vndy-fack säljer under inköpspriset.
+  "price_guard",
 ]);
 
 const KIND_RULE: Record<string, string> = {
@@ -52,6 +54,8 @@ const KIND_RULE: Record<string, string> = {
     "Awish-synken såg en order som måste hanteras för hand: återbetald efter importen, eller betald men omöjlig att läsa.",
   payout_unpaid:
     "Belopp från en utbetalning från Nayax är inte markerade som betalda efter så många dagar som står under Inställningar.",
+  price_guard:
+    "Vndy-facket säljer under inköpspriset eller långt under titelns vanliga pris (prisvakten).",
 };
 
 /** Larmtyper där larmets egen länk (alerts.link) leder till åtgärden. */
@@ -59,6 +63,7 @@ const OWN_LINK_KINDS: ReadonlySet<string> = new Set([
   "job_failed",
   "order_attention",
   "payout_unpaid",
+  "price_guard",
 ]);
 
 function ownLink(a: Pick<AlertRef, "kind" | "link">): string | null {
@@ -126,13 +131,15 @@ export function alertTodos(
               ? "Hantera ordern"
               : a.kind === "payout_unpaid"
                 ? "Visa att betala"
-                : a.kind === "self_check"
-                  ? "Öppna kontrollen"
-                  : a.kind === "report_failed"
-                    ? "Öppna rapporterna"
-                    : ownLink(a) || !a.machineId
-                      ? "Öppna"
-                      : "Öppna automaten",
+                : a.kind === "price_guard"
+                  ? "Kontrollera priset"
+                  : a.kind === "self_check"
+                    ? "Öppna kontrollen"
+                    : a.kind === "report_failed"
+                      ? "Öppna rapporterna"
+                      : ownLink(a) || !a.machineId
+                        ? "Öppna"
+                        : "Öppna automaten",
         params: { alertId: a.id },
       },
     });

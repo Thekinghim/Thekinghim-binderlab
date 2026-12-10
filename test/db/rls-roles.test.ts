@@ -126,6 +126,8 @@ const VIEWER_OWN_ROWS_ONLY = [
   "vndy_lanes",
   // Fackvakt: historiken per fack har priser (fack-vakt.test.ts testar med rader).
   "vndy_lane_events",
+  // Prisvakten: godkända priser per fack, bara ägare och admin (fack-vakt.test.ts).
+  "vndy_price_acks",
   "vndy_order_products",
   "vndy_products",
   "vndy_pushes",

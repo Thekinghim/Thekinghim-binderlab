@@ -169,6 +169,34 @@ Migrering `20270107000000_fack_vakt.sql`, koden `src/server/vndy/lane-model.ts` 
   som en Vndy-påfyllning av saldot (dras ur lagret, se Facken ovan). Fackvakten nollar aldrig
   något och lägger inte till något sådant.
 
+## Prisvakt
+
+Migrering `20270107000100_prisvakt.sql`, koden `src/server/vndy/price-guard.ts` (läser och larmar),
+`price-guard-model.ts` (reglerna) och `price-ack.ts` ("OK, avsiktligt").
+
+- **När:** efter varje läsning av facken i synken (inte vid "Testa anslutningen" och inte i
+  sändningen). Kastar aldrig.
+- **Vilka fack:** inte dolda, med vara och pris, där varan är kopplad till en titel, i en automat som
+  inte är avvecklad. Antalet används inte: ett nollat eller påfyllt fack ändrar aldrig vakten.
+- **Regel 1, under inköpspris:** priset i facket (öre) är lägre än titelns inköpspris
+  (`purchase_price_periods`, dagens datum i organisationens tidszon). Kritiskt när priset är under
+  halva inköpspriset, annars en varning. Priset i Vndy är med moms och inköpspriset utan; momsen är 0
+  i dag, så regeln är snäll om moms läggs till.
+- **Regel 2, långt under vanligt pris:** bara när regel 1 inte slår till. Det vanliga priset är det
+  vanligaste priset för titeln i organisationens andra automater (`machine_sale_prices`) och i
+  automatens andra fack med samma titel. Larmar när priset är högst hälften av det. Varning.
+- **Larmet:** `public.alerts`, typen `price_guard`, familjen `system`, nyckeln
+  `price_guard:<automat>:<fack>`. Rubriken "Fack 51 i BL-007 säljer under inköpspris – kontrollera"
+  och texten har inga belopp (läsaren ser systemlarmen; påfyllaren ser inte familjen). Ägare och admin
+  aviseras. Länken går till automatens sida, fliken Lager, vid facket, där ägaren ser priset och
+  inköpspriset. Larmet blir en punkt i Att göra ("Kontrollera priset").
+- **Stängs** vid nästa läsning när facket inte längre avviker: nytt pris, ny vara, facket dolt eller
+  borta. "OK, avsiktligt" (`vndy_price_acks`, ägare och admin) gäller varan och priset just då och
+  stänger larmet direkt; byts varan eller priset larmar vakten igen.
+- **Kampanjer:** Vndy visar kampanjpriset bara på köpen (`finalPriceOre`), aldrig i facket, så
+  kampanjer kan inte räknas bort billigt. Godkänn priset i stället.
+- **Inget skrivs till Vndy** och inget stoppas i automaten.
+
 ## Token och koppling
 
 - `public.vndy_save_token(p_organization_id uuid, p_data_source_id uuid, p_token text)`:

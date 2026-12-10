@@ -57,6 +57,11 @@ export async function seedVndy(f: TenantFixture): Promise<void> {
             '2025-03-12T10:05:00Z')`,
     );
     await tx.execute(
+      sql`insert into public.vndy_price_acks (organization_id, machine_id, slot_no, product_id,
+            price_ore)
+          values (${f.orgId}::uuid, ${f.machineId}::uuid, 1, 'prod_fixtur', 8900)`,
+    );
+    await tx.execute(
       sql`insert into public.vndy_pushes (organization_id, data_source_id, machine_id, status,
             lanes, slots_updated)
           values (${f.orgId}::uuid, ${source}::uuid, ${f.machineId}::uuid, 'ok',

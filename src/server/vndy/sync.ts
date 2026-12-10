@@ -44,6 +44,7 @@ import {
   writeVndyState,
   type VndySourceRow,
 } from "./source";
+import { checkVndyPrices } from "./price-guard";
 import { applyVndyStock, type VndyStockResult } from "./stock";
 import { vndyPushEnabled } from "./push-flag";
 
@@ -294,6 +295,15 @@ export async function pollVndySource(
           // dras ur lagret en gång till.
           holdUnsent: true,
         });
+        // Prisvakten: fack som säljer under inköpspriset blir larm (./price-guard.ts). Läser
+        // bara det som just sparades; kastar aldrig. Ett tomt svar ändrar inga fack.
+        if (slots.length > 0) {
+          await checkVndyPrices(deps.db, {
+            org: source.organization_id,
+            machineId: sm.machineId,
+            now: now(),
+          });
+        }
         stock.counts += s.counts;
         stock.heldBack += s.heldBack;
         stock.unmappedSlots += s.unmappedSlots;

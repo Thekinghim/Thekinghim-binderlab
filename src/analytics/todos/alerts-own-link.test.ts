@@ -58,3 +58,23 @@ describe("larm med egen länk i Att göra", () => {
     expect(alertLink(alert({ kind: "import_failed", link: "/inkorg" }))).toBe("/datakallor");
   });
 });
+
+describe("prisvakten i Att göra", () => {
+  it("ett fack under inköpspris blir en punkt som leder till facket", () => {
+    const [todo] = alertTodos(
+      ctx([
+        alert({
+          key: "price_guard:m1:51",
+          kind: "price_guard",
+          severity: "critical",
+          title: "Fack 51 i BL-007 säljer under inköpspris – kontrollera",
+          link: "/automater/m1?vy=lager#fack-51",
+        }),
+      ]),
+    );
+    expect(todo?.title).toBe("Fack 51 i BL-007 säljer under inköpspris – kontrollera");
+    expect(todo?.link).toBe("/automater/m1?vy=lager#fack-51");
+    expect(todo?.action?.label).toBe("Kontrollera priset");
+    expect(todo?.level).toBe("now");
+  });
+});

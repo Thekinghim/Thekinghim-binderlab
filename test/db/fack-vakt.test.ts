@@ -9,7 +9,10 @@
  * - Historik per fack: ny vara, nytt pris och dolt fack (utanför Binderlab), vår sändning
  *   (Binderlab, med sändningens id), inga rader för vanliga köp, en rad men inget larm när
  *   facket nollas.
- * - RLS: historiken bara för ägare och admin, påfyllaren ser inga kronor.
+ * - Prisvakten (20270107000100_prisvakt.sql): ett fack under inköpspriset ger ett larm och en
+ *   punkt i Att göra, "OK, avsiktligt" tystar det, ny vara eller nytt pris larmar igen.
+ *   Påfyllaren ser inte larmet, läsaren ser det utan belopp.
+ * - RLS: historiken och godkännandena bara för ägare och admin, påfyllaren ser inga kronor.
  */
 
 import { sql } from "drizzle-orm";
@@ -24,6 +27,8 @@ import { pushStockToVndy } from "../../src/server/vndy/push";
 import { pollVndySource } from "../../src/server/vndy/sync";
 import { loadVndyToCountFor, saveVndyLaneSettingsFor } from "../../src/server/vndy/lane-settings";
 import { loadVndyLanesFor } from "../../src/server/vndy/lanes-view";
+import { acceptVndyLanePriceFor } from "../../src/server/vndy/price-ack";
+import { loadRankedTodoStateFor } from "../../src/server/data/todos";
 import { startFakeVndy, type FakeVndy } from "../../src/server/vndy/testing/fake-vndy";
 import { registerCountFor } from "../../src/app/(app)/lager/_lib/register";
 import { loadFillDataFor } from "../../src/app/fyll-pa/_lib/data";
@@ -441,6 +446,179 @@ describe("historik per fack", () => {
     );
     expect(view?.canEdit).toBe(false);
     expect(JSON.stringify(view)).not.toMatch(/priceOre|_ore|"pris/i);
+  });
+});
+
+describe("prisvakt", () => {
+  const key = () => `price_guard:${machineId}:53`;
+  const openGuard = () =>
+    rows<{ incident_key: string; severity: string; alert_group: string; title: string }>(
+      db(),
+      sql`select incident_key, severity::text as severity, alert_group, title
+          from public.alerts
+          where organization_id = ${orgId}::uuid and kind = 'price_guard' and status = 'open'
+          order by incident_key`,
+    );
+
+  it("ett fack under inköpspriset: larm och en punkt i Att göra, utan belopp i rubriken", async () => {
+    // Vara B kostar 600 kr, facket säljer för 129 kr.
+    await asUser(owner, (tx) =>
+      tx.insert(s.purchasePrices).values({
+        organizationId: orgId,
+        titleId: titleB,
+        unitCostOre: 60000,
+        validFrom: "2026-01-01",
+      }),
+    );
+    await poll();
+    expect(await openGuard()).toEqual([
+      {
+        incident_key: key(),
+        severity: "critical",
+        alert_group: "system",
+        title: "Fack 53 i BL-007 säljer under inköpspris – kontrollera",
+      },
+    ]);
+    // Samma läge vid nästa läsning: samma larm, inget nytt.
+    await poll();
+    expect(await openGuard()).toHaveLength(1);
+    const todos = await loadRankedTodoStateFor(await viewerFor(owner, orgId));
+    const item = todos.items.find((t) => t.key === `alert:${key()}`);
+    expect(item).toMatchObject({
+      title: "Fack 53 i BL-007 säljer under inköpspris – kontrollera",
+      link: `/automater/${machineId}?vy=lager#fack-53`,
+    });
+    // Automatens sida: märket med inköpspriset, bara för ägaren.
+    const own = await loadVndyLanesFor({ userId: owner.id, email: owner.email }, orgId, machineId);
+    expect(own?.lanes.find((l) => l.slotNo === 53)).toMatchObject({
+      productId: "p_b",
+      priceOre: 12900,
+      priceFlag: { rule: "under_inkop", severity: "critical", unitCostOre: 60000 },
+      priceAcked: false,
+    });
+  });
+
+  it("påfyllaren ser inte larmet, läsaren ser det utan belopp", async () => {
+    const seen = (u: TestUser) =>
+      asUser(u, (tx) =>
+        rows<{ title: string; message: string; evidence: unknown }>(
+          tx,
+          sql`select title, message, evidence from public.alerts
+              where organization_id = ${orgId}::uuid and kind = 'price_guard'`,
+        ),
+      );
+    expect(await seen(refiller)).toEqual([]);
+    const forViewer = await seen(viewer);
+    expect(forViewer.length).toBeGreaterThan(0);
+    expect(JSON.stringify(forViewer)).not.toMatch(/\bkr\b|600|129|60000|12900/);
+    const ref = await loadVndyLanesFor(
+      { userId: refiller.id, email: refiller.email },
+      orgId,
+      machineId,
+    );
+    expect(JSON.stringify(ref)).not.toMatch(/priceFlag|priceAcked|productId|unitCost/);
+  });
+
+  it("OK, avsiktligt stänger larmet; ny vara eller nytt pris larmar igen", async () => {
+    // Påfyllaren och läsaren får inte godkänna.
+    for (const u of [refiller, viewer]) {
+      await expect(
+        acceptVndyLanePriceFor(
+          await viewerFor(u, orgId),
+          { machineId, slotNo: 53, productId: "p_b", priceOre: 12900 },
+          { serviceDb: db() },
+        ),
+      ).rejects.toThrow();
+    }
+    // Ett pris som inte längre stämmer godkänns inte.
+    await expect(
+      acceptVndyLanePriceFor(
+        await viewerFor(owner, orgId),
+        { machineId, slotNo: 53, productId: "p_b", priceOre: 100 },
+        { serviceDb: db() },
+      ),
+    ).rejects.toThrow(/ändrats/);
+    await acceptVndyLanePriceFor(
+      await viewerFor(owner, orgId),
+      { machineId, slotNo: 53, productId: "p_b", priceOre: 12900, note: "Kampanj" },
+      { serviceDb: db() },
+    );
+    expect(await openGuard()).toEqual([]);
+    await poll();
+    expect(await openGuard()).toEqual([]);
+    const own = await loadVndyLanesFor({ userId: owner.id, email: owner.email }, orgId, machineId);
+    expect(own?.lanes.find((l) => l.slotNo === 53)).toMatchObject({
+      priceFlag: null,
+      priceAcked: true,
+    });
+
+    // Nytt pris: larmar igen (ett nytt larm).
+    slot(53).price = 9900;
+    await poll();
+    expect((await openGuard()).map((a) => a.incident_key)).toEqual([key()]);
+    // Priset rättas: larmet stängs.
+    slot(53).price = 79900;
+    await poll();
+    expect(await openGuard()).toEqual([]);
+    // Ny vara i facket (samma titel, annan vara i Vndy) med det godkända priset: larmar.
+    Object.assign(slot(53), { productId: "p_b2", name: "Vara B", price: 12900 });
+    await poll();
+    const mapped = await one<{ title_id: string | null }>(
+      db(),
+      sql`select title_id::text as title_id from public.vndy_products
+          where organization_id = ${orgId}::uuid and product_id = 'p_b2'`,
+    );
+    expect(mapped.title_id).toBe(titleB);
+    expect((await openGuard()).map((a) => a.incident_key)).toEqual([key()]);
+    // Tillbaka till ordinarie vara och ett riktigt pris: inget larm.
+    Object.assign(slot(53), { productId: "p_b", name: "Vara B", price: 79900 });
+    await poll();
+    expect(await openGuard()).toEqual([]);
+  });
+
+  it("ett nollat fack ändrar inte prisvakten", async () => {
+    slot(53).price = 12900;
+    await poll();
+    // Godkänt pris och vara igen: inget larm, även när facket nollas och fylls på.
+    expect(await openGuard()).toEqual([]);
+    slot(53).quantity = 0;
+    await poll();
+    slot(53).quantity = 9;
+    await poll();
+    expect(await openGuard()).toEqual([]);
+    // Utan godkännandet larmar facket (antalet spelar ingen roll).
+    slot(53).price = 12800;
+    slot(53).quantity = 0;
+    await poll();
+    expect(await openGuard()).toHaveLength(1);
+    slot(53).price = 79900;
+    slot(53).quantity = 9;
+    await poll();
+    expect(await openGuard()).toEqual([]);
+  });
+
+  it("godkännandena: bara ägare och admin läser och skriver", async () => {
+    const count = (u: TestUser) =>
+      asUser(u, (tx) =>
+        one<{ n: number }>(
+          tx,
+          sql`select count(*)::int as n from public.vndy_price_acks
+              where organization_id = ${orgId}::uuid`,
+        ),
+      ).then((r) => r.n);
+    expect(await count(owner)).toBe(1);
+    expect(await count(refiller)).toBe(0);
+    expect(await count(viewer)).toBe(0);
+    const forged = await asUser(refiller, (tx) =>
+      attempt(tx, (sp) =>
+        sp.execute(
+          sql`insert into public.vndy_price_acks (organization_id, machine_id, slot_no,
+                product_id, price_ore)
+              values (${orgId}::uuid, ${machineId}::uuid, 51, 'p_a', 1)`,
+        ),
+      ),
+    );
+    expect(forged.ok).toBe(false);
   });
 });
 

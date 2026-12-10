@@ -344,6 +344,8 @@ describe("tabeller", () => {
         "vndy_lane_settings",
         "vndy_lanes",
         "vndy_order_products",
+        // Prisvakten: "OK, avsiktligt" per fack (20270107000100_prisvakt.sql).
+        "vndy_price_acks",
         "vndy_products",
         "vndy_pushes",
         "vndy_transactions",

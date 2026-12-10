@@ -24,7 +24,7 @@ export async function VndyLanesCard({
   timeZone: string;
   now: string;
 }) {
-  const data = await loadVndyLanesFor(user, orgId, machineId).catch((error: unknown) => {
+  const data = await loadVndyLanesFor(user, orgId, machineId, new Date(now)).catch((error: unknown) => {
     console.error("[vndy] facken kunde inte läsas:", error instanceof Error ? error.name : error);
     return null;
   });
