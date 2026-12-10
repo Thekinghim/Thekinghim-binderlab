@@ -13,7 +13,7 @@
 import "server-only";
 
 import { eq } from "drizzle-orm";
-import { cache } from "react";
+import { cache } from "@/server/request-cache";
 
 import type { SearchParamsInput } from "@/components/shell/period-state";
 import * as s from "@/db/schema";

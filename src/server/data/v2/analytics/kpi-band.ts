@@ -26,7 +26,7 @@
 import "server-only";
 
 import { sql } from "drizzle-orm";
-import { cache } from "react";
+import { cache } from "@/server/request-cache";
 
 import {
   changeBp,

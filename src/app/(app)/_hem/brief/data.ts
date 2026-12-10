@@ -5,7 +5,7 @@
  *
  * Rollen avgörs här, på servern: påfyllaren läser aldrig Att göras ekonomipunkter eller
  * försäljningen i kronor, och Hems laddare skickar redan inga belopp för rollen. Ett fel i
- * en del ger bara att kortet saknas; ett fel i allt ger inga kort (rutan visas inte).
+ * en del loggas och ger bara att dess kort saknas; resten visas ändå.
  */
 
 import "server-only";
@@ -111,14 +111,14 @@ export async function loadBrief(): Promise<BriefPayload | null> {
   const role = ctx.role as BriefRole;
   const economy = ctx.canSeeEconomy;
   const [today, todoState, yesterday] = await Promise.all([
-    loadHemToday(),
+    soft("Kräver åtgärd och Dagens rutt", loadHemToday(), null),
     economy
       ? soft("Att göra", loadRankedTodoState(), { items: [], dismissed: [] })
       : Promise.resolve({ items: [] as TodoItem[], dismissed: [] }),
     economy ? soft("Försäljningen i går", loadYesterday(ctx.today), null) : Promise.resolve(null),
   ]);
 
-  const rows = today.actions.rows;
+  const rows = today?.actions.rows ?? [];
   const machines = rows
     .filter((r) => r.kind !== "pris" && r.machineId !== null)
     .map((r) => ({
@@ -143,17 +143,21 @@ export async function loadBrief(): Promise<BriefPayload | null> {
     role,
     today: ctx.today,
     machines,
-    route: {
-      stops: today.route.stops,
-      done: today.route.done,
-      cities: today.route.cities,
-      totalPacks: today.route.totalPacks,
-      km: today.route.totalKm,
-    },
+    route: today
+      ? {
+          stops: today.route.stops,
+          done: today.route.done,
+          cities: today.route.cities,
+          totalPacks: today.route.totalPacks,
+          km: today.route.totalKm,
+        }
+      : null,
     ...(economy ? todoParts(todoState.items, offlineIds) : {}),
     lossPrices,
     yesterday: economy ? yesterday : null,
   };
-  const cards = limitLinks(buildBriefCards(input), (href) => roleCanOpen(role, href));
+  const built = limitLinks(buildBriefCards(input), (href) => roleCanOpen(role, href));
+  // Gick Kräver åtgärd inte att läsa vet vi inte att allt är klart: inget sådant kort då.
+  const cards = today ? built : built.filter((c) => c.key !== "done");
   return { day: ctx.today, cards };
 }

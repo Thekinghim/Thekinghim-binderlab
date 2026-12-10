@@ -9,7 +9,7 @@ import "server-only";
 import { storeNameLabel } from "@/lib/format";
 import { storeShareTerms } from "@/lib/store-share";
 import { machineLookOf } from "@/lib/machine-look";
-import { cache } from "react";
+import { cache } from "@/server/request-cache";
 
 import {
   describePeriod,

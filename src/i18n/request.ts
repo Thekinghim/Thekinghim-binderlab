@@ -6,7 +6,7 @@
 import "server-only";
 
 import { cookies, headers } from "next/headers";
-import { cache } from "react";
+import { cache } from "@/server/request-cache";
 
 import { DEFAULT_LOCALE, isLocale, LOCALE_COOKIE, requestLocale, type Locale } from "./locale";
 

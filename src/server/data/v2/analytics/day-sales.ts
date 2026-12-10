@@ -9,7 +9,7 @@
 
 import "server-only";
 
-import { cache } from "react";
+import { cache } from "@/server/request-cache";
 
 import { salesFromCounts, salesFromLedger, type DaySales, type Names } from "@/analytics/day-sales";
 import {

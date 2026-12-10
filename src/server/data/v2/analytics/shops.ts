@@ -15,7 +15,7 @@
 import "server-only";
 
 import { sql } from "drizzle-orm";
-import { cache } from "react";
+import { cache } from "@/server/request-cache";
 
 import { cityLabel, storeNameLabel } from "@/lib/format";
 import type { SearchParamsInput } from "@/components/shell/period-state";

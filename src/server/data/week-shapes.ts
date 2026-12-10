@@ -19,7 +19,7 @@
 import "server-only";
 
 import { eq } from "drizzle-orm";
-import { cache } from "react";
+import { cache } from "@/server/request-cache";
 
 import { weekShapes, weekShapeStart } from "@/analytics/sellout/week-shape";
 import type { WeekShare } from "@/analytics/sellout";

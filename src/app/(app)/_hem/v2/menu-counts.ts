@@ -17,7 +17,7 @@
 
 import "server-only";
 
-import { cache } from "react";
+import { cache } from "@/server/request-cache";
 
 import { hemActions, hemTodos } from "@/analytics/home-v2";
 import { loadContext, loadMasterData } from "@/server/data/core";

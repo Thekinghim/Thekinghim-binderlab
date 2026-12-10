@@ -7,7 +7,7 @@
  */
 
 import { sql } from "drizzle-orm";
-import { cache } from "react";
+import { cache } from "@/server/request-cache";
 
 import { withRls, type Tx } from "@/db/client";
 import type { MemberRole } from "@/db/schema";

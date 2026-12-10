@@ -14,7 +14,7 @@
 
 import "server-only";
 
-import { cache } from "react";
+import { cache } from "@/server/request-cache";
 
 import type { IsoDate } from "@/domain";
 import { withUserDbFor } from "@/server/access";

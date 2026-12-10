@@ -41,7 +41,7 @@ import {
   type Period,
   type ProfitabilityInput,
 } from "@/domain";
-import { cache } from "react";
+import { cache } from "@/server/request-cache";
 
 import {
   AuthorizationError,

@@ -10,7 +10,7 @@
 
 import "server-only";
 
-import { cache } from "react";
+import { cache } from "@/server/request-cache";
 
 import type { SearchParamsInput } from "@/components/shell/period-state";
 import { addDays, maxDate, monthOf, monthStart, type IsoDate } from "@/domain";

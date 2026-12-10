@@ -14,7 +14,7 @@
 
 import "server-only";
 
-import { cache } from "react";
+import { cache } from "@/server/request-cache";
 
 import { countWithVisits, prioritizeByLostSales, TODO_DEFAULTS } from "@/analytics/todos";
 import type { VisitPlan } from "@/analytics/visits";

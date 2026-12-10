@@ -19,7 +19,7 @@ import "server-only";
 import { revalidatePath, revalidateTag, unstable_cache, updateTag } from "next/cache";
 import { headers } from "next/headers";
 import { redirect, unstable_rethrow } from "next/navigation";
-import { cache } from "react";
+import { cache } from "@/server/request-cache";
 
 import type { SettlementRef, TodoItem } from "@/analytics/todos";
 import { deniedHref, routeById, type RouteId } from "@/components/shell/nav";

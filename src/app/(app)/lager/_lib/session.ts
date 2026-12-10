@@ -6,7 +6,7 @@
 
 import "server-only";
 
-import { cache } from "react";
+import { cache } from "@/server/request-cache";
 
 import type { Viewer } from "@/server/data/core/loaders";
 import { AuthorizationError, getActiveOrganization, requireUser } from "@/server/session";

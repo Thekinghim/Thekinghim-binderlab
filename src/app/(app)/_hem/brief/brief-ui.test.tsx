@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { buildBriefCards } from "@/analytics/brief";
 
-import { BriefDeck } from "./dialog";
+import { BriefDeck, BriefNoteCard, FAILED, fetchBrief, viewFor } from "./dialog";
 import { markSeen, resetVisitForTests, seenToday, todayIn, type KeyValueStore } from "./once";
 
 function memory(): KeyValueStore & { data: Map<string, string> } {
@@ -84,5 +84,46 @@ describe("BriefDeck", () => {
     const html = renderToStaticMarkup(<BriefDeck cards={done} index={0} />);
     expect(html).not.toContain("bf-dot");
     expect(html).toContain("Allt är klart i dag");
+  });
+});
+
+describe("knappen visar alltid något", () => {
+  const reply = (status: number, body: unknown) =>
+    (async () =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { "content-type": "application/json" },
+      })) as unknown as typeof fetch;
+
+  it("ett serverfel, ett nätfel eller ett konstigt svar: gick inte att hämta", async () => {
+    expect(await fetchBrief(undefined, reply(500, { day: null, cards: [] }))).toBe(FAILED);
+    expect(await fetchBrief(undefined, reply(200, { nope: true }))).toBe(FAILED);
+    const offline = (async () => {
+      throw new TypeError("Failed to fetch");
+    }) as unknown as typeof fetch;
+    expect(await fetchBrief(undefined, offline)).toBe(FAILED);
+    expect(viewFor(FAILED)).toEqual({ note: "failed" });
+  });
+
+  it("inga kort: inget nytt; kort: korten", async () => {
+    const empty = await fetchBrief(undefined, reply(200, { day: "2026-11-26", cards: [] }));
+    expect(viewFor(empty)).toEqual({ note: "empty" });
+    const cards = buildBriefCards({
+      role: "owner",
+      today: "2026-11-26",
+      machines: [],
+      route: null,
+    });
+    const full = await fetchBrief(undefined, reply(200, { day: "2026-11-26", cards }));
+    expect(viewFor(full)).toEqual({ cards });
+  });
+
+  it("beskeden på svenska", () => {
+    const failed = renderToStaticMarkup(<BriefNoteCard note="failed" />);
+    expect(failed).toContain("Dagens brief gick inte att hämta.");
+    expect(failed).toContain('role="alert"');
+    const empty = renderToStaticMarkup(<BriefNoteCard note="empty" />);
+    expect(empty).toContain("Inget nytt i dag.");
+    expect(empty).toContain('id="dagens-brief-rubrik"');
   });
 });

@@ -8,7 +8,7 @@ import "server-only";
 
 import { sql } from "drizzle-orm";
 import { redirect } from "next/navigation";
-import { cache } from "react";
+import { cache } from "@/server/request-cache";
 
 import { getServiceDb } from "@/db/client";
 import { listOrganizationsFor, withUserDbFor, type SessionUser } from "@/server/access";

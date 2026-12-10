@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { cache } from "react";
+import { cache } from "@/server/request-cache";
 
 import { loadSyncInfo, requireViewer } from "@/server/data/core";
 import { STOCK_CRITICAL_MINUTES, stockToneOf } from "@/analytics/watch/data-status";

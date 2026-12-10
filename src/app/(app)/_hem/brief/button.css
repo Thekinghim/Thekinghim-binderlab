@@ -1,0 +1,36 @@
+/* Knappen Dagens brief i Hems sidhuvud: ikon och text på datorn, bara ikonen på telefon. */
+.v2-btn.bf-open {
+  padding: 0 8px;
+}
+.v2-btn.bf-open[aria-busy="true"] {
+  cursor: progress;
+}
+.v2-btn.bf-open .bf-open-spin {
+  transform-origin: 12px 12px;
+  animation: bf-open-spin 800ms linear infinite;
+}
+@keyframes bf-open-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .v2-btn.bf-open .bf-open-spin {
+    animation-duration: 2400ms;
+  }
+}
+@media (max-width: 900px) {
+  .v2-btn.bf-open {
+    position: relative;
+    width: 32px;
+    padding: 0;
+  }
+  .v2-btn.bf-open .bf-open-label {
+    display: none;
+  }
+  .v2-btn.bf-open::after {
+    content: "";
+    position: absolute;
+    inset: -6px -4px;
+  }
+}

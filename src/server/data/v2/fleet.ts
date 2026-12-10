@@ -11,7 +11,7 @@
 import "server-only";
 
 import { sql } from "drizzle-orm";
-import { cache } from "react";
+import { cache } from "@/server/request-cache";
 
 import { cityLabel, storeNameLabel } from "@/lib/format";
 import type { AwishFillRow } from "@/analytics/fleet-status";

@@ -15,7 +15,7 @@ import {
 import type { BriefCard } from "@/analytics/brief";
 
 import { BriefArtwork } from "./art";
-import { BRIEF_OPEN_EVENT, markSeen, seenToday, todayIn } from "./once";
+import { BRIEF_OPEN_EVENT, BRIEF_SETTLED_EVENT, markSeen, seenToday, todayIn } from "./once";
 
 import "./brief.css";
 
@@ -23,6 +23,19 @@ interface Payload {
   readonly day: string | null;
   readonly cards: readonly BriefCard[];
 }
+
+/** Hämtningen gick inte (nätet, servern, ett konstigt svar): skiljs från "inga kort". */
+export const FAILED = "failed";
+type Fetched = Payload | typeof FAILED;
+
+/** Beskedet i rutan när knappen trycktes men inga kort finns att visa. */
+export type BriefNote = "empty" | "failed";
+
+/** Vad rutan visar: korten, eller ett kort besked. */
+type View = { readonly cards: readonly BriefCard[] } | { readonly note: BriefNote };
+
+/** Längst så här länge väntar knappen på svaret. */
+const FETCH_TIMEOUT_MS = 15_000;
 
 /** Sidor där rutan inte öppnas av sig själv (kom igång-guiden). */
 const QUIET_PATHS = ["/kom-igang"];
@@ -82,18 +95,36 @@ function whenIdle(run: () => void): () => void {
   };
 }
 
-async function fetchBrief(signal?: AbortSignal): Promise<Payload | null> {
+/** GET /dagens-brief. Allt som inte är ett svar med en lista kort räknas som FAILED. */
+export async function fetchBrief(
+  signal?: AbortSignal,
+  doFetch: typeof fetch = fetch,
+): Promise<Fetched> {
   try {
-    const res = await fetch("/dagens-brief", {
+    const res = await doFetch("/dagens-brief", {
       headers: { accept: "application/json" },
       cache: "no-store",
       signal,
     });
-    if (!res.ok) return null;
+    if (!res.ok) return FAILED;
     const data = (await res.json()) as Payload;
-    return Array.isArray(data?.cards) ? data : null;
+    return Array.isArray(data?.cards) ? data : FAILED;
   } catch {
-    return null;
+    return FAILED;
+  }
+}
+
+/** Vad knappen ska visa för ett svar: korten, "inget nytt" eller "gick inte att hämta". */
+export function viewFor(fetched: Fetched): View {
+  if (fetched === FAILED) return { note: "failed" };
+  return fetched.cards.length > 0 ? { cards: fetched.cards } : { note: "empty" };
+}
+
+function timeoutSignal(ms: number): AbortSignal | undefined {
+  try {
+    return AbortSignal.timeout(ms);
+  } catch {
+    return undefined;
   }
 }
 
@@ -114,7 +145,8 @@ function lockScroll(): () => void {
  * Dagens brief: en ruta mitt på skärmen med 1–6 kort att svepa mellan, första gången appen
  * öppnas varje dag (per användare och enhet, ./once.ts), och när som helst från knappen på
  * Hem. Monteras en gång i skalet (layouten). Underlaget hämtas efter att sidan laddats
- * (GET /dagens-brief); går något fel visas ingenting.
+ * (GET /dagens-brief). Av sig själv visas den bara med kort; från knappen visas alltid
+ * något: korten, "Inget nytt i dag" eller att briefen inte gick att hämta.
  */
 export function DailyBrief({
   userKey,
@@ -127,8 +159,7 @@ export function DailyBrief({
   openNow?: boolean;
 }) {
   const pathname = usePathname();
-  const [cards, setCards] = useState<readonly BriefCard[] | null>(null);
-  const [open, setOpen] = useState(false);
+  const [view, setView] = useState<View | null>(null);
   const cache = useRef<{ at: number; data: Payload } | null>(null);
   const openNowPending = useRef(openNow);
 
@@ -136,8 +167,7 @@ export function DailyBrief({
     (data: Payload) => {
       if (data.cards.length === 0) return;
       markSeen(userKey, data.day ?? todayIn(timeZone));
-      setCards(data.cards);
-      setOpen(true);
+      setView({ cards: data.cards });
     },
     [userKey, timeZone],
   );
@@ -158,7 +188,8 @@ export function DailyBrief({
       stopIdle = whenIdle(async () => {
         const data = await fetchBrief(ac.signal);
         if (ac.signal.aborted) return;
-        if (!data || data.cards.length === 0) {
+        // Av sig själv: ett fel eller inga kort visar ingenting (knappen visar ett besked).
+        if (data === FAILED || data.cards.length === 0) {
           running = false;
           return;
         }
@@ -195,14 +226,27 @@ export function DailyBrief({
     };
   }, [quiet, userKey, timeZone, show]);
 
-  // Knappen på Hem: hämtar på nytt (eller återanvänder ett svar från senaste minuten).
+  // Knappen på Hem: hämtar på nytt (eller återanvänder ett svar från senaste minuten) och
+  // visar alltid något. Ett tryck medan en hämtning pågår räknas inte en gång till.
+  const pending = useRef(false);
   useEffect(() => {
     const onOpen = async () => {
-      const hit = cache.current;
-      const data = hit && Date.now() - hit.at < 60_000 ? hit.data : await fetchBrief();
-      if (!data) return;
-      cache.current = { at: Date.now(), data };
-      show(data);
+      if (pending.current) return;
+      pending.current = true;
+      try {
+        const hit = cache.current;
+        const fetched =
+          hit && Date.now() - hit.at < 60_000
+            ? hit.data
+            : await fetchBrief(timeoutSignal(FETCH_TIMEOUT_MS));
+        if (fetched !== FAILED) cache.current = { at: Date.now(), data: fetched };
+        const next = viewFor(fetched);
+        if ("cards" in next && fetched !== FAILED) show(fetched);
+        else setView(next);
+      } finally {
+        pending.current = false;
+        window.dispatchEvent(new Event(BRIEF_SETTLED_EVENT));
+      }
     };
     window.addEventListener(BRIEF_OPEN_EVENT, onOpen);
     if (openNowPending.current) {
@@ -212,12 +256,52 @@ export function DailyBrief({
     return () => window.removeEventListener(BRIEF_OPEN_EVENT, onOpen);
   }, [show]);
 
-  if (!open || !cards) return null;
-  return <BriefDialog cards={cards} onClosed={() => setOpen(false)} />;
+  if (!view) return null;
+  return <BriefDialog view={view} onClosed={() => setView(null)} />;
+}
+
+const NO_CARDS: readonly BriefCard[] = [];
+
+const NOTES: Record<BriefNote, { art: BriefCard["art"] | null; title: string; line: string }> = {
+  empty: {
+    art: "done",
+    title: "Inget nytt i dag.",
+    line: "Det finns inget i Dagens brief just nu.",
+  },
+  failed: {
+    art: null,
+    title: "Dagens brief gick inte att hämta.",
+    line: "Försök igen om en stund.",
+  },
+};
+
+/** Beskedet i rutan (inget nytt, eller gick inte att hämta), i samma kort som briefen. */
+export function BriefNoteCard({ note, footer }: { note: BriefNote; footer?: ReactNode }) {
+  const n = NOTES[note];
+  return (
+    <div className="bf-card" data-note={note}>
+      <h2 id="dagens-brief-rubrik" className="sr-only">
+        Dagens brief
+      </h2>
+      <section className="bf-slide bf-note" data-tone={note === "empty" ? "profit" : "warn"}>
+        {n.art ? (
+          <div className="bf-art">
+            <BriefArtwork art={n.art} />
+          </div>
+        ) : null}
+        <h3 className="bf-title" role={note === "failed" ? "alert" : "status"}>
+          {n.title}
+        </h3>
+        <p className="bf-line">{n.line}</p>
+      </section>
+      {footer ? <div className="bf-foot">{footer}</div> : null}
+    </div>
+  );
 }
 
 /** Själva rutan (native <dialog>: fokus stannar i rutan, Escape stänger). */
-function BriefDialog({ cards, onClosed }: { cards: readonly BriefCard[]; onClosed: () => void }) {
+function BriefDialog({ view, onClosed }: { view: View; onClosed: () => void }) {
+  const cards = "cards" in view ? view.cards : NO_CARDS;
   const ref = useRef<HTMLDialogElement>(null);
   const track = useRef<HTMLDivElement>(null);
   const [index, setIndex] = useState(0);
@@ -340,40 +424,75 @@ function BriefDialog({ cards, onClosed }: { cards: readonly BriefCard[]; onClose
         if (e.target === e.currentTarget && downOnBackdrop.current) close();
       }}
     >
-      <BriefDeck
-        cards={cards}
-        index={index}
-        trackRef={track}
-        onScroll={onScroll}
-        onDot={(i) => goTo(i, true)}
-        footer={
-          <>
-            <button type="button" className="v2-btn lg plain" onClick={() => close()}>
-              Stäng
-            </button>
-            {card?.action ? (
-              <Link
-                prefetch={false}
-                href={card.action.href}
-                className="v2-btn lg act"
-                onClick={() => close(true)}
-                data-brief-primary=""
-              >
-                {card.action.label}
-              </Link>
-            ) : (
-              <button
-                type="button"
-                className="v2-btn lg act"
-                onClick={() => close()}
-                data-brief-primary=""
-              >
-                Klart
+      {"note" in view ? (
+        <BriefNoteCard
+          note={view.note}
+          footer={
+            <>
+              <button type="button" className="v2-btn lg plain" onClick={() => close()}>
+                Stäng
               </button>
-            )}
-          </>
-        }
-      />
+              {view.note === "failed" ? (
+                <button
+                  type="button"
+                  className="v2-btn lg act"
+                  data-brief-primary=""
+                  onClick={() => {
+                    close(true);
+                    window.dispatchEvent(new Event(BRIEF_OPEN_EVENT));
+                  }}
+                >
+                  Försök igen
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="v2-btn lg act"
+                  data-brief-primary=""
+                  onClick={() => close()}
+                >
+                  Klart
+                </button>
+              )}
+            </>
+          }
+        />
+      ) : (
+        <BriefDeck
+          cards={cards}
+          index={index}
+          trackRef={track}
+          onScroll={onScroll}
+          onDot={(i) => goTo(i, true)}
+          footer={
+            <>
+              <button type="button" className="v2-btn lg plain" onClick={() => close()}>
+                Stäng
+              </button>
+              {card?.action ? (
+                <Link
+                  prefetch={false}
+                  href={card.action.href}
+                  className="v2-btn lg act"
+                  onClick={() => close(true)}
+                  data-brief-primary=""
+                >
+                  {card.action.label}
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  className="v2-btn lg act"
+                  onClick={() => close()}
+                  data-brief-primary=""
+                >
+                  Klart
+                </button>
+              )}
+            </>
+          }
+        />
+      )}
     </dialog>
   );
 }

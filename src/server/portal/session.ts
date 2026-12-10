@@ -11,7 +11,7 @@ import "server-only";
 
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { cache } from "react";
+import { cache } from "@/server/request-cache";
 
 import { listOrganizationsFor, withUserDbFor } from "../access";
 import { getSessionUser, requireUser, type SessionUser } from "../session";

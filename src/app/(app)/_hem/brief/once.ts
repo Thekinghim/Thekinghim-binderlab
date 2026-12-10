@@ -9,6 +9,12 @@ const PREFIX = "binderlab:dagens-brief:";
 /** Händelsen som öppnar rutan (knappen Dagens brief på Hem). */
 export const BRIEF_OPEN_EVENT = "binderlab:dagens-brief";
 
+/**
+ * Rutan har svarat på knappen: visar korten eller ett besked (inget nytt, gick inte att
+ * hämta). Knappen slutar då visa att den laddar.
+ */
+export const BRIEF_SETTLED_EVENT = "binderlab:dagens-brief:klar";
+
 /** Visad i det här besöket (när lagringen inte fungerar). */
 let shownThisVisit = false;
 

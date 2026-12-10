@@ -7,7 +7,7 @@
 
 import "server-only";
 
-import { cache } from "react";
+import { cache } from "@/server/request-cache";
 
 import { toIsoDate, type SearchParamsInput } from "@/components/shell/period-state";
 import { settlementDue } from "@/analytics/todos";

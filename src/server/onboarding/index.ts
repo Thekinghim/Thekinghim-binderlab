@@ -11,7 +11,7 @@
 
 import "server-only";
 
-import { cache } from "react";
+import { cache } from "@/server/request-cache";
 
 import { AuthorizationError, requireUser } from "@/server/session";
 

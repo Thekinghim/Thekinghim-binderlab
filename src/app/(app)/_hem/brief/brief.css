@@ -203,23 +203,3 @@ dialog.v2-brief[data-state="closing"] {
     scroll-behavior: auto;
   }
 }
-
-/* Knappen Dagens brief i Hems sidhuvud: ikon och text på datorn, bara ikonen på telefon. */
-.v2-btn.bf-open {
-  padding: 0 8px;
-}
-@media (max-width: 900px) {
-  .v2-btn.bf-open {
-    position: relative;
-    width: 32px;
-    padding: 0;
-  }
-  .v2-btn.bf-open .bf-open-label {
-    display: none;
-  }
-  .v2-btn.bf-open::after {
-    content: "";
-    position: absolute;
-    inset: -6px -4px;
-  }
-}

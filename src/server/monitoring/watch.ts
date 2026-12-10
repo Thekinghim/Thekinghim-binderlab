@@ -19,7 +19,7 @@
 import "server-only";
 
 import { sql } from "drizzle-orm";
-import { cache } from "react";
+import { cache } from "@/server/request-cache";
 
 import {
   AWISH_CRON_MAX_FAILURES,

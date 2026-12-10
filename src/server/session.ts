@@ -13,7 +13,7 @@
 import "server-only";
 
 import { redirect } from "next/navigation";
-import { cache } from "react";
+import { cache } from "@/server/request-cache";
 
 import type { Tx } from "@/db/client";
 import type { MemberRole } from "@/db/schema";

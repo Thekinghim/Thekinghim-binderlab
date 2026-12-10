@@ -7,7 +7,7 @@
 
 import "server-only";
 
-import { cache } from "react";
+import { cache } from "@/server/request-cache";
 import { and, asc, eq, gte, isNull, lte, sql } from "drizzle-orm";
 
 import type { FixedCost } from "@/analytics/cashflow";

@@ -10,7 +10,7 @@
 
 import "server-only";
 
-import { cache } from "react";
+import { cache } from "@/server/request-cache";
 
 import {
   cachedViewState,

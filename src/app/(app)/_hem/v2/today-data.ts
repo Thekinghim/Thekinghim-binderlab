@@ -11,7 +11,7 @@
 import { emptyRouteText } from "@/server/data/v2/route-model";
 import "server-only";
 
-import { cache } from "react";
+import { cache } from "@/server/request-cache";
 
 import { priceLossPerDayOre } from "@/analytics/fleet-status";
 import {

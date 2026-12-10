@@ -15,7 +15,7 @@
 
 import "server-only";
 
-import { cache } from "react";
+import { cache } from "@/server/request-cache";
 
 import { lostSales } from "@/analytics/lost-sales";
 import { addDays, type IsoDate, type Period } from "@/domain";

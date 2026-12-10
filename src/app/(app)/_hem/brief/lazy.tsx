@@ -18,6 +18,14 @@ const DailyBriefDialog = dynamic(() => import("./dialog").then((m) => m.DailyBri
 export function DailyBrief({ userKey, timeZone }: { userKey: string; timeZone: string }) {
   const [load, setLoad] = useState<null | { openNow: boolean }>(null);
 
+  // Knappen: hela tiden, även medan koden hämtas efter den automatiska kollen (annars tappas
+  // ett tidigt tryck). När rutan väl monterats lyssnar den själv; openNow läses bara då.
+  useEffect(() => {
+    const onOpen = () => setLoad((prev) => (prev?.openNow ? prev : { openNow: true }));
+    window.addEventListener(BRIEF_OPEN_EVENT, onOpen);
+    return () => window.removeEventListener(BRIEF_OPEN_EVENT, onOpen);
+  }, []);
+
   useEffect(() => {
     if (load) return;
     const check = () => {
@@ -27,13 +35,10 @@ export function DailyBrief({ userKey, timeZone }: { userKey: string; timeZone: s
     const onVisible = () => {
       if (document.visibilityState === "visible") check();
     };
-    const onOpen = () => setLoad({ openNow: true });
     document.addEventListener("visibilitychange", onVisible);
-    window.addEventListener(BRIEF_OPEN_EVENT, onOpen);
     return () => {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
-      window.removeEventListener(BRIEF_OPEN_EVENT, onOpen);
     };
   }, [load, userKey, timeZone]);
 

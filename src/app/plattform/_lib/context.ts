@@ -9,7 +9,7 @@
 import "server-only";
 
 import { notFound } from "next/navigation";
-import { cache } from "react";
+import { cache } from "@/server/request-cache";
 
 import type { IsoDate } from "@/domain";
 import { todayIn } from "@/server/portal/model";
