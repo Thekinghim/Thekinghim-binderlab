@@ -98,16 +98,25 @@ export function getServiceDb(): Db {
 }
 
 /**
- * Släpper den delade anslutningen (nästa getServiceDb() öppnar en ny) utan att vänta på
- * frågor som hänger på den. Med `only`: bara om den delade fortfarande är just den (flera
- * förfrågningar som misslyckas samtidigt ska inte stänga varandras nya anslutning).
+ * Sekunder som frågor redan på väg i en utbytt pool får för att bli klara innan poolen
+ * rivs. Efter en frysning eller ett anslutningsfel kan poolens övriga anslutningar vara
+ * friska och mitt i andra förfrågningars frågor (Vercel kör flera förfrågningar i samma
+ * process): de ska inte dödas bara för att den här förfrågan fick en ny pool.
  */
-function dropServiceDb(only?: Db): void {
+const DROP_GRACE_S = 10;
+
+/**
+ * Släpper den delade anslutningen (nästa getServiceDb() öppnar en ny). Med `only`: bara om
+ * den delade fortfarande är just den (flera förfrågningar som misslyckas samtidigt ska inte
+ * stänga varandras nya anslutning). `graceS`: hur länge pågående frågor får fortsätta på
+ * den gamla innan den rivs (0: direkt, för en anslutning som bevisligen inte svarar).
+ */
+function dropServiceDb(only?: Db, graceS = 0): void {
   const cached = globalForDb.__binderlabDb;
   if (!cached || (only && cached.db !== only)) return;
   globalForDb.__binderlabDb = undefined;
   // Väntar inte: en fråga som hänger på en död anslutning blir aldrig klar.
-  void cached.db.$client.end({ timeout: 0 }).catch(() => {});
+  void cached.db.$client.end({ timeout: graceS }).catch(() => {});
 }
 
 /**
@@ -175,7 +184,7 @@ function watchForThaw(): void {
   globalForThaw.__binderlabThawWatch = true;
   // Efter en frysning kan poolen ha anslutningar som dött och försök som just "tog för lång
   // tid" (CONNECT_TIMEOUT). Nästa fråga öppnar en ny pool i stället.
-  startThawWatch({ onThaw: () => dropServiceDb() });
+  startThawWatch({ onThaw: () => dropServiceDb(undefined, DROP_GRACE_S) });
 }
 
 /** Så länge får frågan "lever anslutningen?" ta innan anslutningen byts ut. */
@@ -308,11 +317,13 @@ export async function withRls<T>(claims: RlsClaims, fn: (tx: Tx) => Promise<T>):
     role: "authenticated",
     aud: "authenticated",
   });
-  return withConnectionRetry<Db, T>({ get: getServiceDb, drop: dropServiceDb }, (db, enter) =>
-    db.transaction(async (tx) => {
-      enter();
-      await tx.execute(rlsSetup(db.$client, jwt));
-      return fn(tx);
-    }),
+  return withConnectionRetry<Db, T>(
+    { get: getServiceDb, drop: (db) => dropServiceDb(db, DROP_GRACE_S) },
+    (db, enter) =>
+      db.transaction(async (tx) => {
+        enter();
+        await tx.execute(rlsSetup(db.$client, jwt));
+        return fn(tx);
+      }),
   );
 }
