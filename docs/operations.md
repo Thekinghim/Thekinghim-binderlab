@@ -255,6 +255,17 @@ dessutom av larmjobbet (Vercel Cron), en kontroll som hänger sparas som fel ino
 `private.cron_calls` för `kontroll` morgonen efter. Står det `timed_out` eller fel där är orsaken en annan än
 anslutningen, och raden säger vilken.
 
+**"Sidan kunde inte laddas" med Fel-id 82476278 (10–11 dec. 2026).** Samma Fel-id på olika sidor (/automater,
+/inkopspriser) och olika byggen: felet kommer inte från sidans kod. Funktionen frystes medan poolen (postgres.js)
+öppnade anslutningar till databasen. När nästa förfrågan tinade den löpte anslutningarnas tidsgräns
+(`connect_timeout`, 10 s) ut i samma ögonblick, och postgres.js avvisade sedan varje fråga i poolen direkt med
+`write CONNECT_TIMEOUT` i stället för att försöka igen. Skalet (`(app)/layout.tsx`) föll, och då visas
+`app/error.tsx`. Fel-id 82476278 = det felet (stacken har bara bibliotekets rader, så id:t är detsamma överallt).
+Åtgärd (`src/db/client.ts`): en timer märker när processen legat fryst och byter ut poolen innan nästa
+förfrågan når den, och `withRls` försöker en gång till på en ny pool när anslutningen inte gick att få innan
+transaktionen börjat (inget har körts då). Lokalt återskapat genom att frysa next-server (SIGSTOP) medan en
+ny anslutning öppnas, vänta längre än 10 s och sedan skicka en ny förfrågan.
+
 ## Om Awish krånglar
 
 Binderlab pratar med Awish på två sätt: **Open API** (gRPC, synken var femte minut: order, automater, fack,

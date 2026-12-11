@@ -15,6 +15,7 @@ import { FillBar, fillTone } from "@/components/v2/fill-bar";
 import { MachineGlyph, glyphStatusOf } from "@/components/v2/machine-glyph";
 import { PackImage } from "@/components/v2/pack-image";
 import { SearchField } from "@/components/v2/search-field";
+import { SafeSuspense } from "@/components/v2/safe-suspense";
 import { Sheet } from "@/components/v2/sheet";
 import { Sparkline } from "@/components/v2/sparkline";
 import { FleetStatusBadge } from "@/components/v2/status-dot";
@@ -343,7 +344,12 @@ export function AutomaterView({
 
       {!phone ? (
         <aside className="adet" aria-label="Vald automat">
-          {selected ? <Detail key={selected.id} m={selected} data={data} /> : null}
+          {/* Eget felskydd per automat: en automat med udda data tar inte ner listan. */}
+          {selected ? (
+            <SafeSuspense key={selected.id} fallback={<></>}>
+              <Detail m={selected} data={data} />
+            </SafeSuspense>
+          ) : null}
         </aside>
       ) : (
         <Sheet
@@ -357,7 +363,11 @@ export function AutomaterView({
             selected ? [selected.storeName, selected.code].filter(Boolean).join(" · ") : undefined
           }
         >
-          {selected ? <Detail key={selected.id} m={selected} data={data} sheet /> : null}
+          {selected ? (
+            <SafeSuspense key={selected.id} fallback={<></>}>
+              <Detail m={selected} data={data} sheet />
+            </SafeSuspense>
+          ) : null}
         </Sheet>
       )}
     </div>

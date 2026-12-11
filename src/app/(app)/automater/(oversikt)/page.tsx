@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
 import { ButtonLink } from "@/components/v2/button";
+import { SafeSuspense } from "@/components/v2/safe-suspense";
 import { carriedQuery } from "@/components/shell/period-state";
 import { V2Page, headerDate } from "@/components/v2/shell/page";
 import { DataStatus } from "@/app/(app)/_vakt/data-age-line";
@@ -117,7 +118,8 @@ export default async function AutomaterPage({
                 omdömet. "Visa butikernas andel" rangordnar efter andelen (som förut). */}
             {n > 0 ? (
               <div id="rangordning" className="scroll-mt-24">
-                <Suspense fallback={null}>
+                {/* Eget felskydd: faller rangordningen (eller strömmen bryts) står listan kvar. */}
+                <SafeSuspense fallback={null}>
                   <ProfitRanking
                     searchParams={sp}
                     query={carriedQuery(sp)}
@@ -134,7 +136,7 @@ export default async function AutomaterPage({
                       )
                     }
                   />
-                </Suspense>
+                </SafeSuspense>
               </div>
             ) : null}
           </div>

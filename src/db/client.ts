@@ -93,7 +93,89 @@ export function getServiceDb(): Db {
   }
   const db = createDb(url);
   globalForDb.__binderlabDb = { url, db };
+  watchForThaw();
   return db;
+}
+
+/**
+ * Släpper den delade anslutningen (nästa getServiceDb() öppnar en ny) utan att vänta på
+ * frågor som hänger på den. Med `only`: bara om den delade fortfarande är just den (flera
+ * förfrågningar som misslyckas samtidigt ska inte stänga varandras nya anslutning).
+ */
+function dropServiceDb(only?: Db): void {
+  const cached = globalForDb.__binderlabDb;
+  if (!cached || (only && cached.db !== only)) return;
+  globalForDb.__binderlabDb = undefined;
+  // Väntar inte: en fråga som hänger på en död anslutning blir aldrig klar.
+  void cached.db.$client.end({ timeout: 0 }).catch(() => {});
+}
+
+/**
+ * Felkoder från postgres.js som betyder att anslutningen aldrig kom fram (eller dog), inte
+ * att en fråga var fel. CONNECT_TIMEOUT är det typiska efter att Vercel frusit funktionen
+ * medan en anslutning öppnades: tidsgränsen (connect_timeout) löper ut i samma ögonblick som
+ * funktionen tinar, och postgres.js avvisar sedan varje ny fråga i poolen direkt med samma
+ * fel (pool.js failingFast) i stället för att försöka igen. Se docs/operations.md.
+ */
+const CONNECTION_ERROR_CODES = new Set([
+  "CONNECT_TIMEOUT",
+  "CONNECTION_CLOSED",
+  "CONNECTION_DESTROYED",
+  "CONNECTION_ENDED",
+  "ECONNRESET",
+]);
+
+/** Ett anslutningsfel, också inslaget i Drizzles DrizzleQueryError (cause). */
+export function isConnectionError(error: unknown): boolean {
+  let e: unknown = error;
+  for (let depth = 0; depth < 4 && e && typeof e === "object"; depth += 1) {
+    const code = (e as { code?: unknown }).code;
+    if (typeof code === "string" && CONNECTION_ERROR_CODES.has(code)) return true;
+    e = (e as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
+/** Hur ofta processen kollar om den legat fryst, och hur stor lucka som räknas som fryst. */
+export const THAW_TICK_MS = 1_000;
+export const THAW_GAP_MS = 5_000;
+
+export interface ThawWatchDeps {
+  readonly onThaw: () => void;
+  readonly now?: () => number;
+  readonly tickMs?: number;
+  readonly gapMs?: number;
+}
+
+/**
+ * Kör `onThaw` när processen märkbart legat still (Vercel fryser funktionen mellan anrop).
+ * Ett timeranrop som kommer långt efter sin tid betyder att processen var fryst: tinandet
+ * kör förfallna timers före nästa förfrågan, så den delade anslutningen hinner bytas ut
+ * innan den nya förfrågan når poolen. Timern håller inte processen vid liv (unref).
+ */
+export function startThawWatch(deps: ThawWatchDeps): () => void {
+  const now = deps.now ?? Date.now;
+  const tick = deps.tickMs ?? THAW_TICK_MS;
+  const gap = deps.gapMs ?? THAW_GAP_MS;
+  let last = now();
+  const timer = setInterval(() => {
+    const t = now();
+    const frozen = t - last > gap;
+    last = t;
+    if (frozen) deps.onThaw();
+  }, tick);
+  (timer as { unref?: () => void }).unref?.();
+  return () => clearInterval(timer);
+}
+
+const globalForThaw = globalThis as typeof globalThis & { __binderlabThawWatch?: boolean };
+
+function watchForThaw(): void {
+  if (globalForThaw.__binderlabThawWatch) return;
+  globalForThaw.__binderlabThawWatch = true;
+  // Efter en frysning kan poolen ha anslutningar som dött och försök som just "tog för lång
+  // tid" (CONNECT_TIMEOUT). Nästa fråga öppnar en ny pool i stället.
+  startThawWatch({ onThaw: () => dropServiceDb() });
 }
 
 /** Så länge får frågan "lever anslutningen?" ta innan anslutningen byts ut. */
@@ -150,12 +232,7 @@ export async function freshDbWith<T>(deps: FreshDbDeps<T>): Promise<T> {
 export function freshServiceDb(): Promise<Db> {
   return freshDbWith<Db>({
     get: getServiceDb,
-    drop: () => {
-      const cached = globalForDb.__binderlabDb;
-      globalForDb.__binderlabDb = undefined;
-      // Väntar inte: en fråga som hänger på en död anslutning blir aldrig klar.
-      void cached?.db.$client.end({ timeout: 0 }).catch(() => {});
-    },
+    drop: () => dropServiceDb(),
     ping: (db) => db.execute(sql`select 1`),
   });
 }
@@ -187,9 +264,39 @@ export function rlsSetup(client: Sql, jwt: string): SQL {
   return sql`select set_config('request.jwt.claims', ${claims}, true), set_config('role', 'authenticated', true), set_config('idle_in_transaction_session_timeout', '30s', true)`;
 }
 
+export interface RetryDeps<D> {
+  readonly get: () => D;
+  /** Släpper `db` om den fortfarande är den delade (nästa get() öppnar en ny). */
+  readonly drop: (db: D) => void;
+}
+
+/**
+ * Kör `run(db, enter)` och, om det föll på ett anslutningsfel INNAN `enter()` anropats
+ * (alltså innan transaktionen ens började: inget har körts), en gång till på en ny
+ * anslutning. Fel efter `enter()` kastas som de är: där kan något redan ha körts.
+ */
+export async function withConnectionRetry<D, T>(
+  deps: RetryDeps<D>,
+  run: (db: D, enter: () => void) => Promise<T>,
+): Promise<T> {
+  const db = deps.get();
+  let entered = false;
+  try {
+    return await run(db, () => {
+      entered = true;
+    });
+  } catch (error) {
+    if (entered || !isConnectionError(error)) throw error;
+    deps.drop(db);
+    return run(deps.get(), () => {});
+  }
+}
+
 /**
  * Kör `fn` i en transaktion som användaren `claims.sub` med RLS påslaget.
  * Allt i `fn` måste gå via `tx`. Transaktionen rullas tillbaka om `fn` kastar.
+ * Gick det inte att få en anslutning (t.ex. CONNECT_TIMEOUT efter att funktionen legat
+ * fryst) försöks det en gång till på en ny anslutning, innan `fn` körts.
  */
 export async function withRls<T>(claims: RlsClaims, fn: (tx: Tx) => Promise<T>): Promise<T> {
   if (!UUID.test(claims.sub)) {
@@ -201,9 +308,11 @@ export async function withRls<T>(claims: RlsClaims, fn: (tx: Tx) => Promise<T>):
     role: "authenticated",
     aud: "authenticated",
   });
-  const db = getServiceDb();
-  return db.transaction(async (tx) => {
-    await tx.execute(rlsSetup(db.$client, jwt));
-    return fn(tx);
-  });
+  return withConnectionRetry<Db, T>({ get: getServiceDb, drop: dropServiceDb }, (db, enter) =>
+    db.transaction(async (tx) => {
+      enter();
+      await tx.execute(rlsSetup(db.$client, jwt));
+      return fn(tx);
+    }),
+  );
 }
