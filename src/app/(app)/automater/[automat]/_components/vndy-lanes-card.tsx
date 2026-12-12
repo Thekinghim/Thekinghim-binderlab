@@ -6,10 +6,12 @@ import { LANE_SOURCE_LABEL, laneEventText } from "@/server/vndy/lane-text";
 import { loadVndyLanesFor, type VndyLaneHistoryRow } from "@/server/vndy/lanes-view";
 
 import { VndyLaneEditor } from "./vndy-lane-editor";
+import { VndyPriceEditor } from "./vndy-price-editor";
 
 /**
- * Kortet "Fack i Vndy" på automatens sida (fliken Lager): kapacitet och räknestatus per fack
- * och historiken per fack (ägare och admin). Visas bara för Vndy-automater.
+ * Kortet "Fack i Vndy" på automatens sida (fliken Lager): kapacitet och räknestatus per fack,
+ * "Priser i Vndy" (försäljningspriset per vara, ägare och admin) och historiken per fack
+ * (ägare och admin). Visas bara för Vndy-automater.
  */
 export async function VndyLanesCard({
   user,
@@ -24,10 +26,12 @@ export async function VndyLanesCard({
   timeZone: string;
   now: string;
 }) {
-  const data = await loadVndyLanesFor(user, orgId, machineId, new Date(now)).catch((error: unknown) => {
-    console.error("[vndy] facken kunde inte läsas:", error instanceof Error ? error.name : error);
-    return null;
-  });
+  const data = await loadVndyLanesFor(user, orgId, machineId, new Date(now)).catch(
+    (error: unknown) => {
+      console.error("[vndy] facken kunde inte läsas:", error instanceof Error ? error.name : error);
+      return null;
+    },
+  );
   if (!data || data.lanes.length === 0) return null;
   return (
     <>
@@ -36,6 +40,13 @@ export async function VndyLanesCard({
           <VndyLaneEditor machineId={machineId} lanes={data.lanes} canEdit={data.canEdit} />
         </CardBody>
       </Card>
+      {data.showPrices ? (
+        <Card title="Priser i Vndy" id="priser">
+          <CardBody>
+            <VndyPriceEditor machineId={machineId} lanes={data.lanes} />
+          </CardBody>
+        </Card>
+      ) : null}
       {data.showPrices ? <LaneHistory rows={data.history} timeZone={timeZone} now={now} /> : null}
     </>
   );

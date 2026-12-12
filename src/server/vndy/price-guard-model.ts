@@ -128,7 +128,7 @@ export function priceGuardTitle(code: string, slotNo: number): string {
 }
 
 export function priceGuardDetail(): string {
-  return "Priset i Vndy avviker. Kontrollera facket på automatens sida: ändra priset i Vndy eller tryck OK, avsiktligt.";
+  return "Priset i Vndy avviker. Kontrollera facket på automatens sida: ändra priset där (Priser i Vndy) eller tryck OK, avsiktligt.";
 }
 
 export const PRICE_GUARD_RULE =

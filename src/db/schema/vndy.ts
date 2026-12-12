@@ -172,3 +172,24 @@ export const vndyPriceAcks = pgTable("vndy_price_acks", {
   note: text("note"),
   ...stamps(),
 });
+
+/**
+ * Prisändringar i en Vndy-automat från Binderlab (20270108000000_vndy_priser.sql). Har priser:
+ * bara ägare och admin läser. Skrivs bara av servern (src/server/vndy/price-set.ts).
+ */
+export const vndyPriceChanges = pgTable("vndy_price_changes", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").notNull(),
+  dataSourceId: uuid("data_source_id").notNull(),
+  machineId: uuid("machine_id").notNull(),
+  productId: text("product_id").notNull(),
+  productName: text("product_name"),
+  priceOre: bigint("price_ore", { mode: "number" }).notNull(),
+  route: text("route").$type<"slot" | "planogram">().notNull(),
+  lanes: jsonb("lanes").$type<unknown[]>().notNull().default([]),
+  status: text("status").$type<"pending" | "ok" | "partial" | "failed">().notNull(),
+  error: text("error"),
+  actorId: uuid("actor_id"),
+  finishedAt: ts("finished_at"),
+  ...stamps(),
+});

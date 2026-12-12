@@ -3,7 +3,7 @@
 /**
  * Facken i en Vndy-automat: kapacitet (pack som får plats) och räknestatus per fack.
  * Ägare, admin och påfyllare ändrar; läsaren ser. Priset visas bara när servern skickar det
- * (ägare och admin). Inget skickas till Vndy.
+ * (ägare och admin). Inget skickas till Vndy härifrån (priset ändras under "Priser i Vndy").
  */
 
 import { useRouter } from "next/navigation";
@@ -121,8 +121,8 @@ export function VndyLaneEditor({
       {flagged.length > 0 ? (
         <Notice tone="warning">
           {flagged.length === 1
-            ? `Fack ${flagged[0]!.slotNo} säljer under inköpspris eller långt under vanligt pris. Ändra priset i Vndy eller tryck OK, avsiktligt.`
-            : `${formatInt(flagged.length)} fack säljer under inköpspris eller långt under vanligt pris. Ändra priset i Vndy eller tryck OK, avsiktligt.`}
+            ? `Fack ${flagged[0]!.slotNo} säljer under inköpspris eller långt under vanligt pris. Ändra priset under Priser i Vndy nedan eller tryck OK, avsiktligt.`
+            : `${formatInt(flagged.length)} fack säljer under inköpspris eller långt under vanligt pris. Ändra priset under Priser i Vndy nedan eller tryck OK, avsiktligt.`}
         </Notice>
       ) : null}
       <div className="overflow-x-auto">

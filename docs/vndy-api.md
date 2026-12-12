@@ -160,7 +160,8 @@ Migrering `20270107000000_fack_vakt.sql`, koden `src/server/vndy/lane-model.ts` 
   Kapaciteten räknas över alla titelns fack, även fack som saknade antal i senaste läsningen.
 - **Historik.** Varje läsning av facken (synken och sändningens egen läsning) jämförs med förra
   läsningen innan `vndy_lanes` skrivs över. Ny vara, nytt pris, dolt, tillgängligt, nytt eller
-  borttaget fack sparas med källan "Utanför Binderlab" (Binderlab skriver bara antal). Antalet:
+  borttaget fack sparas med källan "Utanför Binderlab" (ett nytt pris från "Priser i Vndy" får
+  källan "Binderlab", se Priser nedan). Antalet:
   köpen sedan förra läsningen och våra sändningar (`vndy_pushes`, från 15 minuter före förra
   läsningen, varje sändning en gång per fack) förklarar ändringen. Vår sändning ger en rad med
   källan "Binderlab" och sändningens id; mitt i en sändning (läsningen efter ett 409) finns raden i
@@ -209,7 +210,57 @@ Migrering `20270107000100_prisvakt.sql`, koden `src/server/vndy/price-guard.ts` 
   stänger larmet direkt; byts varan eller priset larmar vakten igen.
 - **Kampanjer:** Vndy visar kampanjpriset bara på köpen (`finalPriceOre`), aldrig i facket, så
   kampanjer kan inte räknas bort billigt. Godkänn priset i stället.
-- **Inget skrivs till Vndy** och inget stoppas i automaten.
+- **Vakten skriver inget till Vndy** och stoppar inget i automaten. Priset ändras under "Priser i
+  Vndy" (nedan); facken läses igen efteråt, så att larmet stängs direkt.
+
+## Priser: försäljningspriset från Binderlab
+
+Migrering `20270108000000_vndy_priser.sql`, koden `src/server/vndy/price-set.ts` (läser, skriver,
+loggar), `price-set-model.ts` (reglerna) och åtgärderna `previewVndyPrice`/`saveVndyPrice` i
+`src/app/(app)/automater/[automat]/fack-actions.ts`. Kortet "Priser i Vndy" på automatens sida,
+fliken Lager (under "Fack i Vndy").
+
+- **Vem:** bara ägare och admin (servern kontrollerar rollen i åtgärden och i `price-set.ts`).
+  Påfyllare, butiker och läsare ser aldrig kortet eller några kronor. Demon nekas
+  (`DEMO_MESSAGES.integrations`) och har inga Vndy-automater.
+- **Per vara och automat:** priset sätts för Vndys `productId` i automaten. Alla synliga fack med
+  varan får priset (t.ex. fack 13 och 14); dolda fack ändras inte (visas i förhandsvisningen).
+- **Förhandsvisning först:** facken läses i Vndy och visas med gammalt → nytt pris, inköpspriset
+  (`purchase_price_periods`, i dag) och marginalen. Prisvaktens regler ger varningar (under
+  inköpspris, kritiskt under hälften; högst hälften av det vanliga priset) men stoppar inte.
+  Planen får ett fingeravtryck; "Skicka till Vndy" läser facken igen och skickar inget om
+  något ändrats ("Förhandsgranska igen").
+- **En skrivning i taget per automat:** samma lån som sändningen av antal
+  (`private.vndy_push_locks`).
+- **Upp till 1000 kr:** ett anrop per fack, en nyckel per ändring och fack
+  (`bp_<ändring>_<fack>_<pris>`); svarar Vndy inte skickas samma anrop med samma nyckel en gång
+  till. Nekar Vndy mitt i skickas resten inte, och beskedet säger vilka fack som fick priset.
+
+  ```
+  PUT /machines/{machineId}/slots/{slotNo}/price
+  Idempotency-Key: <8–128 tecken>
+
+  {"price": <heltal öre 1–100000> | null}     (null = varans pris)
+  ```
+
+  Fel: 400 `{"error": "invalid_price", …}` (`rejected`, skickas aldrig om). Klienten kontrollerar
+  priset innan något skickas.
+
+- **Över 1000 kr: planogrammets utkast.** `GET …/planogram/draft` (revision och det som ligger i
+  utkastet), `PATCH …/planogram/draft` med `{revision, slots: [{slotNo, productId, price}]}`
+  (aldrig `available`: ger 400 "available cannot be staged here") och `POST …/planogram/draft/apply`,
+  båda med nyckel (`bpd_<ändring>_stage` / `_apply`). Bara när utkastet är tomt; annars stoppar
+  förhandsvisningen ("Planogrammets utkast i Vndy har ändringar …"). Efter PATCH läses utkastet
+  igen och tillämpas bara om det innehåller just våra fack: andras ändringar tillämpas aldrig.
+  Binderlabs egen spärr: högst 10 000 kr.
+- **Efteråt:** facken läses igen och sparas (`vndy_lanes`, historiken med källan "Binderlab"
+  för prisraderna) och prisvakten körs, så att ett larm för facket stängs direkt. Visar Vndy ett
+  annat pris efteråt sägs det i beskedet.
+- **Loggen:** `public.vndy_price_changes`, en rad per ändring: vem (`actor_id`), när, automaten,
+  varan, det nya priset, vägen (`slot`/`planogram`), facken
+  (`[{slotNo, from, to, ok, after, error}]`) och utfallet (`pending`, `ok`, `partial`, `failed`).
+  Bara ägare och admin läser; servern skriver med systemrollen.
+- Skrivgränsen (30 per 60 s) gäller också priserna; högst 20 fack per ändring.
 
 ## Token och koppling
 
@@ -221,7 +272,8 @@ Migrering `20270107000100_prisvakt.sql`, koden `src/server/vndy/price-guard.ts` 
   ägare och admin kopplar Vndys automat till en automat i Binderlab (en gång, aldrig om).
   Samma koppling går också med "Ny automat hittad" (Datakällor, Att göra).
 - Tabellerna (`vndy_products`, `vndy_transactions`, `vndy_order_products`, `vndy_lanes`,
-  `vndy_pushes`) läses bara av ägare och admin; servern skriver med systemrollen.
+  `vndy_pushes`, `vndy_price_changes`) läses bara av ägare och admin; servern skriver med
+  systemrollen.
 
 ## Tester
 
@@ -231,7 +283,9 @@ skrivkontraktet ovan: nyckeln krävs (400), samma nyckel ger samma svar utan ny 
 `quantity_changed` med `currentQuantity`, 400 `invalid_quantity` och 30 skrivningar per 60 s.
 Den kan också spara en skrivning utan att svara (timeout), göra ett köp just före en
 skrivning (409) och köra en funktion just före nästa skrivning (`beforeNextWrite`, t.ex. en
-påfyllning i appen mitt i en sändning).
+påfyllning i appen mitt i en sändning). Priserna: `PUT …/slots/{n}/price` (400 `invalid_price`
+utanför 1–100000 öre, nyckeln krävs, samma nyckel ger samma svar) och planogrammets utkast
+(GET/PATCH/apply, 409 `revision_conflict` vid fel revision, 400 för `available`).
 
 Miljön: `VNDY_API_BASE_URL` (bara tester och låtsasservern) och `VNDY_PUSH_ENABLED`
 (påslaget om inte `false`). De tidigare `VNDY_STOCK_WRITE_METHOD`, `VNDY_STOCK_WRITE_PATH` och

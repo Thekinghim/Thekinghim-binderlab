@@ -2,8 +2,8 @@
  * Facken i en Vndy-automat på automatens sida (fliken Lager): kapacitet, räknestatus och
  * historik per fack.
  *
- * - Ägare och admin: Vndys fack (vara, antal, pris), inställningarna, prisvakten (under
- *   inköpspris, "OK, avsiktligt", ./price-guard.ts) och historiken (priser bara här;
+ * - Ägare och admin: Vndys fack (vara, antal, pris, inköpspris), inställningarna, prisvakten
+ *   (under inköpspris, "OK, avsiktligt", ./price-guard.ts), priserna (./price-set.ts) och historiken (priser bara här;
  *   vndy_lanes, vndy_price_acks och vndy_lane_events syns bara för dem i databasen).
  * - Påfyllaren: facknumren och titlarna från automatens senaste läsning (awish_fill), och
  *   inställningarna. Inga kronor, ingen historik. Får ändra kapacitet och räknestatus.
@@ -43,6 +43,8 @@ export interface VndyLaneView {
   readonly priceFlag?: VndyLanePriceFlag | null;
   /** Prisvakten (bara ägare och admin): priset är godkänt ("OK, avsiktligt") för varan nu. */
   readonly priceAcked?: boolean;
+  /** Titelns inköpspris i öre (bara ägare och admin; null = saknas eller ingen titel). */
+  readonly unitCostOre?: number | null;
   readonly hidden: boolean;
   readonly capacity: number | null;
   readonly countStatus: VndyCountStatus | null;
@@ -170,6 +172,7 @@ export async function loadVndyLanesFor(
             g !== undefined &&
             ack.productId === g.productId &&
             ack.priceOre === g.priceOre,
+          unitCostOre: g?.titleId ? (guard?.unitCostByTitle.get(g.titleId) ?? null) : null,
           hidden: l.hidden === true,
         });
       }
@@ -267,6 +270,7 @@ export async function loadVndyLanesFor(
           delete v.productId;
           delete v.priceFlag;
           delete (view as { priceAcked?: unknown }).priceAcked;
+          delete (view as { unitCostOre?: unknown }).unitCostOre;
         }
         return view;
       });

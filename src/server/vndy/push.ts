@@ -205,7 +205,11 @@ async function tryLock(db: Db, org: string, machineId: string, holder: string): 
   return rows[0]?.holder === holder;
 }
 
-async function lockMachine(
+/**
+ * Lånet för automaten (private.vndy_push_locks): en skrivning till Vndy i taget per automat,
+ * för sändningen av antal och för priserna (./price-set.ts). Sant när det togs inom `waitMs`.
+ */
+export async function lockMachine(
   db: Db,
   org: string,
   machineId: string,
@@ -220,7 +224,7 @@ async function lockMachine(
   }
 }
 
-async function unlockMachine(db: Db, org: string, machineId: string, holder: string) {
+export async function unlockMachine(db: Db, org: string, machineId: string, holder: string) {
   await db
     .execute(
       sql`delete from private.vndy_push_locks

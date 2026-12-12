@@ -32,6 +32,14 @@ export interface LaneEventTextInput {
   readonly tradeNo: string | null;
 }
 
+/** Ett pris i öre som text: "149 kr", "149,50 kr", "1 299 kr" (öre visas bara när de finns). */
+export function priceKrText(ore: number): string {
+  const whole = Math.trunc(Math.abs(ore) / 100);
+  const rest = Math.abs(ore) % 100;
+  const grouped = String(whole).replace(/\B(?=(\d{3})+(?!\d))/g, "\u00a0");
+  return `${ore < 0 ? "−" : ""}${grouped}${rest ? `,${String(rest).padStart(2, "0")}` : ""}\u00a0kr`;
+}
+
 const kr = (ore: number | null) => (ore === null ? "inget pris" : formatSek(ore / 100));
 const name = (n: string | null) => (n && n.trim() !== "" ? n.trim() : "ingen vara");
 const packs = (n: number | null) => (n === null ? "?" : `${formatInt(n)}${NBSP}st`);

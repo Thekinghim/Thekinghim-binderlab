@@ -12,7 +12,8 @@
  * Larmet stängs när facket inte längre avviker: nytt pris, ny vara, facket borta eller dolt,
  * eller "OK, avsiktligt" (public.vndy_price_acks) för just den varan och det priset.
  *
- * Inget stoppas i automaten och inget skrivs till Vndy. Antalet i facken används inte, så
+ * Inget stoppas i automaten och vakten skriver inget till Vndy (priset ändras med
+ * ./price-set.ts, som läser facken igen efteråt så att larmet stängs direkt). Antalet i facken används inte, så
  * en nollning eller påfyllning ger aldrig ett larm. Kastar aldrig (synken ska inte stoppas).
  */
 
@@ -42,6 +43,10 @@ export interface PriceGuardState {
   readonly lanes: readonly GuardLane[];
   readonly acks: ReadonlyMap<number, PriceAck>;
   readonly flags: readonly PriceFlag[];
+  /** Titelns inköpspris (öre) i dag, per titel. */
+  readonly unitCostByTitle: ReadonlyMap<string, number>;
+  /** Titelns priser i organisationens andra automater (öre), per titel. */
+  readonly otherPrices: ReadonlyMap<string, readonly number[]>;
 }
 
 /**
@@ -137,6 +142,8 @@ export async function loadPriceGuard(
     lanes,
     acks,
     flags: machine.archived ? [] : priceFlags(lanes, unitCost, otherPrices, acks),
+    unitCostByTitle: unitCost,
+    otherPrices,
   };
 }
 

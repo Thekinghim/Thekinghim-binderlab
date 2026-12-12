@@ -346,6 +346,8 @@ describe("tabeller", () => {
         "vndy_order_products",
         // Prisvakten: "OK, avsiktligt" per fack (20270107000100_prisvakt.sql).
         "vndy_price_acks",
+        // Priser i Vndy: loggen över prisändringar (20270108000000_vndy_priser.sql).
+        "vndy_price_changes",
         "vndy_products",
         "vndy_pushes",
         "vndy_transactions",

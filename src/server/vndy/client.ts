@@ -11,6 +11,13 @@
  * nyckel igen ger samma svar utan en andra skrivning. Högst 30 skrivningar per 60 s (egen
  * gräns, skild från läsningarnas 120): klienten håller räkningen och slutar innan gränsen.
  *
+ * Priset (bekräftat mot riktiga Vndy): `PUT /machines/{id}/slots/{slotNo}/price` med `{price}`
+ * (heltal öre 1–100000, eller null = varans pris) och en Idempotency-Key (setSlotPrice). Över
+ * 1000 kr går priset bara via planogrammets utkast: `GET …/planogram/draft` (revision och det
+ * som ligger i utkastet), `PATCH …/planogram/draft` med `{revision, slots: [{slotNo, productId,
+ * price}]}` och `POST …/planogram/draft/apply` (planogramDraft, stagePlanogramPrices,
+ * applyPlanogramDraft). Skrivningarna räknas mot samma gräns (30 per 60 s).
+ *
  * Inloggning: `Authorization: Bearer <token>`. Token loggas aldrig och står aldrig i ett
  * felmeddelande (Vndys egna feltexter rensas också). Testas mot en låtsasserver
  * (./testing/fake-vndy.ts); testerna anropar aldrig Vndy.
@@ -88,6 +95,10 @@ export interface VndySlot {
   readonly category: string | null;
   /** Priset i öre (facket, annars varan). */
   readonly priceOre: number | null;
+  /** Fackets eget pris i öre (Vndys slotPrice); null = facket använder varans pris. */
+  readonly slotPriceOre: number | null;
+  /** Varans pris i öre (Vndys productPrice). */
+  readonly productPriceOre: number | null;
   readonly hidden: boolean;
 }
 
@@ -166,6 +177,50 @@ export interface VndyApi {
     slotNo: number,
     input: { quantity: number; expected: number; idempotencyKey: string },
   ): Promise<VndyStockWrite>;
+  /**
+   * Sätter fackets pris (heltal öre 1–100000, null = varans pris). Samma nyckel igen ger samma
+   * svar utan en andra skrivning.
+   */
+  setSlotPrice(
+    machineId: string,
+    slotNo: number,
+    input: { priceOre: number | null; idempotencyKey: string },
+  ): Promise<VndyPriceWrite>;
+  /** Planogrammets utkast: revisionen och det som ligger i utkastet nu. */
+  planogramDraft(machineId: string): Promise<VndyPlanogramDraft>;
+  /** Lägger priser i utkastet (aldrig "available"). Ger utkastet efteråt, om Vndy svarar med det. */
+  stagePlanogramPrices(
+    machineId: string,
+    input: {
+      revision: number | string | null;
+      slots: readonly { slotNo: number; productId: string; priceOre: number }[];
+      idempotencyKey: string;
+    },
+  ): Promise<void>;
+  /** Tillämpar utkastet (allt som ligger i det). */
+  applyPlanogramDraft(machineId: string, input: { idempotencyKey: string }): Promise<void>;
+}
+
+/** Vndys svar på en prisskrivning (fältet saknas = null). */
+export interface VndyPriceWrite {
+  readonly priceOre: number | null;
+  readonly slotPriceOre: number | null;
+}
+
+/** Ett fack i planogrammets utkast. */
+export interface VndyStagedSlot {
+  readonly slotNo: number | null;
+  readonly productId: string | null;
+  readonly priceOre: number | null;
+}
+
+export interface VndyPlanogramDraft {
+  /** Utkastets revision (skickas med PATCH). */
+  readonly revision: number | string | null;
+  /** Det som ligger i utkastet (andras ändringar, eller våra efter PATCH). */
+  readonly staged: readonly VndyStagedSlot[];
+  /** Vndy säger att utkastet har ändringar (även om listan inte gick att tolka). */
+  readonly dirty: boolean;
 }
 
 /** Vndys svar på en skrivning (200). */
@@ -174,6 +229,16 @@ export interface VndyStockWrite {
   readonly previousQuantity: number;
   /** "stored" hos Vndy. */
   readonly state: string | null;
+}
+
+/** Högsta priset (öre) som Vndy tar emot i ett fack (1000 kr); över det: planogrammet. */
+export const VNDY_MAX_SLOT_PRICE_ORE = 100_000;
+/** Binderlabs egen spärr för planogrammets pris (öre): inget orimligt skickas. */
+export const VNDY_MAX_PLANOGRAM_PRICE_ORE = 1_000_000;
+
+/** Ett giltigt pris för facket (heltal 1–100000 öre). */
+export function validVndySlotPrice(n: unknown): n is number {
+  return typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= VNDY_MAX_SLOT_PRICE_ORE;
 }
 
 /** Största antalet i ett fack som Vndy tar emot. */
@@ -290,6 +355,8 @@ export function parseSlots(body: unknown): VndySlot[] {
         name: text(s.name),
         category: text(s.category, 120),
         priceOre: ore(s.price) ?? ore(s.slotPrice) ?? ore(s.productPrice),
+        slotPriceOre: ore(s.slotPrice),
+        productPriceOre: ore(s.productPrice),
         hidden: s.hidden === true,
       },
     ];
@@ -457,6 +524,16 @@ function errorFor(
   if (status === 405) {
     return new VndyError("not_supported", "Vndy tar inte emot anropet (405).", status);
   }
+  if (status === 409 && code !== null && code !== "quantity_changed") {
+    // Annat än antalet (t.ex. planogrammets utkast har en ny revision).
+    return new VndyError(
+      "conflict",
+      `Vndy har ändrats sedan det lästes (409)${said ? `: ${said}` : ""}.`,
+      status,
+      null,
+      code,
+    );
+  }
   if (status === 409) {
     const current =
       int(b?.currentQuantity) ?? int(b?.current) ?? int(record(b?.slot)?.quantity) ?? null;
@@ -481,13 +558,18 @@ function errorFor(
       wait,
     );
   }
-  if (status === 400 && (code === "invalid_quantity" || code === "idempotency_key_required")) {
+  if (
+    status === 400 &&
+    (code === "invalid_quantity" || code === "idempotency_key_required" || code === "invalid_price")
+  ) {
     // Felaktig skrivning: samma anrop skickas aldrig igen.
     return new VndyError(
       "rejected",
       code === "invalid_quantity"
         ? "Vndy tog inte emot antalet (ska vara ett heltal 0–999)."
-        : "Vndy krävde en nyckel för skrivningen (Idempotency-Key).",
+        : code === "invalid_price"
+          ? "Vndy tog inte emot priset (heltal 1–1000 kr i ett fack)."
+          : "Vndy krävde en nyckel för skrivningen (Idempotency-Key).",
       status,
       null,
       code,
@@ -517,6 +599,48 @@ export function parseStockWrite(body: unknown): VndyStockWrite {
     throw new VndyError("format", "Oväntat svar från Vndy (skrivning).");
   }
   return { quantity, previousQuantity: previous, state: text(r.state, 40) };
+}
+
+/** Vndys svar på en prisskrivning; fält som saknas blir null (facken läses om efteråt). */
+export function parsePriceWrite(body: unknown): VndyPriceWrite {
+  const r = record(body);
+  const inner = record(r?.slot) ?? r;
+  return {
+    priceOre: inner ? ore(inner.price) : null,
+    slotPriceOre: inner ? ore(inner.slotPrice) : null,
+  };
+}
+
+/**
+ * Planogrammets utkast. Det som ligger i utkastet läses ur `slots`, `changes` eller `staged`
+ * (den första listan som finns); `hasChanges`/`dirty` sant räknas också som ändringar. Ett
+ * utkast som inte går att tolka räknas som ändrat (Binderlab tillämpar aldrig på gissning).
+ */
+export function parsePlanogramDraft(body: unknown): VndyPlanogramDraft {
+  const r = record(body);
+  const d = record(r?.draft) ?? r;
+  if (!d) throw new VndyError("format", "Oväntat svar från Vndy (planogrammets utkast).");
+  const rev =
+    typeof d.revision === "number" && Number.isFinite(d.revision)
+      ? d.revision
+      : typeof d.revision === "string" && d.revision.trim() !== ""
+        ? d.revision.trim().slice(0, 100)
+        : null;
+  const lists = [d.slots, d.changes, d.staged];
+  const list = lists.find((l) => l !== undefined && l !== null);
+  const unreadable = list !== undefined && !Array.isArray(list);
+  const staged = Array.isArray(list)
+    ? list.map((raw): VndyStagedSlot => {
+        const x = record(raw);
+        return {
+          slotNo: x ? int(x.slotNo) : null,
+          productId: x ? text(x.productId, 120) : null,
+          priceOre: x ? (ore(x.price) ?? ore(x.slotPrice)) : null,
+        };
+      })
+    : [];
+  const flagged = d.hasChanges === true || d.dirty === true;
+  return { revision: rev, staged, dirty: flagged || unreadable || staged.length > 0 };
 }
 
 /**
@@ -576,7 +700,7 @@ export function createVndyClient(token: string, options: VndyClientOptions = {})
   );
 
   async function call(
-    method: "GET" | "PUT",
+    method: "GET" | "PUT" | "PATCH" | "POST",
     path: string,
     params: Record<string, string | number> = {},
     body?: unknown,
@@ -691,6 +815,93 @@ export function createVndyClient(token: string, options: VndyClientOptions = {})
         );
       }
       return out;
+    },
+    async setSlotPrice(machineId, slotNo, input) {
+      // Kontrolleras innan något skickas: ett felaktigt pris når aldrig Vndy.
+      if (!Number.isSafeInteger(slotNo) || slotNo < 0 || slotNo > 10_000) {
+        throw new VndyError("rejected", "Ogiltigt fack.");
+      }
+      if (input.priceOre !== null && !validVndySlotPrice(input.priceOre)) {
+        throw new VndyError(
+          "rejected",
+          "Priset kan inte skickas till facket i Vndy (heltal 1–1000 kr). Över 1000 kr går via planogrammet.",
+        );
+      }
+      if (!VNDY_IDEMPOTENCY_KEY.test(input.idempotencyKey)) {
+        throw new VndyError("rejected", "Ogiltig nyckel för skrivningen (Idempotency-Key).");
+      }
+      const path = machinePath(machineId, `/slots/${slotNo}/price`);
+      budget.take();
+      const body = await call(
+        "PUT",
+        path,
+        {},
+        { price: input.priceOre },
+        {
+          headers: { "idempotency-key": input.idempotencyKey },
+          onResponse: (r) => budget.observe(r.headers, r.status),
+        },
+      );
+      return parsePriceWrite(body);
+    },
+    async planogramDraft(machineId) {
+      return parsePlanogramDraft(await call("GET", machinePath(machineId, "/planogram/draft")));
+    },
+    async stagePlanogramPrices(machineId, input) {
+      if (input.slots.length === 0) throw new VndyError("rejected", "Inga fack att ändra.");
+      for (const s of input.slots) {
+        if (!Number.isSafeInteger(s.slotNo) || s.slotNo < 0 || s.slotNo > 10_000) {
+          throw new VndyError("rejected", "Ogiltigt fack.");
+        }
+        if (
+          !Number.isSafeInteger(s.priceOre) ||
+          s.priceOre < 1 ||
+          s.priceOre > VNDY_MAX_PLANOGRAM_PRICE_ORE ||
+          s.productId.trim() === ""
+        ) {
+          throw new VndyError("rejected", "Ogiltigt pris eller vara för planogrammet.");
+        }
+      }
+      if (!VNDY_IDEMPOTENCY_KEY.test(input.idempotencyKey)) {
+        throw new VndyError("rejected", "Ogiltig nyckel för skrivningen (Idempotency-Key).");
+      }
+      const path = machinePath(machineId, "/planogram/draft");
+      budget.take();
+      await call(
+        "PATCH",
+        path,
+        {},
+        {
+          revision: input.revision,
+          // Bara fack, vara och pris: "available" tas inte emot i utkastet (400).
+          slots: input.slots.map((s) => ({
+            slotNo: s.slotNo,
+            productId: s.productId,
+            price: s.priceOre,
+          })),
+        },
+        {
+          headers: { "idempotency-key": input.idempotencyKey },
+          onResponse: (r) => budget.observe(r.headers, r.status),
+        },
+      );
+    },
+    async applyPlanogramDraft(machineId, input) {
+      if (!VNDY_IDEMPOTENCY_KEY.test(input.idempotencyKey)) {
+        throw new VndyError("rejected", "Ogiltig nyckel för skrivningen (Idempotency-Key).");
+      }
+      const path = machinePath(machineId, "/planogram/draft/apply");
+      budget.take();
+      await call(
+        "POST",
+        path,
+        {},
+        {},
+        {
+          headers: { "idempotency-key": input.idempotencyKey },
+          onResponse: (r) => budget.observe(r.headers, r.status),
+        },
+      );
     },
   };
 }

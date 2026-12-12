@@ -763,6 +763,21 @@ export const ACTIONS: ActionSpec[] = [
     allowed: OP,
     args: (c) => [{ machineId: c.A.machineId, slotNo: 1, productId: "prod_x", priceOre: 100 }],
   },
+  // Priser i Vndy: förhandsvisning och "Skicka till Vndy" (ägare, admin)
+  {
+    module: "@/app/(app)/automater/[automat]/fack-actions",
+    name: "previewVndyPrice",
+    allowed: OP,
+    args: (c) => [{ machineId: c.A.machineId, productId: "prod_x", price: "99" }],
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/fack-actions",
+    name: "saveVndyPrice",
+    allowed: OP,
+    args: (c) => [
+      { machineId: c.A.machineId, productId: "prod_x", price: "99", fingerprint: "0".repeat(32) },
+    ],
+  },
   // Uppdatera i Fyll på: läser facken i Awish nu (spärr per organisation)
   {
     module: "@/app/fyll-pa/actions",

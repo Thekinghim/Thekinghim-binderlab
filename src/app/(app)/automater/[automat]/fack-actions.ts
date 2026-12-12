@@ -6,7 +6,9 @@
  *   påfyllare. Inga kronor.
  * - prisvakten: "OK, avsiktligt" för priset i ett fack (src/server/vndy/price-ack.ts). Ägare
  *   och admin.
- * Inget skickas till Vndy. Demon har inga Vndy-automater och kan inte spara.
+ * - priset för en vara i automaten: förhandsvisning och "Skicka till Vndy"
+ *   (src/server/vndy/price-set.ts). Ägare och admin; servern kontrollerar rollen själv.
+ * Bara priset skickas till Vndy härifrån. Demon har inga Vndy-automater och kan inte spara.
  */
 
 import { revalidatePath } from "next/cache";
@@ -22,6 +24,13 @@ import {
   saveVndyLaneSettingsFor,
 } from "@/server/vndy/lane-settings";
 import { acceptVndyLanePriceFor, PriceAckError } from "@/server/vndy/price-ack";
+import {
+  previewVndyPriceFor,
+  setVndyPriceFor,
+  VndyPriceError,
+  type VndyPricePreview,
+  type VndyPriceResult,
+} from "@/server/vndy/price-set";
 
 import { currentViewer } from "../_lib/session";
 
@@ -80,5 +89,65 @@ export async function acceptLanePrice(input: unknown): Promise<LanePriceResult> 
       error instanceof Error ? error.name : error,
     );
     return { ok: false, error: "Priset kunde inte godkännas. Försök igen." };
+  }
+}
+
+export type VndyPricePreviewResult =
+  { ok: true; data: VndyPricePreview } | { ok: false; error: string };
+
+/** Förhandsvisning av ett nytt pris för en vara i automaten. Inget skickas. */
+export async function previewVndyPrice(input: unknown): Promise<VndyPricePreviewResult> {
+  await requireContextRole(OPERATOR_ROLES);
+  const viewer = await currentViewer();
+  if (await isDemoFor(viewer.user, viewer.organization.id)) {
+    return { ok: false, error: DEMO_MESSAGES.integrations };
+  }
+  try {
+    return {
+      ok: true,
+      data: await previewVndyPriceFor(viewer, input, { serviceDb: getServiceDb() }),
+    };
+  } catch (error) {
+    unstable_rethrow(error);
+    if (error instanceof VndyPriceError) return { ok: false, error: error.message };
+    if (error instanceof AuthorizationError) {
+      return { ok: false, error: "Bara ägare och admin kan ändra priser." };
+    }
+    console.error(
+      "[vndy] priset kunde inte förhandsgranskas:",
+      error instanceof Error ? error.name : error,
+    );
+    return { ok: false, error: "Priset kunde inte förhandsgranskas. Försök igen." };
+  }
+}
+
+export type VndyPriceSaveResult =
+  { ok: true; data: VndyPriceResult } | { ok: false; error: string };
+
+/** Skickar priset till Vndy efter förhandsvisningen (fingeravtrycket måste stämma). */
+export async function saveVndyPrice(input: unknown): Promise<VndyPriceSaveResult> {
+  await requireContextRole(OPERATOR_ROLES);
+  const viewer = await currentViewer();
+  if (await isDemoFor(viewer.user, viewer.organization.id)) {
+    return { ok: false, error: DEMO_MESSAGES.integrations };
+  }
+  try {
+    const data = await setVndyPriceFor(viewer, input, { serviceDb: getServiceDb() });
+    revalidatePath("/automater", "layout");
+    revalidatePath("/drift");
+    revalidatePath("/att-gora");
+    return { ok: true, data };
+  } catch (error) {
+    unstable_rethrow(error);
+    if (error instanceof VndyPriceError) {
+      // Något kan ha skrivits och loggats före felet: sidan visar läget efteråt.
+      revalidatePath("/automater", "layout");
+      return { ok: false, error: error.message };
+    }
+    if (error instanceof AuthorizationError) {
+      return { ok: false, error: "Bara ägare och admin kan ändra priser." };
+    }
+    console.error("[vndy] priset kunde inte skickas:", error instanceof Error ? error.name : error);
+    return { ok: false, error: "Priset kunde inte skickas till Vndy. Försök igen." };
   }
 }

@@ -13,6 +13,14 @@
  *     - fel gammalt antal: 409 quantity_changed med currentQuantity;
  *     - högst 30 skrivningar per 60 s: 429 (ratelimit-*-huvuden på varje skrivning).
  *
+ *   PUT /api/v1/machines/:id/slots/:slotNo/price med {price} (heltal öre 1–100000, eller null =
+ *   varans pris) och Idempotency-Key: utan nyckel 400 idempotency_key_required, samma nyckel
+ *   ger samma svar, annat pris 400 invalid_price.
+ *   Planogrammets utkast: GET …/planogram/draft ({revision, slots: [det som ligger i utkastet]}),
+ *   PATCH …/planogram/draft med {revision, slots: [{slotNo, productId, price}]} (fel revision:
+ *   409 revision_conflict; "available": 400 "available cannot be staged here") och POST
+ *   …/planogram/draft/apply (tillämpar allt i utkastet, tomt efteråt). Nyckel krävs på båda.
+ *
  * Fel token ger 401, en automat utanför token 404 JSON och en okänd adress Express-404 (HTML).
  * `writes: "missing"` låter skrivadressen saknas (som om Vndy inte har den),
  * `dropNextWriteResponse` skriver men svarar aldrig (som en timeout) och `sellBeforeNextWrite`
@@ -39,9 +47,24 @@ export interface FakeVndySlot {
   productId: string | null;
   name: string | null;
   category?: string | null;
+  /** Varans pris (Vndys productPrice). */
   price?: number | null;
+  /** Fackets eget pris (Vndys slotPrice); null/saknas = varans pris gäller. */
+  slotPrice?: number | null;
   hidden?: boolean;
   available?: boolean;
+}
+
+/** Ett fack i planogrammets utkast. */
+export interface FakeVndyStaged {
+  slotNo: number;
+  productId: string | null;
+  price: number | null;
+}
+
+export interface FakeVndyPlanogram {
+  revision: number;
+  staged: FakeVndyStaged[];
 }
 
 export interface FakeVndyItem {
@@ -105,6 +128,12 @@ export interface FakeVndy {
   readonly appliedWrites: number;
   /** Skrivgränsen (Vndy: 30 per 60 s). */
   writeLimit: number;
+  /** Planogrammets utkast per automat (skapas tomt vid första anropet). */
+  readonly planograms: Map<string, FakeVndyPlanogram>;
+  /** Prisskrivningar som faktiskt ändrade ett fack (inte upprepade nycklar eller nekade). */
+  readonly appliedPriceWrites: number;
+  /** Tillämpade utkast. */
+  readonly appliedDrafts: number;
   close(): Promise<void>;
 }
 
@@ -120,6 +149,11 @@ const SCOPES = [
   "events:read",
 ];
 
+/** Priset som gäller i facket: fackets eget, annars varans. */
+function effectivePrice(s: FakeVndySlot): number | null {
+  return s.slotPrice ?? s.price ?? null;
+}
+
 /** Hela facket som Vndy skriver det (16 nycklar). */
 function slotJson(s: FakeVndySlot) {
   return {
@@ -130,8 +164,8 @@ function slotJson(s: FakeVndySlot) {
     productId: s.productId,
     name: s.name,
     category: s.category ?? null,
-    price: s.price ?? null,
-    slotPrice: null,
+    price: effectivePrice(s),
+    slotPrice: s.slotPrice ?? null,
     productPrice: s.price ?? null,
     slotRow: null,
     slotCol: null,
@@ -200,6 +234,17 @@ export async function startFakeVndy(token: string): Promise<FakeVndy> {
     writeLimit: 30,
     writeTimes: [] as number[],
     replays: new Map<string, { status: number; body: unknown }>(),
+    planograms: new Map<string, FakeVndyPlanogram>(),
+    appliedPriceWrites: 0,
+    appliedDrafts: 0,
+  };
+  const planogram = (machineId: string): FakeVndyPlanogram => {
+    let p = state.planograms.get(machineId);
+    if (!p) {
+      p = { revision: 1, staged: [] };
+      state.planograms.set(machineId, p);
+    }
+    return p;
   };
   const server: Server = createServer((req, res) => {
     void (async () => {
@@ -215,7 +260,7 @@ export async function startFakeVndy(token: string): Promise<FakeVndy> {
             ? req.headers["idempotency-key"]
             : null,
       });
-      const isWrite = req.method === "PUT";
+      const isWrite = req.method === "PUT" || req.method === "PATCH" || req.method === "POST";
       const send = (status: number, json: unknown) => {
         const writesNow = state.writeTimes.length;
         res.writeHead(status, {
@@ -273,10 +318,154 @@ export async function startFakeVndy(token: string): Promise<FakeVndy> {
       }
       const m = /^\/machines\/([^/]+)\/(slots|diagnostics|transactions)$/.exec(p);
       const w = /^\/machines\/([^/]+)\/slots\/(\d+)\/stock$/.exec(p);
-      const machineId = decodeURIComponent((m ?? w)?.[1] ?? "");
-      if ((m || w) && !state.machines.some((x) => x.id === machineId)) {
-        if (w && req.method === "GET") return express404();
+      const pw = /^\/machines\/([^/]+)\/slots\/(\d+)\/price$/.exec(p);
+      const pd = /^\/machines\/([^/]+)\/planogram\/draft(\/apply)?$/.exec(p);
+      const machineId = decodeURIComponent((m ?? w ?? pw ?? pd)?.[1] ?? "");
+      if ((m || w || pw || pd) && !state.machines.some((x) => x.id === machineId)) {
+        if ((w || pw) && req.method === "GET") return express404();
         send(404, { error: "Machine not found" });
+        return;
+      }
+      /**
+       * Gemensamt för alla skrivningar: skrivgränsen (30 per 60 s, alla skrivanrop räknas), en
+       * giltig nyckel och samma svar för samma nyckel. Ger nyckeln för svaret, eller null när
+       * svaret redan skickats.
+       */
+      const writeGate = (): string | null => {
+        const t = Date.now();
+        state.writeTimes = state.writeTimes.filter((at) => at > t - 60_000);
+        if (state.writeTimes.length >= state.writeLimit) {
+          send(429, { error: "rate_limited", message: "Too many write requests." });
+          return null;
+        }
+        state.writeTimes.push(t);
+        const key = req.headers["idempotency-key"];
+        if (typeof key !== "string" || !/^[A-Za-z0-9_-]{8,128}$/.test(key)) {
+          send(400, {
+            error: "idempotency_key_required",
+            message:
+              "Send an Idempotency-Key header: 8 to 128 characters of A-Z, a-z, 0-9, _ or -.",
+          });
+          return null;
+        }
+        const replayKey = `${machineId}:${key}`;
+        const replay = state.replays.get(replayKey);
+        if (replay) {
+          send(replay.status, replay.body);
+          return null;
+        }
+        return replayKey;
+      };
+      if (pw && req.method === "PUT") {
+        const replayKey = writeGate();
+        if (replayKey === null) return;
+        const slotNo = Number(pw[2]);
+        const slot = (state.slots.get(machineId) ?? []).find((s) => s.slotNo === slotNo);
+        if (!slot) {
+          send(404, { error: "Slot not found" });
+          return;
+        }
+        const b = (body ?? {}) as Record<string, unknown>;
+        const price = b.price;
+        if (
+          !("price" in b) ||
+          (price !== null &&
+            (!Number.isInteger(price) || (price as number) < 1 || (price as number) > 100_000))
+        ) {
+          send(400, {
+            error: "invalid_price",
+            message:
+              "price must be an integer from 1 to 100000 öre, or null to use the product's price.",
+          });
+          return;
+        }
+        const previousPrice = effectivePrice(slot);
+        slot.slotPrice = price as number | null;
+        state.appliedPriceWrites += 1;
+        const answer = {
+          machineId,
+          slotNo,
+          price: effectivePrice(slot),
+          slotPrice: slot.slotPrice ?? null,
+          productPrice: slot.price ?? null,
+          previousPrice,
+          state: "stored",
+        };
+        state.replays.set(replayKey, { status: 200, body: answer });
+        send(200, answer);
+        return;
+      }
+      if (pd && !pd[2] && req.method === "GET") {
+        const d = planogram(machineId);
+        send(200, { machineId, revision: d.revision, slots: d.staged });
+        return;
+      }
+      if (pd && !pd[2] && req.method === "PATCH") {
+        const replayKey = writeGate();
+        if (replayKey === null) return;
+        const d = planogram(machineId);
+        const b = (body ?? {}) as Record<string, unknown>;
+        if (b.revision !== d.revision) {
+          send(409, {
+            error: "revision_conflict",
+            message: "The draft has changed; read it again.",
+            revision: d.revision,
+          });
+          return;
+        }
+        const list = Array.isArray(b.slots) ? (b.slots as Record<string, unknown>[]) : null;
+        if (!list || list.length === 0) {
+          send(400, { error: "invalid_request", message: "slots must be a non-empty array." });
+          return;
+        }
+        if (list.some((x) => typeof x === "object" && x !== null && "available" in x)) {
+          send(400, { error: "invalid_request", message: "available cannot be staged here" });
+          return;
+        }
+        const slots = state.slots.get(machineId) ?? [];
+        for (const x of list) {
+          if (!slots.some((s) => s.slotNo === x.slotNo)) {
+            send(404, { error: "Slot not found" });
+            return;
+          }
+          if (!Number.isInteger(x.price) || (x.price as number) < 1) {
+            send(400, { error: "invalid_price", message: "price must be a positive integer." });
+            return;
+          }
+        }
+        for (const x of list) {
+          d.staged = d.staged.filter((st) => st.slotNo !== x.slotNo);
+          d.staged.push({
+            slotNo: x.slotNo as number,
+            productId: typeof x.productId === "string" ? x.productId : null,
+            price: x.price as number,
+          });
+        }
+        d.revision += 1;
+        const answer = { machineId, revision: d.revision, slots: d.staged };
+        state.replays.set(replayKey, { status: 200, body: answer });
+        send(200, answer);
+        return;
+      }
+      if (pd && pd[2] && req.method === "POST") {
+        const replayKey = writeGate();
+        if (replayKey === null) return;
+        const d = planogram(machineId);
+        const slots = state.slots.get(machineId) ?? [];
+        for (const st of d.staged) {
+          const slot = slots.find((s) => s.slotNo === st.slotNo);
+          if (!slot) continue;
+          if (st.productId !== null && st.productId !== slot.productId)
+            slot.productId = st.productId;
+          if (st.price !== null) slot.slotPrice = st.price;
+        }
+        const applied = d.staged.length;
+        d.staged = [];
+        d.revision += 1;
+        state.appliedDrafts += 1;
+        const answer = { machineId, applied, revision: d.revision, state: "applied" };
+        state.replays.set(replayKey, { status: 200, body: answer });
+        send(200, answer);
         return;
       }
       if (m && req.method === "GET") {
@@ -339,29 +528,8 @@ export async function startFakeVndy(token: string): Promise<FakeVndy> {
         return;
       }
       if (w && req.method === "PUT" && state.writes === "ok") {
-        // Skrivgränsen: 30 per 60 s (alla skrivanrop räknas).
-        const t = Date.now();
-        state.writeTimes = state.writeTimes.filter((at) => at > t - 60_000);
-        if (state.writeTimes.length >= state.writeLimit) {
-          send(429, { error: "rate_limited", message: "Too many write requests." });
-          return;
-        }
-        state.writeTimes.push(t);
-        const key = req.headers["idempotency-key"];
-        if (typeof key !== "string" || !/^[A-Za-z0-9_-]{8,128}$/.test(key)) {
-          send(400, {
-            error: "idempotency_key_required",
-            message:
-              "Send an Idempotency-Key header: 8 to 128 characters of A-Z, a-z, 0-9, _ or -.",
-          });
-          return;
-        }
-        const replayKey = `${machineId}:${key}`;
-        const replay = state.replays.get(replayKey);
-        if (replay) {
-          send(replay.status, replay.body);
-          return;
-        }
+        const replayKey = writeGate();
+        if (replayKey === null) return;
         const slotNo = Number(w[2]);
         const slot = (state.slots.get(machineId) ?? []).find((s) => s.slotNo === slotNo);
         if (!slot) {
@@ -404,13 +572,13 @@ export async function startFakeVndy(token: string): Promise<FakeVndy> {
             status: "DISPENSED",
             createdAt: at,
             completedAt: at,
-            totalAmount: slot.price ?? 0,
+            totalAmount: effectivePrice(slot) ?? 0,
             items: [
               {
                 slotNo,
                 productId: slot.productId ?? "okand",
                 name: slot.name ?? "Okänd",
-                price: slot.price ?? 0,
+                price: effectivePrice(slot) ?? 0,
               },
             ],
           });
@@ -506,6 +674,15 @@ export async function startFakeVndy(token: string): Promise<FakeVndy> {
     },
     set writeLimit(v: number) {
       state.writeLimit = v;
+    },
+    get planograms() {
+      return state.planograms;
+    },
+    get appliedPriceWrites() {
+      return state.appliedPriceWrites;
+    },
+    get appliedDrafts() {
+      return state.appliedDrafts;
     },
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
