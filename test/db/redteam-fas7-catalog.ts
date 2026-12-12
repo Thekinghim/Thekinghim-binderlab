@@ -584,6 +584,13 @@ export const ACTIONS: ActionSpec[] = [
     allowed: OP,
     args: (c) => [{ productId: "prod_rodteam", titleId: c.A.titleId }],
   },
+  // "Försök igen" för antalen till Vndy (bara GET/PUT mot en stängd port i testerna).
+  {
+    module: "@/app/(app)/datakallor/vndy-actions",
+    name: "retryVndyPush",
+    allowed: OP,
+    args: (c) => [{ machineId: c.A.machineId }],
+  },
   // Om Awish krånglar → "Testa reservvägen": läser facken via webbpanelen, sparar bara hälsan.
   {
     module: "@/app/(app)/datakallor/actions",
