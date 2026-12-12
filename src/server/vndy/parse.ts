@@ -7,11 +7,10 @@
  *   efter kampanj (finalPrice, annars price). Summan blir alltid totalAmount.
  * - Tiden: när köpet avslutades (completedAt), annars när det skapades (createdAt). Vndys
  *   tider är sekunder i UTC; affärsdagen räknas i organisationens tidszon av databasen.
- * - Bara levererade köp räknas (DISPENSED, COMPLETED, och FREE_VEND_DISPENSED för 0 kr), och
- *   den utlämnade delen av NEEDS_REFUND när Vndy skickar unitsDelivered (de första packen i
- *   varornas ordning, beloppet som för hela köpet fördelat efter styckpriset). Utan
- *   unitsDelivered väntar NEEDS_REFUND på slutstatus. Köp som väntar (betalning, utlämning,
- *   återbetalning) läses om tills de är klara.
+ * - Betalda köp räknas (DISPENSED, COMPLETED, och FREE_VEND_DISPENSED för 0 kr). NEEDS_REFUND
+ *   (kortet drogs men en vara fastnade) räknas också med hela beloppet: kunden har betalt.
+ *   Betalar Vndy tillbaka (REFUNDED, CHARGE_VOIDED) markeras orderna som återbetalda
+ *   (./import.ts). Köp som väntar (betalning, utlämning) läses om tills de är klara.
  * - Betalsättet "simulated" (testköp i Vndy) blir order markerade som testköp (./import.ts).
  */
 
@@ -37,8 +36,10 @@ const CLASSES: Readonly<Record<string, VndyStatusClass>> = {
   PAID: "wait",
   DISPENSE_PENDING: "wait",
   FREE_VEND_PENDING: "wait",
-  // Pengar dragna, återbetalning väntar (en del kan ha lämnats ut): väntar på slutstatus.
-  NEEDS_REFUND: "wait",
+  // Pengar dragna, återbetalning väntar (en vara kom kanske inte ut). Ägarens regel: kunden har
+  // betalt, så köpet räknas som försäljning med hela beloppet. Betalar Vndy tillbaka
+  // (REFUNDED, CHARGE_VOIDED) markeras orderna som återbetalda (./import.ts).
+  NEEDS_REFUND: "sale",
   REFUNDED: "refund",
   CHARGE_VOIDED: "refund",
   CANCELLED: "none",
@@ -111,13 +112,12 @@ export function isSimulatedPayment(tx: Pick<VndyTransaction, "paymentMethod">): 
 }
 
 /**
- * Orderna (en per pack) för ett levererat köp, och för den utlämnade delen av NEEDS_REFUND
- * (de första `unitsDelivered` packen). Tom lista för allt annat.
+ * Orderna (en per pack) för ett betalt köp, även NEEDS_REFUND (hela köpet, oavsett
+ * unitsDelivered). Tom lista för allt annat.
  */
 export function vndySaleUnits(tx: VndyTransaction): VndySaleUnit[] {
   const cls = classifyVndyStatus(tx.status);
-  const partial = vndyDeliveredPart(tx);
-  if (cls !== "sale" && cls !== "free" && partial === null) return [];
+  if (cls !== "sale" && cls !== "free") return [];
   const orderedAt = tx.completedAt ?? tx.createdAt;
   const units: Omit<VndySaleUnit, "amountOre">[] = [];
   const weights: number[] = [];
@@ -136,8 +136,7 @@ export function vndySaleUnits(tx: VndyTransaction): VndySaleUnit[] {
   });
   if (units.length === 0) return [];
   const amounts = cls === "free" ? units.map(() => 0) : splitOre(tx.totalOre, weights);
-  const all = units.map((u, i) => ({ ...u, amountOre: amounts[i] ?? 0 }));
-  return partial === null ? all : all.slice(0, partial);
+  return units.map((u, i) => ({ ...u, amountOre: amounts[i] ?? 0 }));
 }
 
 /** Betalsättet som det visas i Order. */

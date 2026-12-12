@@ -13,9 +13,10 @@
  *   som får automaten när den kopplas (t50_backfill_orders). Ett köp som återbetalas efter att
  *   orderna räknats markeras som testköp (räknas inte i intäkten; packet lämnades ut och dras
  *   ur lagret ändå). Ligger orderna i en stängd månad ändras inget: köpet visas i kortet.
- * - NEEDS_REFUND med unitsDelivered: orderna gäller de utlämnade packen (delivered_units);
- *   återbetalningen efteråt gäller resten, så orderna står kvar. Utan unitsDelivered väntar
- *   köpet (visas i kortet). Ett köp som väntat längre än 30 dagar blir 'stale' och läses inte om.
+ * - NEEDS_REFUND (kortet drogs, en vara fastnade): kunden har betalt, så hela köpet blir order.
+ *   Återbetalar Vndy köpet efteråt markeras orderna som ovan. Köp som lagrats med bara den
+ *   utlämnade delen (delivered_units, äldre regel) får resten av packen vid nästa läsning.
+ *   Ett köp som väntat längre än 30 dagar blir 'stale' och läses inte om.
  * - Betalsättet "simulated" (testköp i Vndy): orderna markeras som testköp (räknas inte i
  *   intäkten; packet lämnades ut och dras ur lagret).
  */
@@ -367,7 +368,7 @@ export interface VndyImportSummary {
   refundOpen: number;
   /** Köp som väntar på slutstatus. */
   pending: number;
-  /** NEEDS_REFUND utan unitsDelivered (väntar; den utlämnade delen är okänd). */
+  /** Väntande NEEDS_REFUND (bör vara 0: NEEDS_REFUND räknas som försäljning). */
   needsRefund: number;
   /** Order från testköp (betalsättet "simulated"), markerade som testköp. */
   testOrders: number;
@@ -491,6 +492,8 @@ export async function importVndyTransactions(
               where vndy_transactions.vndy_status is distinct from excluded.vndy_status
                  or vndy_transactions.completed_at is distinct from excluded.completed_at
                  or vndy_transactions.total_ore is distinct from excluded.total_ore
+                 -- Väntande köp prövas om varje gång (t.ex. efter en ändrad regel för en status).
+                 or vndy_transactions.outcome = 'pending'
             returning id::text as id, outcome, vndy_status, delivered_units`,
       );
       // Ingen ändring hos Vndy: inget att göra (samma köp igen).
@@ -510,7 +513,8 @@ export async function importVndyTransactions(
         });
       }
       const delivered = cls === "sale" || cls === "free";
-      // NEEDS_REFUND: pack som lämnades ut (null = inte NEEDS_REFUND eller okänt).
+      // Äldre regel: bara den utlämnade delen av NEEDS_REFUND räknades. NEEDS_REFUND räknas nu
+      // som försäljning (./parse.ts), så partial används bara för köp som redan lagrats så.
       const partial = vndyDeliveredPart(t);
 
       if (

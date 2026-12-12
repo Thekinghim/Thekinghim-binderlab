@@ -28,12 +28,12 @@ const { summariseAwishPush } = await import("@/server/awish/push-status");
 const TOKEN = `vndy_${"t".repeat(32)}`;
 
 describe("status", () => {
-  it("bara levererade köp blir order; okänt väntar", () => {
+  it("betalda köp blir order (även NEEDS_REFUND); okänt väntar", () => {
     expect(classifyVndyStatus("DISPENSED")).toBe("sale");
     expect(classifyVndyStatus("completed")).toBe("sale");
     expect(classifyVndyStatus("FREE_VEND_DISPENSED")).toBe("free");
     expect(classifyVndyStatus("PAY_PENDING")).toBe("wait");
-    expect(classifyVndyStatus("NEEDS_REFUND")).toBe("wait");
+    expect(classifyVndyStatus("NEEDS_REFUND")).toBe("sale");
     expect(classifyVndyStatus("REFUNDED")).toBe("refund");
     expect(classifyVndyStatus("CHARGE_VOIDED")).toBe("refund");
     expect(classifyVndyStatus("CANCELLED")).toBe("none");
@@ -123,7 +123,7 @@ describe("öre och pack", () => {
     );
   });
 
-  it("NEEDS_REFUND: den utlämnade delen blir order (unitsDelivered); okänt väntar", () => {
+  it("NEEDS_REFUND: kunden har betalt, hela köpet blir order oavsett unitsDelivered", () => {
     const tx = {
       tradeNo: "q",
       status: "NEEDS_REFUND",
@@ -144,15 +144,15 @@ describe("öre och pack", () => {
         },
       ],
     };
-    const units = vndySaleUnits({ ...tx, unitsDelivered: 2 });
-    expect(units.map((u) => [u.externalId, u.amountOre])).toEqual([
+    const full = [
       ["q:1:1", 5000],
       ["q:1:2", 5000],
-    ]);
-    expect(vndySaleUnits({ ...tx, unitsDelivered: 0 })).toEqual([]);
-    expect(vndySaleUnits({ ...tx, unitsDelivered: null })).toEqual([]);
-    // Fler än i köpet: högst alla pack.
-    expect(vndySaleUnits({ ...tx, unitsDelivered: 9 })).toHaveLength(3);
+      ["q:1:3", 5000],
+    ];
+    for (const unitsDelivered of [2, 0, null, 9]) {
+      const units = vndySaleUnits({ ...tx, unitsDelivered });
+      expect(units.map((u) => [u.externalId, u.amountOre])).toEqual(full);
+    }
     expect(vndyPaymentMethod({ status: "DISPENSED", paymentMethod: "simulated" })).toBe(
       "Testköp (Vndy)",
     );
