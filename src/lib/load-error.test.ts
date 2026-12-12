@@ -6,6 +6,9 @@ describe("isTransientLoadError", () => {
   it("känner igen brutna nedladdningar i Safari, Chrome, Firefox och React", () => {
     expect(isTransientLoadError(new TypeError("Load failed"))).toBe(true);
     expect(isTransientLoadError(new TypeError("Failed to fetch"))).toBe(true);
+    // Chrome när svaret bryts mitt i (t.ex. vid en uppdatering av sidan).
+    expect(isTransientLoadError(new TypeError("network error"))).toBe(true);
+    expect(isTransientLoadError(new Error("network error in the parser"))).toBe(false);
     expect(
       isTransientLoadError(new TypeError("NetworkError when attempting to fetch resource.")),
     ).toBe(true);

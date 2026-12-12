@@ -1,7 +1,8 @@
 /**
  * Är felet ett tillfälligt nätfel (en nedladdning som bröts) snarare än ett programfel?
  *
- * Safari: "TypeError: Load failed". Chrome: "TypeError: Failed to fetch". Firefox:
+ * Safari: "TypeError: Load failed". Chrome: "TypeError: Failed to fetch", och "TypeError: network
+ * error" när svaret bryts mitt i (t.ex. sidans data vid en uppdatering). Firefox:
  * "NetworkError when attempting to fetch resource.". React Flight när strömmen bryts:
  * "Connection closed.". En kodfil från ett äldre bygge som inte finns kvar: ChunkLoadError
  * eller "Importing a module script failed." (Safari). Sådana fel går över av ett nytt
@@ -10,6 +11,7 @@
 const PATTERNS = [
   /^load failed\b/i,
   /^failed to fetch\b/i,
+  /^network error$/i,
   /^networkerror\b/i,
   /network connection was lost/i,
   /^network request failed/i,
