@@ -251,11 +251,17 @@ fliken Lager (under "Fack i Vndy").
   (aldrig `available`: ger 400 "available cannot be staged here") och `POST …/planogram/draft/apply`,
   båda med nyckel (`bpd_<ändring>_stage` / `_apply`). Bara när utkastet är tomt; annars stoppar
   förhandsvisningen ("Planogrammets utkast i Vndy har ändringar …"). Efter PATCH läses utkastet
-  igen och tillämpas bara om det innehåller just våra fack: andras ändringar tillämpas aldrig.
-  Binderlabs egen spärr: högst 10 000 kr.
+  igen och tillämpas bara om det innehåller exakt våra fack, vart och ett med vårt pris och
+  vår vara (eller ingen varuändring): andras ändringar tillämpas aldrig. Annars sägs att vårt
+  pris kan ligga kvar i utkastet utan att gälla. Binderlabs egen spärr: högst 10 000 kr.
 - **Efteråt:** facken läses igen och sparas (`vndy_lanes`, historiken med källan "Binderlab"
   för prisraderna) och prisvakten körs, så att ett larm för facket stängs direkt. Visar Vndy ett
-  annat pris efteråt sägs det i beskedet.
+  annat pris efteråt sägs det i beskedet. Svarade Vndy inte (två gånger) men facket visar det
+  nya priset räknas det som sparat (`error: "confirmed_after_read"` i loggen): läsningen
+  avgör, inte svaret.
+- **Tiden:** hela sändningen har 45 s (`PRICE_SEND_BUDGET_MS`, räknat från start, väntan på
+  lånet inräknad). Tar tiden slut skickas inget mer, utfallet blir `partial`/`failed` och facken
+  läses som vanligt. Automatens sida har `maxDuration` 90 s, så att loggen alltid avslutas.
 - **Loggen:** `public.vndy_price_changes`, en rad per ändring: vem (`actor_id`), när, automaten,
   varan, det nya priset, vägen (`slot`/`planogram`), facken
   (`[{slotNo, from, to, ok, after, error}]`) och utfallet (`pending`, `ok`, `partial`, `failed`).
@@ -285,7 +291,9 @@ Den kan också spara en skrivning utan att svara (timeout), göra ett köp just 
 skrivning (409) och köra en funktion just före nästa skrivning (`beforeNextWrite`, t.ex. en
 påfyllning i appen mitt i en sändning). Priserna: `PUT …/slots/{n}/price` (400 `invalid_price`
 utanför 1–100000 öre, nyckeln krävs, samma nyckel ger samma svar) och planogrammets utkast
-(GET/PATCH/apply, 409 `revision_conflict` vid fel revision, 400 för `available`).
+(GET/PATCH/apply, 409 `revision_conflict` vid fel revision, 400 för `available`). `writes`,
+`dropNextWriteResponse`, `dropWriteResponses` (så många svar i rad tappas, även på en upprepad
+nyckel) och `beforeNextWrite` gäller också pris- och utkastskrivningarna.
 
 Miljön: `VNDY_API_BASE_URL` (bara tester och låtsasservern) och `VNDY_PUSH_ENABLED`
 (påslaget om inte `false`). De tidigare `VNDY_STOCK_WRITE_METHOD`, `VNDY_STOCK_WRITE_PATH` och

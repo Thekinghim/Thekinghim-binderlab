@@ -56,6 +56,13 @@ import { loadMachineReadinessSafe } from "@/server/onboarding/machine-ready-load
 
 import "../../drift/_components/ops.css";
 
+/**
+ * Sidans server actions (fack-actions.ts): "Skicka till Vndy" för ett pris har en egen
+ * tidsgräns på 45 s (PRICE_SEND_BUDGET_MS, src/server/vndy/price-set.ts) och läser facken
+ * efteråt. 90 s räcker för det, så att loggen alltid avslutas och lånet släpps.
+ */
+export const maxDuration = 90;
+
 const TABS = [
   { value: "forsaljning", label: "Försäljning" },
   { value: "lager", label: "Lager" },

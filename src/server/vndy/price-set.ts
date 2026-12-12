@@ -16,7 +16,10 @@
  *  - Varje ändring loggas (public.vndy_price_changes: vem, när, automat, vara, facken med
  *    gammalt och nytt pris, utfallet). Systemrollen skriver; ägare och admin läser.
  *  - Efteråt läses facken igen och sparas (vndy_lanes, historiken med källan Binderlab) och
- *    prisvakten körs, så att ett larm för facket stängs direkt.
+ *    prisvakten körs, så att ett larm för facket stängs direkt. Ett fack där Vndy inte svarade
+ *    men som visar det nya priset efteråt räknas som sparat (läsningen avgör, inte svaret).
+ *  - Hela sändningen har en tidsgräns (PRICE_SEND_BUDGET_MS, sidans maxDuration är längre):
+ *    tar tiden slut skickas inget mer, loggen avslutas och facken läses som vanligt.
  *  - Token läses ur Vault och står aldrig i ett fel eller en logg.
  */
 
@@ -64,7 +67,21 @@ export interface VndyPriceDeps {
   now?: () => Date;
   /** Så länge en ändring väntar på en annan skrivning till samma automat (ms). */
   lockWaitMs?: number;
+  /** Tiden för hela sändningen (ms, standard PRICE_SEND_BUDGET_MS). */
+  sendBudgetMs?: number;
+  /** Klockan för tidsgränsen (ms). */
+  clock?: () => number;
 }
+
+/**
+ * Tiden för en sändning, räknat från start (inklusive väntan på lånet). Ett anrop som startar
+ * strax före gränsen kan ta två försök à 8 s, och facken läses en gång till efteråt: sidan
+ * (automater/[automat]/page.tsx) har maxDuration 90 s, så att loggen alltid hinner avslutas.
+ */
+export const PRICE_SEND_BUDGET_MS = 45_000;
+
+const OUT_OF_TIME_MESSAGE =
+  "Tiden tog slut innan alla fack hann skickas. Kontrollera priserna och försök igen.";
 
 export interface VndyPriceInput {
   readonly machineId: string;
@@ -265,12 +282,15 @@ export interface VndyPriceResult {
   readonly sent: number;
 }
 
-/** Ett anrop till Vndy; svarar Vndy inte skickas samma anrop (samma nyckel) en gång till. */
-async function once<T>(fn: () => Promise<T>): Promise<T> {
+/**
+ * Ett anrop till Vndy; svarar Vndy inte skickas samma anrop (samma nyckel) en gång till, så
+ * länge tiden räcker.
+ */
+async function once<T>(fn: () => Promise<T>, timeLeft: () => boolean): Promise<T> {
   try {
     return await fn();
   } catch (error) {
-    if (!(error instanceof VndyError) || error.kind !== "network") throw error;
+    if (!(error instanceof VndyError) || error.kind !== "network" || !timeLeft()) throw error;
     return fn();
   }
 }
@@ -285,6 +305,9 @@ export async function setVndyPriceFor(
   deps: VndyPriceDeps = {},
 ): Promise<VndyPriceResult> {
   const fingerprint = cleanFingerprint(raw);
+  const clock = deps.clock ?? Date.now;
+  const deadlineAt = clock() + (deps.sendBudgetMs ?? PRICE_SEND_BUDGET_MS);
+  const timeLeft = () => clock() < deadlineAt;
   const ctx = await prepare(viewer, raw, deps);
   const { db, org, row, api } = ctx;
   const changeId = randomUUID();
@@ -336,12 +359,25 @@ export async function setVndyPriceFor(
     logged = true;
 
     let failure: string | null = null;
+    let confirmedDespite: string | null = null;
     if (plan.route === "slot") {
       for (const l of lanesLog) {
+        if (!timeLeft()) {
+          failure = OUT_OF_TIME_MESSAGE;
+          for (const rest of lanesLog) {
+            if (rest.ok === null) {
+              rest.ok = false;
+              rest.error = "budget";
+            }
+          }
+          break;
+        }
         const key = vndyPriceKey(changeId, l.slotNo, l.to);
         try {
-          await once(() =>
-            api.setSlotPrice(row.external_id, l.slotNo, { priceOre: l.to, idempotencyKey: key }),
+          await once(
+            () =>
+              api.setSlotPrice(row.external_id, l.slotNo, { priceOre: l.to, idempotencyKey: key }),
+            timeLeft,
           );
           l.ok = true;
         } catch (error) {
@@ -353,7 +389,9 @@ export async function setVndyPriceFor(
         }
       }
     } else {
-      failure = await viaPlanogram(api, row.external_id, changeId, plan, lanesLog);
+      failure = timeLeft()
+        ? await viaPlanogram(api, row.external_id, changeId, plan, lanesLog, timeLeft)
+        : failAll(lanesLog, OUT_OF_TIME_MESSAGE, "budget");
     }
 
     // Facken läses igen: vndy_lanes, historiken och prisvakten ser det nya priset direkt.
@@ -363,6 +401,16 @@ export async function setVndyPriceFor(
       for (const l of lanesLog) {
         const s = fresh.find((x) => x.slotNo === l.slotNo);
         l.after = s ? s.priceOre : null;
+        // Svarade Vndy inte (eller fel) men facket visar det nya priset: skrivningen gick fram.
+        if (l.ok !== true && l.after === l.to) {
+          l.ok = true;
+          l.error = "confirmed_after_read";
+        }
+      }
+      // Alla fack visar det nya priset: felet gäller inte längre (bara loggen nämner det).
+      if (failure && lanesLog.every((l) => l.ok)) {
+        confirmedDespite = failure;
+        failure = null;
       }
       await saveAfter(db, {
         org,
@@ -390,7 +438,11 @@ export async function setVndyPriceFor(
       lanes: lanesLog,
       error:
         failure ??
-        (unconfirmed.length ? `Vndy visar ett annat pris i ${slotListText(unconfirmed)}.` : null),
+        (unconfirmed.length
+          ? `Vndy visar ett annat pris i ${slotListText(unconfirmed)}.`
+          : confirmedDespite
+            ? `Bekräftat när facken lästes igen: ${confirmedDespite}`
+            : null),
     });
     finished = true;
     const price = priceKrText(plan.priceOre);
@@ -437,20 +489,23 @@ export async function setVndyPriceFor(
  * Över 1000 kr: planogrammets utkast. Bara när utkastet är tomt, och tillämpas bara om
  * utkastet efter PATCH innehåller just våra fack. Ger felet (text) eller null.
  */
+function failAll(lanes: LaneLog[], text: string, kind: string): string {
+  for (const l of lanes) {
+    l.ok = false;
+    l.error = kind;
+  }
+  return text;
+}
+
 async function viaPlanogram(
   api: VndyApi,
   externalId: string,
   changeId: string,
   plan: PricePlan,
   lanes: LaneLog[],
+  timeLeft: () => boolean,
 ): Promise<string | null> {
-  const fail = (text: string, kind: string) => {
-    for (const l of lanes) {
-      l.ok = false;
-      l.error = kind;
-    }
-    return text;
-  };
+  const fail = (text: string, kind: string) => failAll(lanes, text, kind);
   let draft;
   try {
     draft = await api.planogramDraft(externalId);
@@ -460,12 +515,18 @@ async function viaPlanogram(
   if (draft.dirty) return fail(DIRTY_DRAFT_MESSAGE, "draft_not_empty");
   const ours = new Map(lanes.map((l) => [l.slotNo, l.to]));
   try {
-    await once(() =>
-      api.stagePlanogramPrices(externalId, {
-        revision: draft.revision,
-        slots: lanes.map((l) => ({ slotNo: l.slotNo, productId: plan.productId, priceOre: l.to })),
-        idempotencyKey: vndyDraftKey(changeId, "stage"),
-      }),
+    await once(
+      () =>
+        api.stagePlanogramPrices(externalId, {
+          revision: draft.revision,
+          slots: lanes.map((l) => ({
+            slotNo: l.slotNo,
+            productId: plan.productId,
+            priceOre: l.to,
+          })),
+          idempotencyKey: vndyDraftKey(changeId, "stage"),
+        }),
+      timeLeft,
     );
   } catch (error) {
     return fail(vndyMessage(error, "Vndy tog inte emot utkastet."), "stage");
@@ -480,23 +541,30 @@ async function viaPlanogram(
       "read",
     );
   }
+  // Exakt våra fack, var och en med vår vara (eller ingen varuändring) och vårt pris.
+  const stagedSlots = new Set(check.staged.map((s) => s.slotNo));
   const onlyOurs =
-    check.staged.length > 0 &&
+    check.staged.length === ours.size &&
+    stagedSlots.size === ours.size &&
+    [...ours.keys()].every((n) => stagedSlots.has(n)) &&
     check.staged.every(
       (s) =>
         s.slotNo !== null &&
-        ours.has(s.slotNo) &&
-        (s.priceOre === null || s.priceOre === ours.get(s.slotNo)),
+        s.priceOre !== null &&
+        s.priceOre === ours.get(s.slotNo) &&
+        (s.productId === null || s.productId === plan.productId),
     );
   if (!onlyOurs) {
     return fail(
-      "Planogrammets utkast i Vndy innehåller något annat än den här ändringen. Inget tillämpades: kontrollera utkastet i Vndy.",
+      "Planogrammets utkast i Vndy innehåller något annat än den här ändringen, så inget tillämpades. Vårt pris kan ligga kvar i utkastet utan att gälla: kontrollera utkastet i Vndy.",
       "draft_changed",
     );
   }
   try {
-    await once(() =>
-      api.applyPlanogramDraft(externalId, { idempotencyKey: vndyDraftKey(changeId, "apply") }),
+    await once(
+      () =>
+        api.applyPlanogramDraft(externalId, { idempotencyKey: vndyDraftKey(changeId, "apply") }),
+      timeLeft,
     );
   } catch (error) {
     return fail(

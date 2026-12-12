@@ -20,10 +20,13 @@
  *   PATCH …/planogram/draft med {revision, slots: [{slotNo, productId, price}]} (fel revision:
  *   409 revision_conflict; "available": 400 "available cannot be staged here") och POST
  *   …/planogram/draft/apply (tillämpar allt i utkastet, tomt efteråt). Nyckel krävs på båda.
+ *   `writes`, `dropNextWriteResponse`, `dropWriteResponses` och `beforeNextWrite` gäller också
+ *   pris- och utkastskrivningarna.
  *
  * Fel token ger 401, en automat utanför token 404 JSON och en okänd adress Express-404 (HTML).
  * `writes: "missing"` låter skrivadressen saknas (som om Vndy inte har den),
- * `dropNextWriteResponse` skriver men svarar aldrig (som en timeout) och `sellBeforeNextWrite`
+ * `dropNextWriteResponse` skriver men svarar aldrig (som en timeout), `dropWriteResponses` gör
+ * det för så många svar i rad (även upprepade nycklar) och `sellBeforeNextWrite`
  * gör ett köp i facket strax före skrivningen (ger 409). Testerna anropar aldrig riktiga Vndy.
  */
 
@@ -120,8 +123,13 @@ export interface FakeVndy {
   /** Nästa skrivning sparas men får aldrig något svar (anslutningen bryts, som en timeout). */
   dropNextWriteResponse: boolean;
   /**
+   * Så många skrivsvar i rad (även svar på en upprepad nyckel) når aldrig fram; skrivningen
+   * sparas ändå. Som en timeout både på första försöket och på det nya försöket.
+   */
+  dropWriteResponses: number;
+  /**
    * Körs (en gång) strax innan nästa skrivning behandlas, t.ex. för att spara en ändring i
-   * appen mitt i en sändning.
+   * appen mitt i en sändning. För utkastet (PATCH och apply) är facket 0.
    */
   beforeNextWrite: ((machineId: string, slotNo: number) => Promise<void> | void) | null;
   /** Skrivningar som faktiskt ändrade ett fack (inte upprepade nycklar eller nekade). */
@@ -229,6 +237,7 @@ export async function startFakeVndy(token: string): Promise<FakeVndy> {
     writes: "ok" as "ok" | "missing",
     sellBeforeNextWrite: null as { machineId: string; slotNo: number; times?: number } | null,
     dropNextWriteResponse: false,
+    dropWriteResponses: 0,
     beforeNextWrite: null as ((machineId: string, slotNo: number) => Promise<void> | void) | null,
     appliedWrites: 0,
     writeLimit: 30,
@@ -351,11 +360,41 @@ export async function startFakeVndy(token: string): Promise<FakeVndy> {
         const replayKey = `${machineId}:${key}`;
         const replay = state.replays.get(replayKey);
         if (replay) {
+          if (dropAnswer()) return null;
           send(replay.status, replay.body);
           return null;
         }
         return replayKey;
       };
+      /** Svaret når inte fram (dropWriteResponses): anslutningen bryts. */
+      const dropAnswer = (): boolean => {
+        if (state.dropWriteResponses <= 0) return false;
+        state.dropWriteResponses -= 1;
+        res.destroy();
+        return true;
+      };
+      /** Ett lyckat svar på en pris- eller utkastskrivning: sparas för nyckeln, kan tappas. */
+      const answerWrite = (replayKey: string, answer: unknown) => {
+        state.replays.set(replayKey, { status: 200, body: answer });
+        if (state.dropNextWriteResponse) {
+          state.dropNextWriteResponse = false;
+          res.destroy();
+          return;
+        }
+        if (dropAnswer()) return;
+        send(200, answer);
+      };
+      const runHook = async (slotNo: number) => {
+        const hook = state.beforeNextWrite;
+        if (hook) {
+          state.beforeNextWrite = null;
+          await hook(machineId, slotNo);
+        }
+      };
+      if ((pw || (pd && req.method !== "GET")) && state.writes === "missing") {
+        express404();
+        return;
+      }
       if (pw && req.method === "PUT") {
         const replayKey = writeGate();
         if (replayKey === null) return;
@@ -379,6 +418,7 @@ export async function startFakeVndy(token: string): Promise<FakeVndy> {
           });
           return;
         }
+        await runHook(slotNo);
         const previousPrice = effectivePrice(slot);
         slot.slotPrice = price as number | null;
         state.appliedPriceWrites += 1;
@@ -391,8 +431,7 @@ export async function startFakeVndy(token: string): Promise<FakeVndy> {
           previousPrice,
           state: "stored",
         };
-        state.replays.set(replayKey, { status: 200, body: answer });
-        send(200, answer);
+        answerWrite(replayKey, answer);
         return;
       }
       if (pd && !pd[2] && req.method === "GET") {
@@ -403,6 +442,7 @@ export async function startFakeVndy(token: string): Promise<FakeVndy> {
       if (pd && !pd[2] && req.method === "PATCH") {
         const replayKey = writeGate();
         if (replayKey === null) return;
+        await runHook(0);
         const d = planogram(machineId);
         const b = (body ?? {}) as Record<string, unknown>;
         if (b.revision !== d.revision) {
@@ -443,13 +483,13 @@ export async function startFakeVndy(token: string): Promise<FakeVndy> {
         }
         d.revision += 1;
         const answer = { machineId, revision: d.revision, slots: d.staged };
-        state.replays.set(replayKey, { status: 200, body: answer });
-        send(200, answer);
+        answerWrite(replayKey, answer);
         return;
       }
       if (pd && pd[2] && req.method === "POST") {
         const replayKey = writeGate();
         if (replayKey === null) return;
+        await runHook(0);
         const d = planogram(machineId);
         const slots = state.slots.get(machineId) ?? [];
         for (const st of d.staged) {
@@ -464,8 +504,7 @@ export async function startFakeVndy(token: string): Promise<FakeVndy> {
         d.revision += 1;
         state.appliedDrafts += 1;
         const answer = { machineId, applied, revision: d.revision, state: "applied" };
-        state.replays.set(replayKey, { status: 200, body: answer });
-        send(200, answer);
+        answerWrite(replayKey, answer);
         return;
       }
       if (m && req.method === "GET") {
@@ -659,6 +698,12 @@ export async function startFakeVndy(token: string): Promise<FakeVndy> {
     },
     set dropNextWriteResponse(v: boolean) {
       state.dropNextWriteResponse = v;
+    },
+    get dropWriteResponses() {
+      return state.dropWriteResponses;
+    },
+    set dropWriteResponses(v: number) {
+      state.dropWriteResponses = v;
     },
     get beforeNextWrite() {
       return state.beforeNextWrite;

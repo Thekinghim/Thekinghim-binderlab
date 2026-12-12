@@ -154,6 +154,10 @@ beforeEach(() => {
     { slotNo: 20, quantity: 1, productId: "p_box", name: "Booster Box", price: 149900 },
   ]);
   fake.planograms.clear();
+  fake.beforeNextWrite = null;
+  fake.dropNextWriteResponse = false;
+  fake.dropWriteResponses = 0;
+  fake.writes = "ok";
   mark = fake.calls.length;
   Object.assign(state, {
     sql: [],
@@ -372,6 +376,173 @@ describe("över 1000 kr: planogrammets utkast", () => {
     // Försöket loggas som misslyckat.
     expect(logInserts()).toHaveLength(1);
     expect(logUpdates()).toHaveLength(1);
+  });
+});
+
+describe("svar som inte når fram och fel mitt i", () => {
+  /** Klienten mot låtsas-Vndy, med en krok direkt efter att utkastet tagits emot. */
+  const depsAfterStage = (afterStage: () => void) => ({
+    ...deps(),
+    connect: (t: string) => {
+      const api = createVndyClient(t, { baseUrl: fake.baseUrl, timeoutMs: 3_000 });
+      return {
+        ...api,
+        stagePlanogramPrices: async (...args: Parameters<typeof api.stagePlanogramPrices>) => {
+          await api.stagePlanogramPrices(...args);
+          afterStage();
+        },
+      };
+    },
+  });
+
+  it("svaret försvinner en gång: samma anrop med samma nyckel, priset skrivs en gång", async () => {
+    const p = await previewVndyPriceFor(viewerAs("owner"), input("99"), deps());
+    const applied = fake.appliedPriceWrites;
+    fake.dropNextWriteResponse = true;
+    const r = await setVndyPriceFor(
+      viewerAs("owner"),
+      { ...input("99"), fingerprint: p.fingerprint },
+      deps(),
+    );
+    expect(r.status).toBe("saved");
+    expect(fake.appliedPriceWrites).toBe(applied + 2);
+    const puts13 = callsNow().filter((c) => c.method === "PUT" && c.path.endsWith("/13/price"));
+    expect(puts13).toHaveLength(2);
+    expect(puts13[0]!.idempotencyKey).toBe(puts13[1]!.idempotencyKey);
+  });
+
+  it("Vndy svarar aldrig men sparar: läsningen efteråt bekräftar facket", async () => {
+    const p = await previewVndyPriceFor(viewerAs("owner"), input("99"), deps());
+    const applied = fake.appliedPriceWrites;
+    fake.dropWriteResponses = 2;
+    const r = await setVndyPriceFor(
+      viewerAs("owner"),
+      { ...input("99"), fingerprint: p.fingerprint },
+      deps(),
+    );
+    expect(fake.dropWriteResponses).toBe(0);
+    expect(fake.appliedPriceWrites).toBe(applied + 1);
+    // Fack 13 visar det nya priset: sparat. Fack 14 skickades inte (sändningen stannade).
+    expect(r.status).toBe("partial");
+    expect(r.sent).toBe(1);
+    expect(r.message).toMatch(/sparades i fack 13, men inte i fack 14/);
+    expect(state.sql.some((s) => s.includes("set source = 'binderlab'"))).toBe(true);
+    expect(logUpdates()).toHaveLength(1);
+  });
+
+  it("utkastet tillämpas men svaret försvinner två gånger: bekräftat av läsningen", async () => {
+    const p = await previewVndyPriceFor(viewerAs("owner"), input("2199", "p_box"), deps());
+    const drafts = fake.appliedDrafts;
+    const r = await setVndyPriceFor(
+      viewerAs("owner"),
+      { ...input("2199", "p_box"), fingerprint: p.fingerprint },
+      depsAfterStage(() => {
+        fake.dropWriteResponses = 2;
+      }),
+    );
+    expect(r.status).toBe("saved");
+    expect(r.message).toMatch(/sparat i Vndy för fack 20/);
+    expect(slot(20).slotPrice).toBe(219_900);
+    expect(fake.appliedDrafts).toBe(drafts + 1);
+    const posts = callsNow().filter((c) => c.method === "POST");
+    expect(posts).toHaveLength(2);
+    expect(posts[0]!.idempotencyKey).toBe(posts[1]!.idempotencyKey);
+  });
+
+  it("apply misslyckas efter PATCH: inget gäller och texten säger att priset ligger i utkastet", async () => {
+    const p = await previewVndyPriceFor(viewerAs("owner"), input("2199", "p_box"), deps());
+    try {
+      await expect(
+        setVndyPriceFor(
+          viewerAs("owner"),
+          { ...input("2199", "p_box"), fingerprint: p.fingerprint },
+          depsAfterStage(() => {
+            fake.writes = "missing";
+          }),
+        ),
+      ).rejects.toThrow(/ligger i utkastet i Vndy men är inte tillämpat/);
+    } finally {
+      fake.writes = "ok";
+    }
+    expect(slot(20).slotPrice ?? null).toBeNull();
+    expect(fake.planograms.get(VM)?.staged).toEqual([
+      { slotNo: 20, productId: "p_box", price: 219_900 },
+    ]);
+    expect(logUpdates()).toHaveLength(1);
+  });
+
+  it("någon annan lägger något i utkastet efter vår PATCH: inget tillämpas", async () => {
+    const p = await previewVndyPriceFor(viewerAs("owner"), input("2199", "p_box"), deps());
+    await expect(
+      setVndyPriceFor(
+        viewerAs("owner"),
+        { ...input("2199", "p_box"), fingerprint: p.fingerprint },
+        depsAfterStage(() => {
+          fake.planograms.get(VM)!.staged.push({ slotNo: 12, productId: "p_etb", price: 89_900 });
+        }),
+      ),
+    ).rejects.toThrow(/innehåller något annat.*kan ligga kvar i utkastet/);
+    expect(callsNow().some((c) => c.method === "POST")).toBe(false);
+    expect(slot(12).slotPrice ?? null).toBeNull();
+    expect(slot(20).slotPrice ?? null).toBeNull();
+  });
+
+  it("vårt fack i utkastet med en annan vara: inget tillämpas", async () => {
+    const p = await previewVndyPriceFor(viewerAs("owner"), input("2199", "p_box"), deps());
+    await expect(
+      setVndyPriceFor(
+        viewerAs("owner"),
+        { ...input("2199", "p_box"), fingerprint: p.fingerprint },
+        depsAfterStage(() => {
+          fake.planograms.get(VM)!.staged[0]!.productId = "p_annan";
+        }),
+      ),
+    ).rejects.toThrow(/innehåller något annat/);
+    expect(callsNow().some((c) => c.method === "POST")).toBe(false);
+  });
+
+  it("utkastet ändras mellan läsningen och PATCH (409 revision_conflict): inget tillämpas", async () => {
+    const p = await previewVndyPriceFor(viewerAs("owner"), input("2199", "p_box"), deps());
+    fake.beforeNextWrite = (machineId) => {
+      const d = fake.planograms.get(machineId)!;
+      d.staged.push({ slotNo: 12, productId: "p_etb", price: 89_900 });
+      d.revision += 1;
+    };
+    await expect(
+      setVndyPriceFor(
+        viewerAs("owner"),
+        { ...input("2199", "p_box"), fingerprint: p.fingerprint },
+        deps(),
+      ),
+    ).rejects.toThrow(/Priset sparades inte i Vndy/);
+    expect(callsNow().filter((c) => c.method === "PATCH")).toHaveLength(1);
+    expect(callsNow().some((c) => c.method === "POST")).toBe(false);
+    // Den andras ändring ligger kvar orörd.
+    expect(fake.planograms.get(VM)?.staged).toEqual([
+      { slotNo: 12, productId: "p_etb", price: 89_900 },
+    ]);
+    expect(slot(20).slotPrice ?? null).toBeNull();
+    expect(logUpdates()).toHaveLength(1);
+  });
+
+  it("tiden tar slut mitt i: resten skickas inte, loggen avslutas och facken läses", async () => {
+    const p = await previewVndyPriceFor(viewerAs("owner"), input("99"), deps());
+    let t = 0;
+    fake.beforeNextWrite = () => {
+      t += 60_000;
+    };
+    const r = await setVndyPriceFor(
+      viewerAs("owner"),
+      { ...input("99"), fingerprint: p.fingerprint },
+      { ...deps(), clock: () => t },
+    );
+    expect(r.status).toBe("partial");
+    expect(r.message).toMatch(/fack 13, men inte i fack 14.*Tiden tog slut/);
+    expect(callsNow().filter((c) => c.method === "PUT")).toHaveLength(1);
+    expect(logUpdates()).toHaveLength(1);
+    expect(state.saved).toHaveLength(1);
+    expect(state.checked).toBe(1);
+    expect(state.unlocks).toEqual(state.locks);
   });
 });
 
