@@ -130,7 +130,12 @@ export async function loadPayOverviewTx(
   orgId: string,
   options: { readonly payoutId?: string } = {},
 ): Promise<PayOverview> {
-  const payoutConds = [eq(s.payouts.organizationId, orgId), isNull(s.payouts.archivedAt)];
+  // Bara Nayax: utbetalningar från Loomis Pay har ingen uträkning (Ekonomi → Kortsystem).
+  const payoutConds = [
+    eq(s.payouts.organizationId, orgId),
+    isNull(s.payouts.archivedAt),
+    eq(s.payouts.provider, "nayax"),
+  ];
   const allPayouts = await tx
     .select({
       id: s.payouts.id,
@@ -548,6 +553,7 @@ export async function loadPayOverviewTx(
           and not exists (
             select 1 from public.payouts p
             where p.organization_id = o.organization_id and p.archived_at is null
+              and p.provider = 'nayax'
               and o.business_date between p.period_start and p.period_end)`),
     ) as { d: string }[];
     warnings.push(...gapWarnings(covered, new Set(days.map((d) => d.d))));

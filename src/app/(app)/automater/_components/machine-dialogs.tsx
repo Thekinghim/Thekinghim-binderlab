@@ -13,6 +13,7 @@ import { parseIsoDate } from "@/components/shell/period-state";
 import { addDays, maxDate, type IsoDate } from "@/domain";
 import { formatDate } from "@/lib/format";
 import { MACHINE_LOOK_LABEL, MACHINE_LOOKS } from "@/lib/machine-look";
+import { CARD_PROVIDER_LABEL, CARD_PROVIDERS } from "@/lib/card-provider";
 
 import {
   createMachine,
@@ -408,6 +409,7 @@ export function MachineActions({
             serial: text(data, "serial"),
             activeFrom: text(data, "activeFrom"),
             appearance: text(data, "appearance") || undefined,
+            paymentProvider: text(data, "paymentProvider") || undefined,
           });
           return r.ok ? done("Ändringen är sparad") : r;
         }}
@@ -453,6 +455,16 @@ export function MachineActions({
               options={MACHINE_LOOKS.map((look) => ({
                 value: look,
                 label: MACHINE_LOOK_LABEL[look],
+              }))}
+            />
+            <Select
+              name="paymentProvider"
+              label="Kortsystem"
+              hint="Systemet som drar pengarna i automaten. Styr Ekonomi → Kortsystem."
+              defaultValue={machine.paymentProvider}
+              options={CARD_PROVIDERS.map((provider) => ({
+                value: provider,
+                label: CARD_PROVIDER_LABEL[provider],
               }))}
             />
           </>

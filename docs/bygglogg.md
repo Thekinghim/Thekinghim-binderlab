@@ -679,3 +679,9 @@ Inga egna loggposter skrevs för de här dagarna; sammanfattat ur commit-histori
   (`src/domain/customer-price-share.test.ts`) och databastesterna, och e2e avbröts.
 - **Vakten i GitHub Actions** anropar inte appen, eftersom `VAKT_APP_URL` och `CRON_SECRET` saknas bland repots
   Actions-hemligheter.
+
+## 13 dec. – kortsystem: Nayax och Loomis Pay
+
+- Varje automat har ett kortsystem (Redigera → Kortsystem) och varje utbetalning kommer från ett. **Ekonomi →
+  Kortsystem** visar sålt och inkommet per system och månad, och utbetalningar från Loomis Pay skrivs in där för
+  hand. Nayax-avstämningen räknar inte med Loomis-automaternas köp. Se `docs/kortsystem.md` (också vad som är kvar).

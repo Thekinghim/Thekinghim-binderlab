@@ -137,6 +137,7 @@ import {
   queryPayoutImports,
   queryPayoutLines,
   queryHasPayoutSource,
+  queryLoomisMachineIds,
   queryPayouts,
   queryPayoutsForBooking,
   queryProviderSource,
@@ -248,12 +249,15 @@ async function reconcileIn(
   withoutTitle: number;
   refunds: RefundRecord[];
 }> {
-  const [payouts, reviews, provider, settings, sources] = await Promise.all([
+  // Avstämningen gäller Nayax: utbetalningar från Loomis Pay och köp i automater med Loomis
+  // Pay ingår inte (de visas under Kortsystem).
+  const [payouts, reviews, provider, settings, sources, loomis] = await Promise.all([
     queryPayouts(tx, orgId, period),
     queryReviews(tx, orgId),
     queryProviderSource(tx, orgId),
     querySettings(tx, orgId),
     queryDataSources(tx, orgId),
+    queryLoomisMachineIds(tx, orgId),
   ]);
   // Leverantörens tidszon: utbetalningarnas datakälla när de har en gemensam, annars den
   // första aktiva datakällan.
@@ -289,12 +293,13 @@ async function reconcileIn(
     queryRefunds(tx, orgId, range),
     filterSources ? queryOrderIdsFromSources(tx, orgId, payoutSources, range) : null,
   ]);
+  const nayax = withoutLoomis(orders.orders, refunds, loomis);
   const ownOrders = sourceOrderIds
-    ? orders.orders.filter((o) => sourceOrderIds.has(o.id))
-    : orders.orders;
+    ? nayax.orders.filter((o) => sourceOrderIds.has(o.id))
+    : nayax.orders;
   const ownRefunds = sourceOrderIds
-    ? refunds.filter((r) => r.orderId === null || sourceOrderIds.has(r.orderId))
-    : refunds;
+    ? nayax.refunds.filter((r) => r.orderId === null || sourceOrderIds.has(r.orderId))
+    : nayax.refunds;
   // En utbetalning som är inskriven för hand: ägaren läser av kontot och skriver ofta hela
   // kronor, så några kronors skillnad räknas som avrundning.
   const manualRefs = new Set(payouts.filter((p) => p.manual).map((p) => p.reference));
@@ -350,6 +355,20 @@ async function reconcileIn(
   };
 }
 
+/**
+ * Order och återbetalningar utan automaterna med Loomis Pay: det Nayax betalar ut för. Utan
+ * någon sådan automat ändras ingenting.
+ */
+function withoutLoomis<
+  O extends { machineId: string | null },
+  R extends { machineId: string | null },
+>(orders: O[], refunds: R[], loomis: ReadonlySet<string>): { orders: O[]; refunds: R[] } {
+  if (loomis.size === 0) return { orders, refunds };
+  const keep = (x: { machineId: string | null }) =>
+    x.machineId === null || !loomis.has(x.machineId);
+  return { orders: orders.filter(keep), refunds: refunds.filter(keep) };
+}
+
 /** Avstämningen av utbetalningarna vars period överlappar `period`. */
 export async function loadReconciliationFor(
   viewer: Viewer,
@@ -400,15 +419,17 @@ async function expectedPayoutIn(
     start: addDays(period.start, -ORDER_MARGIN_DAYS),
     end: addDays(period.end, ORDER_MARGIN_DAYS),
   };
-  const [provider, settings, orders, refunds] = await Promise.all([
+  const [provider, settings, allOrders, allRefunds, loomis] = await Promise.all([
     queryProviderSource(tx, orgId),
     querySettings(tx, orgId),
     queryOrders(tx, orgId, range, NO_SCOPE),
     queryRefunds(tx, orgId, range),
+    queryLoomisMachineIds(tx, orgId),
   ]);
+  const { orders, refunds } = withoutLoomis(allOrders.orders, allRefunds, loomis);
   // Samma räkning som avstämningen gör när raden väl finns: ett utkast utan belopp.
   const draft = reconcilePayouts({
-    orders: orders.orders,
+    orders,
     payouts: [{ reference: "utkast", period, amountOre: 0, feesOre: 0 }],
     refunds: refunds.map((r) => ({
       id: r.id,

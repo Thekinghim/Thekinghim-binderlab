@@ -179,7 +179,7 @@ export async function expectedForPeriodFor(
     throw new PayoutError("Perioden får vara högst ett år.");
   return asOperator(viewer, async (tx) => {
     const ctx = await loadOrgPayoutContextTx(tx, viewer.organization.id);
-    const groups = await loadDayTotalsTx(tx, ctx, period.start, period.end);
+    const groups = await loadDayTotalsTx(tx, ctx, period.start, period.end, { nayaxOnly: true });
     const sum = (f: (g: (typeof groups)[number]) => number) => groups.reduce((a, g) => a + f(g), 0);
     const netOre = [...expectedByDay(groups, ctx.refundsVia).values()].reduce((a, v) => a + v, 0);
     return {
@@ -230,7 +230,13 @@ async function inferPeriodTx(
   const [last] = await tx
     .select({ end: max(s.payouts.periodEnd) })
     .from(s.payouts)
-    .where(and(eq(s.payouts.organizationId, orgId), isNull(s.payouts.archivedAt)));
+    .where(
+      and(
+        eq(s.payouts.organizationId, orgId),
+        isNull(s.payouts.archivedAt),
+        eq(s.payouts.provider, "nayax"),
+      ),
+    );
   const lastEnd = (last?.end as IsoDate | null) ?? null;
   const ctx = await loadOrgPayoutContextTx(tx, orgId);
   const from = lastEnd ? addDays(lastEnd, 1) : addDays(paidOn, -366);
@@ -240,7 +246,7 @@ async function inferPeriodTx(
       "Alla dagar före betaldagen har redan en utbetalning. Välj perioden själv, eller arkivera en felaktig utbetalning.",
     );
   }
-  const groups = await loadDayTotalsTx(tx, ctx, from, to);
+  const groups = await loadDayTotalsTx(tx, ctx, from, to, { nayaxOnly: true });
   const r = inferCoverage({
     days: [...expectedByDay(groups, ctx.refundsVia).entries()].map(([date, expectedNetOre]) => ({
       date,

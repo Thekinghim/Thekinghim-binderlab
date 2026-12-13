@@ -15,7 +15,9 @@ import { ImportError } from "@/import/errors";
 import {
   AccountingError,
   archiveFixedCostFor,
+  addLoomisPayoutFor,
   addManualPayoutFor,
+  CardProviderError,
   archivePayoutFor,
   BookkeepingNotConfiguredError,
   currentViewer,
@@ -50,6 +52,7 @@ function failure(error: unknown): { ok: false; error: string } {
   }
   if (
     error instanceof AccountingError ||
+    error instanceof CardProviderError ||
     error instanceof ImportError ||
     error instanceof AuthorizationError ||
     error instanceof DomainError ||
@@ -166,6 +169,33 @@ export async function addManualPayout(raw: unknown): Promise<ActionResult<Manual
     const input = manualPayoutSchema.parse(raw);
     const today = businessToday(new Date(), viewer.organization.timezone);
     const data = await addManualPayoutFor(
+      viewer,
+      {
+        period: { start: input.start, end: input.end },
+        amountOre: input.amount,
+        paidOn: input.paidOn,
+      },
+      today,
+    );
+    await revalidateAppData();
+    return { ok: true, data };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/**
+ * Kortsystem: sparar en utbetalning från Loomis Pay som skrivits in för hand (belopp i kronor
+ * som text, dagen pengarna kom och dagarna den gäller). Ägare och admin.
+ */
+export async function addLoomisPayout(
+  raw: unknown,
+): Promise<ActionResult<{ id: string; reference: string }>> {
+  try {
+    const viewer = await operator();
+    const input = manualPayoutSchema.parse(raw);
+    const today = businessToday(new Date(), viewer.organization.timezone);
+    const data = await addLoomisPayoutFor(
       viewer,
       {
         period: { start: input.start, end: input.end },

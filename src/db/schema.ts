@@ -350,6 +350,8 @@ export const machines = pgTable("machines", {
    * Bara för bilden av automaten (MachineGlyph).
    */
   appearance: text("appearance").default("stjarnor"),
+  /** Kortsystemet i automaten (20270109000000_kortsystem.sql): 'nayax' (standard) eller 'loomis'. */
+  paymentProvider: text("payment_provider").notNull().default("nayax"),
   ...stamps(),
 });
 
