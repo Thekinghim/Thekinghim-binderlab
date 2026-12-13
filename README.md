@@ -286,7 +286,7 @@ Panelen fungerar i dag för en operatör (en organisation). Innan fler operatör
 7. **Plattformsfasen (fas 12)**, som enligt planen byggs när det finns 2–3 pilotoperatörer: hur en ny operatör kommer
    in (i dag inbjudan i Supabase och Kom igång), plan och automatgräns (`organizations.machine_limit`), fakturering,
    administration av flera operatörer och support.
-9. **Effekten:** låt beställaren registrera utgångsläget och mäta tre hela månader, så att effekten går att visa för
+8. **Effekten:** låt beställaren registrera utgångsläget och mäta tre hela månader, så att effekten går att visa för
    nästa operatör med riktiga siffror.
 
 ## Licens och ägande
