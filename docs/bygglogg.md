@@ -680,12 +680,18 @@ Inga egna loggposter skrevs för de här dagarna; sammanfattat ur commit-histori
 - **Vakten i GitHub Actions** anropar inte appen, eftersom `VAKT_APP_URL` och `CRON_SECRET` saknas bland repots
   Actions-hemligheter.
 
+## 13 dec. – kortsystem: Nayax och Loomis Pay
+
+- Varje automat har ett kortsystem (Redigera → Kortsystem) och varje utbetalning kommer från ett. **Ekonomi →
+  Kortsystem** visar sålt och inkommet per system och månad, och utbetalningar från Loomis Pay skrivs in där för
+  hand. Nayax-avstämningen räknar inte med Loomis-automaternas köp. Se `docs/kortsystem.md` (också vad som är kvar).
+
 ## 13 dec. – gränser som gäller alla serverinstanser, och gräns för inbjudningar och rapportutskick
 
 - **Varför:** gränserna för inloggning, assistent, sökning, provlarm, felanmälan och signering räknades i varje
   serverinstans minne. På Vercel kör flera instanser, så gränsen var ungefärlig. Inbjudningar och rapportutskick
   hade ingen gräns alls.
-- **Räknaren** (`20270109000000_gransraknare.sql`, bara tillägg): `private.rate_limit_buckets` (ett fast fönster per
+- **Räknaren** (`20270109000100_gransraknare.sql`, bara tillägg): `private.rate_limit_buckets` (ett fast fönster per
   nyckel) och `private.rate_limit_consume`, som kontrollerar och räknar alla nycklar i ett steg med radlås. Bara
   servern når dem. `createSharedRateLimiter` (`src/server/rate-limit-db.ts`) har samma semantik som
   minnesräknaren och faller tillbaka på den när databasen inte svarar. Larmjobbet gallrar utgångna fönster.

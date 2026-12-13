@@ -3,6 +3,7 @@
  * verifikationer och SIE-export, kassaflöde, fasta kostnader och butiksavtal med avtalsfil.
  *
  * - ./service.ts   laddare och ändringar bundna till en Viewer (rollkontroll + RLS)
+ * - ./card-providers.ts   sålt och inkommet per kortsystem (Nayax, Loomis Pay)
  * - ./queries.ts   frågorna (körs i användarens transaktion)
  * - ./payout-csv.ts / ./payout-source.ts   utbetalningsfilen och adaptern för API senare
  * - ./bookkeeping.ts   adapter för bokföringsprogram (ej konfigurerad / lokal utkorg)
@@ -12,6 +13,14 @@
 
 export * from "./service";
 export { currentViewer } from "./session";
+export {
+  addLoomisPayoutFor,
+  CardProviderError,
+  loadCardProvidersFor,
+  type CardProviderView,
+  type ProviderAmounts,
+  type ProviderSummary,
+} from "./card-providers";
 export {
   bookkeepingAdapter,
   BookkeepingNotConfiguredError,

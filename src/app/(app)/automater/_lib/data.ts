@@ -24,6 +24,7 @@ import {
 } from "@/server/data/core";
 import { storeShareLabel, storeShareTerms } from "@/lib/store-share";
 import { DEFAULT_MACHINE_LOOK } from "@/lib/machine-look";
+import { DEFAULT_CARD_PROVIDER } from "@/lib/card-provider";
 import { withPreliminary } from "@/domain/preliminary-stock";
 import { isUuid, withUserDbFor } from "@/server/access";
 import {
@@ -500,6 +501,7 @@ export async function loadMachineDetail(
       name: machine.name,
       serial: machine.serial,
       appearance: machine.appearance ?? DEFAULT_MACHINE_LOOK,
+      paymentProvider: machine.paymentProvider ?? DEFAULT_CARD_PROVIDER,
       activeFrom: machine.activeFrom,
       activeTo: machine.activeTo,
       storeId: store?.id ?? null,

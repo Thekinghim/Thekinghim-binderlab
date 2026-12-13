@@ -16,6 +16,7 @@ import { Section } from "@/components/v2/section";
 import { formatDate, formatDateTime, formatInt, NBSP } from "@/lib/format";
 import {
   currentViewer,
+  loadCardProvidersFor,
   loadCashflowFor,
   loadFixedCostsFor,
   loadPayoutQuestionFor,
@@ -26,6 +27,7 @@ import { loadPeriod, requestStoreShareView, requireRoute } from "@/server/data/c
 
 import { EconomyKpis, type EconomyKpi } from "./_components/bits";
 import { BokforingSection } from "./_components/bokforing-section";
+import { CardProviders } from "./_components/card-providers";
 import { FixedCosts, type FixedCostRow } from "./_components/fixed-costs";
 import { PayoutQuestion } from "./_components/payout-question";
 import { PayoutUpload } from "./_components/payout-upload";
@@ -59,7 +61,7 @@ export default async function EkonomiPage({
   const viewer = await currentViewer();
 
   // Bokföringen (en rad per månad med månadspaketet) strömmar in i sin sektion (Suspense).
-  const VIEWS = ["avstamning", "kassaflode", "fasta", "bokforing"] as const;
+  const VIEWS = ["avstamning", "kortsystem", "kassaflode", "fasta", "bokforing"] as const;
   const view = pickView(sp.vy, VIEWS);
   const hrefFor = (v: (typeof VIEWS)[number]) => {
     const q = new URLSearchParams();
@@ -72,13 +74,15 @@ export default async function EkonomiPage({
     return qs ? `/ekonomi?${qs}` : "/ekonomi";
   };
   const storeShare = await requestStoreShareView();
-  const [rec, cash, fixed, question] = await Promise.all([
+  const [rec, cash, fixed, question, providers] = await Promise.all([
     loadReconciliationFor(viewer, p.period),
     loadCashflowFor(viewer, ctx.today, p.dataStart),
     // Vinsten före butikernas andel, efter den med vyknappen (som övriga sidor).
     loadFixedCostsFor(viewer, p.period, ctx.today, { storeShare }),
     // "Vad betalade Nayax?": nästa period utan utbetalning (bara den som får svara).
     view === "avstamning" && ctx.canEdit ? loadPayoutQuestionFor(viewer, ctx.today) : null,
+    // Sålt och inkommet per kortsystem (Nayax, Loomis Pay).
+    view === "kortsystem" ? loadCardProvidersFor(viewer, p.period) : null,
   ]);
 
   const result = rec.result;
@@ -91,14 +95,19 @@ export default async function EkonomiPage({
   const headline =
     view === "kassaflode"
       ? cashflowHeadline(cash.result, ctx.today, cash.payoutsTracked)
-      : view === "fasta"
+      : view === "kortsystem"
         ? {
-            title: "Fasta kostnader.",
-            aside: "Hyra, el, försäkring och annat som kommer varje månad.",
+            title: "Pengar per kortsystem.",
+            aside: "Vad som såldes och vad som kom in från Nayax och från Loomis Pay.",
           }
-        : askFirst
-          ? payoutQuestionText(question.period, question.expected.payoutOre, ctx.today)
-          : economyHeadline(result, cash.result, p.period, ctx.today, cash.payoutsTracked);
+        : view === "fasta"
+          ? {
+              title: "Fasta kostnader.",
+              aside: "Hyra, el, försäkring och annat som kommer varje månad.",
+            }
+          : askFirst
+            ? payoutQuestionText(question.period, question.expected.payoutOre, ctx.today)
+            : economyHeadline(result, cash.result, p.period, ctx.today, cash.payoutsTracked);
   const when = periodShort(p.period, ctx.today);
   const canEdit = ctx.canEdit;
 
@@ -399,6 +408,12 @@ export default async function EkonomiPage({
           <Suspense fallback={<BookkeepingSkeleton />}>
             <BokforingSection viewer={viewer} today={ctx.today} canEdit={canEdit} asPage />
           </Suspense>
+        ) : null}
+
+        {view === "kortsystem" && providers ? (
+          <section aria-label="Kortsystem" className={SECTION}>
+            <CardProviders view={providers} today={ctx.today} canEdit={canEdit} />
+          </section>
         ) : null}
 
         {view === "kassaflode" ? (

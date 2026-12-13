@@ -9,6 +9,7 @@ import type { StoreContractState } from "@/analytics/contracts/signed";
 import type { HealthStatus } from "@/analytics/health";
 import type { IsoDate, StoreAgreement } from "@/domain";
 import type { MachineLook } from "@/lib/machine-look";
+import type { CardProvider } from "@/lib/card-provider";
 
 /** Automatens läge i registret (active_from / active_to mot i dag). */
 export type MachineLifecycle = "active" | "planned" | "decommissioned";
@@ -250,6 +251,8 @@ export interface MachineEditable {
   readonly serial: string | null;
   /** Utseende (machines.appearance): "Utseende" i Redigera. */
   readonly appearance: MachineLook;
+  /** Kortsystemet i automaten (machines.payment_provider): "Kortsystem" i Redigera. */
+  readonly paymentProvider: CardProvider;
   readonly activeFrom: IsoDate | null;
   readonly activeTo: IsoDate | null;
   readonly storeId: string | null;

@@ -361,6 +361,7 @@ export async function updateMachineFor(viewer: Viewer, raw: unknown): Promise<Ac
           serial: input.serial,
           activeFrom: input.activeFrom,
           ...(input.appearance ? { appearance: input.appearance } : {}),
+          ...(input.paymentProvider ? { paymentProvider: input.paymentProvider } : {}),
         })
         .where(and(eq(s.machines.organizationId, orgId), eq(s.machines.id, m.id)));
       return { ok: true as const };

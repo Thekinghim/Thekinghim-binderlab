@@ -13,6 +13,7 @@ import type { PeriodKey, ResolvedPeriod } from "@/components/shell/period-state"
 import type { MemberRole } from "@/db/schema";
 import type { CostLines } from "@/lib/cost-lines";
 import type { MachineLook } from "@/lib/machine-look";
+import type { CardProvider } from "@/lib/card-provider";
 import type {
   EconomicsSources,
   IsoDate,
@@ -149,6 +150,8 @@ export interface MachineRecord extends MachineRef {
   readonly archived: boolean;
   /** Utseende (machines.appearance, läses bara). Saknas = svart med stjärnor. */
   readonly appearance?: MachineLook;
+  /** Kortsystemet i automaten (machines.payment_provider). Saknas = Nayax. */
+  readonly paymentProvider?: CardProvider;
 }
 
 /** Butik. */

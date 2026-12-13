@@ -8,6 +8,7 @@ import { z } from "zod";
 
 import { addDays, isIsoDate, type IsoDate } from "@/domain";
 import { MACHINE_LOOKS } from "@/lib/machine-look";
+import { CARD_PROVIDERS } from "@/lib/card-provider";
 
 /** Samma regel som databasens check på machines.code. */
 export const MACHINE_CODE = /^[A-Z0-9][A-Z0-9-]{0,31}$/;
@@ -65,6 +66,8 @@ export const updateMachineSchema = z.object({
   activeFrom: isoDate("Driftstart"),
   /** Utseende. Utelämnat = oförändrat. */
   appearance: z.enum(MACHINE_LOOKS, { message: "Välj ett utseende." }).optional(),
+  /** Kortsystem (Nayax eller Loomis Pay). Utelämnat = oförändrat. */
+  paymentProvider: z.enum(CARD_PROVIDERS, { message: "Välj ett kortsystem." }).optional(),
 });
 export type UpdateMachineInput = z.infer<typeof updateMachineSchema>;
 

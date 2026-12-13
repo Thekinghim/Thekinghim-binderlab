@@ -1,6 +1,6 @@
 /**
  * Gränser som alla serverinstanser delar: räknaren ligger i databasen
- * (`private.rate_limit_consume`, migreringen 20270109000000_gransraknare.sql).
+ * (`private.rate_limit_consume`, migreringen 20270109000100_gransraknare.sql).
  *
  * - Samma semantik som minnesräknaren (`createRateLimiter`): fast fönster per
  *   nyckel, alla nycklar kontrolleras och räknas i ett steg, en lägre gräns

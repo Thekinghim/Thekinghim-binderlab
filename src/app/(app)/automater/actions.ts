@@ -56,13 +56,14 @@ export async function createMachine(input: {
   return withViewer((v) => createMachineFor(v, input));
 }
 
-/** Ändrar namn, serienummer, driftstart och utseende. */
+/** Ändrar namn, serienummer, driftstart, utseende och kortsystem. */
 export async function updateMachine(input: {
   machineId: string;
   name: string;
   serial?: string;
   activeFrom: string;
   appearance?: string;
+  paymentProvider?: string;
 }): Promise<ActionResult> {
   return withViewer((v) => updateMachineFor(v, input));
 }
