@@ -134,7 +134,7 @@ async function titleState(titleId: string) {
   const aliases = await rows<{ alias: string }>(
     db(),
     sql`select alias from public.title_aliases
-        where organization_id = ${orgId}::uuid and title_id = ${titleId}::uuid order by alias`,
+        where organization_id = ${orgId}::uuid and title_id = ${titleId}::uuid order by alias collate "C"`,
   );
   return { name: t?.name, aliases: aliases.map((a) => a.alias) };
 }

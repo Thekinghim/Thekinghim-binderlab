@@ -1277,6 +1277,26 @@ export async function seedTenantFixture(ownerArg?: TestUser): Promise<TenantFixt
       select ${orgId}::uuid, al.id, al.payout_id, 'store_owner', so.id, null::uuid, 0 from al, so
       union all
       select ${orgId}::uuid, al.id, al.payout_id, 'store', null::uuid, ${store!.id}::uuid, 0 from al`);
+    // Samlad rapport till butiksägaren (store_owner_id på rapporten och mottagaren) och
+    // loggen över automatiskt arbete per titel (automation_log.title_id): rader med
+    // kolumnerna satta, så att de sammansatta FK:erna går att prova (rls-isolation).
+    await tx.execute(sql`
+      insert into public.report_recipients (organization_id, name, email, kind, store_owner_id)
+      select ${orgId}::uuid, 'Butiksägaren', 'agare@example.se', 'store_group', so.id
+      from public.store_owners so
+      where so.organization_id = ${orgId} and so.org_number = '559911-0001'`);
+    await tx.execute(sql`
+      insert into public.reports
+        (organization_id, kind, period_start, period_end, store_owner_id, storage_path,
+         data_snapshot, calc_version)
+      select ${orgId}::uuid, 'store_group_statement', '2025-03-01', '2025-03-31', so.id,
+             ${`${orgId}/reports/2025-03-samlad.pdf`}, '{"type":"samlad"}'::jsonb, 'calc@1'
+      from public.store_owners so
+      where so.organization_id = ${orgId} and so.org_number = '559911-0001'`);
+    await tx.execute(
+      sql`insert into public.automation_log (organization_id, kind, machine_id, title_id, units)
+          values (${orgId}, 'awish_undo', ${machine!.id}, ${title!.id}, 1)`,
+    );
     await tx.execute(sql`
       insert into public.store_payments
         (organization_id, store_id, paid_on, amount_ore, period_start, period_end, parts,

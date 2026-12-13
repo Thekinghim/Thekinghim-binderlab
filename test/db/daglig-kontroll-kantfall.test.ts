@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { sql } from "drizzle-orm";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/headers", () => ({
   headers: async () => new Headers(),
@@ -30,6 +30,13 @@ import { createMonthlySettlements } from "@/server/settlements/service";
 import { runSeed } from "@/seed/run-seed";
 
 import { createOrg, createUser, db, one, rows, uniqueSuffix } from "./helpers";
+import { dbNow, shiftClockTo } from "./klocka";
+
+// Seeden säljer 13 okt.–1 nov. 2026: testet körs som om det vore den 10 november 2026, så
+// att perioderna (senaste 30 dagarna, månaden hittills, förra månaden) har försäljning
+// oavsett vilken dag testet körs.
+const restoreClock = shiftClockTo("2026-11-10T09:00:00Z");
+afterAll(restoreClock);
 
 let orgId: string;
 const machineIds = new Map<string, string>();
@@ -91,10 +98,10 @@ describe("kontroll 1: kantfall", () => {
     await db().execute(sql`
       insert into public.incidents (organization_id, machine_id, kind, started_at, ended_at,
                                     status, refunded_ore, refunded_on)
-      values (${orgId}::uuid, ${m}::uuid, 'other', now() - interval '20 days', now() - interval '20 days', 'resolved', 4900,
-              (now() - interval '20 days')::date),
-             (${orgId}::uuid, ${m}::uuid, 'other', now() - interval '1 day', now() - interval '1 day', 'resolved', 2500,
-              (now() - interval '1 day')::date)`);
+      values (${orgId}::uuid, ${m}::uuid, 'other', ${dbNow()} - interval '20 days', ${dbNow()} - interval '20 days', 'resolved', 4900,
+              (${dbNow()} - interval '20 days')::date),
+             (${orgId}::uuid, ${m}::uuid, 'other', ${dbNow()} - interval '1 day', ${dbNow()} - interval '1 day', 'resolved', 2500,
+              (${dbNow()} - interval '1 day')::date)`);
     const p = profit(await run());
     expect(p).toEqual({ status: "pass", findings: [] });
   });
@@ -102,7 +109,7 @@ describe("kontroll 1: kantfall", () => {
   it("en automat som flyttats ut ur butiken (ingen placering i dag): inget falsklarm", async () => {
     const m = machineIds.get("BL-003")!;
     await db().execute(sql`
-      update public.machine_placements set valid_to = (now() - interval '5 days')::date
+      update public.machine_placements set valid_to = (${dbNow()} - interval '5 days')::date
        where organization_id = ${orgId}::uuid and machine_id = ${m}::uuid and valid_to is null`);
     const p = profit(await run());
     expect(p).toEqual({ status: "pass", findings: [] });
@@ -118,8 +125,8 @@ describe("kontroll 1: kantfall", () => {
       insert into public.orders (organization_id, data_source_id, external_id, raw_title, title_id,
                                  ordered_at, business_date, amount_ore, machine_id, source_hash)
       select o.organization_id, o.data_source_id, 'kantfall-' || g, o.raw_title, o.title_id,
-             now() - (g || ' days')::interval,
-             ((now() - (g || ' days')::interval) at time zone 'Europe/Stockholm')::date,
+             ${dbNow()} - (g || ' days')::interval,
+             ((${dbNow()} - (g || ' days')::interval) at time zone 'Europe/Stockholm')::date,
              o.amount_ore, ${m.id}::uuid, md5('kantfall-' || g)
         from (select * from public.orders where organization_id = ${orgId}::uuid
                and title_id is not null order by ordered_at desc limit 1) o,
@@ -134,7 +141,7 @@ describe("kontroll 1: kantfall", () => {
     // Automaten kopplas till en butik: allt stämmer igen.
     await db().execute(sql`
       insert into public.machine_placements (organization_id, machine_id, store_id, valid_from)
-      select ${orgId}::uuid, ${m.id}::uuid, s.id, (now() - interval '400 days')::date
+      select ${orgId}::uuid, ${m.id}::uuid, s.id, (${dbNow()} - interval '400 days')::date
         from public.stores s where s.organization_id = ${orgId}::uuid order by s.name limit 1`);
     expect(profit(await run())).toEqual({ status: "pass", findings: [] });
   });
@@ -144,9 +151,9 @@ describe("kontroll 1: kantfall", () => {
       insert into public.orders (organization_id, data_source_id, external_id, raw_title, title_id,
                                  ordered_at, business_date, amount_ore, machine_id, source_hash)
       select o.organization_id, o.data_source_id, 'midnatt', o.raw_title, o.title_id,
-             (date_trunc('month', now() at time zone 'Europe/Stockholm') + interval '30 minutes')
+             (date_trunc('month', ${dbNow()} at time zone 'Europe/Stockholm') + interval '30 minutes')
                at time zone 'Europe/Stockholm',
-             date_trunc('month', now() at time zone 'Europe/Stockholm')::date,
+             date_trunc('month', ${dbNow()} at time zone 'Europe/Stockholm')::date,
              o.amount_ore, o.machine_id, md5('midnatt')
         from public.orders o where o.organization_id = ${orgId}::uuid and o.title_id is not null
           and o.machine_id = ${machineIds.get("BL-001")!}::uuid
@@ -158,10 +165,10 @@ describe("kontroll 1: kantfall", () => {
   it("arkiverad automat och butik med försäljning i perioden: inget falsklarm", async () => {
     const m = machineIds.get("BL-002")!;
     await db().execute(
-      sql`update public.machines set archived_at = now() where organization_id = ${orgId}::uuid and id = ${m}::uuid`,
+      sql`update public.machines set archived_at = ${dbNow()} where organization_id = ${orgId}::uuid and id = ${m}::uuid`,
     );
     await db().execute(sql`
-      update public.stores set archived_at = now()
+      update public.stores set archived_at = ${dbNow()}
        where organization_id = ${orgId}::uuid and id = (
          select store_id from public.machine_placements
           where organization_id = ${orgId}::uuid and machine_id = ${m}::uuid

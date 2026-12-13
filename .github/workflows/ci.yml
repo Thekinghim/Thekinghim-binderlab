@@ -77,6 +77,9 @@ jobs:
           --health-retries 20
     env:
       DATABASE_URL_TEST: postgres://postgres@localhost:5432/binderlab_test
+      # Attacktesterna (test/db/redteam-fas7-*) loggar in med en riktig dev-session, signerad
+      # med den här nyckeln. Påhittad: den gäller bara mot testdatabasen i det här jobbet.
+      DEV_AUTH_SECRET: ci-db-dev-auth-secret-not-a-real-secret-0123456789
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -85,12 +88,24 @@ jobs:
           cache: npm
       - run: npm ci
       - name: pg_dump och pg_restore 16 (testet av säkerhetskopiering)
+        # Samma huvudversion som servern (postgres:16). En nyare klient (17 och senare) skriver
+        # inställningar i säkerhetskopian som en 16-server inte känner till
+        # (transaction_timeout), och då går den inte att återställa.
         run: |
-          if ! pg_dump --version | grep -qE ' (1[6-9]|[2-9][0-9])\.'; then
+          if ! pg_dump --version | grep -qE ' 16\.'; then
+            if ! apt-cache show postgresql-client-16 >/dev/null 2>&1; then
+              sudo install -d /usr/share/postgresql-common/pgdg
+              sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+                https://www.postgresql.org/media/keys/ACCC4CF8.asc
+              echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
+                | sudo tee /etc/apt/sources.list.d/pgdg.list
+            fi
             sudo apt-get update && sudo apt-get install -y postgresql-client-16
             echo "PG_BIN_DIR=/usr/lib/postgresql/16/bin" >> "$GITHUB_ENV"
+            /usr/lib/postgresql/16/bin/pg_dump --version
+          else
+            pg_dump --version
           fi
-          pg_dump --version
       - name: Återställ testdatabasen (auth-shim och migreringar)
         run: npm run db:reset -- test
       - name: Databastester

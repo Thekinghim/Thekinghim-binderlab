@@ -180,16 +180,12 @@ describe("en butik, eget datum", () => {
       const snap = report.snapshot as StoreSnapshot;
       expect(snap.report.sales.orders).toBe(23);
       expect(snap.report.sales.revenueOre).toBe(23 * AMOUNT[i]!);
-      const day = await storeSnap(s.id, { start: "2026-11-14", end: "2026-11-14" });
-      const share = day.report.compensation.totalOre;
-      expect(share).toBeGreaterThan(0);
+      // Beslut 10 dec. 2026: rapporten visar bara andelen för de valda dagarna. Betalningen
+      // för 1–14 nov. räknas inte av: inget Redan betalt, och sista raden är Att fakturera.
       const rows = invoiceRows(asStoreBasis(snap.report.basis)!, snap.report);
-      expect(paidRows(snap).map((r) => r.amountOre)).toEqual([share]);
-      expect(paymentNotes(asStoreBasis(snap.report.basis)!, snap.report).join(" ")).toContain(
-        "för 14 nov. 2026.",
-      );
-      const total = rows.find((r) => r.key === "total")!.amountOre;
-      expect(rows.at(-1)).toMatchObject({ key: "left", amountOre: total - share });
+      expect(paidRows(snap)).toEqual([]);
+      expect(paymentNotes(asStoreBasis(snap.report.basis)!, snap.report)).toEqual([]);
+      expect(rows.at(-1)).toMatchObject({ key: "total" });
 
       const html = renderToStaticMarkup(createElement(ReportView, { snapshot: snap }));
       const t = text(html);
@@ -233,7 +229,6 @@ describe("samlad rapport till butiksägaren", () => {
       expect(g.stores).toHaveLength(3);
       let comp = 0;
       let revenue = 0;
-      const paid: number[] = [];
       for (const part of g.stores) {
         const own = await storeSnap(part.store.id, period);
         expect(part.report.compensation).toEqual(own.report.compensation);
@@ -241,7 +236,8 @@ describe("samlad rapport till butiksägaren", () => {
         expect(part.report.period).toEqual(period);
         comp += own.report.compensation.totalOre;
         revenue += own.report.sales.revenueOre;
-        paid.push(...paidRows(own).map((r) => r.amountOre));
+        // Beslut 10 dec. 2026: inga tidigare betalningar i rapporten.
+        expect(paidRows(own)).toEqual([]);
       }
       expect(g.report.totals.compensationOre).toBe(comp);
       expect(g.report.totals.revenueOre).toBe(revenue);
@@ -251,18 +247,16 @@ describe("samlad rapport till butiksägaren", () => {
       expect(vat).toBe(Math.round(comp * 0.25));
       const total = rows.find((r) => r.key === "total")!.amountOre;
       expect(total).toBe(comp + vat);
-      const groupPaid = rows.filter((r) => r.key.includes("-paid-"));
-      expect(groupPaid.map((r) => r.amountOre)).toEqual(paid);
-      expect(paid).toHaveLength(3);
-      const paidSum = paid.reduce((n, x) => n + x, 0);
-      expect(rows.at(-1)).toMatchObject({ key: "left", amountOre: total - paidSum });
+      expect(rows.filter((r) => r.key.includes("-paid-"))).toEqual([]);
+      expect(rows.at(-1)).toMatchObject({ key: "total", amountOre: total });
 
       const t = text(renderToStaticMarkup(createElement(ReportView, { snapshot: g })));
       expect(t).toContain("Påhittade Kiosker AB");
       expect(t).toContain("559900-1236");
       expect(t).toContain(custom ? "14 nov.–6 dec. 2026" : "november 2026");
       for (const s of stores) expect(t).toContain(s.name);
-      expect(count(t, "Kvar att betala")).toBe(1);
+      expect(count(t, "Kvar att betala")).toBe(0);
+      expect(count(t, "Redan betalt")).toBe(0);
       expect(count(t, "Att fakturera")).toBe(1);
       expect(t).not.toMatch(/33 %|uppgjort|styckkostnad|inköpspris/i);
 

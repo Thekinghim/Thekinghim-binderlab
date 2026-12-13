@@ -215,11 +215,11 @@ describe("rapporter per ägare med underlaget", () => {
     expect(r.basis?.vatMode).toBe("added");
   });
 
-  it("redan betalt läser beloppet som betalades (paid_amount_ore)", async () => {
+  // Beslut 10 dec. 2026: rapporten visar bara andelen för de valda dagarna, aldrig vad som
+  // betalats tidigare. A1:s betalda avräkning (paid_amount_ore) står alltså inte i rapporten.
+  it("en betald avräkning står inte i rapporten", async () => {
     const r = await snapshotOf(reportA1);
-    expect(r.basis?.payments).toEqual([
-      { paidOn: "2025-04-01", amountOre: 1400, month: "2025-03" },
-    ]);
+    expect(r.basis?.payments).toEqual([]);
     // A2 har ingen betald avräkning.
     expect((await snapshotOf(reportA2)).basis?.payments ?? []).toEqual([]);
   });

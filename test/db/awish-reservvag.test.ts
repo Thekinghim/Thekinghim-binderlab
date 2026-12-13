@@ -578,8 +578,11 @@ describe("(i) Gratis-pack via webbpanelen", () => {
 
     // Id:na skiljer sig (panelen numrerar om): kontrollen tas bort, inga koder via panelen.
     fake.state.failWith = {};
+    // Två dygn före testets klocka (org.now), inte databasens now(): annars beror testet på
+    // vilken dag det körs.
+    const twoDaysAgo = minutes(org.now(), -2 * 24 * 60).toISOString();
     await db().execute(
-      sql`update public.awish_path_health set web_ids_verified_at = now() - interval '2 days'
+      sql`update public.awish_path_health set web_ids_verified_at = ${twoDaysAgo}::timestamptz
           where data_source_id = ${org.sourceId}::uuid and path = 'free_packs'`,
     );
     web.state.products = {

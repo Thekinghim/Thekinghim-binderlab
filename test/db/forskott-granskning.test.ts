@@ -69,7 +69,6 @@ const basisPaid = async (f: MoneyFixture, storeId: string, start: string, end: s
       ),
     )
   ).payments ?? [];
-const sum = (xs: readonly { amountOre: number }[]) => xs.reduce((n, x) => n + x.amountOre, 0);
 
 let f: MoneyFixture;
 let ny: string;
@@ -160,7 +159,8 @@ describe("1. det riktiga fallets form, och avräkningens PDF", () => {
       queryUnpaidSettlements(tx, f.orgId, DEC),
     );
     expect(unpaid.find((u) => u.id === nov)?.amountOre).toBe(row.amountOre - 1_234);
-    expect(sum(await basisPaid(f, ny, "2026-10-14", "2026-11-14"))).toBe(octOre + 1_234);
+    // Butiksrapporten räknar inte av något (beslut 10 dec. 2026: bara andelen för dagarna).
+    expect(await basisPaid(f, ny, "2026-10-14", "2026-11-14")).toEqual([]);
 
     // Ägarens PDF.
     const doc = plain((await settlementDocumentFor(f.owner, nov, DEC)).html);
@@ -193,7 +193,7 @@ describe("1. det riktiga fallets form, och avräkningens PDF", () => {
 });
 
 describe("2. betald med betalningarna och med en rättelse för oktober", () => {
-  it("rättelsen räknas en gång i butiksrapporten", async () => {
+  it("rättelsen betalas med november, och butiksrapporten räknar inte av något", async () => {
     vi.setSystemTime(DEC);
     const oct = await settlementId(f.orgId, f.stores.vinsten, "2026-10");
     const octOre = (await rowOf(f, oct, DEC)).amountOre;
@@ -204,7 +204,6 @@ describe("2. betald med betalningarna och med en rättelse för oktober", () => 
     await carryDifferenceFor(f.owner, oct, after.differenceOre, DEC);
     const nov = await settlementId(f.orgId, f.stores.vinsten, "2026-11");
     const novOre = (await rowOf(f, nov, DEC)).amountOre;
-    const novShare = novOre - after.differenceOre;
     const res = await registerPaymentFor(
       f.owner,
       {
@@ -218,13 +217,13 @@ describe("2. betald med betalningarna och med en rättelse för oktober", () => 
       DEC,
     );
     expect(res.settledMonths).toEqual(["2026-11"]);
-    expect(sum(await basisPaid(f, f.stores.vinsten, "2026-11-01", "2026-11-30"))).toBe(novShare);
-    expect(sum(await basisPaid(f, f.stores.vinsten, "2026-10-01", "2026-10-31"))).toBe(
-      octOre + after.differenceOre,
-    );
-    expect(sum(await basisPaid(f, f.stores.vinsten, "2026-10-01", "2026-11-30"))).toBe(
-      octOre + novOre,
-    );
+    // Rättelsen betalades med november: avräkningarna är betalda med rätt belopp.
+    expect((await rowOf(f, nov, DEC)).paidOn).toBe("2026-11-19");
+    // Butiksrapporten räknar inte av något, varken rättelsen eller betalningarna (beslut
+    // 10 dec. 2026: bara andelen för de valda dagarna).
+    expect(await basisPaid(f, f.stores.vinsten, "2026-11-01", "2026-11-30")).toEqual([]);
+    expect(await basisPaid(f, f.stores.vinsten, "2026-10-01", "2026-10-31")).toEqual([]);
+    expect(await basisPaid(f, f.stores.vinsten, "2026-10-01", "2026-11-30")).toEqual([]);
   });
 });
 

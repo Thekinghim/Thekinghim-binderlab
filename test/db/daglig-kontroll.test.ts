@@ -12,8 +12,10 @@
  *   3. Rättat: kontrollen går igenom igen och larmet stängs.
  *   4. Kontrollen skriver aldrig affärsdata; en demo larmar i appen men skickar inget.
  *
- * Klockan är den riktiga (databasens now() stämplar händelserna), med körningen tio
- * minuter fram så att en ny påfyllning hunnit bli bedömbar (PUSH_GRACE_MINUTES).
+ * Klockan är flyttad till den 10 november 2026 (test/db/klocka.ts): seeden säljer 13 okt.–
+ * 1 nov. 2026, och testet räknar med oktober som förra månaden. Tiden går som vanligt
+ * därifrån, och testets händelser stämplas med dbNow(). Körningen görs tio minuter fram
+ * så att en ny påfyllning hunnit bli bedömbar (PUSH_GRACE_MINUTES).
  */
 
 import { mkdtempSync } from "node:fs";
@@ -84,6 +86,7 @@ import {
   uniqueSuffix,
   type TestUser,
 } from "./helpers";
+import { dbNow, rewindDbStamps, shiftClockTo } from "./klocka";
 
 let orgId: string;
 let owner: TestUser;
@@ -99,6 +102,8 @@ const storeIds = new Map<string, string>();
 const at = () => new Date(Date.now() + 10 * 60_000);
 
 async function run(): Promise<SelfCheckRunResult> {
+  // Det databasen stämplat med sin egen klocka (created_at m.m.) hör till testets tid.
+  await rewindDbStamps(orgId);
   const r = await runSelfCheck(
     { db: db(), now: at() },
     { organizationId: orgId, trigger: "schedule" },
@@ -148,7 +153,7 @@ async function awishReadNow(): Promise<void> {
     const loc = locationIds.get(code)!;
     await db().execute(sql`
       update public.stock_locations l
-         set awish_synced_at = now(),
+         set awish_synced_at = ${dbNow()},
              awish_fill = coalesce((
                select jsonb_agg(jsonb_build_object('title_id', sl.title_id, 'units', sl.quantity,
                                                    'capacity', 20, 'channels', 1, 'empty', 0))
@@ -192,6 +197,8 @@ async function businessFingerprint(): Promise<string> {
   return r.fp;
 }
 
+const restoreClock = shiftClockTo("2026-11-10T09:00:00Z");
+
 beforeAll(async () => {
   const suffix = uniqueSuffix();
   const seeded = await runSeed(db(), {
@@ -216,8 +223,8 @@ beforeAll(async () => {
   // Inställningarna är gjorda (kontroll 7): kortavgift 1,5 % och "Revisorn har koll".
   await db().execute(sql`
     insert into public.organization_settings (organization_id, card_fee_bp, vat_ok_at)
-    values (${orgId}::uuid, 150, now())
-    on conflict (organization_id) do update set card_fee_bp = 150, vat_ok_at = now()`);
+    values (${orgId}::uuid, 150, ${dbNow()})
+    on conflict (organization_id) do update set card_fee_bp = 150, vat_ok_at = ${dbNow()}`);
   owner = { id: seeded.users.owner!, email: `kontroll-agare-${suffix}@test.binderlab.se` };
   const org = (await listOrganizationsFor({ userId: owner.id, email: owner.email })).find(
     (o) => o.id === orgId,
@@ -289,7 +296,7 @@ beforeAll(async () => {
   );
   await db().execute(sql`
     insert into public.stock_events (organization_id, location_id, title_id, kind, quantity, occurred_at)
-    values (${orgId}::uuid, ${locationIds.get("BL-001")!}::uuid, ${title.id}::uuid, 'refill', 4, now())`);
+    values (${orgId}::uuid, ${locationIds.get("BL-001")!}::uuid, ${title.id}::uuid, 'refill', 4, ${dbNow()})`);
   await db().execute(sql`
     insert into public.automation_log (organization_id, kind, machine_id, units)
     values (${orgId}::uuid, 'awish_push', ${machineIds.get("BL-001")!}::uuid, 1)`);
@@ -310,6 +317,7 @@ beforeAll(async () => {
 
 afterAll(() => {
   fault.butiker = false;
+  restoreClock();
 });
 
 describe("daglig kontroll: allt stämmer", () => {
@@ -455,7 +463,7 @@ describe("daglig kontroll: varje kontroll bryts och rättas", () => {
       /^BL-002 .*: Awish \d+ pack, appen \d+ pack\.$/,
     );
     await db().execute(sql`
-      update public.stock_locations set awish_synced_at = now() - interval '45 minutes'
+      update public.stock_locations set awish_synced_at = ${dbNow()} - interval '45 minutes'
        where organization_id = ${orgId}::uuid and id = ${locationIds.get("BL-001")!}::uuid`);
     const stale = await run();
     expect(check(stale, "awish_appen").status).toBe("warn");
@@ -470,7 +478,7 @@ describe("daglig kontroll: varje kontroll bryts och rättas", () => {
       async () => {
         await db().execute(sql`
           insert into public.stock_events (organization_id, location_id, title_id, kind, quantity, occurred_at)
-          select organization_id, location_id, title_id, 'refill', 3, now()
+          select organization_id, location_id, title_id, 'refill', 3, ${dbNow()}
           from public.stock_levels
           where organization_id = ${orgId}::uuid and location_id = ${locationIds.get("BL-002")!}::uuid
           order by title_id limit 1`);
@@ -496,7 +504,7 @@ describe("daglig kontroll: varje kontroll bryts och rättas", () => {
     await new Promise((resolve) => setTimeout(resolve, 5_500));
     await db().execute(sql`
       insert into public.stock_events (organization_id, location_id, title_id, kind, quantity, occurred_at)
-      values (${orgId}::uuid, ${loc}::uuid, ${title.id}::uuid, 'refill', 2, now())`);
+      values (${orgId}::uuid, ${loc}::uuid, ${title.id}::uuid, 'refill', 2, ${dbNow()})`);
     // Läsningen från Awish efter påfyllningen.
     const readAfter = async () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -555,7 +563,7 @@ describe("daglig kontroll: varje kontroll bryts och rättas", () => {
         // Försäljningen drog ett pack ur automaten som aldrig fyllts på (datahygienen).
         await db().execute(sql`
           insert into public.stock_events (organization_id, location_id, title_id, kind, quantity, occurred_at)
-          select l.organization_id, l.id, ${title.id}::uuid, 'adjustment', 1, now()
+          select l.organization_id, l.id, ${title.id}::uuid, 'adjustment', 1, ${dbNow()}
           from public.stock_locations l
           where l.organization_id = ${orgId}::uuid and l.machine_id = ${machineId}::uuid`);
       },
@@ -584,7 +592,7 @@ describe("daglig kontroll: varje kontroll bryts och rättas", () => {
         orderId = (await copyOrder(sql`true`, { titleId: null, day: "2026-11-01" })).id;
         await db().execute(sql`
           insert into public.stock_events (organization_id, location_id, title_id, kind, quantity, occurred_at)
-          values (${orgId}::uuid, ${loc}::uuid, ${title.id}::uuid, 'adjustment', -1000, now())`);
+          values (${orgId}::uuid, ${loc}::uuid, ${title.id}::uuid, 'adjustment', -1000, ${dbNow()})`);
       },
       async () => {
         await db().execute(sql`
@@ -592,7 +600,7 @@ describe("daglig kontroll: varje kontroll bryts och rättas", () => {
            where organization_id = ${orgId}::uuid and id = ${orderId}::uuid`);
         await db().execute(sql`
           insert into public.stock_events (organization_id, location_id, title_id, kind, quantity, occurred_at)
-          values (${orgId}::uuid, ${loc}::uuid, ${title.id}::uuid, 'adjustment', 1000, now())`);
+          values (${orgId}::uuid, ${loc}::uuid, ${title.id}::uuid, 'adjustment', 1000, ${dbNow()})`);
       },
       /saknar titel/,
     );

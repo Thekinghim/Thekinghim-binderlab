@@ -254,7 +254,7 @@ describe("slutreglerad", () => {
     );
   });
 
-  it("butiksrapporten för november: 1–14 nov. räknas som betalt, kvar 2 747,68", async () => {
+  it("det täckta sparas på betalningen; butiksrapporten för november räknar inte av det", async () => {
     // Det täckta sparas för butikens dokument när betalningen markeras (settled_cover).
     const cover = await one<{ cover: Record<string, number> }>(
       db(),
@@ -269,8 +269,9 @@ describe("slutreglerad", () => {
         { start: "2026-11-01", end: "2026-11-30" } as never,
       ),
     );
-    const paid = (b.payments ?? []).reduce((n, p) => n + p.amountOre, 0);
-    expect(paid).toBe(342_360);
+    // Beslut 10 dec. 2026: rapporten visar bara andelen för de valda dagarna, aldrig vad
+    // som betalats tidigare. Det som är kvar (2 797,68) står under Pengar, testet ovan.
+    expect(b.payments).toEqual([]);
   });
 
   it("november betalas för hand: det som räknas som betalt är hela beloppet, ingen skillnad", async () => {

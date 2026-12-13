@@ -84,30 +84,24 @@ describe("rättelse betald på novemberavräkningen", () => {
     await markSettlementPaidFor(f.owner, nov, "2026-11-19", 49_500, DEC);
   }, 120_000);
 
-  it("novemberrapporten räknar bara av novembers del", async () => {
+  // Beslut 10 dec. 2026: rapporten visar bara butikens andel för månadens dagar, aldrig vad
+  // som betalats tidigare. Rättelsen ändrar andelen (oktober blir 70 kr), inte fakturablocket.
+  it("novemberrapporten: novembers andel, inget Redan betalt", async () => {
     const { rows, notes } = await blockOf(f, "2026-11");
     expect(rows).toEqual([
       ["Ersättning exkl. moms", 48_500],
       ["Moms 25 %", 12_125],
       ["Att fakturera", 60_625],
-      ["Redan betalt 19 nov. 2026 (avräkning november 2026)", 48_500],
-      ["Kvar att betala", 12_125],
     ]);
     expect(notes.join(" ")).not.toMatch(/betalades/);
   });
 
-  it("oktoberrapporten räknar av rättelsen som betald för oktober", async () => {
+  it("oktoberrapporten: andelen med det rättade inköpspriset, inget Redan betalt", async () => {
     const { rows, notes } = await blockOf(f, "2026-10");
     expect(rows).toEqual([
       ["Ersättning exkl. moms", 7_000],
       ["Moms 25 %", 1_750],
       ["Att fakturera", 8_750],
-      ["Redan betalt 19 nov. 2026 (avräkning oktober 2026)", 6_000],
-      [
-        "Redan betalt 19 nov. 2026 (rättelse för oktober 2026 på avräkningen för november 2026)",
-        1_000,
-      ],
-      ["Kvar att betala", 1_750],
     ]);
     expect(notes.join(" ")).not.toMatch(/betalades|med rättelser/);
   });

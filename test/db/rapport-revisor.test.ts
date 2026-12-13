@@ -335,27 +335,26 @@ describe("redan betalt", () => {
     await approveReportFor(owner, approved, null);
   });
 
-  it("avräkningen betalas: nästa rapport visar Redan betalt och Kvar att betala", async () => {
+  // Beslut 10 dec. 2026: rapporten visar bara butikens andel för de valda dagarna, aldrig
+  // vad som betalats tidigare (inga rader Redan betalt eller Kvar att betala).
+  it("avräkningen betalas: rapporten ändras inte, och utkastet är fortfarande aktuellt", async () => {
     const draft = await create(f.a.storeId);
     const paid = await markSettlementPaidFor(owner, settlementId, "2025-04-05");
     expect(paid.amountOre).toBe(3_360);
-    // Avräkningen är orörd av rapporten: samma belopp och betaldag.
-    expect(await staleDraftFor(owner, draft)).not.toBeNull();
+    // Betalningen står inte i rapporten, så utkastet blir inte inaktuellt av den.
+    expect(await staleDraftFor(owner, draft)).toBeNull();
 
     const id = await create(f.a.storeId);
     const snap = await snapshotOf(owner, id);
-    expect(snap.report.basis?.payments).toEqual([
-      { paidOn: "2025-04-05", amountOre: 3_360, month: "2025-03" },
-    ]);
+    expect(snap.report.basis?.payments).toEqual([]);
     expect(invoiceRows(snap.report.basis!, snap.report).map((r) => [r.label, r.amountOre])).toEqual(
       [
         ["Ersättning exkl. moms", 3_360],
         ["Moms 25 %", 840],
         ["Att fakturera", 4_200],
-        ["Redan betalt 5 apr. 2025 (avräkning mars 2025)", 3_360],
-        ["Kvar att betala", 840],
       ],
     );
+    // Avräkningen är orörd av rapporten: samma belopp och betaldag.
     const row = await asPostgres((tx) =>
       one<{ amount: string; paid: string }>(
         tx,
@@ -370,7 +369,7 @@ describe("redan betalt", () => {
     expect((await basisOf(owner, approved))?.payments).toEqual([]);
   });
 
-  it("andra månader och andra butikers betalningar räknas inte", async () => {
+  it("inga betalningar räknas, varken butikens egna, andra månaders eller andra butikers", async () => {
     await asPostgres(async (tx) => {
       // Februari för samma butik, och mars för den andra butiken: båda betalda.
       await tx.execute(
@@ -389,17 +388,13 @@ describe("redan betalt", () => {
       month: MONTH,
       storeId: f.a.storeId,
     });
-    expect(mine.type === "butik" && mine.report.basis?.payments).toEqual([
-      { paidOn: "2025-04-05", amountOre: 3_360, month: "2025-03" },
-    ]);
+    expect(mine.type === "butik" && mine.report.basis?.payments).toEqual([]);
     const other = await previewReportFor(owner, {
       type: "butik",
       month: MONTH,
       storeId: f.a2.storeId,
     });
-    expect(other.type === "butik" && other.report.basis?.payments).toEqual([
-      { paidOn: "2025-04-06", amountOre: 222, month: "2025-03" },
-    ]);
+    expect(other.type === "butik" && other.report.basis?.payments).toEqual([]);
   });
 });
 
@@ -426,7 +421,8 @@ describe("hela rapporten och butiksportalen", () => {
       vatMode: "added",
       vatRateBp: 2500,
       vmb: true,
-      payments: [{ paidOn: "2025-04-05", amountOre: 3_360, month: "2025-03" }],
+      // Aldrig tidigare betalningar i rapporten (beslut 10 dec. 2026).
+      payments: [],
     } satisfies StoreBasis);
     const portal = await asUser(f.storeA1, (tx) => queryPortalReport(tx, f.a.storeId, id));
     expect((portal.report as { basis?: StoreBasis }).basis).toEqual(snap.report.basis);

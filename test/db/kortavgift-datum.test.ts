@@ -134,7 +134,9 @@ describe("kortavgiften från ett datum", () => {
     const r = await updateSettingsFor(f.owner.user, {
       ...base(),
       cardFeeBp: 300,
-      cardFeeFrom: "2026-12-01",
+      // Regeln jämför med databasens dag (now()), inte testets klocka: ett datum som alltid
+      // ligger i framtiden, oavsett vilken dag testet körs.
+      cardFeeFrom: "2099-01-01",
     });
     expect(r).toEqual({ ok: false, error: "Kortavgiften kan inte börja gälla i framtiden." });
   });

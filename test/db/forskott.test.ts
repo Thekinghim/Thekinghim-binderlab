@@ -184,39 +184,17 @@ describe("A2. butiksrapporten för 14 okt.–14 nov. och för november", () => {
       ),
     );
 
-  it("oktober räknas som avräkningen, november som förskottet med sina dagar", async () => {
+  // Beslut 10 dec. 2026: butiksrapporten visar bara butikens andel för de valda dagarna,
+  // aldrig vad som betalats tidigare. Förskottet och avräkningen står kvar under Pengar
+  // (testerna ovan), men följer inte med in i rapportens underlag.
+  it("14 okt.–14 nov.: varken oktobers avräkning eller förskottet står i rapporten", async () => {
     const b = await basis("2026-10-14", "2026-11-14");
-    expect(b.payments).toEqual([
-      // Oktobers del av betalningen är samma pengar som oktobers avräkning: den står med
-      // sina dagar, och avräkningens egen rad blir 0 kr (tas inte med).
-      {
-        paidOn: "2026-11-16",
-        amountOre: 6_000,
-        month: "2026-10",
-        start: "2026-10-05",
-        end: "2026-10-31",
-      },
-      {
-        paidOn: "2026-11-16",
-        amountOre: 3_000,
-        month: "2026-11",
-        start: "2026-11-01",
-        end: "2026-11-14",
-      },
-    ]);
+    expect(b.payments).toEqual([]);
   });
 
-  it("utan dubbelräkning: oktobers del av betalningen ingår i oktobers avräkning", async () => {
+  it("oktober: betalningen den 16 nov. står inte i rapporten", async () => {
     const b = await basis("2026-10-01", "2026-10-31");
-    expect(b.payments).toEqual([
-      {
-        paidOn: "2026-11-16",
-        amountOre: 6_000,
-        month: "2026-10",
-        start: "2026-10-05",
-        end: "2026-10-31",
-      },
-    ]);
+    expect(b.payments).toEqual([]);
   });
 });
 

@@ -66,7 +66,9 @@ describe("butiksrapport för 14 mars–5 april", () => {
     expect(report.snapshot.report.period).toEqual(PERIOD);
   });
 
-  it("räknar bara av andelen för 14 mars av betalningen för 1–14 mars", async () => {
+  // Beslut 10 dec. 2026: rapporten visar bara butikens andel för de valda dagarna, aldrig
+  // vad som betalats tidigare. Betalningen för 1–14 mars räknas alltså inte av.
+  it("räknar inte av betalningen för 1–14 mars: inga rader Redan betalt eller Kvar att betala", async () => {
     const owner = await viewerFor(f.a.owner, f.a.orgId);
     const snapshot = await previewReportFor(owner, {
       type: "butik",
@@ -74,22 +76,12 @@ describe("butiksrapport för 14 mars–5 april", () => {
       period: PERIOD,
       storeId: f.a2.storeId,
     });
-    const day = await previewReportFor(owner, {
-      type: "butik",
-      month: "2025-03",
-      period: { start: "2025-03-14", end: "2025-03-14" },
-      storeId: f.a2.storeId,
-    });
-    if (snapshot.type !== "butik" || day.type !== "butik") throw new Error("fel typ");
-    const dayShare = day.report.compensation.totalOre;
-    expect(dayShare).toBeGreaterThan(0);
-    expect(dayShare).toBeLessThan(5000);
+    if (snapshot.type !== "butik") throw new Error("fel typ");
+    expect(snapshot.report.compensation.totalOre).toBeGreaterThan(0);
     const basis = asStoreBasis(snapshot.report.basis)!;
-    expect(basis.payments).toEqual([
-      expect.objectContaining({ start: "2025-03-01", end: "2025-03-14", overlapOre: dayShare }),
-    ]);
-    const paid = invoiceRows(basis, snapshot.report).filter((r) => r.key.startsWith("paid-"));
-    expect(paid.map((r) => r.amountOre)).toEqual([dayShare]);
-    expect(paymentNotes(basis, snapshot.report).join(" ")).toContain("för 14 mars 2025");
+    expect(basis.payments).toEqual([]);
+    const rows = invoiceRows(basis, snapshot.report);
+    expect(rows.filter((r) => r.key.startsWith("paid-") || r.key === "left")).toEqual([]);
+    expect(paymentNotes(basis, snapshot.report)).toEqual([]);
   });
 });

@@ -421,7 +421,8 @@ export async function registerPaymentTx(
     id: row!.id,
     storeName: name,
     parts: partViews(parts, after),
-    settledMonths: settled.map((x) => x.month),
+    // Sorterat: databasen lovar ingen ordning på de avräkningar som blev betalda.
+    settledMonths: settled.map((x) => x.month).sort(),
     closedMonths,
   };
 }
@@ -721,7 +722,7 @@ export async function setPaymentSettledTx(
       .filter((x) => x.paidOn === null && months.has(x.month))
       .map((x) => x.id);
     const done = await settleCoveredTx(tx, orgId, touched, now);
-    settledMonths = done.map((x) => x.month);
+    settledMonths = done.map((x) => x.month).sort();
     for (const m of [...new Set(settledMonths)].sort()) {
       if (
         await closeMonthIfDoneTx(tx, {
