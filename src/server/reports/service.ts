@@ -47,6 +47,7 @@ import {
 import { businessToday } from "@/server/data/core/loaders";
 import type { Mailer, MailAttachment } from "@/server/mail/report-mailer";
 import { recordReportSend, type MonitoringDeps } from "@/server/monitoring/failures";
+import { createRateLimiter, waitText, type RateLimiter } from "@/server/rate-limit";
 import {
   agreementMissing as agreementMissingIn,
   asStoreBasis,
@@ -918,6 +919,45 @@ export interface SendDeps {
   readonly sender?: { name: string; address: string; email: string };
   /** Avsändarens kontaktperson (butiksmejlet). */
   readonly contact?: { name: string; phone: string | null } | null;
+  /**
+   * Gränsen för utskick. Appen skickar den delade räknaren i databasen; utan den räknas
+   * det i den här instansens minne, så att utskicken aldrig är obegränsade.
+   */
+  readonly limiter?: RateLimiter;
+}
+
+/** Rapportmejl per organisation och timme. */
+export const REPORT_MAILS_PER_ORG_HOUR = 100;
+/** Rapportmejl per organisation och dygn. */
+export const REPORT_MAILS_PER_ORG_DAY = 300;
+/** Rapportmejl till samma mottagare per dygn (alla rapporter, även "Skicka igen"). */
+export const REPORT_MAILS_PER_RECIPIENT_DAY = 5;
+
+const REPORT_HOUR_MS = 60 * 60 * 1000;
+const REPORT_DAY_MS = 24 * REPORT_HOUR_MS;
+
+const localReportMailLimiter = createRateLimiter({
+  limit: REPORT_MAILS_PER_ORG_HOUR,
+  windowMs: REPORT_HOUR_MS,
+});
+
+/** Nycklarna för ett utskick: organisationen per timme och dygn (antal mejl), varje mottagare per dygn. */
+export function reportMailLimitEntries(orgId: string, recipientIds: readonly string[]) {
+  const cost = recipientIds.length;
+  return [
+    {
+      key: `org-hour:${orgId}`,
+      limit: REPORT_MAILS_PER_ORG_HOUR,
+      windowMs: REPORT_HOUR_MS,
+      cost,
+    },
+    { key: `org-day:${orgId}`, limit: REPORT_MAILS_PER_ORG_DAY, windowMs: REPORT_DAY_MS, cost },
+    ...recipientIds.map((id) => ({
+      key: `recipient:${id}`,
+      limit: REPORT_MAILS_PER_RECIPIENT_DAY,
+      windowMs: REPORT_DAY_MS,
+    })),
+  ];
 }
 
 export interface SendResult {
@@ -977,6 +1017,19 @@ export async function sendReportFor(
   const targets = req.resend ? chosen : chosen.filter((r) => !alreadySent.has(r.id));
   const skipped = chosen.length - targets.length;
   if (targets.length === 0) return { sent: 0, failed: [], skipped };
+
+  // Gräns innan något renderas eller skickas. Varje mejl räknas, även om det misslyckas.
+  const gate = await (deps.limiter ?? localReportMailLimiter).consume(
+    reportMailLimitEntries(
+      orgId,
+      targets.map((r) => r.id),
+    ),
+  );
+  if (!gate.allowed) {
+    throw new ReportError(
+      `För många rapportmejl på kort tid (högst ${REPORT_MAILS_PER_ORG_HOUR} per timme, ${REPORT_MAILS_PER_ORG_DAY} per dygn och ${REPORT_MAILS_PER_RECIPIENT_DAY} per mottagare och dygn). Försök igen om ${waitText(gate.retryAfterMs)}.`,
+    );
+  }
 
   // Felövervakning (Sentry och larm på Drift): utskick som avbryts eller inte når fram.
   const monitored = {

@@ -38,7 +38,7 @@ import { DEMO_MESSAGES, isDemoFor } from "@/server/demo/guard";
 import { dispatchDelivery, type Channel, type ChannelResult } from "@/server/notify";
 import { recordPushOutcome } from "@/server/notify/record";
 import { isAllowedPushEndpoint } from "@/server/notify/push-endpoint";
-import { createRateLimiter } from "@/server/rate-limit";
+import { createSharedRateLimiter } from "@/server/rate-limit-db";
 import { resolveAppBaseUrl } from "@/server/request-info";
 import {
   FIELD_REFILL_ROLES,
@@ -65,7 +65,11 @@ const uuid = z.string().uuid();
  * Provlarm: högst 3 per 10 minuter per användare och 20 per organisation. Varje provlarm
  * skickar e-post (och sms när en leverantör kopplas på) på bolagets bekostnad.
  */
-const testAlertLimiter = createRateLimiter({ limit: 3, windowMs: 10 * 60_000 });
+const testAlertLimiter = createSharedRateLimiter({
+  name: "test-alert",
+  limit: 3,
+  windowMs: 10 * 60_000,
+});
 
 function pgMessage(error: unknown): string | null {
   const e = error as {
@@ -251,7 +255,7 @@ export async function sendTestAlert(): Promise<{
   if (await isDemoFor({ userId: ctx.user.id, email: ctx.user.email }, ctx.organization.id)) {
     return { ok: false, results: [], error: DEMO_MESSAGES.email };
   }
-  const limit = testAlertLimiter.consume([
+  const limit = await testAlertLimiter.consume([
     { key: `user:${ctx.user.id}` },
     { key: `org:${ctx.organization.id}`, limit: 20 },
   ]);

@@ -15,6 +15,7 @@ import { getServerEnv } from "@/lib/env";
 import { getAuthProvider } from "@/server/auth";
 import { createInviteFlow, type ActionResult } from "@/server/auth/flows";
 import { dbErrorMessage } from "@/server/errors";
+import { inviteLimiter } from "@/server/rate-limit-db";
 import { resolveAppBaseUrl } from "@/server/request-info";
 import { revalidateAppData } from "@/server/data/core";
 import { getActiveOrganization, getSessionUser } from "@/server/session";
@@ -80,7 +81,12 @@ async function sendInvite(
     return { ok: false, error: "Appens adress (APP_URL) är inte inställd." };
   }
   const result = await createInviteFlow(
-    { provider: await getAuthProvider(), user: await getSessionUser(), baseUrl },
+    {
+      provider: await getAuthProvider(),
+      user: await getSessionUser(),
+      baseUrl,
+      limiter: inviteLimiter,
+    },
     { organizationId, email, role, password },
   );
   if (result.ok && !(await applyInviteOptions(organizationId, email, options))) {

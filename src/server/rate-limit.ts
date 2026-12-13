@@ -11,9 +11,10 @@
  *   annans räknare. Är minnet fullt av spärrade nycklar nekas nya nycklar
  *   (fail closed) tills fönstret har gått ut.
  *
- * Begränsning: minnet är per serverinstans. På Vercel kan flera instanser
- * köra samtidigt, så gränsen är ungefärlig. Supabase Auth har dessutom egna
- * gränser för inloggning.
+ * Minnet är per serverinstans. Appen använder därför den delade räknaren i
+ * databasen (`createSharedRateLimiter` i `rate-limit-db.ts`), som faller
+ * tillbaka på den här när databasen inte svarar. Den här används direkt i
+ * tester och som reserv.
  */
 
 export interface RateLimitDecision {
@@ -25,9 +26,27 @@ export interface RateLimitEntry {
   key: string;
   /** Gräns för just den här nyckeln; standard är limiterns `limit`. */
   limit?: number;
+  /** Fönster för just den här nyckeln; standard är limiterns `windowMs`. */
+  windowMs?: number;
+  /** Hur många försök anropet räknas som (t.ex. antal mejl); standard 1. */
+  cost?: number;
 }
 
+/**
+ * Det som flödena behöver: kontrollera-och-räkna och nollställ. Den delade
+ * räknaren svarar asynkront, minnesräknaren synkront; anropa alltid med await.
+ */
 export interface RateLimiter {
+  /**
+   * Kontrollerar och räknar ett försök för alla nycklar i ett steg. Är någon
+   * nyckel spärrad räknas inget och svaret är `allowed: false`.
+   */
+  consume(entries: readonly RateLimitEntry[]): RateLimitDecision | Promise<RateLimitDecision>;
+  /** Nollställer nyckeln (efter lyckad inloggning). */
+  reset(key: string): void | Promise<void>;
+}
+
+export interface MemoryRateLimiter extends RateLimiter {
   /** Får ett försök göras nu? (Läser bara, räknar inget.) */
   check(key: string, limit?: number): RateLimitDecision;
   /** Räknar ett försök. */
@@ -37,7 +56,6 @@ export interface RateLimiter {
    * nyckel spärrad räknas inget och svaret är `allowed: false`.
    */
   consume(entries: readonly RateLimitEntry[]): RateLimitDecision;
-  /** Nollställer nyckeln (efter lyckad inloggning). */
   reset(key: string): void;
 }
 
@@ -56,7 +74,7 @@ interface Bucket {
   resetAt: number;
 }
 
-export function createRateLimiter(options: RateLimiterOptions): RateLimiter {
+export function createRateLimiter(options: RateLimiterOptions): MemoryRateLimiter {
   const { limit: defaultLimit, windowMs, maxKeys = 10_000 } = options;
   const now = options.now ?? Date.now;
   const buckets = new Map<string, Bucket>();
@@ -106,17 +124,17 @@ export function createRateLimiter(options: RateLimiterOptions): RateLimiter {
     return Number.isFinite(earliest) ? Math.max(0, earliest - now()) : windowMs;
   }
 
-  function increment(key: string, limit: number): boolean {
+  function increment(key: string, limit: number, cost = 1, window = windowMs): boolean {
     const bucket = current(key);
     if (bucket) {
-      bucket.count += 1;
+      bucket.count += cost;
       bucket.limit = Math.min(bucket.limit, limit);
       return true;
     }
     if (!makeRoom()) {
       return false;
     }
-    buckets.set(key, { count: 1, limit, resetAt: now() + windowMs });
+    buckets.set(key, { count: cost, limit, resetAt: now() + window });
     return true;
   }
 
@@ -135,18 +153,23 @@ export function createRateLimiter(options: RateLimiterOptions): RateLimiter {
       // Allt nedan är synkront: ingen annan förfrågan hinner emellan.
       let blocked = false;
       let retryAfterMs = 0;
-      for (const { key, limit = defaultLimit } of entries) {
+      for (const { key, limit = defaultLimit, cost = 1, windowMs: window } of entries) {
         const bucket = current(key);
-        if (bucket && bucket.count >= Math.min(bucket.limit, limit)) {
+        const used = bucket?.count ?? 0;
+        const cap = bucket ? Math.min(bucket.limit, limit) : limit;
+        if (used + cost > cap) {
           blocked = true;
-          retryAfterMs = Math.max(retryAfterMs, bucket.resetAt - now());
+          retryAfterMs = Math.max(
+            retryAfterMs,
+            bucket ? bucket.resetAt - now() : (window ?? windowMs),
+          );
         }
       }
       if (blocked) {
         return { allowed: false, retryAfterMs };
       }
-      for (const { key, limit = defaultLimit } of entries) {
-        if (!increment(key, limit)) {
+      for (const { key, limit = defaultLimit, cost = 1, windowMs: window } of entries) {
+        if (!increment(key, limit, cost, window ?? windowMs)) {
           // Minnet är fullt av spärrade nycklar: neka hellre än att släppa
           // igenom försök som inte kan räknas.
           return { allowed: false, retryAfterMs: earliestResetMs() };
@@ -158,4 +181,12 @@ export function createRateLimiter(options: RateLimiterOptions): RateLimiter {
       buckets.delete(key);
     },
   };
+}
+
+/** "5 minuter", "1 timme", "3 timmar": hur länge den som stoppats ska vänta. */
+export function waitText(retryAfterMs: number): string {
+  const minutes = Math.max(1, Math.ceil(retryAfterMs / 60_000));
+  if (minutes < 90) return `${minutes} ${minutes === 1 ? "minut" : "minuter"}`;
+  const hours = Math.ceil(minutes / 60);
+  return `${hours} ${hours === 1 ? "timme" : "timmar"}`;
 }

@@ -27,7 +27,13 @@ import { getServiceDb } from "../../src/db/client";
 import type { MemberRole } from "../../src/db/schema";
 import { AuthorizationError, getRoleFor } from "../../src/server/access";
 import { DevAuthProvider } from "../../src/server/auth/dev-provider";
-import { acceptInviteFlow, createInviteFlow, loginFlow } from "../../src/server/auth/flows";
+import {
+  INVITES_PER_EMAIL_DAY,
+  INVITES_PER_ORG_HOUR,
+  acceptInviteFlow,
+  createInviteFlow,
+  loginFlow,
+} from "../../src/server/auth/flows";
 import { hashPassword } from "../../src/server/auth/password";
 import { MemoryCookieJar } from "../../src/server/auth/types";
 import { dbErrorMessage } from "../../src/server/errors";
@@ -375,6 +381,47 @@ describe("bjud in delägaren som läsare och logga in som hen", () => {
     }
     throw new Error(`Inget mejl till ${email}`);
   }
+
+  it("inbjudningar har en gräns: per adress och dygn, och per organisation och timme", async () => {
+    const f = await orgWith([]);
+    const limiter = createRateLimiter({ limit: 20, windowMs: 3_600_000 });
+    const invite = (email: string) =>
+      createInviteFlow(
+        { provider: provider(), user: session(f.owner), baseUrl: "http://localhost:3200", limiter },
+        { organizationId: f.orgId, email, role: "viewer" },
+      );
+    // Samma adress: 5 länkar per dygn, sedan nej utan nytt mejl och utan ny inbjudan.
+    const same = `samma-${uniqueSuffix()}@test.binderlab.se`;
+    for (let i = 0; i < INVITES_PER_EMAIL_DAY; i++) {
+      expect(await invite(same)).toMatchObject({ ok: true });
+    }
+    const mailsBefore = (await readdir(mailDir)).length;
+    const denied = await invite(same);
+    expect(denied.ok).toBe(false);
+    expect(denied.error).toMatch(/För många inbjudningar/);
+    expect((await readdir(mailDir)).length).toBe(mailsBefore);
+    // Organisationen: 20 per timme (5 är redan räknade; det nekade försöket räknades inte).
+    for (let i = INVITES_PER_EMAIL_DAY; i < INVITES_PER_ORG_HOUR; i++) {
+      expect(await invite(`ny-${i}-${uniqueSuffix()}@test.binderlab.se`)).toMatchObject({
+        ok: true,
+      });
+    }
+    const full = await invite(`en-till-${uniqueSuffix()}@test.binderlab.se`);
+    expect(full.error).toMatch(/För många inbjudningar/);
+    // En annan organisation påverkas inte.
+    const other = await orgWith([]);
+    expect(
+      await createInviteFlow(
+        {
+          provider: provider(),
+          user: session(other.owner),
+          baseUrl: "http://localhost:3200",
+          limiter,
+        },
+        { organizationId: other.orgId, email: same, role: "viewer" },
+      ),
+    ).toMatchObject({ ok: true });
+  });
 
   it("ny delägare: inbjudan → eget lösenord → läsare → kan logga in", async () => {
     const f = await orgWith([]);

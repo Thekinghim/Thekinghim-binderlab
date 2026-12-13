@@ -20,7 +20,7 @@ import type { NoticeState } from "@/server/alerts/notices";
 import { ALL_ROLES, requireContextRole } from "@/server/data/core";
 import { DEMO_MESSAGES, isDemoFor } from "@/server/demo/guard";
 import { dispatchDelivery } from "@/server/notify";
-import { createRateLimiter } from "@/server/rate-limit";
+import { createSharedRateLimiter } from "@/server/rate-limit-db";
 import { resolveAppBaseUrl } from "@/server/request-info";
 import { withUserDb } from "@/server/session";
 
@@ -52,14 +52,18 @@ export async function saveNotices(
 }
 
 /** Högst 3 provnotiser per 10 minuter per person. */
-const testLimiter = createRateLimiter({ limit: 3, windowMs: 10 * 60_000 });
+const testLimiter = createSharedRateLimiter({
+  name: "test-notice",
+  limit: 3,
+  windowMs: 10 * 60_000,
+});
 
 export async function sendTestNotice(): Promise<{ ok: boolean; error?: string }> {
   const ctx = await requireContextRole(ALL_ROLES);
   if (await isDemoFor({ userId: ctx.user.id, email: ctx.user.email }, ctx.organization.id)) {
     return { ok: false, error: DEMO_MESSAGES.email };
   }
-  const limit = testLimiter.consume([{ key: `user:${ctx.user.id}` }]);
+  const limit = await testLimiter.consume([{ key: `user:${ctx.user.id}` }]);
   if (!limit.allowed) return { ok: false, error: "Vänta en stund och försök igen." };
   const devices = await withUserDb((tx) =>
     tx

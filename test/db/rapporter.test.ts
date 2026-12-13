@@ -19,6 +19,7 @@ import { LocalFileStore } from "@/import/file-store";
 import { decodeCp437 } from "@/reports";
 import { AuthorizationError, listOrganizationsFor, type SessionUser } from "@/server/access";
 import { OutboxMailer } from "@/server/mail/report-mailer";
+import { createRateLimiter } from "@/server/rate-limit";
 import { draftsForOrganization } from "@/server/reports/drafts";
 import { excelOf, reportFileName, sieOf } from "@/server/reports/files";
 import {
@@ -31,6 +32,8 @@ import {
   listRecipientsFor,
   previewReportFor,
   ReportError,
+  REPORT_MAILS_PER_RECIPIENT_DAY,
+  reportMailLimitEntries,
   sendReportFor,
   type SendDeps,
   type Viewer,
@@ -360,6 +363,53 @@ describe("flödet: utkast, godkännande, utskick", () => {
     // Redan skickad: hoppas över om man inte uttryckligen skickar igen.
     const again = await sendReportFor(ownerViewer, { reportId, recipientIds: [maria.id] }, deps);
     expect(again).toEqual({ sent: 0, failed: [], skipped: 1 });
+  });
+
+  it("utskicken har en gräns: per mottagare och dygn, och per organisation", async () => {
+    const recipients = await listRecipientsFor(ownerViewer);
+    const maria = recipients.find((r) => r.email === "maria@nordstan.example")!;
+    const limiter = createRateLimiter({ limit: 100, windowMs: 3_600_000 });
+    const limited = { ...deps, limiter };
+    const send = () =>
+      sendReportFor(ownerViewer, { reportId, recipientIds: [maria.id], resend: true }, limited);
+    for (let i = 0; i < REPORT_MAILS_PER_RECIPIENT_DAY; i++) {
+      expect(await send()).toMatchObject({ sent: 1 });
+    }
+    const before = await rows<{ n: number }>(
+      db(),
+      sql`select count(*)::int as n from public.report_deliveries where report_id = ${reportId}::uuid`,
+    );
+    await expect(send()).rejects.toThrow(/För många rapportmejl/);
+    // Det nekade försöket skickade och loggade ingenting.
+    const after = await rows<{ n: number }>(
+      db(),
+      sql`select count(*)::int as n from public.report_deliveries where report_id = ${reportId}::uuid`,
+    );
+    expect(after[0]!.n).toBe(before[0]!.n);
+
+    // Organisationens gräns räknar antal mejl, inte antal tryck.
+    const orgLimiter = createRateLimiter({ limit: 100, windowMs: 3_600_000 });
+    const entries = reportMailLimitEntries(
+      orgId,
+      Array.from({ length: 60 }, (_, i) => `r${i}`),
+    );
+    expect(orgLimiter.consume(entries).allowed).toBe(true);
+    expect(
+      orgLimiter.consume(
+        reportMailLimitEntries(
+          orgId,
+          Array.from({ length: 41 }, (_, i) => `s${i}`),
+        ),
+      ).allowed,
+    ).toBe(false);
+    expect(
+      orgLimiter.consume(
+        reportMailLimitEntries(
+          orgId,
+          Array.from({ length: 40 }, (_, i) => `t${i}`),
+        ),
+      ).allowed,
+    ).toBe(true);
   });
 
   it("en ny version ersätter ett ogodkänt utkast", async () => {

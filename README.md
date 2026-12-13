@@ -187,8 +187,8 @@ Läget 2 nov. 2026, efter fas 7:s sista rättningar. Sammanfattning av fas 7 med
   provat mot en låtsasserver; byggmiljön når inte Awish. Uppladdning av orderlistan (CSV) finns kvar som reserv.
   Utbetalningarnas API och maskindata kräver dokumentation från Awish. Maskinhälsan härleds ur försäljningen.
 - **Säkerhet:** CSP:n tillåter `'unsafe-inline'` för skript (nonce-CSP kräver dynamisk rendering), HSTS saknar
-  `includeSubDomains`, det finns ingen gräns för hur ofta inbjudningar och rapporter kan skickas, och gränserna för
-  inloggning, assistent, sökning, provlarm och felanmälan räknas per serverinstans (`docs/architecture.md`).
+  `includeSubDomains`. Gränserna för inloggning, assistent, sökning, provlarm, felanmälan, inbjudningar och
+  rapportutskick räknas i databasen och gäller alla serverinstanser (`docs/architecture.md`).
 - **Mejl till mottagare utan konto:** butiksmejlet länkar till butiksportalen och säger att rapporten är bifogad;
   bokföringsmejlets länk kräver inloggning (allt underlag är bifogat).
 - **Vercel:** avtalsfiler över cirka 4,4 MB stoppas av plattformen (gräns 4,5 MB per förfrågan); orderlistan laddas
