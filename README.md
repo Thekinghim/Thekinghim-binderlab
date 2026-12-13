@@ -1,9 +1,9 @@
 # Binderlab
 
 Kontrollpanel för operatörer av varuautomater med samlarkortspack. Binderlab läser in försäljningen från
-automatleverantören (Awish), räknar vinsten per titel, automat och butik efter inköp och butiksersättning, säger vad
-som ska fyllas på innan det tar slut, larmar när en automat slutar sälja och skapar månadsrapporterna till butiker,
-bokhållare och delägare.
+automatplattformarna (Awish och Vndy) och kortläsaren (Nayax), räknar vinsten per titel, automat och butik efter inköp
+och butiksersättning, säger vad som ska fyllas på innan det tar slut, larmar när en automat slutar sälja och skapar
+månadsrapporterna till butiker, bokhållare och delägare. I drift på https://thekinghim-binderlab.vercel.app.
 
 **För vem:** ägaren och delägarna i ett bolag som har automater utställda i butiker, påfyllaren i fält (mobilen,
 fungerar utan nät), butikerna (egen portal) och bokhållaren (SIE 4 och Excel). Vad panelen löser och vilka siffror den
@@ -95,6 +95,8 @@ och e2e.
 ## Driftsättning
 
 Vercel (webb och cron) och Supabase i EU (Postgres, Auth, Storage), med Sentry för fel och Resend för e-post.
+Produktionen sattes upp 3 nov. 2026 med skripten i `scripts/deploy`, som gör stegen nedan automatiskt
+([docs/driftsattning.md](docs/driftsattning.md)); läget i dag står under [Läge och kvarstående](#läge-och-kvarstående).
 
 1. **Supabase:** ett projekt för utveckling och ett för produktion. Kräv bekräftad e-post, stäng av egen
    registrering, använd asymmetriska JWT-nycklar (ES256) och sätt mallarna för inbjudan och inloggningslänk.
@@ -129,6 +131,7 @@ src/analytics/      Rena analyser: Att göra, maskinhälsa, larm, prognos, förl
                     kassaflöde, avtal, expansion, effekt, marknad, besöksplan
 src/reports/        Rapportmodeller, SIE 4 och Excel
 src/import/         Importen: adaptergränssnitt, Awish (API och CSV) och den gemensamma pipelinen
+                    (Vndy och Nayax har egna moduler i src/server/vndy och src/server/nayax)
 src/db/             Drizzle-schema, anslutning (withRls, getServiceDb) och migreringskörare
 src/components/     ui/, charts/ (egna SVG-diagram), shell/ (sidomeny och period), report/, pwa/
 src/seed/           Seed (riktig försäljning) och demo/
@@ -153,92 +156,137 @@ docs/               Dokumentationen (nedan)
 | [docs/design.md](docs/design.md)                                                                                         | Designsystemet: tokens, komponenter, regler                                                                     |
 | [docs/demo.md](docs/demo.md)                                                                                             | Demoorganisationen                                                                                              |
 | [docs/awish-api.md](docs/awish-api.md), [docs/awish.md](docs/awish.md), [docs/marknadskallor.md](docs/marknadskallor.md) | Awish API och CSV-importen; underlag för val av marknadspriskälla                                               |
+| [docs/vndy-api.md](docs/vndy-api.md)                                                                                     | Vndy: läsning, sändning av antal och priser, fackvakt                                                           |
+| [docs/nayax.md](docs/nayax.md)                                                                                           | Nayax: köpen från kortläsaren som facit för betalda köp                                                         |
+| [docs/awish-web.md](docs/awish-web.md)                                                                                   | Awish webbpanel och Open API som reserv för påfyllning                                                          |
+| [docs/driftsattning.md](docs/driftsattning.md)                                                                           | Skripten som driftsätter Supabase och Vercel                                                                    |
 | [docs/bygglogg.md](docs/bygglogg.md)                                                                                     | Byggets logg och läge per fas                                                                                   |
 | [docs/granskning/](docs/granskning/README.md)                                                                            | Granskning inför köp: översikt, arkitektur, säkerhet, data, integrationer, kvalitet, drift, ägande och licenser |
 
 ## Läge och kvarstående
 
-Läget 2 nov. 2026, efter fas 7:s sista rättningar. Sammanfattning av fas 7 med testsiffror, säkerhet och prestanda:
+Läget 13 dec. 2026. Panelen är i drift för en operatör (en organisation) sedan 3 nov. 2026. Vad som hänt dag för dag
+står i [docs/bygglogg.md](docs/bygglogg.md); fas 7:s slutrapport med testsiffror, säkerhet och prestanda i
 [docs/review/fas-7/slutrapport.md](docs/review/fas-7/slutrapport.md).
+
+### I drift
+
+- **Webben:** https://thekinghim-binderlab.vercel.app (Vercel Hobby, `main` driftsätts). Supabase-projektet
+  `ukuuwokxbtwhqfnttzwr` är produktionens databas, inloggning och lagring; Preview har ingen egen databas.
+  Driftsättningen gjordes med `scripts/deploy` ([docs/driftsattning.md](docs/driftsattning.md)), inte med
+  GitHub-arbetsflödet "Migrera databasen", som aldrig har körts.
+- **Schemat:** pg_cron i Supabase anropar `/api/cron/awish` var femte minut (Awish, Nayax, Vndy, vakten och
+  larmens utskick). Vercel Cron kör larmjobbet en gång per dygn (05:07 UTC) och rapportutkasten den 1:a.
+- **Datakällor:**
+  - **Awish** (gRPC-API:t, [docs/awish-api.md](docs/awish-api.md)): orderna hämtas från Awish riktiga server i
+    produktionen. Påfyllning skickas till Awish, med webbpanelen ([docs/awish-web.md](docs/awish-web.md)) och Open
+    API:t som reserv. Sedan 4 dec. registrerar Awish inte alla köp.
+  - **Nayax** (kortläsaren, [docs/nayax.md](docs/nayax.md)): facit för betalda köp sedan 4 dec. Köpen som Awish
+    saknar läggs till utan att räknas två gånger (filuppladdning, Lynx-API:t eller ägarens inloggning).
+  - **Vndy** ([docs/vndy-api.md](docs/vndy-api.md), sedan 6 dec.): köp, fack, saldo och hälsa som för
+    Awish-automater. Antalet i facken skickas till Vndy efter påfyllning, inventering, svinn och ångra (på som
+    standard, `VNDY_PUSH_ENABLED=false` stänger av). Sedan 10 dec. fackvakt med prisvakt, kapacitet och
+    räknestatus per fack; sedan 12 dec. försäljningspris per vara från automatens sida, och betalda köp med
+    fastnad vara (`NEEDS_REFUND`) räknas som försäljning för de pack som kom ut.
+  - **Orderlistan (CSV)** från Awish finns kvar som reserv under Datakällor.
+
+### Bekräftat i produktion
+
+Det som har en anteckning i repot om att det körts mot riktiga tjänster:
+
+- Appen svarar och ägaren loggar in med länk via Supabase Auth (3 nov., `docs/bygglogg.md`).
+- Migreringar, buckets och ES256-signering i Supabase (3 nov., via `scripts/deploy`).
+- Awish-synken var femte minut, och felsökningen av köp som saknas i Awish (4 dec.) gjordes på produktionens order.
+- Vndys skrivanrop för antal i facken (`PUT /machines/{id}/slots/{n}/stock`), bekräftat mot riktiga Vndy 6 dec.
+- Två fel som bara syntes i produktionen är rättade: den dagliga kontrollen startade aldrig (19 nov., trolig orsak en
+  död databasanslutning efter frysning) och "Sidan kunde inte laddas" med Fel-id 82476278 (10–11 dec., poolen gav
+  upp efter frysning). Båda beskrivs i [docs/operations.md](docs/operations.md).
+
+### Inte bekräftat i produktion
+
+Ingen anteckning i repot säger att de här har körts mot den riktiga tjänsten:
+
+- **Resend** (rapport- och larmmejl; utan `MAIL_PROVIDER=resend` hamnar de i utkorgen på servern), **Sentry**,
+  **Web Push** till en telefon och **assistenten** med `ANTHROPIC_API_KEY`.
+- **Vndys prisanrop** (`PUT …/slots/{n}/price` och planogrammets utkast); testerna går mot låtsas-Vndy.
+- **Awish-styrningen** (starta om, strömschema, byt pack, mata ut): kontrollistan i
+  [docs/awish-api.md](docs/awish-api.md#att-kontrollera-mot-riktiga-awish-efter-driftsättning) är inte avbockad.
+  Statusraden överst i den filen säger fortfarande att API:t inte provats mot riktiga Awish, vilket inte stämmer
+  för orderhämtningen.
+- **E2E-jobbet i GitHub Actions** har aldrig gått igenom (se nästa avsnitt).
 
 ### Klart
 
-- **Fas 1–11 i planen är byggda och granskade:** designsystem; datamodell med RLS, inloggning och import; Hem, Att
-  göra, Lönsamhet, Inköpspriser, Order, Lager, Automater, Butiker; Rapporter med PDF, Excel, SIE 4, godkännande och
+- **Fas 1–11 i planen** (november): designsystem; datamodell med RLS, inloggning och import; Hem, Att göra,
+  Lönsamhet, Inköpspriser, Order, Lager, Automater, Butiker; Rapporter med PDF, Excel, SIE 4, godkännande och
   utskick; Prognos & inköp, Assistent, Expansion, Enhetsekonomi och Effekt; Drift med larm, push, besöksplan och
-  fältläge (PWA); Ekonomi med avstämning, verifikationer och kassaflöde; Avtal; Butiksportal; Marknad.
-- **Fas 7 (kvalitet, drift, överlämning):** demoläge, onboarding (Kom igång), global sökning, integration mellan
-  sidorna, säkerhetsgranskning med attacktester, e2e-tester, säkerhetskopiering med återställningstest,
-  felövervakning, prestanda med 109 000 order, genomgång av alla sidor och dokumentationen.
-- **Styrelsedemo-granskningen** (oberoende, betyg 7/10) är åtgärdad för alla punkter med allvar hög och medel:
-  förlorad försäljning räknas med rätt ordning inom dagen, Ekonomi nämner utbetalningens egen period, tystnaden är
-  densamma på Hem, Att göra och Drift, Att göra skiljer den första punktens belopp från summan, gränssnittet är på
-  svenska, dev-indikatorn är borta, butiksrapporten visar avsändaren och en rad för övriga titlar, och mejl och PDF
-  säger samma sak. Detaljer i slutrapporten.
-- **Koden** ligger på `main` (produktion enligt `docs/operations.md`), sammanslagen från `claude/bygge` efter en grön
-  körning av hela testsviten.
+  fältläge (PWA); Ekonomi med avstämning, verifikationer och kassaflöde; Avtal; Butiksportal; Marknad. Fas 7
+  (kvalitet, drift, överlämning) och styrelsedemo-granskningen är åtgärdade enligt slutrapporten.
+- **Efter driftsättningen:** Vårt lager och Fyll på (QR-kod per automat, fungerar utan nät); butiksrapporten som
+  underlag för butikens bokföring; butiksägare med samlad rapport för alla deras butiker; strömtider per butik;
+  utbetalningar och "Vem pengarna är till"; målandel och slutreglerad betalning till butik; styrning av
+  Awish-automater; mobilgenomgången (iPhone); assistenten v2 (samtal, fri analys, åtgärder och minne); datastatus
+  och larm som når ägaren; Nayax och Vndy; packbilder för alla titlar.
+- **Arbetssättet:** ändringar görs direkt på `main`, som driftsätts. Grenen `claude/fortnox` (bokföring till Fortnox,
+  12–13 nov.) är inte sammanslagen.
 
 ### Kända brister
 
-- **Inte provat mot riktiga tjänster** (byggmiljön hade inget nät): Supabase-lägena (PostgREST, storage-policyer,
-  JWKS, inbjudningsmejl), Resend, Sentry, Vercel Cron, Web Push, PDF-visning i en vanlig Chrome och CI-jobbet för e2e
-  på GitHub. Allt har lokala ersättare och tester, men ingen extern integration har körts en enda gång.
-- **Awish:** orderna hämtas från Awish officiella gRPC-API var femte minut (`docs/awish-api.md`), men det är bara
-  provat mot en låtsasserver; byggmiljön når inte Awish. Uppladdning av orderlistan (CSV) finns kvar som reserv.
-  Utbetalningarnas API och maskindata kräver dokumentation från Awish. Maskinhälsan härleds ur försäljningen.
+- **CI är rött på `main` sedan 24 nov.** Senaste gröna körning var 2 nov. Körningen 12 dec.: format, lint, typer,
+  bygget och enhetstesterna i Europe/Stockholm och Asia/Shanghai går igenom; enhetstesterna i UTC faller på
+  `src/domain/customer-price-share.test.ts`, databastesterna faller (bland annat "medlem i flera organisationer:
+  rollen gäller den aktiva organisationen") och e2e avbryts.
+- **Vakten i GitHub Actions** (`.github/workflows/vakt.yml`, var 15:e minut) anropar inte appen: hemligheterna
+  `VAKT_APP_URL` och `CRON_SECRET` saknas i repots Actions-inställningar. Vakten körs ändå via pg_cron, men inte
+  oberoende av Supabase som det var tänkt.
+- **Awish** registrerar inte alla köp sedan 4 dec.; Nayax fyller i. Utbetalningarnas API och maskindata kräver
+  dokumentation från Awish, och maskinhälsan härleds ur försäljningen.
 - **Säkerhet:** CSP:n tillåter `'unsafe-inline'` för skript (nonce-CSP kräver dynamisk rendering), HSTS saknar
   `includeSubDomains`. Gränserna för inloggning, assistent, sökning, provlarm, felanmälan, inbjudningar och
   rapportutskick räknas i databasen och gäller alla serverinstanser (`docs/architecture.md`).
 - **Mejl till mottagare utan konto:** butiksmejlet länkar till butiksportalen och säger att rapporten är bifogad;
   bokföringsmejlets länk kräver inloggning (allt underlag är bifogat).
-- **Vercel:** avtalsfiler över cirka 4,4 MB stoppas av plattformen (gräns 4,5 MB per förfrågan); orderlistan laddas
-  upp i bitar och påverkas inte.
-- **Prestanda:** Ekonomi 30 d ligger på målet (2,0 s i `next start` med 109 000 order). Demon visas i `next dev`
-  (dev-inloggningen spärras i `next start`), där första laddningen av en sida tar flera sekunder medan den
-  kompileras; granskningen mätte 3,9–4,4 s för Ekonomi och Assistent. Ladda sidorna en gång före visningen.
+- **Vercel Hobby:** avtalsfiler över cirka 4,4 MB stoppas av plattformen (gräns 4,5 MB per förfrågan), och Vercel
+  Cron går högst en gång per dygn (därför pg_cron för synken).
 - **Inte valda eller inte byggda leverantörer:** sms (telefonnumret måste verifieras innan en leverantör kopplas),
-  bokföringsprogram (Fortnox, Visma, Bokio har gränssnittet men ingen implementation), marknadspriser (beställaren
-  väljer källa) och status "öppnad" för mejl (kräver Resends webhook).
+  bokföringsprogram (Fortnox ligger på en egen gren; Visma och Bokio har gränssnittet men ingen implementation),
+  marknadspriser (beställaren väljer källa) och status "öppnad" för mejl (kräver Resends webhook).
 - **Ekonomi:** kassaflödet tar inte emot kända återbetalningar som egen post, en uppladdad utbetalning kopplas till
-  den äldsta aktiva datakällan, butiksersättningen antas betalas sista dagen månaden efter, och moms och kortavgift
-  är inte tidsversionerade.
+  den äldsta aktiva datakällan, och moms och kortavgift är inte tidsversionerade.
 - **Effekt:** beställarens utgångsläge är inte registrerat, och slutsålda dagar och tid matas in för hand per månad.
   Effekten för verksamheten kan därför inte visas än. Demons +119 % bygger på ett påhittat utgångsläge.
 - **Övrigt:** assistenten använder inte filtren för butik och automat, antalet fack per automat på Marknad är fast 6
   (`SLOTS_PER_MACHINE`), Lönsamhet med bara butiksfilter visar inga fasta kostnader, säkerhetskopian av databasen
   innehåller inte filerna i Storage, och inget gallras automatiskt efter lagringstiden.
-- **Utvecklingsdatabasen** `binderlab_dev` på byggmaskinen innehåller testposter från bygget. Siffrorna och
-  skärmbilderna i dokumentationen är tagna i en nyskapad databas. Kör
-  `npm run db:reset -- dev && npm run db:seed && npm run db:seed-demo` före en visning (`docs/operations.md`,
-  "Inför en visning").
+- **Demo och skärmbilder:** skärmbilderna ovan är från 2 nov. och visar inte det som byggts sedan. Demon visas i
+  `next dev` (dev-inloggningen spärras i `next start`); kör
+  `npm run db:reset -- dev && npm run db:seed && npm run db:seed-demo` och ladda sidorna en gång före en visning
+  (`docs/operations.md`, "Inför en visning").
 - **Licens och avtal:** repot har ingen LICENSE-fil och inga personuppgiftsbiträdesavtal är tecknade (se
   [Licens och ägande](#licens-och-ägande) och
   [docs/operations.md](docs/operations.md#personuppgifter-och-biträden)).
 
 ### Innan andra operatörer kan börja använda panelen
 
-Panelen fungerar i dag för en operatör (en organisation) åt gången, driftsatt av beställaren. Innan fler operatörer
-släpps in behövs:
+Panelen fungerar i dag för en operatör (en organisation). Innan fler operatörer släpps in behövs:
 
-1. **Driftsättning och nycklar.** Projekt i Supabase (EU, helst Stockholm `eu-north-1`), Vercel (funktionerna i
-   `lhr1`, London, redan satt i `vercel.json`; larmjobbet går en gång per dygn), Sentry (EU-region), Resend (verifierad
-   avsändardomän), VAPID-nycklar för push, `CRON_SECRET` och `ANTHROPIC_API_KEY`. Steg för steg i
-   [docs/miljoer.md](docs/miljoer.md) ("Det här måste beställaren göra").
-2. **Prova varje extern tjänst en gång:** inloggning och inbjudan via Supabase, import till Storage, rapportutskick
-   via Resend, ett fel i Sentry, en cron-körning och push till en telefon. Kör e2e-jobbet i GitHub Actions.
-3. **Avtal.** Personuppgiftsbiträdesavtal med Supabase, Vercel, Resend, Sentry och Anthropic; lagringstider och
+1. **CI grönt igen** och e2e-jobbet genomkört en gång i GitHub Actions.
+2. **De tjänster som inte är bekräftade** (se ovan): Resend med verifierad avsändardomän, Sentry (EU-region),
+   VAPID-nycklar och push till en telefon, `ANTHROPIC_API_KEY`, och vaktens hemligheter i GitHub Actions. Steg för
+   steg i [docs/miljoer.md](docs/miljoer.md) ("Det här måste beställaren göra").
+3. **Egen produktionsdatabas.** I dag är samma Supabase-projekt produktion, och Preview saknar databas. Ett eget
+   projekt för produktion (EU, helst Stockholm `eu-north-1`) och ett för utveckling.
+4. **Avtal.** Personuppgiftsbiträdesavtal med Supabase, Vercel, Resend, Sentry och Anthropic; lagringstider och
    gallring (i dag gallras inget efter 7 år eller 24 månader); ett standardavtal med operatörerna (personuppgifts-
-   ansvar, villkor); avtal med Awish om API-åtkomst; och vid en försäljning köpeavtal och LICENSE-fil.
-4. **Awish-integrationen** (`awish_grpc`): kontrollera den mot Awish riktiga server enligt
-   `docs/awish-api.md` (token, tidszon, belopp, ordning), och maskindata när Awish kan leverera den.
-5. **Gränser för utskick** (inbjudningar, rapporter) och gemensamma gränser för inloggning och assistent för alla
-   serverinstanser (till exempel i databasen).
+   ansvar, villkor); avtal med Awish, Nayax och Vndy om API-åtkomst; och vid en försäljning köpeavtal och LICENSE-fil.
+5. **Awish-styrningen och Vndys prisanrop** kontrollerade mot de riktiga tjänsterna, och maskindata när Awish kan
+   leverera den.
 6. **Leverantörer per operatör:** bokföringsprogram och sms-leverantör, eller stäng av funktionerna för operatörer
    som inte har dem. Välj marknadspriskälla.
 7. **Plattformsfasen (fas 12)**, som enligt planen byggs när det finns 2–3 pilotoperatörer: hur en ny operatör kommer
    in (i dag inbjudan i Supabase och Kom igång), plan och automatgräns (`organizations.machine_limit`), fakturering,
    administration av flera operatörer och support.
-8. **Effekten:** låt beställaren registrera utgångsläget och mäta tre hela månader, så att effekten går att visa för
+9. **Effekten:** låt beställaren registrera utgångsläget och mäta tre hela månader, så att effekten går att visa för
    nästa operatör med riktiga siffror.
 
 ## Licens och ägande

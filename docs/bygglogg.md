@@ -1,28 +1,29 @@
 # Bygglogg
 
-Byggets logg: läget per fas i planen och vad som gjordes, i tidsordning. Koden byggdes på grenen `claude/bygge` och
-slås ihop med `main` efter varje avklarad fas när hela testsviten är grön. `main` är produktion (`docs/operations.md`).
+Byggets logg: läget per fas i planen och vad som gjordes, i tidsordning. Fas 1–11 byggdes på grenen `claude/bygge` och
+slogs ihop med `main` efter varje avklarad fas. Sedan driftsättningen 3 nov. 2026 görs ändringarna direkt på `main`, som
+är produktion (`docs/operations.md`). Läget i dag står i README, "Läge och kvarstående".
 Beslut som påverkar siffror och datamodell står i `docs/datamodell.md` (Beslut från beställaren) och
 `docs/decisions.md`.
 
 ## Läge
 
-| Fas                                     | Status | Anteckning                                                                          |
-| --------------------------------------- | ------ | ----------------------------------------------------------------------------------- |
-| 1 Designsystem                          | Klar   | Godkänd av beställaren; `/design` och `docs/design.md`                              |
-| 1b Granska och komplettera              | Klar   | 31 granskningspunkter åtgärdade                                                     |
-| 2 Data, säkerhet, inloggning, import    | Klar   | Datamodell v2 med RLS, dev- och Supabase-inloggning, Awish-import (CSV)             |
-| 3 Skal, Hem, Att göra                   | Klar   |                                                                                     |
-| 4 Lönsamhet, Inköpspriser               | Klar   |                                                                                     |
-| 5 Order, Lager, Automater, Butiker      | Klar   |                                                                                     |
-| 6 Rapporter                             | Klar   | Riktiga utskick kräver Resend (`MAIL_PROVIDER=resend`)                              |
-| 6b Intelligens                          | Klar   | Assistenten kräver `ANTHROPIC_API_KEY`                                              |
-| 7 Kvalitet, drift, överlämning          | Klar   | Se `docs/review/fas-7/slutrapport.md`                                               |
-| 8 Drift: maskinhälsa, larm, ärenden     | Klar   | Maskinhälsan härleds ur försäljningen tills Awish maskindata finns                  |
-| 9 Ekonomi: avstämning, bokföring, avtal | Klar   | Bokföringsprogram (Fortnox, Visma, Bokio) har gränssnitt men ingen implementation   |
-| 10 Butiksportal, expansion              | Klar   |                                                                                     |
-| 11 Marknadsintelligens                  | Klar   | Ingen extern priskälla kopplad; beställaren väljer källa (`docs/marknadskallor.md`) |
-| 12 Plattform                            | Väntar | Enligt planen först när 2–3 pilotoperatörer finns (README, "Läge och kvarstående")  |
+| Fas                                     | Status | Anteckning                                                                                  |
+| --------------------------------------- | ------ | ------------------------------------------------------------------------------------------- |
+| 1 Designsystem                          | Klar   | Godkänd av beställaren; `/design` och `docs/design.md`                                      |
+| 1b Granska och komplettera              | Klar   | 31 granskningspunkter åtgärdade                                                             |
+| 2 Data, säkerhet, inloggning, import    | Klar   | Datamodell v2 med RLS, dev- och Supabase-inloggning, Awish (CSV, sedan API), Nayax och Vndy |
+| 3 Skal, Hem, Att göra                   | Klar   |                                                                                             |
+| 4 Lönsamhet, Inköpspriser               | Klar   |                                                                                             |
+| 5 Order, Lager, Automater, Butiker      | Klar   |                                                                                             |
+| 6 Rapporter                             | Klar   | Riktiga utskick kräver Resend (`MAIL_PROVIDER=resend`)                                      |
+| 6b Intelligens                          | Klar   | Assistenten kräver `ANTHROPIC_API_KEY`                                                      |
+| 7 Kvalitet, drift, överlämning          | Klar   | Se `docs/review/fas-7/slutrapport.md`                                                       |
+| 8 Drift: maskinhälsa, larm, ärenden     | Klar   | Maskinhälsan härleds ur försäljningen tills Awish maskindata finns                          |
+| 9 Ekonomi: avstämning, bokföring, avtal | Klar   | Fortnox på grenen `claude/fortnox` (inte sammanslagen); Visma och Bokio bara gränssnitt     |
+| 10 Butiksportal, expansion              | Klar   |                                                                                             |
+| 11 Marknadsintelligens                  | Klar   | Ingen extern priskälla kopplad; beställaren väljer källa (`docs/marknadskallor.md`)         |
+| 12 Plattform                            | Väntar | Enligt planen först när 2–3 pilotoperatörer finns (README, "Läge och kvarstående")          |
 
 ## Arbetsregler under bygget
 
@@ -86,8 +87,8 @@ Beslut som påverkar siffror och datamodell står i `docs/datamodell.md` (Beslut
 - Ingen manuell nedladdning från Awish. Byggs nu: Chrome-tillägg (MV3) som synkar var 10:e minut med användarens Awish-inloggning,
   hela historiken första gången, via ett ingest-API med återkallbar synk-token; larm om synken tystnar. Ersätts av gRPC-adaptern när Awish
   levererat app-ID/token. Frågat beställaren efter koden till det gamla ChatGPT-tillägget.
-- Beställaren vill att jag driftsätter allt. Byggs nu: scripts/deploy/* (Supabase Management API, Vercel API, inbjudan av ägaren)
-  - docs/driftsattning.md. Kräver SUPABASE_ACCESS_TOKEN, VERCEL_TOKEN och nätverk till api.supabase.com, *.supabase.co, api.vercel.com
+- Beställaren vill att jag driftsätter allt. Byggs nu: scripts/deploy/\* (Supabase Management API, Vercel API, inbjudan av ägaren)
+  - docs/driftsattning.md. Kräver SUPABASE_ACCESS_TOKEN, VERCEL_TOKEN och nätverk till api.supabase.com, \*.supabase.co, api.vercel.com
     i en ny session. Ägarens e-post bekräftas av beställaren innan inbjudan skickas.
 - Arbetsflöde: wf_19bddf0c-b50.
 
@@ -96,7 +97,7 @@ Beslut som påverkar siffror och datamodell står i `docs/datamodell.md` (Beslut
 - Fas 1–11 klara och på main (3761024). Awish-synk via Chrome-tillägg och driftsättningsskript klara och på main.
 - Verifierat: eslint och tsc rena, 2 613 enhetstester, 2 490 databastester, 62 driftsättningstester, next build utan miljö.
 - Timkontrollen (schemalagd uppgift) borttagen.
-- Väntar på beställaren: nätverksåtkomst till api.supabase.com, *.supabase.co och api.vercel.com för driftsättning;
+- Väntar på beställaren: nätverksåtkomst till api.supabase.com, \*.supabase.co och api.vercel.com för driftsättning;
   ägare bjuds in som wille1452@live.se. De två API-nycklarna som klistrades in i chatten ska bytas efter driftsättningen.
 
 ## 3 nov. – driftsatt
@@ -512,6 +513,43 @@ Vägval och det som är kvar:
   bakgrunden), eller bara till en del av facken. Beskedet från Awish säger nu vilka automater som fick nya antal
   (`updatedMachineIds`).
 
+## 24 nov.–1 dec. – sammanfattning
+
+Inga egna loggposter skrevs för de här dagarna; sammanfattat ur commit-historiken på `main`.
+
+- **Awish:** proto v1.2.41 (fälten numrerades om); styrning av automaten (starta om, strömschema, byt pack, mata ut,
+  skärm och reklam); katalog och medlemmar via API:t; reservvägar, brytare och hälsa per läsväg; nya försök, kö och
+  skydd mot dubbletter för skrivningar; vakten, Hem, Drift, Datakällor och Kontroll visar läget per väg.
+- **Utbetalningar:** tabeller, uträkning per utbetalning, partneravtalet och betallistan; "Vem pengarna är till"
+  (Min andel, partner, butiker, moms) på Pengar och Hem.
+- **Mobilen och iPhone:** sju omgångar med ark, tryckytor, tillbaka-vägar, snabbare kallstart och start utan nät;
+  bottenraden i skärmens nederkant; Dagens brief.
+- **Assistenten v2** (28–29 nov., plan i `docs/assistent-v2-plan.md`): fri analys, hjälpverktyg, åtgärder, minne och
+  samtal; helskärmschatt på telefonen.
+- **Butiker (1 dec.):** målandel med pris mot kund räknat automatiskt, och slutreglerad betalning till butik.
+
+## 4 dec. – Awish saknar köp: Nayax som facit
+
+- Awish registrerar inte alla köp sedan 4 dec. Synken loggade de nyaste orderna för felsökning mot produktionens
+  data. Påfyllning som skickats till Awish räknas med köpen efter den.
+- **Preliminärt saldo** (tillfälligt) medan Awish inte registrerar köp; påfyllning nollställer det inte.
+- **Påfyllning via Open API** när Awish webbpanel nekar inloggningen.
+- **Nayax** (`docs/nayax.md`): kortläsarens köp läses in med fil, Lynx-API:t eller ägarens inloggning och fyller i
+  köpen som Awish saknar, utan att räkna något två gånger.
+
+## 6 dec. – Vndy som automatplattform, robusthet och samlad rapport
+
+- **Vndy** (`docs/vndy-api.md`, `src/server/vndy/`): köp, fack, saldo och hälsa som för Awish-automater; automatens
+  utseende med glasfront (60 fack); titel ur varunamnet och Att göra för varor utan titel; länk till Vndys adminsida.
+- **Sändning till Vndy:** antalet i facken skickas efter påfyllning, inventering, svinn och ångra. Skrivanropet
+  (`PUT /machines/{id}/slots/{n}/stock` med `expectedQuantity` och `Idempotency-Key`) bekräftades mot riktiga Vndy
+  samma dag. Granskningen gav en sändning i taget per automat, aldrig dubbelt och aldrig borttappat.
+- **Robusthet** (grenarna `claude/robust-larm`, `claude/robust-datastatus`, `claude/robust-pafyllning`): larm som
+  når ägaren utan dubbla aviseringar; datastatus överallt (chip på telefonen, banner, Datakällor rött när schemat
+  står); Klar i Fyll på svarar direkt och sändningen till Awish går i ett eget steg; ångring som inte fastnar.
+- **Rapporter:** en samlad rapport till butiksägaren för alla dess butiker; betalningar räknas per dag.
+- **Hem:** marginalen säger om den är före eller efter butikernas andel, och valet följer personen.
+
 ## 10 dec. – Packbilder för alla titlar
 
 - **Regel:** bilderna är alltid riktiga produktbilder (officiella bilder eller butikernas produktfoton), aldrig egna
@@ -614,6 +652,33 @@ Vägval och det som är kvar:
   - Prisvakten körs också efter en sändning, och larm för okopplade eller avvecklade automater stängs.
   - "Behöver räknas" heter likadant i Fyll på som på automatens sida; rutan "Uppskattat" visas bara för
     Vndy-automater i Lager.
+
+## 10–11 dec. – Hem, databasens pool och Fel-id 82476278
+
+- **Hem:** genvägar överst till Rapporter och Inköpspriser; Dagens rutt och Att göra bara för påfyllaren; periodbytet
+  hänger inte längre.
+- **"Sidan kunde inte laddas" (Fel-id 82476278) i produktionen:** funktionen frystes medan databaspoolen öppnade
+  anslutningar, och poolen avvisade sedan varje fråga. Nu byts poolen efter en frysning (den gamla rivs med 10 s
+  marginal) och en fråga försöks igen vid anslutningsfel. Utredningen står i `docs/operations.md`.
+- **Rapporter:** butiksrapporten visar bara andelen för de valda dagarna.
+
+## 12 dec. – Vndy-priser och NEEDS_REFUND
+
+- **Priser i Vndy** (automatens sida, fliken Lager, ägare och admin): ett pris per vara till alla synliga fack, med
+  förhandsvisning, inköpspris, marginal och prisvaktens varningar. Upp till 1 000 kr `PUT …/slots/{n}/price`, över
+  det planogrammets utkast. Loggen `public.vndy_price_changes`. Provat mot låtsas-Vndy, inte mot riktiga Vndy.
+- **`NEEDS_REFUND`:** betalda köp där varan fastnade räknas som försäljning för de pack som kom ut
+  (`unitsDelivered`).
+- **Felrutan:** Chromes "network error" räknas som ett tillfälligt nätfel och försöks igen.
+
+## 13 dec. – läget
+
+- README:s "Läge och kvarstående" är uppdaterat: vad som är i drift, vad som är bekräftat i produktionen och vad
+  som inte är det.
+- **CI är rött på `main` sedan 24 nov.** (senaste gröna 2 nov.). 12 dec. föll enhetstesterna i UTC
+  (`src/domain/customer-price-share.test.ts`) och databastesterna, och e2e avbröts.
+- **Vakten i GitHub Actions** anropar inte appen, eftersom `VAKT_APP_URL` och `CRON_SECRET` saknas bland repots
+  Actions-hemligheter.
 
 ## 13 dec. – gränser som gäller alla serverinstanser, och gräns för inbjudningar och rapportutskick
 
