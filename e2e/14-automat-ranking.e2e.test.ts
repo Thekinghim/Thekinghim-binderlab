@@ -54,6 +54,9 @@ async function sectionText(page: Page, selector: string): Promise<string> {
   await shown.first().waitFor();
   // Vänta tills den dolda kopian är borta, så att `${selector} ol > li` räknar en lista.
   await expect.poll(() => page.locator(selector).count(), { timeout: 15_000 }).toBe(1);
+  // Hems analyskort ritas först nära skärmen (content-visibility): utanför den är texten tom.
+  await shown.scrollIntoViewIfNeeded();
+  await expect.poll(() => shown.innerText(), { timeout: 15_000 }).not.toBe("");
   return text(await shown.innerText());
 }
 

@@ -55,6 +55,11 @@ async function open(viewport: { width: number; height: number }, mobile: boolean
     `try { localStorage.setItem("binderlab-theme", "light"); } catch {}
      window.addEventListener("DOMContentLoaded", () => { const s = document.createElement("style"); s.textContent = "nextjs-portal{display:none!important}"; document.head.appendChild(s); });`,
   );
+  // Dagens brief: ett tomt svar, så att rutan aldrig öppnas över sidan mitt i testet (som
+  // openPage i support/browser.ts).
+  await context.route("**/dagens-brief", (route) =>
+    route.fulfill({ json: { day: null, cards: [] } }),
+  );
   contexts.push(context);
   const page = await context.newPage();
   page.setDefaultTimeout(Number(process.env.E2E_TIMEOUT_MS ?? 60_000));
@@ -151,7 +156,7 @@ describe("Utbetalningar (telefon)", () => {
   it("CSV med okända kolumner → kolumnsteget → Betala så här → Allt betalt", async () => {
     const page = await open({ width: 390, height: 844 }, true);
     await page.goto("/pengar/utbetalningar");
-    await page.locator('[data-testid="all-paid"]').waitFor();
+    await page.locator('[data-testid="all-paid"] >> visible=true').first().waitFor();
     await shot(page, "utbetalningar-tom-390");
 
     // En rapport med en layout appen inte känner igen.
@@ -205,7 +210,7 @@ describe("Utbetalningar (telefon)", () => {
       "betalt",
     );
     await page.reload();
-    await page.locator('[data-testid="all-paid"]').waitFor();
+    await page.locator('[data-testid="all-paid"] >> visible=true').first().waitFor();
     await shot(page, "utbetalningar-allt-betalt-390");
 
     // Butikens betalning är en vanlig butiksbetalning kopplad till raden.
@@ -233,7 +238,7 @@ describe("Utbetalningar (dator) och portalen", () => {
   it("1 440 × 900: sidan och en utbetalning", async () => {
     const page = await open({ width: 1440, height: 900 }, false);
     await page.goto("/pengar/utbetalningar");
-    await page.locator('[data-testid="to-pay"]').waitFor();
+    await page.locator('[data-testid="to-pay"] >> visible=true').first().waitFor();
     await shot(page, "utbetalningar-1440");
     await page.locator("[data-payout]").first().click();
     await page.locator('[data-testid="payout-sum"]').waitFor();

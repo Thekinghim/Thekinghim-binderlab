@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useId, useState, useTransition } from "react";
+import { useEffect, useId, useRef, useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/field";
@@ -91,6 +91,12 @@ export function ReportBuilder({
   // Dela (dela-läget) och de andra knapparna väntar tills datumet visas.
   useRangePending(dirty || navigating);
 
+  // Senast begärda adress, tills sidan har laddats om med den.
+  const requested = useRef<URLSearchParams | null>(null);
+  useEffect(() => {
+    requested.current = null;
+  }, [params]);
+
   function go(next: {
     typ?: ReportType;
     manad?: string;
@@ -99,12 +105,15 @@ export function ReportBuilder({
     till?: string | null;
     agare?: string | null;
   }) {
-    const q = new URLSearchParams(params.toString());
+    // Två val tätt efter varandra (månad, sedan butik): det andra bygger på det första
+    // även när sidan inte hunnit laddas om, annars faller det första valet bort.
+    const base = requested.current;
+    const q = new URLSearchParams((base ?? params).toString());
     q.delete("mottagare");
     q.delete("period");
-    q.set("typ", next.typ ?? type);
-    q.set("manad", next.manad ?? month);
-    const typeNext = next.typ ?? type;
+    const typeNext = next.typ ?? (base?.get("typ") as ReportType | null) ?? type;
+    q.set("typ", typeNext);
+    q.set("manad", next.manad ?? base?.get("manad") ?? month);
     const fran = next.fran === undefined ? q.get("fran") : next.fran;
     const till = next.till === undefined ? q.get("till") : next.till;
     if (fran && till && allowsRange(typeNext)) {
@@ -115,12 +124,13 @@ export function ReportBuilder({
       q.delete("fran");
       q.delete("till");
     }
-    const store = next.butiken === undefined ? storeId : next.butiken;
-    if ((next.typ ?? type) === "butik" && store) q.set("butiken", store);
+    const store = next.butiken === undefined ? (base?.get("butiken") ?? storeId) : next.butiken;
+    if (typeNext === "butik" && store) q.set("butiken", store);
     else q.delete("butiken");
-    const owner = next.agare === undefined ? ownerId : next.agare;
-    if ((next.typ ?? type) === "samlad" && owner) q.set("agare", owner);
+    const owner = next.agare === undefined ? (base?.get("agare") ?? ownerId) : next.agare;
+    if (typeNext === "samlad" && owner) q.set("agare", owner);
     else q.delete("agare");
+    requested.current = q;
     startNavigation(() => router.replace(`/rapporter?${q.toString()}`, { scroll: false }));
   }
 
@@ -340,7 +350,8 @@ export function ReportBuilder({
               variant="primary"
               onClick={create}
               loading={pending}
-              disabled={!canCreate || dirty}
+              // Medan sidan byter månad eller butik gäller knappen fortfarande det förra valet.
+              disabled={!canCreate || dirty || navigating}
               iconLeft="plus"
             >
               {currentId ? "Skapa ny version" : "Skapa utkast"}

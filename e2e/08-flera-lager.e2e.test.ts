@@ -212,7 +212,12 @@ describe("Flera lager på datorn (ägaren)", () => {
     await screenshot(page, "08-flyttat-desktop");
 
     // Ångra i toasten: tillbaka, summan oförändrad. Sedan flytta igen.
-    await page.getByRole("button", { name: "Ångra" }).first().click();
+    // Toasten från räkningen nyss kan ligga kvar och har ett eget Ångra: flyttens ska tryckas.
+    await page
+      .getByRole("status")
+      .filter({ hasText: "Klart! 5 pack till Kontoret" })
+      .getByRole("button", { name: "Ångra" })
+      .click();
     await until(async () => (await level(kontoret, target.titleId)) === 10, "Ångrat");
     expect(await level(target.hemma, target.titleId)).toBe(50);
     expect(await ownTotal()).toBe(60);

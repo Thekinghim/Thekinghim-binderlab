@@ -141,8 +141,9 @@ describe("påfyllare i butiken", () => {
     expect(saved!.n).toBeGreaterThan(0);
     await p.getByRole("button", { name: "Ångra (fel antal)" }).click();
     await p.getByText("Ångrat").waitFor();
-    // Klar: tillbaka till listan med förslaget igen (inte samma inskick en gång till).
-    await p.getByRole("button", { name: "Klar", exact: true }).click();
+    // Efter Ångra heter knappen "Skriv rätt antal": tillbaka till listan med förslaget igen
+    // (inte samma inskick en gång till).
+    await p.getByRole("button", { name: "Skriv rätt antal", exact: true }).click();
     await p.getByRole("button", { name: /^Klart – jag har fyllt på 7 pack$/ }).waitFor();
     const [left] = await sql<
       { n: number }[]

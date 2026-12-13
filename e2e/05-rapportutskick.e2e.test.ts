@@ -51,6 +51,7 @@ const STORE = "Gallerian Väst (exempel)";
 /** Det som bara visas med "Visa detaljer i rapporten". */
 const DETAILS_ONLY = ["Snittköp", "Flest köp", "Titlar", "Service", "Påfyllningsbesök"];
 const MONTH = "oktober 2026";
+const MONTH_ISO = "2026-10";
 /** Butiken med den äldre rapporten (en annan än den som får utskicket). */
 const OLD_STORE = "Spelbutiken Centrum (exempel)";
 /** Våra företagsuppgifter (Inställningar → Företaget), som står i rapporten. */
@@ -153,8 +154,17 @@ async function chooseStoreReport(store = STORE): Promise<Locator> {
     "ett fält för butiken",
   );
   await builder.getByLabel("Butik").selectOption({ label: store });
-  // Sidan har räknat om för butiken (rubriken över formuläret).
+  // Sidan har räknat om för månaden och butiken (adressen, rubriken över formuläret).
+  // Formuläret byggs om när sidan laddats: det som skrivs dessförinnan försvinner.
+  await until(async () => {
+    const q = new URL(page.url()).searchParams;
+    return q.get("manad") === MONTH_ISO && q.has("butiken");
+  }, `adressen för ${MONTH} och butiken`);
   await page.getByText(`Butiksrapport, ${store}.`).first().waitFor();
+  await until(
+    async () => (await page.locator('[aria-busy="true"]').count()) === 0,
+    "en färdigladdad sida",
+  );
   return builder;
 }
 

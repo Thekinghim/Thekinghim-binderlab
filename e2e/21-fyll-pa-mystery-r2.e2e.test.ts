@@ -121,6 +121,38 @@ async function visit(page: Page, path: string): Promise<void> {
   await page.goto(path);
 }
 
+/**
+ * Håller tillbaka sidans POST till Fyll på (appens eget försök mot Awish, 3 s efter att sidan
+ * öppnats) tills `release` anropas: annars kan raden hinna försvinna innan den är kontrollerad.
+ */
+async function holdFillPosts(page: Page): Promise<{ release(): void; stop(): Promise<void> }> {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  // Playwrights route finns på sidan men inte i den smala typen i ./support/browser.
+  const routable = page as unknown as {
+    route(
+      url: string,
+      handler: (route: {
+        request(): { method(): string };
+        continue(): Promise<void>;
+      }) => Promise<void>,
+    ): Promise<void>;
+    unroute(url: string): Promise<void>;
+  };
+  await routable.route("**/fyll-pa**", async (route) => {
+    if (route.request().method() === "POST") await gate;
+    // En förfrågan som avbröts av omladdningen finns inte kvar att släppa.
+    await route.continue().catch(() => {});
+  });
+  return {
+    release,
+    stop: async () => {
+      release();
+      await routable.unroute("**/fyll-pa**");
+    },
+  };
+}
+
 async function plain(locator: Locator): Promise<string> {
   return (await locator.innerText()).replace(/\s+/g, " ").trim();
 }
@@ -229,7 +261,8 @@ const card = (page: Page) =>
 /** Öppnar automaten i Fyll på. */
 async function openMachine(page: Page): Promise<void> {
   await visit(page, `/fyll-pa/${machineId}`);
-  await page.getByRole("heading", { name: machinePlace }).waitFor();
+  // Enkel vy har platsen som rubrik; i V2 är automatens namn rubriken och platsen står under.
+  await page.getByText(machinePlace).first().waitFor();
 }
 
 beforeAll(async () => {
@@ -510,15 +543,19 @@ describe("Awish fick inte antalen", () => {
     await sql`insert into public.automation_log (organization_id, kind, machine_id, units)
               values (${orgId}::uuid, 'awish_push_failed', ${machineId}::uuid, 0)`;
     const page = await ownerPage();
+    const hold = await holdFillPosts(page);
     await visit(page, "/fyll-pa");
-    const line = page.getByText(`Awish fick inte antalen för ${machineCode}.`);
-    await line.waitFor();
+    const line = page.getByText(`${machineCode} fick inte de nya antalen.`);
+    await line.waitFor().catch(async (error: unknown) => {
+      await hold.stop();
+      throw error;
+    });
     await page.getByRole("button", { name: /^(Försök igen|Skickar…)$/ }).waitFor();
     // Rutan står före automaterna, inte under kortet (som oftast ligger sist i listan).
     expect(
       await page.evaluate(() => {
         const box = Array.from(document.querySelectorAll('[role="status"]')).find((el) =>
-          (el.textContent ?? "").includes("Awish fick inte antalen"),
+          (el.textContent ?? "").includes("fick inte de nya antalen"),
         );
         const first = document.querySelector("ul[aria-label] > li");
         return (
@@ -532,6 +569,7 @@ describe("Awish fick inte antalen", () => {
     await shot(page, "r2-t1-awish-fick-inte-antalen");
     // Utan Awish-koppling finns inget att skicka: appens eget försök (eller ett tryck)
     // avslutar väntan och raden försvinner.
+    await hold.stop();
     const retry = page.getByRole("button", { name: "Försök igen", exact: true });
     if (await retry.isVisible()) await retry.click({ force: true }).catch(() => {});
     await line.waitFor({ state: "hidden" });
@@ -580,10 +618,10 @@ describe("Awish fick inte antalen", () => {
       const codes = [machineCode, other.code].sort((a, b) =>
         a.localeCompare(b, "sv", { numeric: true }),
       );
-      const line = page.getByText(`Awish fick inte antalen för ${codes[0]} och ${codes[1]}.`);
+      const line = page.getByText(`${codes[0]} och ${codes[1]} fick inte de nya antalen.`);
       await line.waitFor();
       // En ruta för alla, inte en per automat.
-      expect(await page.getByText(/^Awish fick inte antalen för/).count()).toBe(1);
+      expect(await page.getByText(/ fick inte de nya antalen\.$/).count()).toBe(1);
       expect(await page.getByRole("button", { name: /^(Försök igen|Skickar…)$/ }).count()).toBe(1);
       await expectNoSideScroll(page);
       await expectTapTargets(page, "[role=status]");
@@ -659,7 +697,7 @@ describe("Awish fick inte antalen", () => {
         await page.getByRole("button", { name: /^Klar/ }).click();
         await page.getByRole("button", { name: "Ja, jag har fyllt på", exact: true }).click();
         await page.getByText(/Klart! \d+\spack påfyllda/).waitFor();
-        const line = page.getByText(`Awish fick inte antalen för ${machineCode}.`);
+        const line = page.getByText(`${machineCode} fick inte de nya antalen.`);
         await line.waitFor();
         const after = await level(machineLocation, plainId);
         expect(after).toBeGreaterThan(before);

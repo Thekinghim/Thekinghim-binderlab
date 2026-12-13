@@ -292,15 +292,12 @@ describe("Inventering (iPhone SE)", () => {
     await page.getByText(new RegExp(`Appen tror: ${numberPattern(firstLevel)}`)).waitFor();
     await expectPhonePage(page);
     await screenshot(page, "15-inventering-2-en-i-taget");
-    // Skriver ett antal (stämmer med appen) och går vidare; nästa hoppas över.
-    // "Stämmer" fyller i det appen tror.
-    const field = page.getByLabel(`Antal ${firstName}`);
+    // "Stämmer" fyller i det appen tror och går till nästa produkt; den hoppas över.
+    // Antalet som fylldes i kontrolleras i listan längre ner (efter att appen stängts).
     await page.getByRole("button", { name: "Stämmer", exact: true }).click();
-    expect(await field.inputValue()).toBe(String(Math.max(0, firstLevel)));
     await page.getByText(`1 av ${target.titles} räknade`).waitFor();
-    await screenshot(page, "15-inventering-3-en-i-taget-ifylld");
-    await page.getByRole("button", { name: "Nästa" }).click();
     await page.getByText(`Produkt 2 av ${target.titles}`).waitFor();
+    await screenshot(page, "15-inventering-3-en-i-taget-ifylld");
     await page.getByRole("button", { name: "Hoppa över" }).click();
     await page.getByText(`Produkt 3 av ${target.titles}`).waitFor();
 

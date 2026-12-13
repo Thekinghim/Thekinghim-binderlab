@@ -662,9 +662,24 @@ describe("Veckosammanfattningen på iPhone SE", () => {
     await card
       .getByText("En notis varje måndag morgon: sålt, vinst och bästa produkten.")
       .waitFor();
-    const box = await knob.boundingBox();
-    expect(Math.round(box!.height)).toBeGreaterThanOrEqual(44);
-    expect(Math.round(box!.width)).toBeGreaterThanOrEqual(44);
+    // Tryckytan: V2-knappen är 36 × 20 px att se på, med en osynlig träffyta (::before) runt
+    // sig. Samma mått som 11-mobil-layout räknar: elementet eller dess träffyta, minst 44 px.
+    const hit = await knob.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      let { width, height } = r;
+      for (const which of ["::before", "::after"]) {
+        const s = getComputedStyle(el, which);
+        if (s.content === "none" || s.content === "normal" || s.position !== "absolute") continue;
+        const px = (v: string) => (v.endsWith("px") ? parseFloat(v) : NaN);
+        const w = r.width - px(s.left) - px(s.right);
+        const h = r.height - px(s.top) - px(s.bottom);
+        if (Number.isFinite(w)) width = Math.max(width, w);
+        if (Number.isFinite(h)) height = Math.max(height, h);
+      }
+      return { width, height };
+    });
+    expect(Math.round(hit.height)).toBeGreaterThanOrEqual(44);
+    expect(Math.round(hit.width)).toBeGreaterThanOrEqual(44);
     // Safari på iPhone utan appen på hemskärmen kan inte få notiser: det sägs, inget sparas.
     await knob.click();
     await card.getByRole("alert").waitFor();

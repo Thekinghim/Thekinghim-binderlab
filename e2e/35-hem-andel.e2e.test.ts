@@ -51,8 +51,12 @@ async function deviceFor(email: string, kind: "dator" | "telefon"): Promise<Page
 
 /** Marginalen i hjältekortets nyckeltal, perioden under den och knappens läge. */
 async function readHem(page: Page): Promise<{ margin: string; period: string; after: boolean }> {
-  const tile = page.locator('.hh-kpis a[data-kpi="margin"]');
-  await tile.waitFor();
+  // Den synliga: medan sidan strömmas in finns kortet en kort stund två gånger (ett dolt).
+  const tile = page.locator('.hh-kpis a[data-kpi="margin"] >> visible=true');
+  await tile.first().waitFor();
+  await expect
+    .poll(() => page.locator('.hh-kpis a[data-kpi="margin"]').count(), { timeout: 15_000 })
+    .toBe(1);
   const segment = page.locator('.hh-kpis [data-testid="store-share-segment"]');
   await segment.waitFor();
   const after =
