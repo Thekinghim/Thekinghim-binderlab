@@ -142,7 +142,7 @@ async function openStoreReportSettings(): Promise<void> {
  */
 async function chooseStoreReport(store = STORE): Promise<Locator> {
   const builder = page.locator('section[aria-labelledby="ny-rapport"]');
-  await builder.getByRole("radio", { name: "Butik" }).check();
+  await builder.getByRole("radio", { name: "Butik", exact: true }).check();
   await until(
     async () => (await builder.getByLabel("Månad").count()) === 1,
     "ett formulär för butiksrapporten",

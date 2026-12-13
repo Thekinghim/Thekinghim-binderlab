@@ -548,7 +548,8 @@
       justify-content: center;
       width: 44px;
       height: 44px;
-      margin: -8px -16px -8px -18px;
+      /* Vänstermarginalen är sidhuvudets kant (16 px): längre ut hamnar tryckytan utanför skärmen. */
+      margin: -8px -16px -8px -16px;
       border-radius: 999px;
       color: var(--v2-ink);
       touch-action: manipulation;

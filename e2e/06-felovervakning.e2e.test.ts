@@ -200,7 +200,7 @@ describe("felövervakning", () => {
     await login(page, e2e().users.owner);
     await page.goto("/datakallor#ladda-upp");
     await page.getByLabel("Datakälla").selectOption({ label: e2e().failingSource.name });
-    await page.locator('input[type="file"]').setInputFiles(e2e().failingCsv.file);
+    await page.locator('#ladda-upp input[type="file"]').setInputFiles(e2e().failingCsv.file);
     const confirm = page.getByRole("button", {
       name: `Importera ${e2e().failingCsv.rows} order`,
       exact: true,

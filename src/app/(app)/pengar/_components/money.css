@@ -945,6 +945,12 @@
     }
     .g4-yt thead button {
       position: relative;
+      /* Korta månadsnamn ("okt") gav en tryckyta smalare än 44 px: knappen fyller kolumnen
+         och är minst 32 px bred (+ 6 px åt varje håll i ::before). */
+      display: block;
+      width: 100%;
+      min-width: 32px;
+      text-align: right;
     }
     .g4-yt thead button::before {
       content: "";

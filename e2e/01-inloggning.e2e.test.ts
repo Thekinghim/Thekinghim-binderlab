@@ -50,11 +50,8 @@ describe("inloggning", () => {
     // Ägaren når Datakällor: under Mer i huvudmenyn (sex flikar), som underflik.
     const nav = page.getByRole("navigation", { name: "Huvudmeny" });
     await nav.getByRole("link", { name: "Mer", exact: true }).click();
-    // Mer (V2): raden heter "Datakällor" följt av sin förklaring.
-    await page
-      .getByRole("link", { name: /^Datakällor/ })
-      .first()
-      .waitFor();
+    // Mer (V2): Datakällor nås via raden Awish under Kopplingar (ingen egen rad till).
+    await page.locator('main a[href="/datakallor"]').first().waitFor();
 
     const menu = page.getByRole("button", { name: /kontomeny/ });
     expect(await menu.innerText()).toContain("Ägare");
