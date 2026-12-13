@@ -572,7 +572,8 @@ describe("Enkel vy på engelska (iPhone SE)", () => {
     ).toBe("page");
     const items = page.getByRole("list", { name: "Buy list" }).getByRole("listitem");
     if ((await items.count()) > 0) {
-      expect(await items.first().innerText()).toMatch(/(Buy|Pack) (\d+\spacks?|more)/);
+      // Ett mystery-pack köps inte utan packas i omgångar: "Pack 1 batch".
+      expect(await items.first().innerText()).toMatch(/(Buy|Pack) (\d+\s(packs?|batch(es)?)|more)/);
     }
     await expectSimplePage(page);
     await screenshot(page, "13-delagare-buy-list-iphonese");

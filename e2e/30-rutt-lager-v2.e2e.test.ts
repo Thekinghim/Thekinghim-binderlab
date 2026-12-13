@@ -55,7 +55,7 @@ describe.each([
     const page = await pageFor(e2e().users.owner, options);
     await page.goto("/rutt");
     await page.getByRole("heading", { level: 1, name: /Rutt/ }).waitFor();
-    await page.locator(".v2-rutt").waitFor();
+    await page.locator(".v2-rutt >> visible=true").first().waitFor();
     // Packlistan när dagen har stopp; utan stopp EN rad som säger varför (inga tomma kort).
     await page.locator(".v2-rutt .o-pack, .v2-rutt .o-empty").first().waitFor();
     await page.waitForLoadState("networkidle");
@@ -76,7 +76,8 @@ describe.each([
   it("påfyllaren: Rutt utan kronor", async () => {
     const page = await pageFor(e2e().users.refiller, options);
     await page.goto("/rutt");
-    await page.locator(".v2-rutt").waitFor();
+    // Medan sidan strömmas in finns den en kort stund två gånger (en dold).
+    await page.locator(".v2-rutt >> visible=true").first().waitFor();
     await page.waitForLoadState("networkidle");
     const body = await page.locator("[data-v2-page]").innerText();
     expect(body).not.toMatch(/\d\s?kr\b/);

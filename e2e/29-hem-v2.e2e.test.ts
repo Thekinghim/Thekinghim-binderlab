@@ -136,6 +136,19 @@ describe("Hem V2 på datorn, periodbyte", () => {
     await expect.poll(() => profit.getAttribute("aria-label")).toMatch(/i går/);
     await page.waitForLoadState("networkidle");
     const seg = page.locator(".v2-seg-period:visible").first();
+    // Uppvärmning utan tidtagning: dev-servern kompilerar vid det första bytet (på en
+    // långsam CI-maskin tar det längre än gränserna nedan, som gäller själva periodbytet).
+    for (const [button, key, label] of [
+      ["7 d", "7d", /7 dagar/],
+      ["I går", "igar", /i går/],
+    ] as const) {
+      await seg.getByRole("button", { name: new RegExp(`^${button}`) }).click();
+      await page.waitForURL((url) => url.searchParams.get("period") === key, { timeout: 30_000 });
+      await expect
+        .poll(() => profit.getAttribute("aria-label"), { timeout: 30_000 })
+        .toMatch(label);
+      await page.locator("main:not([aria-busy])").waitFor({ timeout: 30_000 });
+    }
     for (const [button, key, label] of [
       ["I dag", "idag", /i dag/],
       ["I går", "igar", /i går/],

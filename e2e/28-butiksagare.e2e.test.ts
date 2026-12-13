@@ -189,7 +189,12 @@ describe("Butiksägare (dator)", () => {
     const page = await signedIn("desktop");
     for (const name of ["Butik Alfa", "Butik Beta"]) {
       await page.goto(`/butiker/${storeIds.get(name)!}?vy=kontakt`);
-      const select = page.getByLabel("Ägare", { exact: true });
+      // Den synliga: medan sidan strömmas in finns fältet en kort stund två gånger.
+      const select = page.getByLabel("Ägare", { exact: true }).locator("visible=true");
+      await select.first().waitFor();
+      await expect
+        .poll(() => page.getByLabel("Ägare", { exact: true }).count(), { timeout: 15_000 })
+        .toBe(1);
       // Bara bolagsnamnet (org.nr står redan på kortet).
       await select.selectOption({ label: OWNER_NAME });
       await page.getByRole("button", { name: "Spara ägare", exact: true }).click();
