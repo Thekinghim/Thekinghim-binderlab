@@ -12,6 +12,7 @@ import {
   launchBrowser,
   openPage,
   screenshot,
+  until,
   type Browser,
   type BrowserContext,
   type Page,
@@ -68,7 +69,11 @@ describe("påfyllning som påfyllare (375 px)", () => {
     }
     for (const path of ["/lonsamhet", "/ekonomi", "/inkopspriser", "/rapporter"]) {
       await page.goto(path);
-      await page.waitForURL((url) => !url.pathname.startsWith(path));
+      // Adressen läses direkt: waitForURL väntar på en sidladdning som ibland redan har skett.
+      await until(
+        async () => !new URL(page.url()).pathname.startsWith(path),
+        `${path} skickar påfyllaren vidare`,
+      );
     }
   });
 });
