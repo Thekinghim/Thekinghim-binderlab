@@ -650,6 +650,12 @@ function Detail({
                   ) : null}
                 </>
               ) : null}
+              {/* Automatens egen sida: Redigera (namn, utseende, kortsystem), flytta, avveckla. */}
+              <div className="mt-2">
+                <ButtonLink size="sm" href={`/automater/${m.code.toLowerCase()}`}>
+                  Öppna automatens sida
+                </ButtonLink>
+              </div>
             </div>
           </section>
 
