@@ -13,6 +13,7 @@ import { nextCookieJar } from "@/server/auth/next-cookies";
 import { MAIL_OFF_TEXT, mailCanSend } from "@/server/mail/can-send";
 import { getMailer, MailError, mailerStatus } from "@/server/mail/report-mailer";
 import { getPdfRenderer, pdfStatus } from "@/server/pdf/render";
+import { reportMailLimiter } from "@/server/rate-limit-db";
 import { resolveAppBaseUrl } from "@/server/request-info";
 import { AuthorizationError, getActiveOrganization, requireUser } from "@/server/session";
 
@@ -97,6 +98,7 @@ export async function sendDeps(organizationName: string): Promise<SendDeps> {
     render: renderReportPdf,
     renderEmails: renderReportEmails,
     reportUrl: (id) => `${base}/rapport/${id}`,
+    limiter: reportMailLimiter,
   };
 }
 

@@ -18,6 +18,7 @@ import { CRON_JOBS, withCronMonitor } from "@/server/monitoring/cron-monitor";
 import { recordSettlementRuns } from "@/server/monitoring/failures";
 import { syncWatchAlertsForAll } from "@/server/monitoring/watch";
 import { resolveAppBaseUrl } from "@/server/request-info";
+import { purgeRateLimits } from "@/server/rate-limit-db";
 import { runScheduledSelfChecks } from "@/server/self-check/job";
 import { remindUnpaidForAll } from "@/server/payouts/reminders";
 import { runPayoutJob } from "@/server/payouts/service";
@@ -99,6 +100,12 @@ export async function GET(request: Request): Promise<Response> {
   }
   // Vakten: larmar när kontrollen eller hämtningen från Awish har stannat, eller ingen nås.
   const watch = await syncWatchAlertsForAll(db);
+  // Gränsräknarnas utgångna fönster (private.rate_limit_buckets) gallras.
+  try {
+    await purgeRateLimits(db);
+  } catch (error) {
+    console.error("[cron/larm] gränsräknare", error instanceof Error ? error.message : error);
+  }
   return json(
     { ...result, settlements, payouts, selfChecks, watch },
     allFailed(result) ? 500 : 200,

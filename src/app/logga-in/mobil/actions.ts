@@ -2,7 +2,7 @@
 
 /**
  * Inloggning med mobilnummer och PIN-kod (påfyllare i butiken). Logiken finns i
- * src/server/auth/phone-login.ts; här bara gränserna (per serverinstans) och vart man
+ * src/server/auth/phone-login.ts; här bara gränserna (i databasen) och vart man
  * skickas efteråt.
  */
 
@@ -13,7 +13,7 @@ import { getServiceDb } from "@/db/client";
 import { getAuthProvider } from "@/server/auth";
 import { signInWithPhonePin } from "@/server/auth/phone-login";
 import { STAFF_QR_COOKIE } from "@/server/auth/phone-qr-cookie";
-import { createRateLimiter } from "@/server/rate-limit";
+import { createSharedRateLimiter } from "@/server/rate-limit-db";
 import { clientIp } from "@/server/request-info";
 
 export interface PhoneLoginState {
@@ -21,18 +21,17 @@ export interface PhoneLoginState {
   phone?: string;
 }
 
-const g = globalThis as typeof globalThis & {
-  __binderlabPhoneIpLimiter?: ReturnType<typeof createRateLimiter>;
-  __binderlabPhoneNumberLimiter?: ReturnType<typeof createRateLimiter>;
-};
-const ipLimiter = (g.__binderlabPhoneIpLimiter ??= createRateLimiter({
+// Räknas i databasen (gemensamt för alla serverinstanser).
+const ipLimiter = createSharedRateLimiter({
+  name: "phone-ip",
   limit: 10,
   windowMs: 15 * 60 * 1000,
-}));
-const phoneLimiter = (g.__binderlabPhoneNumberLimiter ??= createRateLimiter({
+});
+const phoneLimiter = createSharedRateLimiter({
+  name: "phone",
   limit: 5,
   windowMs: 15 * 60 * 1000,
-}));
+});
 
 export async function signInWithPhone(
   _prev: PhoneLoginState,

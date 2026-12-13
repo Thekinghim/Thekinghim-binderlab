@@ -23,7 +23,7 @@ import {
 import { DEMO_MESSAGES, isDemoFor } from "../demo/guard";
 import { dbErrorMessage, pgErrorOf, safeErrorForLog } from "../errors";
 import { describeInvitation, type InvitationLookup } from "../invitations";
-import type { RateLimiter } from "../rate-limit";
+import { createRateLimiter, waitText, type RateLimiter } from "../rate-limit";
 import { validateNewPassword } from "./password";
 import type { AuthProvider, CookieJar, CookieOptions } from "./types";
 
@@ -113,14 +113,14 @@ export async function loginFlow(ctx: LoginContext, raw: unknown): Promise<Action
   }
   const { email, password } = parsed.data;
   if (!z.email().safeParse(email).success) {
-    const gate = ctx.limiter.consume([{ key: `login:ip:${ctx.ip}` }]);
+    const gate = await ctx.limiter.consume([{ key: `login:ip:${ctx.ip}` }]);
     return gate.allowed
       ? { ok: false, error: MESSAGES.loginInvalid }
       : { ok: false, error: tooManyAttemptsMessage(gate.retryAfterMs) };
   }
   const pairKey = `login:ip-email:${ctx.ip}|${email}`;
   const accountKey = `login:account:${email}`;
-  const gate = ctx.limiter.consume([
+  const gate = await ctx.limiter.consume([
     { key: pairKey },
     { key: accountKey, limit: ctx.accountLimit ?? ACCOUNT_LOGIN_LIMIT },
   ]);
@@ -134,8 +134,8 @@ export async function loginFlow(ctx: LoginContext, raw: unknown): Promise<Action
       error: result.reason === "unavailable" ? MESSAGES.loginUnavailable : MESSAGES.loginInvalid,
     };
   }
-  ctx.limiter.reset(pairKey);
-  ctx.limiter.reset(accountKey);
+  await ctx.limiter.reset(pairKey);
+  await ctx.limiter.reset(accountKey);
   return { ok: true };
 }
 
@@ -166,6 +166,37 @@ export interface InviteContext {
   user: SessionUser | null;
   /** Appens adress utan avslutande snedstreck, t.ex. https://app.binderlab.se. */
   baseUrl: string;
+  /**
+   * Gränsen för inbjudningar. Appen skickar den delade räknaren i databasen
+   * (`createSharedRateLimiter`); utan den räknas det i den här instansens minne,
+   * så att inbjudningar aldrig är obegränsade.
+   */
+  limiter?: RateLimiter;
+}
+
+/** Inbjudningar per organisation och timme (varje inbjudan är ett mejl, och kanske ett konto). */
+export const INVITES_PER_ORG_HOUR = 20;
+/** Inbjudningar per organisation och dygn. */
+export const INVITES_PER_ORG_DAY = 50;
+/** Inbjudningar (och nya länkar) till samma adress per organisation och dygn. */
+export const INVITES_PER_EMAIL_DAY = 5;
+
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+
+const localInviteLimiter = createRateLimiter({ limit: INVITES_PER_ORG_HOUR, windowMs: HOUR_MS });
+
+/** Nycklarna för en inbjudan: organisationen per timme och dygn, adressen per dygn. */
+export function inviteLimitEntries(organizationId: string, email: string) {
+  return [
+    { key: `org-hour:${organizationId}`, limit: INVITES_PER_ORG_HOUR, windowMs: HOUR_MS },
+    { key: `org-day:${organizationId}`, limit: INVITES_PER_ORG_DAY, windowMs: DAY_MS },
+    { key: `email:${organizationId}:${email}`, limit: INVITES_PER_EMAIL_DAY, windowMs: DAY_MS },
+  ];
+}
+
+export function inviteLimitedMessage(retryAfterMs: number): string {
+  return `För många inbjudningar på kort tid. Försök igen om ${waitText(retryAfterMs)}.`;
 }
 
 /**
@@ -200,6 +231,13 @@ export async function createInviteFlow(
   // Ingen inbjudan (och inget konto eller mejl) från en demo. Databasen nekar också (BL090).
   if (await isDemoFor(user, organizationId)) {
     return { ok: false, error: DEMO_MESSAGES.invites };
+  }
+  // Gräns innan något konto skapas eller mejl skickas. Räknas även om mejlet sedan misslyckas.
+  const gate = await (ctx.limiter ?? localInviteLimiter).consume(
+    inviteLimitEntries(organizationId, email),
+  );
+  if (!gate.allowed) {
+    return { ok: false, error: inviteLimitedMessage(gate.retryAfterMs) };
   }
   if (password !== undefined) {
     const invalid = validateNewPassword(password);
@@ -492,7 +530,7 @@ export async function changePasswordFlow(
     return { ok: false, error: MESSAGES.passwordUnsupported };
   }
   const key = `password:user:${user.userId}`;
-  const gate = ctx.limiter.consume([{ key, limit: CHANGE_PASSWORD_LIMIT }]);
+  const gate = await ctx.limiter.consume([{ key, limit: CHANGE_PASSWORD_LIMIT }]);
   if (!gate.allowed) {
     return { ok: false, error: tooManyAttemptsMessage(gate.retryAfterMs, "password") };
   }
@@ -512,7 +550,7 @@ export async function changePasswordFlow(
   } catch {
     return { ok: false, error: MESSAGES.passwordSaveFailed };
   }
-  ctx.limiter.reset(key);
+  await ctx.limiter.reset(key);
   return { ok: true };
 }
 

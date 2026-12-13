@@ -269,8 +269,12 @@ flowchart LR
 
 - **Säkerhetshuvuden** (`src/lib/security-headers.ts`): CSP, `X-Frame-Options: DENY`, HSTS, `nosniff`,
   `Referrer-Policy`, `Permissions-Policy`. Smalare CSP för PDF-visning.
-- **Gränser per serverinstans** (`createRateLimiter` i `src/server/rate-limit.ts`, minne i processen, så varje
-  Vercel-instans räknar för sig):
+- **Gränser som alla serverinstanser delar** (`createSharedRateLimiter` i `src/server/rate-limit-db.ts`). Räknaren
+  ligger i databasen (`private.rate_limit_buckets`, ett fast fönster per nyckel) och `private.rate_limit_consume`
+  kontrollerar och räknar alla nycklar i ett steg med radlås, så att samtidiga förfrågningar i olika
+  Vercel-instanser räknas efter varandra. Bara servern når tabellen. Svarar databasen inte räknas försöket i
+  instansens minne i stället (`createRateLimiter` i `src/server/rate-limit.ts`, samma gräns) och felet loggas.
+  Larmjobbet gallrar utgångna fönster en gång per dygn.
 
   | Vad                        | Gräns                                                                                | Kod                                                                              |
   | -------------------------- | ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------- |
@@ -280,8 +284,8 @@ flowchart LR
   | Sökning (`GET /sok`)       | 240 per användare och minut                                                          | `src/app/(app)/sok/route.ts`                                                     |
   | Provlarm                   | 3 per användare och 20 per organisation på 10 minuter                                | `src/app/(app)/drift/actions.ts`                                                 |
   | Felanmälan från portalen   | 10 per användare och timme, och dessutom högst 20 per användare och dygn i databasen | `src/server/portal/actions.ts`, `portal_report_fault`                            |
-
-  Inbjudningar och rapportutskick har ingen gräns.
+  | Inbjudningar               | 20 per organisation och timme, 50 per dygn, och 5 till samma adress per dygn         | `inviteLimitEntries` i `src/server/auth/flows.ts`                                |
+  | Rapportutskick             | 100 mejl per organisation och timme, 300 per dygn, och 5 per mottagare och dygn      | `reportMailLimitEntries` i `src/server/reports/service.ts`                       |
 
 - **Okänt id ger HTTP 404.** Next.js bestämmer statuskoden när svaret börjar strömmas, och ett
   `loading.tsx` ovanför sidan gör att `notFound()` i sidan bara ger 200 med `noindex`. Detaljsidorna

@@ -12,8 +12,9 @@ Detaljer: [docs/architecture.md](../architecture.md) (säkerhetsmodellen),
 - **Lösenord** minst 12 tecken (`MIN_PASSWORD_LENGTH`, `src/server/auth/password.ts`).
 - **Dev-inloggningen** (lokalt) har en hård spärr: den vägrar om `APP_ENV` inte är
   `development` eller om databasen inte är lokal (`src/server/auth/dev-guard.ts`, testad).
-- **Begränsning av försök** för inloggning, sökning, assistent, provlarm och felanmälan räknas
-  i minnet per serverinstans (`src/server/rate-limit.ts`), alltså ungefärligt på Vercel.
+- **Begränsning av försök** för inloggning, sökning, assistent, provlarm, felanmälan, inbjudningar
+  och rapportutskick räknas i databasen (`src/server/rate-limit-db.ts`) och gäller alla
+  serverinstanser. Svarar databasen inte räknas försöken i instansens minne.
   "Exportera all data" räknas i databasen (3 per timme och organisation, gäller alla instanser).
 
 ## Roller och behörighet
@@ -86,7 +87,5 @@ Dumpen innehåller inte filerna i Storage (känd brist, README).
 
 - CSP tillåter `'unsafe-inline'` för skript (nonce kräver dynamisk rendering)
   (`src/lib/security-headers.ts`).
-- Gränser för försök per serverinstans, inte gemensamma (se ovan); ingen gräns för hur ofta
-  inbjudningar och rapporter skickas.
 - Inga personuppgiftsbiträdesavtal tecknade; inget gallringsjobb ([data.md](data.md)).
 - Inga externa tjänster provade från byggmiljön (inget nät); se README "Kända brister".

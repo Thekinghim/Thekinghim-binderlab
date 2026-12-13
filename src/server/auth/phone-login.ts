@@ -64,7 +64,7 @@ export async function signInWithPhonePin(
 ): Promise<PhoneLoginResult> {
   const viaQr = input.token !== undefined && input.token !== null && input.token !== "";
   const failure = viaQr ? QR_LOGIN_ERROR : PHONE_LOGIN_ERROR;
-  const ipDecision = deps.ipLimiter.consume([{ key: `ip:${input.ip}` }]);
+  const ipDecision = await deps.ipLimiter.consume([{ key: `ip:${input.ip}` }]);
   if (!ipDecision.allowed) return { ok: false, error: PHONE_LOGIN_LIMITED };
 
   const phone = viaQr ? null : normalizeSwedishMobile(input.phone);
@@ -76,7 +76,7 @@ export async function signInWithPhonePin(
     return { ok: false, error: failure };
   }
   const accountKey = phone ? `phone:${phone}` : `qr:${tokenHash}`;
-  const accountDecision = deps.phoneLimiter.consume([{ key: accountKey }]);
+  const accountDecision = await deps.phoneLimiter.consume([{ key: accountKey }]);
   if (!accountDecision.allowed) return { ok: false, error: PHONE_LOGIN_LIMITED };
 
   const charged = Array.from(
@@ -104,7 +104,7 @@ export async function signInWithPhonePin(
     set failed_attempts = 0, locked_until = null, last_failed_at = null, last_used_at = now(),
         updated_at = now()
     where user_id = ${charged.user_id}::uuid`);
-  deps.phoneLimiter.reset(accountKey);
+  await deps.phoneLimiter.reset(accountKey);
 
   const session = deps.provider.signInAsUser
     ? await deps.provider.signInAsUser(charged.user_id)

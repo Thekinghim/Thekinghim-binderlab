@@ -27,29 +27,25 @@ import {
   type ActionResult,
 } from "../auth/flows";
 import { nextCookieJar } from "../auth/next-cookies";
-import { createRateLimiter } from "../rate-limit";
+import { createSharedRateLimiter, inviteLimiter } from "../rate-limit-db";
 import { clientIp, resolveAppBaseUrl } from "../request-info";
 import { withUserDbFor } from "../access";
 import { getSessionUser } from "../session";
 
-// Per 15 minuter (per serverinstans): 5 försök per IP och e-post, 20 per konto
-// (ACCOUNT_LOGIN_LIMIT) och 5 per IP för ogiltiga adresser. Se loginFlow.
-const globalForLimiter = globalThis as typeof globalThis & {
-  __binderlabLoginLimiter?: ReturnType<typeof createRateLimiter>;
-};
-const loginLimiter = (globalForLimiter.__binderlabLoginLimiter ??= createRateLimiter({
+// Per 15 minuter (räknat i databasen, gemensamt för alla serverinstanser): 5 försök per IP
+// och e-post, 20 per konto (ACCOUNT_LOGIN_LIMIT) och 5 per IP för ogiltiga adresser. Se loginFlow.
+const loginLimiter = createSharedRateLimiter({
+  name: "login",
   limit: 5,
   windowMs: 15 * 60 * 1000,
-}));
+});
 
 // Byte av eget lösenord: 5 försök per användare per 15 minuter (CHANGE_PASSWORD_LIMIT).
-const globalForPasswordLimiter = globalThis as typeof globalThis & {
-  __binderlabPasswordLimiter?: ReturnType<typeof createRateLimiter>;
-};
-const passwordLimiter = (globalForPasswordLimiter.__binderlabPasswordLimiter ??= createRateLimiter({
+const passwordLimiter = createSharedRateLimiter({
+  name: "password",
   limit: 5,
   windowMs: 15 * 60 * 1000,
-}));
+});
 
 function secureCookies(): boolean {
   return getServerEnv().APP_ENV !== "development";
@@ -115,7 +111,7 @@ export async function createInvite(input: {
   } catch {
     return { ok: false, error: "Appens adress (APP_URL) är inte inställd." };
   }
-  return createInviteFlow({ provider, user, baseUrl }, input);
+  return createInviteFlow({ provider, user, baseUrl, limiter: inviteLimiter }, input);
 }
 
 export async function acceptInvite(
@@ -179,7 +175,9 @@ export async function sendOwnPasswordLink(): Promise<ActionResult> {
   if (!user) return { ok: false, error: "Du är inte inloggad." };
   const provider = await getAuthProvider();
   if (!provider.sendPasswordReset) return { ok: false, error: "Finns inte här." };
-  const gate = passwordLimiter.consume([{ key: `password-link:user:${user.userId}`, limit: 3 }]);
+  const gate = await passwordLimiter.consume([
+    { key: `password-link:user:${user.userId}`, limit: 3 },
+  ]);
   if (!gate.allowed) {
     const minutes = Math.max(1, Math.ceil(gate.retryAfterMs / 60_000));
     return { ok: false, error: `Vänta ${minutes} ${minutes === 1 ? "minut" : "minuter"}.` };

@@ -685,3 +685,21 @@ Inga egna loggposter skrevs för de här dagarna; sammanfattat ur commit-histori
 - Varje automat har ett kortsystem (Redigera → Kortsystem) och varje utbetalning kommer från ett. **Ekonomi →
   Kortsystem** visar sålt och inkommet per system och månad, och utbetalningar från Loomis Pay skrivs in där för
   hand. Nayax-avstämningen räknar inte med Loomis-automaternas köp. Se `docs/kortsystem.md` (också vad som är kvar).
+
+## 13 dec. – gränser som gäller alla serverinstanser, och gräns för inbjudningar och rapportutskick
+
+- **Varför:** gränserna för inloggning, assistent, sökning, provlarm, felanmälan och signering räknades i varje
+  serverinstans minne. På Vercel kör flera instanser, så gränsen var ungefärlig. Inbjudningar och rapportutskick
+  hade ingen gräns alls.
+- **Räknaren** (`20270109000100_gransraknare.sql`, bara tillägg): `private.rate_limit_buckets` (ett fast fönster per
+  nyckel) och `private.rate_limit_consume`, som kontrollerar och räknar alla nycklar i ett steg med radlås. Bara
+  servern når dem. `createSharedRateLimiter` (`src/server/rate-limit-db.ts`) har samma semantik som
+  minnesräknaren och faller tillbaka på den när databasen inte svarar. Larmjobbet gallrar utgångna fönster.
+- **Flyttat dit:** inloggning med lösenord, inloggningslänk, mobilinloggning, lösenordsbyte, assistenten,
+  sökningen, provlarm, provnotis, felanmälan och signering. Gränserna är desamma som förut.
+- **Nytt:** inbjudningar (20 per organisation och timme, 50 per dygn, 5 till samma adress per dygn; kontrolleras
+  innan konto skapas och mejl skickas) och rapportutskick (100 mejl per organisation och timme, 300 per dygn,
+  5 per mottagare och dygn; kontrolleras innan PDF och mejl renderas).
+- **Tester:** `test/db/gransraknare.test.ts` (delad räknare, samtidiga anrop, kostnad, fönster, gallring, reserv
+  utan databas, åtkomst nekad för inloggade och anonyma), gränsen för inbjudningar i
+  `test/db/anvandare-members.test.ts` och för utskick i `test/db/rapporter.test.ts`.

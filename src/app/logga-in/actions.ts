@@ -27,7 +27,7 @@ import { login } from "@/server/actions/auth";
 import { LINK_JWT, LINK_REFRESH, MESSAGES, setPasswordFromLinkFlow } from "@/server/auth/flows";
 import { landingAfterLogin } from "@/server/auth/landing";
 import { safeRedirectPath } from "@/server/auth/paths";
-import { createRateLimiter } from "@/server/rate-limit";
+import { createSharedRateLimiter } from "@/server/rate-limit-db";
 import { clientIp, resolveAppBaseUrl } from "@/server/request-info";
 
 import {
@@ -61,15 +61,13 @@ export async function signIn(_prev: LoginState, formData: FormData): Promise<Log
   redirect(await landingAfterLogin(safeRedirectPath(field(formData, "next"))));
 }
 
-// 5 länkar per 15 minuter per IP och per adress (per serverinstans; Supabase
-// har dessutom egna gränser för utskick).
-const globalForLimiter = globalThis as typeof globalThis & {
-  __binderlabMagicLinkLimiter?: ReturnType<typeof createRateLimiter>;
-};
-const magicLimiter = (globalForLimiter.__binderlabMagicLinkLimiter ??= createRateLimiter({
+// 5 länkar per 15 minuter per IP och per adress (i databasen, gemensamt för alla
+// serverinstanser; Supabase har dessutom egna gränser för utskick).
+const magicLimiter = createSharedRateLimiter({
+  name: "magic-link",
   limit: 5,
   windowMs: 15 * 60 * 1000,
-}));
+});
 
 const SENT: MagicLinkState["status"] = "sent";
 
@@ -88,7 +86,7 @@ async function sendLink(formData: FormData, kind: "login" | "reset"): Promise<Ma
     return { status: "idle", email, error: "Finns inte här. Logga in med lösenord." };
   }
   const requestHeaders = await headers();
-  const gate = magicLimiter.consume([
+  const gate = await magicLimiter.consume([
     { key: `magic:ip:${clientIp(requestHeaders)}` },
     { key: `magic:email:${email}` },
   ]);

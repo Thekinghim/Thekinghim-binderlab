@@ -70,7 +70,7 @@ Server actions finns i `src/server/actions/auth.ts`: `login`, `logout`,
 per 15 minuter: 5 försök per IP och e-post, 20 per konto oavsett IP, och 5
 per IP för ogiltiga adresser. Försöket räknas innan lösenordet prövas, så
 parallella förfrågningar kommer inte förbi gränsen. Spärrade räknare tas
-aldrig bort i förtid. Gränsen räknas i minnet per serverinstans.
+aldrig bort i förtid. Gränsen räknas i databasen och gäller alla serverinstanser.
 
 Klientens IP för gränserna (`clientIp` i `src/server/request-info.ts`) är
 `x-vercel-forwarded-for`, annars `x-real-ip`, annars det SISTA värdet i
@@ -189,7 +189,7 @@ läser via serverladdarna som användaren (RLS) och räknar med `@/domain` och `
 - **Anropet**: strömmat (`client.beta.messages.stream`), adaptivt tänkande, insats
   `medium`, cachning av systemprompt och verktyg, serverstyrd reserv vid avböjande
   (`fallbacks: "default"`, beta `server-side-fallback-2026-07-01`). Högst 8 varv per fråga
-  och 60 frågor per användare och timme (per serverinstans).
+  och 60 frågor per användare och timme (räknat i databasen, alla serverinstanser).
 - **Roller**: ägare och admin får alla tio verktyg, läsaren alla utom Att göra, påfyllaren
   bara lagerverktygen (sålda pack, lager, räckvidd, Att göra, stamdata). Urvalet görs på
   servern och kontrolleras igen innan ett verktyg körs.
@@ -252,7 +252,7 @@ använder inloggningen (`AUTH_PROVIDER`), e-posten för inbjudningar och rapport
   `created_by` = butiksanvändaren (syns i Inkorgen som "Butiken: …", där operatören
   sätter status). Portalen känner igen butikens anmälningar på `created_by`, så typen
   får ändras i Inkorgen. Tider visas i organisationens tidszon. Högst 10 per användare och timme
-  (per serverinstans) och 20 per dygn (databasen, `BL030`).
+  och 20 per dygn (`BL030`), båda räknade i databasen.
 - **Tema**: ljust som standard; valet sparas i cookien `bl_portal_theme`, skilt från
   appens.
 - **Tester**: `test/db/portal-isolation.test.ts` (varje tabell och vy, RPC:er, filer,
@@ -429,7 +429,7 @@ hemskärmen (iOS 16.4 eller senare). Enheter som push-tjänsten svarar 404/410 f
 Bara webbläsarnas egna push-tjänster godtas som endpoint (fcm.googleapis.com,
 \*.push.services.mozilla.com, \*.push.apple.com, \*.notify.windows.com), i både servern och
 databasen; annars kunde servern fås att anropa interna adresser. Provlarm är begränsade till 3
-per 10 minuter per användare och 20 per organisation (per serverinstans).
+per 10 minuter per användare och 20 per organisation (räknat i databasen).
 
 **Datakällornas aktualitet**: Awish CSV laddas upp för hand. Maskinhälsan räknar tystnaden
 bara fram till senaste importerade försäljning i källan, så en fil som inte laddats upp än

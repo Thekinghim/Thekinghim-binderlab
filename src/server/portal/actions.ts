@@ -29,7 +29,7 @@ import { getServerEnv } from "@/lib/env";
 import { SIMPLE_VIEW_TEAM_MESSAGE, requireTeamManagerFor, withUserDbFor } from "../access";
 import { getAuthProvider } from "../auth";
 import { dbErrorMessage, pgErrorOf } from "../errors";
-import { createRateLimiter } from "../rate-limit";
+import { createSharedRateLimiter } from "../rate-limit-db";
 import { resolveAppBaseUrl } from "../request-info";
 import { getActiveOrganization, getSessionUser, type SessionUser } from "../session";
 
@@ -46,15 +46,13 @@ export type PortalActionResult =
 const NOT_LOGGED_IN = "Du är inte inloggad. Logga in igen.";
 const NO_ACCESS = "Du har inte behörighet till butiken.";
 
-// Per serverinstans: 10 felanmälningar per användare och timme. Databasen har
-// en egen gräns (20 per dygn), som gäller oavsett instans.
-const globalForLimiter = globalThis as typeof globalThis & {
-  __binderlabPortalFaultLimiter?: ReturnType<typeof createRateLimiter>;
-};
-const faultLimiter = (globalForLimiter.__binderlabPortalFaultLimiter ??= createRateLimiter({
+// 10 felanmälningar per användare och timme (räknat i databasen, gemensamt för alla
+// serverinstanser). portal_report_fault har dessutom en gräns på 20 per dygn.
+const faultLimiter = createSharedRateLimiter({
+  name: "portal-fault",
   limit: 10,
   windowMs: 60 * 60 * 1000,
-}));
+});
 
 const faultInput = z.object({
   storeId: z.uuid(),
@@ -95,7 +93,7 @@ export async function reportFault(input: {
     return { ok: false, error: "Beskriv vad som är fel.", field: "description" };
   }
 
-  const decision = faultLimiter.consume([{ key: `fault:${user.userId}` }]);
+  const decision = await faultLimiter.consume([{ key: `fault:${user.userId}` }]);
   if (!decision.allowed) {
     return {
       ok: false,

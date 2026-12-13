@@ -8,7 +8,7 @@
 
 import { headers } from "next/headers";
 
-import { createRateLimiter } from "@/server/rate-limit";
+import { createSharedRateLimiter } from "@/server/rate-limit-db";
 import { clientIp } from "@/server/request-info";
 import { SigningError, signWithLink } from "@/server/contracts/signing";
 
@@ -16,12 +16,12 @@ export type SignResult =
   | { ok: true; signerName: string; signedAt: string }
   | { ok: false; error: string; code: SigningError["code"] | "limit" | "error" };
 
-const limiter = createRateLimiter({ limit: 20, windowMs: 10 * 60_000 });
+const limiter = createSharedRateLimiter({ name: "sign", limit: 20, windowMs: 10 * 60_000 });
 
 export async function signContract(token: unknown, form: FormData): Promise<SignResult> {
   const h = await headers();
   const ip = clientIp(h);
-  if (!limiter.consume([{ key: `signera:${ip}` }]).allowed) {
+  if (!(await limiter.consume([{ key: `signera:${ip}` }])).allowed) {
     return { ok: false, code: "limit", error: "För många försök. Vänta en stund." };
   }
   if (form.get("accept") !== "1") {

@@ -10,7 +10,7 @@
  * avbryter förfrågningar som hunnit bli inaktuella (AbortController), så svaren cachas
  * aldrig.
  *
- * Gräns: SEARCHES_PER_MINUTE per användare (räknas per serverinstans). Paletten väntar
+ * Gräns: SEARCHES_PER_MINUTE per användare (räknas i databasen). Paletten väntar
  * 140 ms mellan tangenttryck och återanvänder svar, så vanlig skrivning ligger långt
  * under; gränsen skyddar databasen mot skript.
  */
@@ -19,7 +19,7 @@ import { unstable_rethrow } from "next/navigation";
 import type { NextRequest } from "next/server";
 
 import { isUuid } from "@/server/access";
-import { createRateLimiter } from "@/server/rate-limit";
+import { createSharedRateLimiter } from "@/server/rate-limit-db";
 import { pickList, search } from "@/server/search";
 import { AuthorizationError, getSessionUser } from "@/server/session";
 
@@ -29,7 +29,11 @@ const HEADERS = { "cache-control": "private, no-store" };
 
 /** Sökningar per användare och minut. */
 const SEARCHES_PER_MINUTE = 240;
-const limiter = createRateLimiter({ limit: SEARCHES_PER_MINUTE, windowMs: 60_000 });
+const limiter = createSharedRateLimiter({
+  name: "search",
+  limit: SEARCHES_PER_MINUTE,
+  windowMs: 60_000,
+});
 
 export async function GET(request: NextRequest): Promise<Response> {
   const sp = request.nextUrl.searchParams;
@@ -42,7 +46,7 @@ export async function GET(request: NextRequest): Promise<Response> {
     if (!user) {
       return Response.json({ error: "Logga in igen." }, { status: 401, headers: HEADERS });
     }
-    const decision = limiter.consume([{ key: `sok:${user.userId}` }]);
+    const decision = await limiter.consume([{ key: `sok:${user.userId}` }]);
     if (!decision.allowed) {
       return Response.json(
         { error: "För många sökningar. Vänta en stund." },

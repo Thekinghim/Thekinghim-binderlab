@@ -16,17 +16,21 @@ import { requestStoreShareView } from "@/server/data/core";
 import { parsePageContext } from "@/server/assistant/page-context";
 import type { AssistantEvent } from "@/server/assistant/protocol";
 import { askAssistant, cleanQuestion } from "@/server/assistant/service";
-import { createRateLimiter } from "@/server/rate-limit";
+import { createSharedRateLimiter } from "@/server/rate-limit-db";
 import { getActiveOrganization, getSessionUser } from "@/server/session";
 
 export const dynamic = "force-dynamic";
 /** En fråga med flera verktygsvarv kan ta en stund. */
 export const maxDuration = 300;
 
-/** Frågor per användare och timme (skydd mot kostnader vid missbruk, räknas per instans). */
+/** Frågor per användare och timme (skydd mot kostnader vid missbruk, räknas i databasen, gemensamt för alla instanser). */
 const QUESTIONS_PER_HOUR = 60;
 const SHELL_PERIOD_KEYS = [PERIOD_PARAM, FROM_PARAM, TO_PARAM] as const;
-const limiter = createRateLimiter({ limit: QUESTIONS_PER_HOUR, windowMs: 3_600_000 });
+const limiter = createSharedRateLimiter({
+  name: "assistant",
+  limit: QUESTIONS_PER_HOUR,
+  windowMs: 3_600_000,
+});
 
 function json(status: number, event: AssistantEvent): Response {
   return new Response(`${JSON.stringify(event)}\n`, {
@@ -88,7 +92,7 @@ export async function POST(request: Request): Promise<Response> {
       message: "Skriv en fråga (högst 2 000 tecken).",
     });
   }
-  const decision = limiter.consume([{ key: `assistent:${user.userId}` }]);
+  const decision = await limiter.consume([{ key: `assistent:${user.userId}` }]);
   if (!decision.allowed) {
     const minutes = Math.max(1, Math.ceil(decision.retryAfterMs / 60_000));
     return json(429, {

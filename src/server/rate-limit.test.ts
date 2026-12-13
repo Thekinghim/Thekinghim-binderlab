@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { createRateLimiter } from "./rate-limit";
+import { createRateLimiter, waitText } from "./rate-limit";
 
 describe("begränsning av försök", () => {
   it("stoppar efter gränsen och släpper efter fönstret", () => {
@@ -59,5 +59,34 @@ describe("begränsning av försök", () => {
     limiter.hit("k", 1);
     expect(limiter.check("k").allowed).toBe(false);
     expect(limiter.check("k", 10).allowed).toBe(false);
+  });
+
+  it("kostnad: ett anrop kan räknas som flera försök, och ett för stort nekas helt", () => {
+    const limiter = createRateLimiter({ limit: 10, windowMs: 1000, now: () => 0 });
+    expect(limiter.consume([{ key: "k", cost: 7 }]).allowed).toBe(true);
+    expect(limiter.consume([{ key: "k", cost: 4 }]).allowed).toBe(false);
+    expect(limiter.consume([{ key: "k", cost: 3 }]).allowed).toBe(true);
+    expect(limiter.consume([{ key: "ny", cost: 11 }])).toEqual({
+      allowed: false,
+      retryAfterMs: 1000,
+    });
+  });
+
+  it("eget fönster per nyckel", () => {
+    let now = 0;
+    const limiter = createRateLimiter({ limit: 1, windowMs: 1000, now: () => now });
+    const entries = [{ key: "timme" }, { key: "dygn", windowMs: 5000 }];
+    expect(limiter.consume(entries).allowed).toBe(true);
+    now = 1000;
+    expect(limiter.consume(entries)).toEqual({ allowed: false, retryAfterMs: 4000 });
+    now = 5000;
+    expect(limiter.consume(entries).allowed).toBe(true);
+  });
+
+  it("väntetiden i ord", () => {
+    expect(waitText(1)).toBe("1 minut");
+    expect(waitText(14 * 60_000 + 1)).toBe("15 minuter");
+    expect(waitText(100 * 60_000)).toBe("2 timmar");
+    expect(waitText(24 * 3_600_000)).toBe("24 timmar");
   });
 });

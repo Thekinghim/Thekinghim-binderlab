@@ -242,8 +242,8 @@ Ingen anteckning i repot säger att de här har körts mot den riktiga tjänsten
 - **Awish** registrerar inte alla köp sedan 4 dec.; Nayax fyller i. Utbetalningarnas API och maskindata kräver
   dokumentation från Awish, och maskinhälsan härleds ur försäljningen.
 - **Säkerhet:** CSP:n tillåter `'unsafe-inline'` för skript (nonce-CSP kräver dynamisk rendering), HSTS saknar
-  `includeSubDomains`, det finns ingen gräns för hur ofta inbjudningar och rapporter kan skickas, och gränserna för
-  inloggning, assistent, sökning, provlarm och felanmälan räknas per serverinstans (`docs/architecture.md`).
+  `includeSubDomains`. Gränserna för inloggning, assistent, sökning, provlarm, felanmälan, inbjudningar och
+  rapportutskick räknas i databasen och gäller alla serverinstanser (`docs/architecture.md`).
 - **Mejl till mottagare utan konto:** butiksmejlet länkar till butiksportalen och säger att rapporten är bifogad;
   bokföringsmejlets länk kräver inloggning (allt underlag är bifogat).
 - **Vercel Hobby:** avtalsfiler över cirka 4,4 MB stoppas av plattformen (gräns 4,5 MB per förfrågan), och Vercel
@@ -281,14 +281,12 @@ Panelen fungerar i dag för en operatör (en organisation). Innan fler operatör
    ansvar, villkor); avtal med Awish, Nayax och Vndy om API-åtkomst; och vid en försäljning köpeavtal och LICENSE-fil.
 5. **Awish-styrningen och Vndys prisanrop** kontrollerade mot de riktiga tjänsterna, och maskindata när Awish kan
    leverera den.
-6. **Gränser för utskick** (inbjudningar, rapporter) och gemensamma gränser för inloggning och assistent för alla
-   serverinstanser (till exempel i databasen).
-7. **Leverantörer per operatör:** bokföringsprogram och sms-leverantör, eller stäng av funktionerna för operatörer
+6. **Leverantörer per operatör:** bokföringsprogram och sms-leverantör, eller stäng av funktionerna för operatörer
    som inte har dem. Välj marknadspriskälla.
-8. **Plattformsfasen (fas 12)**, som enligt planen byggs när det finns 2–3 pilotoperatörer: hur en ny operatör kommer
+7. **Plattformsfasen (fas 12)**, som enligt planen byggs när det finns 2–3 pilotoperatörer: hur en ny operatör kommer
    in (i dag inbjudan i Supabase och Kom igång), plan och automatgräns (`organizations.machine_limit`), fakturering,
    administration av flera operatörer och support.
-9. **Effekten:** låt beställaren registrera utgångsläget och mäta tre hela månader, så att effekten går att visa för
+8. **Effekten:** låt beställaren registrera utgångsläget och mäta tre hela månader, så att effekten går att visa för
    nästa operatör med riktiga siffror.
 
 ## Licens och ägande
