@@ -250,7 +250,7 @@ export function NayaxCard({
           name="file"
           type="file"
           accept={ACCEPT}
-          className="text-sm text-v2-ink max-md:min-h-11 file:mr-3 file:rounded-md file:border file:border-v2-line file:bg-transparent file:px-3 file:py-2"
+          className="text-sm text-v2-ink file:mr-3 file:rounded-md file:border file:border-v2-line file:bg-transparent file:px-3 file:py-2 max-md:min-h-11"
           disabled={pending}
         />
         <div>
