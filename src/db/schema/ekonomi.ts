@@ -71,6 +71,8 @@ export const payouts = pgTable("payouts", {
     .notNull()
     .default("manual"),
   inferredNote: text("inferred_note"),
+  /** Kortsystemet som betalade ut (20270109000000_kortsystem.sql): 'nayax' (standard) eller 'loomis'. */
+  provider: text("provider").$type<"nayax" | "loomis">().notNull().default("nayax"),
   ...stamps(),
 });
 

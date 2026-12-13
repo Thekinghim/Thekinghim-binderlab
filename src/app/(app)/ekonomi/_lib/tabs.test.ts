@@ -20,13 +20,23 @@ describe("Ekonomis flikar", () => {
   });
 
   it("utan fasta kostnader döljs fliken; med dem visas den", () => {
-    expect(labels(false, "avstamning")).toEqual(["Avstämning", "Kassaflöde"]);
-    expect(labels(false, "kassaflode")).toEqual(["Avstämning", "Kassaflöde"]);
-    expect(labels(true, "avstamning")).toEqual(["Avstämning", "Kassaflöde", "Fasta kostnader"]);
+    expect(labels(false, "avstamning")).toEqual(["Avstämning", "Kortsystem", "Kassaflöde"]);
+    expect(labels(false, "kassaflode")).toEqual(["Avstämning", "Kortsystem", "Kassaflöde"]);
+    expect(labels(true, "avstamning")).toEqual([
+      "Avstämning",
+      "Kortsystem",
+      "Kassaflöde",
+      "Fasta kostnader",
+    ]);
   });
 
   it("fliken går att nå ändå: vald flik visas, och länken Lägg till fast kostnad", () => {
-    expect(labels(false, "fasta")).toEqual(["Avstämning", "Kassaflöde", "Fasta kostnader"]);
+    expect(labels(false, "fasta")).toEqual([
+      "Avstämning",
+      "Kortsystem",
+      "Kassaflöde",
+      "Fasta kostnader",
+    ]);
     expect(showAddFixedLink(false, "avstamning", true)).toBe(true);
     expect(showAddFixedLink(false, "kassaflode", true)).toBe(true);
     // Inte för den som bara läser, inte när fliken redan visas eller är vald.

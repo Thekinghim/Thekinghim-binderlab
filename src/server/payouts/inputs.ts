@@ -242,8 +242,20 @@ export async function loadDayTotalsTx(
   ctx: OrgPayoutContext,
   from: IsoDate,
   to: IsoDate,
+  options: {
+    /**
+     * Bara köp som Nayax betalar ut: automater med Loomis Pay räknas inte (det som väntas
+     * från Nayax). Uträkningen av en utbetalning tar med allt, som förut.
+     */
+    readonly nayaxOnly?: boolean;
+  } = {},
 ): Promise<DayGroup[]> {
   const orgId = ctx.organizationId;
+  const notLoomis = options.nayaxOnly
+    ? sql`and not exists (select 1 from public.machines m
+            where m.organization_id = o.organization_id and m.id = o.machine_id
+              and m.payment_provider = 'loomis')`
+    : sql``;
   const [rows, refunds] = await Promise.all([
     tx.execute(sql`
       select o.machine_id, o.title_id, o.business_date::text as d,
@@ -252,6 +264,7 @@ export async function loadDayTotalsTx(
       where o.organization_id = ${orgId}::uuid
         and o.business_date >= ${from}::date and o.business_date <= ${to}::date
         and o.test_purchase_at is null
+        ${notLoomis}
       group by 1, 2, 3`),
     queryPeriodRefunds(tx, orgId, { start: from, end: to }),
   ]);

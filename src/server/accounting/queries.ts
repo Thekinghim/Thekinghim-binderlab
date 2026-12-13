@@ -12,6 +12,7 @@ import type { Tx } from "@/db/client";
 import * as s from "@/db/schema";
 import type { FixedCostCategory, FixedCostIntervalDb } from "@/db/schema";
 import type { IsoDate, Period } from "@/domain";
+import { cardProviderOf, type CardProvider } from "@/lib/card-provider";
 import type { LedgerAccount } from "@/reports";
 import { COUNTED_ORDER } from "@/server/data/core/queries";
 
@@ -39,6 +40,8 @@ export interface PayoutRecord {
   readonly manual: boolean;
   /** Siffrorna ur Nayax månadsrapport, om utbetalningen kom därifrån. */
   readonly statement: PayoutStatement | null;
+  /** Kortsystemet som betalade ut. */
+  readonly provider: CardProvider;
 }
 
 /**
@@ -62,13 +65,21 @@ export async function queryHasPayoutSource(tx: Tx, orgId: string): Promise<boole
   return payout.length > 0 || upload.length > 0;
 }
 
-/** Utbetalningar (ej arkiverade) vars period överlappar `range`, äldst först. */
+/**
+ * Utbetalningar (ej arkiverade) vars period överlappar `range`, äldst först.
+ *
+ * `provider`: kortsystemet. Standard är Nayax, så att avstämningen, frågan "Vad betalade
+ * Nayax?" och uträkningarna under Pengar bara ser Nayax utbetalningar; en utbetalning från
+ * Loomis Pay får ligga på samma dagar. "all" = alla (fliken Kortsystem).
+ */
 export async function queryPayouts(
   tx: Tx,
   orgId: string,
   range: Period | null,
+  provider: CardProvider | "all" = "nayax",
 ): Promise<PayoutRecord[]> {
   const conditions = [eq(s.payouts.organizationId, orgId), isNull(s.payouts.archivedAt)];
+  if (provider !== "all") conditions.push(eq(s.payouts.provider, provider));
   if (range) {
     conditions.push(lte(s.payouts.periodStart, range.end), gte(s.payouts.periodEnd, range.start));
   }
@@ -87,6 +98,7 @@ export async function queryPayouts(
       createdAt: s.payouts.createdAt,
       manual: s.payouts.manual,
       statement: s.payouts.statement,
+      provider: s.payouts.provider,
       lineCount: sql<number>`(select count(*)::int from public.payout_lines pl
         where pl.organization_id = "payouts"."organization_id" and pl.payout_id = "payouts"."id")`,
     })
@@ -96,9 +108,19 @@ export async function queryPayouts(
   return rows.map((r) => ({
     ...r,
     statement: readPayoutStatement(r.statement),
+    provider: cardProviderOf(r.provider),
     lineCount: Number(r.lineCount),
     createdAt: r.createdAt.toISOString(),
   }));
+}
+
+/** Automaterna med Loomis Pay som kortsystem (deras köp betalas inte ut av Nayax). */
+export async function queryLoomisMachineIds(tx: Tx, orgId: string): Promise<Set<string>> {
+  const rows = await tx
+    .select({ id: s.machines.id })
+    .from(s.machines)
+    .where(and(eq(s.machines.organizationId, orgId), eq(s.machines.paymentProvider, "loomis")));
+  return new Set(rows.map((r) => r.id));
 }
 
 /**

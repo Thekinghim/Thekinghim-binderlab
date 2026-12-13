@@ -347,7 +347,14 @@ export async function recomputeAllocationsTx(
       createdAt: s.payouts.createdAt,
     })
     .from(s.payouts)
-    .where(and(eq(s.payouts.organizationId, orgId), isNull(s.payouts.archivedAt)))
+    // Bara Nayax: en utbetalning från Loomis Pay får ingen uträkning (se Ekonomi → Kortsystem).
+    .where(
+      and(
+        eq(s.payouts.organizationId, orgId),
+        isNull(s.payouts.archivedAt),
+        eq(s.payouts.provider, "nayax"),
+      ),
+    )
     .orderBy(asc(s.payouts.periodStart), asc(s.payouts.periodEnd), asc(s.payouts.createdAt));
   const payouts = all.filter((p) => payoutsFrom === null || payoutDay(p) >= payoutsFrom);
   const current = await currentAllocations(tx, orgId);

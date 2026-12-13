@@ -19,6 +19,7 @@ import * as s from "@/db/schema";
 import { DEFAULT_LOCALE, isLocale, type Locale } from "@/i18n/locale";
 import { storeNameLabel } from "@/lib/format";
 import { machineLookOf } from "@/lib/machine-look";
+import { cardProviderOf } from "@/lib/card-provider";
 import { toSafeInteger } from "@/db/types";
 import { reportStatuses, type DeliveryStatus } from "@/server/reports/status";
 import {
@@ -346,6 +347,7 @@ export async function queryMachines(
       isExample: s.machines.isExample,
       archivedAt: s.machines.archivedAt,
       appearance: s.machines.appearance,
+      paymentProvider: s.machines.paymentProvider,
     })
     .from(s.machines)
     .where(eq(s.machines.organizationId, orgId))
@@ -364,6 +366,7 @@ export async function queryMachines(
     isExample: r.isExample,
     archived: r.archivedAt !== null,
     appearance: machineLookOf(r.appearance),
+    paymentProvider: cardProviderOf(r.paymentProvider),
     storeId: current.get(r.id) ?? null,
   }));
 }
@@ -449,7 +452,8 @@ export async function queryMasterData(
       (select coalesce(json_agg(json_build_object(
           'id', m.id, 'code', m.code, 'name', m.name, 'serial', m.serial,
           'activeFrom', m.active_from, 'activeTo', m.active_to, 'isExample', m.is_example,
-          'archived', m.archived_at is not null
+          'archived', m.archived_at is not null, 'appearance', m.appearance,
+          'paymentProvider', m.payment_provider
         ) order by m.code, m.id), '[]'::json)
         from public.machines m where m.organization_id = ${orgId}::uuid) as machines
   `)) as unknown as Iterable<MasterRow>;
@@ -463,7 +467,12 @@ export async function queryMasterData(
     titles: row?.titles ?? [],
     placements,
     stores: (row?.stores ?? []).map(displayStore),
-    machines: (row?.machines ?? []).map((m) => ({ ...m, storeId: current.get(m.id) ?? null })),
+    machines: (row?.machines ?? []).map((m) => ({
+      ...m,
+      appearance: machineLookOf(m.appearance),
+      paymentProvider: cardProviderOf(m.paymentProvider),
+      storeId: current.get(m.id) ?? null,
+    })),
     owners: row?.owners ?? [],
   };
 }
