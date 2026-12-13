@@ -17,6 +17,8 @@ import type { Viewer } from "@/server/data/core/loaders";
 import { missingCostReason, netSales, PURCHASE_BASIS_LABEL } from "@/server/bokforing/month";
 import { PLAN_KEYS, PROPOSED_PLAN } from "@/server/bokforing/plan";
 import { MAX_RECEIPT_BYTES } from "@/server/bokforing/receipts";
+import { sieMailCanSend } from "@/server/bokforing/sie-mail";
+import { MAIL_OFF_TEXT } from "@/server/mail/can-send";
 import {
   BokforingError,
   loadBokforingFor,
@@ -38,6 +40,8 @@ import {
   PlanForm,
   ReceiptDrop,
   SentToggle,
+  SieMailForm,
+  SieSendButton,
   VmbBookkeepingSwitch,
 } from "./bokforing-controls";
 
@@ -84,6 +88,7 @@ export async function BokforingSection({
   // nästa (VMB-underskottet förs vidare från månaden före).
   const next = todo.at(-1) ?? null;
   const nextMissing = next ? missingCostReason(next.book) : null;
+  const mailOn = sieMailCanSend();
   const planRows = PLAN_KEYS.map((k) => ({
     key: k,
     use: PROPOSED_PLAN[k].use,
@@ -118,6 +123,45 @@ export async function BokforingSection({
         </p>
       </PageIntro>
 
+      {/* SIE-filen mejlas av sig själv till en SIE-import för Fortnox (bara ägare och admin). */}
+      {canEdit ? (
+        <details
+          id="sie-mejl"
+          className="group v2-card scroll-mt-28"
+          open={Boolean(view.sieMail.to) && !mailOn}
+        >
+          <summary className="flex min-h-12 cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-[18px] py-2 text-v2-md font-[650] text-v2-ink hover:bg-v2-hover [&::-webkit-details-marker]:hidden">
+            <span>Skicka till Fortnox av sig själv</span>
+            <span className="text-v2-sm font-[450] text-v2-mute" data-sie-mail-status>
+              {view.sieMail.to
+                ? `På · från ${monthText(view.sieMail.fromMonth ?? today.slice(0, 7))}`
+                : "Av"}
+            </span>
+          </summary>
+          <div className="flex flex-col gap-3 border-t border-v2-line px-[18px] py-4">
+            <p className="text-v2-sm text-v2-mute">
+              Skaffa en SIE-import i Fortnox integrationsmarknad. Den ger dig en e-postadress. Skriv
+              in den här, så mejlas månadens SIE-fil dit när månaden är slut och paketet är klart,
+              och blir ett verifikat i Fortnox. Varje månad mejlas en gång. Importera då inte samma
+              månad för hand.
+            </p>
+            {view.sieMail.to && !mailOn ? (
+              <StateMessage
+                compact
+                kind="error"
+                message={`${MAIL_OFF_TEXT}.`}
+                detail="Filen kan inte mejlas förrän en brevlåda är inställd (SIE_SMTP_USER och SIE_SMTP_PASSWORD i Vercel)."
+              />
+            ) : null}
+            <SieMailForm
+              to={view.sieMail.to}
+              fromMonth={view.sieMail.fromMonth}
+              defaultFromMonth={today.slice(0, 7)}
+            />
+          </div>
+        </details>
+      ) : null}
+
       {/* Mobil: tre månader (alltid den att skicka härnäst), resten bakom "Alla N månader". */}
       <MobileTopList
         className="flex flex-col gap-[14px] max-[900px]:gap-3"
@@ -133,6 +177,7 @@ export async function BokforingSection({
             today={today}
             index={i}
             next={m.month === next?.month}
+            sieMail={view.sieMail}
           />
         ))}
       </MobileTopList>
@@ -174,7 +219,9 @@ function MonthItem({
   today,
   index,
   next = false,
+  sieMail,
 }: {
+  sieMail: BokforingView["sieMail"];
   row: MonthRow;
   canEdit: boolean;
   today: string;
@@ -209,6 +256,38 @@ function MonthItem({
   // har siffrorna öppna, de andra visar bara namn, läge och resultat tills man öppnar dem.
   // Bara den ena flyttas upp, så att resten står kvar i månadsordning (nyast först).
   const ready = next || (row.status === "closed" && final);
+  // SIE-filen till Fortnox: vad som hänt med månadens fil, och knappen när något återstår.
+  const mail = row.stored?.sieMail ?? null;
+  const mailDay = mail?.at
+    ? formatDate(new Date(mail.at), { year: "auto", now: isoToDate(today) })
+    : "";
+  const autoMonth =
+    Boolean(sieMail.to) && sieMail.fromMonth !== null && row.month >= sieMail.fromMonth;
+  const sieLine: { text: string; bad?: boolean; button?: "send" | "retry" } | null =
+    mail?.state === "sent"
+      ? { text: `SIE-filen mejlades till Fortnox ${mailDay}.` }
+      : mail?.state === "failed"
+        ? {
+            text: `SIE-filen kunde inte mejlas${mail.error ? `: ${mail.error}` : "."}`,
+            bad: true,
+            button: "retry",
+          }
+        : mail?.state === "sending"
+          ? {
+              text: `Oklart om SIE-filen kom fram ${mailDay}. Titta i Fortnox om verifikatet finns innan du skickar igen.`,
+              bad: true,
+              button: "retry",
+            }
+          : autoMonth && row.status === "closed" && row.hasVoucher
+            ? final
+              ? {
+                  text: "SIE-filen mejlas till Fortnox vid nästa körning (en gång per dygn).",
+                  button: "send",
+                }
+              : { text: "SIE-filen mejlas till Fortnox när kostnaderna är klara." }
+            : autoMonth && row.status === "open"
+              ? { text: "SIE-filen mejlas till Fortnox när månaden är slut." }
+              : null;
   const dl = (
     <dl
       className={cn(
@@ -276,6 +355,19 @@ function MonthItem({
         <p className="px-[18px] pb-3 text-v2-xs text-v2-mute">
           {b.purchaseBasisAuto ? "Inga inköpsorder: inköp" : "Inköp"} = vad de sålda packen kostade.
         </p>
+      ) : null}
+      {sieLine ? (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 px-[18px] pb-3"
+          data-sie-mail={mail?.state ?? "none"}
+        >
+          <p className={cn("text-v2-sm", sieLine.bad ? "text-v2-crit-text" : "text-v2-mute")}>
+            {sieLine.text}
+          </p>
+          {canEdit && sieLine.button ? (
+            <SieSendButton month={row.month} retry={sieLine.button === "retry"} />
+          ) : null}
+        </div>
       ) : null}
       {row.changedSinceSent ? (
         <div className="px-[18px] pb-3">

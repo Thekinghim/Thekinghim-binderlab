@@ -358,6 +358,26 @@ finns i `src/server/accounting` (tjänster, adaptrar, frågor) och beräkningarn
   och RLS), `test/db/redteam-ekonomi.test.ts` (granskningens attacktester),
   `src/server/accounting/payout-csv.test.ts` och `src/server/accounting/vouchers.test.ts`.
 
+### SIE-filen mejlas till Fortnox av sig själv
+
+Ägaren skaffar en SIE-import i Fortnox integrationsmarknad (t.ex. Integrati "Fortnox SIE uppladdning"; tjänsten ger en
+egen e-postadress) och skriver in adressen under Ekonomi → Bokföring → "Skicka till Fortnox av sig själv". Jobbet
+`/api/cron/bokforing` mejlar sedan månadens SIE 4-fil dit när månaden är slut och paketet är klart, en gång per månad
+(`src/server/bokforing/sie-mail.ts`, migreringen `20270109000200_bokforing_sie_mejl.sql`, beslut ADR 32). Fortnox eget
+API används inte.
+
+| Variabel            | Vad                                                                                            | Var                                             |
+| ------------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `SIE_SMTP_USER`     | Brevlådan som filen skickas från, t.ex. `namn@gmail.com`                                       | Vercel → Environment Variables (Production)     |
+| `SIE_SMTP_PASSWORD` | **HEMLIG.** Applösenordet (Google-kontot → Säkerhet → Applösenord, kräver tvåstegsverifiering) | Vercel → Environment Variables, märkt Sensitive |
+| `SIE_SMTP_HOST`     | Valfri. Standard `smtp.gmail.com`                                                              | bara för en annan leverantör                    |
+| `SIE_SMTP_PORT`     | Valfri. Standard `465` (TLS från första byten; STARTTLS stöds inte)                            | bara för en annan leverantör                    |
+
+Utan `SIE_SMTP_USER` och `SIE_SMTP_PASSWORD` används appens vanliga e-post (`MAIL_PROVIDER=resend`). Finns ingetdera
+säger rutan "E-post är inte påslagen" och inget mejlas. Variablerna läses när funktionen körs: efter en ändring i Vercel
+behövs en ny driftsättning. Testerna: `test/db/bokforing-sie-mejl.test.ts` och `src/server/mail/smtp-mailer.test.ts`
+(en låtsasserver på den egna datorn; riktiga Gmail anropas aldrig).
+
 Beställaren: välj bokföringsprogram och skaffa API-åtkomst (Fortnox: integration i
 utvecklarportalen; Visma eEkonomi: Visma Developer; Bokio: API-nyckel), be Awish om
 avräkningens API-dokumentation, och lägg in kontoplanen (BAS) under Inställningar om den

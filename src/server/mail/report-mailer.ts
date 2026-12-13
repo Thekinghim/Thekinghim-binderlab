@@ -44,7 +44,8 @@ export interface SentMail {
 }
 
 export interface Mailer {
-  readonly kind: "outbox" | "resend";
+  /** "smtp": en vanlig brevlåda (smtp-mailer.ts), bara för månadens SIE-fil. */
+  readonly kind: "outbox" | "resend" | "smtp";
   send(mail: OutgoingMail): Promise<SentMail>;
 }
 

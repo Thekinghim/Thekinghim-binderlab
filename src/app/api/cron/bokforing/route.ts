@@ -7,11 +7,15 @@
  * 20261104130000_bokforing_paket.sql, private.bokforing_cron_tick). Samma underlag ger
  * inget nytt paket, så en andra körning samma dag gör ingenting.
  *
+ * Har organisationen en adress till en SIE-import för Fortnox mejlas månadens SIE-fil dit
+ * när paketet är klart, en gång per månad (src/server/bokforing/sie-mail.ts).
+ *
  * Utan CRON_SECRET svarar routen 503 och gör ingenting.
  */
 
 import { freshServiceDb } from "@/db/client";
 import { cronAuthorized } from "@/server/alerts/cron-auth";
+import { mailSieForMonth } from "@/server/bokforing/sie-mail";
 import { runBokforingForAll } from "@/server/bokforing/stored";
 import { getPdfRenderer, pdfStatus } from "@/server/pdf/render";
 
@@ -39,7 +43,10 @@ export async function GET(request: Request): Promise<Response> {
   const renderPdf = pdfStatus().configured
     ? (html: string) => getPdfRenderer().renderHtml(html)
     : null;
-  const result = await runBokforingForAll({ renderPdf });
+  const result = await runBokforingForAll({
+    renderPdf,
+    mailSie: (org, month, today) => mailSieForMonth(org, month, today),
+  });
   const failed = result.organizations.filter((o) => o.status === "error").length;
   return json(
     { ok: failed === 0, organizations: result.organizations },

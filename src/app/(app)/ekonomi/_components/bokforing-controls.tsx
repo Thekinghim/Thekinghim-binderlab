@@ -18,6 +18,8 @@ import type { AccountPlan } from "@/server/bokforing/plan";
 import {
   archiveReceipt,
   saveBokforingSettings,
+  saveSieMail,
+  sendSieNow,
   setBokforingVmb,
   setMonthSent,
   uploadReceipts,
@@ -124,6 +126,126 @@ export function SentToggle({ month, sent }: { month: string; sent: boolean }) {
     >
       {sent ? "Ångra skickad" : "Markera som skickad"}
     </Button>
+  );
+}
+
+/**
+ * Adressen till SIE-importen för Fortnox och första månaden som mejlas. Tom adress stänger av.
+ */
+export function SieMailForm({
+  to,
+  fromMonth,
+  defaultFromMonth,
+}: {
+  to: string | null;
+  fromMonth: string | null;
+  /** Förslaget när inget är sparat: innevarande månad (mejlas när den är slut). */
+  defaultFromMonth: string;
+}) {
+  const router = useRouter();
+  const toast = useToast();
+  const [pending, start] = useTransition();
+  const [address, setAddress] = useState(to ?? "");
+  const [month, setMonth] = useState(fromMonth ?? defaultFromMonth);
+  const [error, setError] = useState<string>();
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    setError(undefined);
+    start(async () => {
+      const off = address.trim() === "";
+      const res = await saveSieMail({ to: address, fromMonth: off ? null : month }).catch(() =>
+        unreachable("Ändringen"),
+      );
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      router.refresh();
+      toast({
+        title: off ? "Avstängt" : "Sparat",
+        description: off
+          ? "SIE-filen mejlas inte längre."
+          : "SIE-filen mejlas när månaden är slut och paketet är klart.",
+        tone: "ok",
+      });
+    });
+  };
+
+  return (
+    <form onSubmit={submit} className="flex flex-col gap-3" data-sie-mail-form>
+      <div className="grid gap-3 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <Input
+          label="E-postadress hos SIE-importen"
+          name="sieMailTo"
+          type="email"
+          autoComplete="off"
+          spellCheck={false}
+          maxLength={254}
+          value={address}
+          placeholder="Adressen du fick av tjänsten"
+          hint="Lämna tomt för att stänga av."
+          onChange={(e) => setAddress(e.target.value)}
+        />
+        <Input
+          label="Från och med"
+          name="sieMailFrom"
+          type="month"
+          required={address.trim() !== ""}
+          value={month}
+          hint="Äldre månader mejlas aldrig."
+          onChange={(e) => setMonth(e.target.value)}
+        />
+      </div>
+      <FormError message={error} />
+      <div>
+        <Button type="submit" size="sm" variant="secondary" loading={pending}>
+          Spara
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/** "Skicka nu" / "Skicka igen": mejlar månadens SIE-fil direkt. Kräver ett andra tryck. */
+export function SieSendButton({ month, retry }: { month: string; retry: boolean }) {
+  const router = useRouter();
+  const toast = useToast();
+  const [pending, start] = useTransition();
+  const [confirm, setConfirm] = useState(false);
+  if (!confirm) {
+    return (
+      <Button size="sm" variant="secondary" onClick={() => setConfirm(true)}>
+        {retry ? "Skicka SIE-filen igen" : "Skicka SIE-filen nu"}
+      </Button>
+    );
+  }
+  return (
+    <span className="flex flex-wrap items-center gap-2">
+      <Button
+        size="sm"
+        variant="primary"
+        loading={pending}
+        onClick={() =>
+          start(async () => {
+            const res = await sendSieNow({ month }).catch(() => unreachable("Utskicket"));
+            setConfirm(false);
+            if (res.ok) {
+              router.refresh();
+              toast({ title: "SIE-filen är mejlad", description: res.data.to, tone: "ok" });
+            } else {
+              router.refresh();
+              toast({ title: "Inte skickad", description: res.error, tone: "critical" });
+            }
+          })
+        }
+      >
+        {retry ? "Ja, finns inte i Fortnox: skicka" : "Ja, skicka"}
+      </Button>
+      <Button size="sm" variant="ghost" disabled={pending} onClick={() => setConfirm(false)}>
+        Avbryt
+      </Button>
+    </span>
   );
 }
 

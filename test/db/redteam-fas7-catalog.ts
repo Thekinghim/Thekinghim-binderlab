@@ -996,6 +996,18 @@ export const ACTIONS: ActionSpec[] = [
   },
   {
     module: "@/app/(app)/ekonomi/bokforing-actions",
+    name: "saveSieMail",
+    allowed: OP,
+    args: () => [{ to: "", fromMonth: null }],
+  },
+  {
+    module: "@/app/(app)/ekonomi/bokforing-actions",
+    name: "sendSieNow",
+    allowed: OP,
+    args: () => [{ month: "2025-03" }],
+  },
+  {
+    module: "@/app/(app)/ekonomi/bokforing-actions",
     name: "setMonthSent",
     allowed: OP,
     args: (c) => [sink(c, { month: "2025-03", sent: true })],

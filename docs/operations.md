@@ -820,6 +820,28 @@ vad av varje klumpsumma från Nayax: butikerna (eller bolaget som äger dem), pa
   utkastet sparas eller kastas. En sammanställning med flera utbetalningar läggs in en i
   taget ("1 av 3 – Stämmer, nästa"); en rad "Totalt"/"Summa" räknas aldrig.
 
+## SIE-filen till Fortnox (mejlas av sig själv)
+
+Ekonomi → Bokföring → "Skicka till Fortnox av sig själv": adressen hos SIE-importen och första månaden. Jobbet
+`/api/cron/bokforing` (en gång per dygn) mejlar filen när månaden är slut och paketet är klart. Månaden står sedan som
+skickad. Inställning och variabler: docs/miljoer.md, Ekonomi.
+
+| Raden under månaden                           | Betyder                                                                | Gör                                                                                    |
+| --------------------------------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| "SIE-filen mejlas … vid nästa körning"        | Paketet är klart, nattens körning har inte gått än                     | Inget, eller "Skicka SIE-filen nu"                                                     |
+| "SIE-filen mejlas … när kostnaderna är klara" | Paketet är preliminärt (order utan inköpspris hos en vinstdelad butik) | Lägg in inköpspriserna                                                                 |
+| "SIE-filen mejlades till Fortnox 2 jan."      | Mejlet lämnade appen                                                   | Inget. Kontrollera i importtjänsten att filen togs emot                                |
+| "SIE-filen kunde inte mejlas: …"              | Brevlådan nekade (t.ex. fel applösenord)                               | Rätta felet, titta i Fortnox att verifikatet saknas, "Skicka SIE-filen igen"           |
+| "Oklart om SIE-filen kom fram"                | Körningen avbröts mitt i utskicket                                     | Titta i Fortnox. Saknas verifikatet: "Skicka SIE-filen igen". Finns det: gör ingenting |
+
+- **Inget skickas två gånger av sig självt.** Efter ett fel eller ett avbrott väntar månaden på ägarens tryck, eftersom
+  ett verifikat som bokförs dubbelt är värre än ett som dröjer.
+- **Mejlad är inte samma sak som bokförd.** Appen vet att mejlet lämnades, inte vad importtjänsten gjorde med filen.
+  Första gången: kör importtjänsten i testläge eller med manuellt godkännande.
+- **Ändras siffrorna efteråt** visas "Ändrad sedan den skickades". Filen mejlas inte igen; bokför skillnaden för hand.
+- **Månader före startmånaden** och månader som markerats som skickade för hand mejlas aldrig.
+- **Importera inte samma månad för hand** (månadspaketets SIE-fil) när den har mejlats.
+
 ## E2E-tester
 
 Sex flöden plus felövervakningen går genom webbläsaren med Playwright-biblioteket (inte

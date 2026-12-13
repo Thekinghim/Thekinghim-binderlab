@@ -16,13 +16,16 @@ import {
   archiveReceiptFor,
   markMonthSentFor,
   saveBokforingSettingsFor,
+  saveSieMailFor,
   setBokforingVmbFor,
   unmarkMonthSentFor,
   uploadReceiptFor,
   type BokforingSettingsInput,
+  type SieMailInput,
 } from "@/server/bokforing/service";
+import { sendSieNowFor } from "@/server/bokforing/sie-mail";
 import { MAX_RECEIPT_BYTES } from "@/server/bokforing/receipts";
-import { refreshUnsentPackagesFor } from "@/server/bokforing/stored";
+import { ensureStoredPackage, refreshUnsentPackagesFor } from "@/server/bokforing/stored";
 import { OPERATOR_ROLES, requireContextRole, revalidateAppData } from "@/server/data/core";
 import { businessToday } from "@/server/data/core/loaders";
 import { dbErrorMessage } from "@/server/errors";
@@ -86,6 +89,42 @@ export async function setBokforingVmb(raw: { enabled: boolean }): Promise<Bokfor
     });
     await revalidateAppData();
     return { ok: true, data: undefined };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/**
+ * Adressen som månadens SIE-fil mejlas till (SIE-importen för Fortnox) och första månaden.
+ * Tom adress stänger av.
+ */
+export async function saveSieMail(raw: SieMailInput): Promise<BokforingResult> {
+  try {
+    const { viewer } = await operator();
+    await saveSieMailFor(viewer, raw);
+    await revalidateAppData();
+    return { ok: true, data: undefined };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/**
+ * "Skicka nu" och "Skicka igen": mejlar månadens SIE-fil direkt. En fil som redan är mejlad
+ * skickas aldrig igen (src/server/bokforing/sie-mail.ts).
+ */
+export async function sendSieNow(raw: { month: string }): Promise<BokforingResult<{ to: string }>> {
+  try {
+    const { month } = z.object({ month: monthSchema }).parse(raw);
+    const { viewer, today } = await operator();
+    const renderPdf = pdfStatus().configured
+      ? (html: string) => getPdfRenderer().renderHtml(html)
+      : null;
+    const sent = await sendSieNowFor(viewer, month, today, {
+      ensure: (org, m, t) => ensureStoredPackage(org, m, t, { renderPdf }),
+    });
+    await revalidateAppData();
+    return { ok: true, data: sent };
   } catch (error) {
     return failure(error);
   }

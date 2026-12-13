@@ -113,13 +113,23 @@ export interface MonthRow {
     readonly version: number;
     readonly status: "final" | "preliminary";
     readonly reason: string | null;
+    /** SIE-filen till Fortnox (sie-mail.ts): null = inte mejlad. */
+    readonly sieMail: SieMailState | null;
   } | null;
+}
+
+/** SIE-filen mejlas av sig själv: adressen hos importtjänsten och första månaden. */
+export interface SieMailSettings {
+  readonly to: string | null;
+  /** "ÅÅÅÅ-MM". */
+  readonly fromMonth: string | null;
 }
 
 export interface BokforingView {
   /** Nyast först. */
   readonly months: readonly MonthRow[];
   readonly settings: BokforingSettings;
+  readonly sieMail: SieMailSettings;
 }
 
 /** Fel som visas som de är. */
@@ -174,6 +184,47 @@ async function readSettings(tx: Tx, orgId: string): Promise<BokforingSettings> {
   };
 }
 
+/** Adressen och startmånaden för SIE-filen som mejlas (null = av). */
+export async function readSieMail(tx: Tx, orgId: string): Promise<SieMailSettings> {
+  const [row] = await tx
+    .select({ to: s.bookkeepingSettings.sieMailTo, from: s.bookkeepingSettings.sieMailFrom })
+    .from(s.bookkeepingSettings)
+    .where(eq(s.bookkeepingSettings.organizationId, orgId));
+  return { to: row?.to ?? null, fromMonth: row?.from?.slice(0, 7) ?? null };
+}
+
+export interface SieMailState {
+  readonly state: "sending" | "sent" | "failed";
+  readonly at: string | null;
+  readonly to: string | null;
+  readonly error: string | null;
+}
+
+/** Vad som hänt med SIE-filen per månad ("ÅÅÅÅ-MM"); bara månader där något har hänt. */
+export async function readSieStates(tx: Tx, orgId: string): Promise<Map<string, SieMailState>> {
+  const rows = await tx
+    .select({
+      month: s.bookkeepingPackages.month,
+      state: s.bookkeepingPackages.sieMailState,
+      at: s.bookkeepingPackages.sieMailAt,
+      to: s.bookkeepingPackages.sieMailTo,
+      error: s.bookkeepingPackages.sieMailError,
+    })
+    .from(s.bookkeepingPackages)
+    .where(eq(s.bookkeepingPackages.organizationId, orgId));
+  const out = new Map<string, SieMailState>();
+  for (const r of rows) {
+    if (!r.state) continue;
+    out.set(r.month.slice(0, 7), {
+      state: r.state,
+      at: r.at?.toISOString() ?? null,
+      to: r.to,
+      error: r.error,
+    });
+  }
+  return out;
+}
+
 /** Första månaden med order (organisationens tidszon), annars innevarande. */
 async function firstMonth(tx: Tx, orgId: string, timeZone: string, today: IsoDate) {
   const result = await tx.execute(
@@ -185,7 +236,7 @@ async function firstMonth(tx: Tx, orgId: string, timeZone: string, today: IsoDat
   return m && MONTH.test(m) && m <= thisMonth ? m : thisMonth;
 }
 
-function toSnapshot(b: MonthBook): MonthSnapshot {
+export function toSnapshot(b: MonthBook): MonthSnapshot {
   return {
     salesInclVatOre: b.salesInclVatOre,
     refundsOre: b.refundsOre,
@@ -330,6 +381,7 @@ export async function loadBokforingFor(viewer: Viewer, today: IsoDate): Promise<
         .where(eq(s.bookkeepingPackages.organizationId, viewer.organization.id)),
     ]);
     const storedBy = new Map(packages.map((p) => [p.month.slice(0, 7), p]));
+    const sieStates = await readSieStates(tx, viewer.organization.id);
     const byMonth = new Map<string, ReceiptRow[]>();
     for (const r of receipts) {
       const m = r.month.slice(0, 7);
@@ -357,12 +409,23 @@ export async function loadBokforingFor(viewer: Viewer, today: IsoDate): Promise<
           receipts: byMonth.get(b.month) ?? [],
           stored: (() => {
             const p = storedBy.get(b.month);
-            return p ? { version: p.version, status: p.status, reason: p.reason } : null;
+            return p
+              ? {
+                  version: p.version,
+                  status: p.status,
+                  reason: p.reason,
+                  sieMail: sieStates.get(b.month) ?? null,
+                }
+              : null;
           })(),
         };
       })
       .reverse();
-    return { months, settings: built.settings };
+    return {
+      months,
+      settings: built.settings,
+      sieMail: await readSieMail(tx, viewer.organization.id),
+    };
   });
 }
 
@@ -432,6 +495,41 @@ export async function setBokforingVmbFor(viewer: Viewer, enabled: boolean): Prom
       insert into public.bookkeeping_settings (organization_id, account_plan, vmb_enabled)
       values (${orgId}::uuid, '{}'::jsonb, ${enabled})
       on conflict (organization_id) do update set vmb_enabled = excluded.vmb_enabled`);
+  });
+}
+
+export const sieMailSchema = z.object({
+  to: z
+    .string()
+    .trim()
+    .max(254, "Adressen är för lång.")
+    .transform((v) => (v === "" ? null : v))
+    .refine((v) => v === null || /^[^@\s<>,;]+@[^@\s<>,;]+\.[^@\s<>,;]+$/.test(v), {
+      message: "Skriv en e-postadress, t.ex. den du fick av SIE-importen.",
+    })
+    .nullable(),
+  fromMonth: z.string().regex(MONTH, "Välj en månad.").nullable(),
+});
+
+export type SieMailInput = z.input<typeof sieMailSchema>;
+
+/**
+ * Sparar adressen som månadens SIE-fil mejlas till och första månaden som mejlas (ägare och
+ * admin). Tom adress stänger av. Månader före `fromMonth` mejlas aldrig.
+ */
+export async function saveSieMailFor(viewer: Viewer, raw: SieMailInput): Promise<void> {
+  const input = sieMailSchema.parse(raw);
+  if (input.to && !input.fromMonth) throw new BokforingError("Välj från vilken månad.");
+  const orgId = viewer.organization.id;
+  const to = input.to;
+  const from = to ? `${input.fromMonth}-01` : null;
+  await asRole(viewer, OPERATOR_ROLES, async (tx) => {
+    await tx.execute(sql`
+      insert into public.bookkeeping_settings (organization_id, account_plan, sie_mail_to, sie_mail_from)
+      values (${orgId}::uuid, '{}'::jsonb, ${to}, ${from}::date)
+      on conflict (organization_id) do update set
+        sie_mail_to = excluded.sie_mail_to,
+        sie_mail_from = excluded.sie_mail_from`);
   });
 }
 

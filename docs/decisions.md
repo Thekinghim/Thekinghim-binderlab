@@ -500,3 +500,35 @@ kortläsare drar pengarna för varje köp.
 **Konsekvenser.** Två tilläggsmigreringar (`20270105000000_nayax_kalla.sql`, `20270105000100_nayax.sql`); den
 gamla koden fungerar mot dem. Token ligger i Vault. Testerna använder en låtsasserver för Lynx
 (`NAYAX_LYNX_BASE_URL`). Kolumnnamnen i Nayax export och gränserna i Lynx är inte bekräftade mot ett riktigt konto.
+
+## ADR 32. Bokföringen når Fortnox som en SIE-fil med e-post, inte genom Fortnox API
+
+**Bakgrund.** Ägaren vill att bokföringen hamnar i Fortnox utan handpåläggning. En koppling mot Fortnox eget API byggdes
+i november (grenen `claude/fortnox`: OAuth, verifikat ett och ett, utkorg med exakt-en-gång) men kräver ett
+utvecklarkonto hos Fortnox, en egen integration och nycklar i Vercel. Ägaren kom inte in i utvecklarportalen och vill
+inte sköta det (13 dec. 2026). Fortnox "Claude Connector" är till för en person som chattar och kan inte användas av en
+server.
+
+**Beslut.**
+
+1. Appen mejlar månadens SIE 4-fil (samma som i månadspaketet) till en SIE-import ur Fortnox integrationsmarknad, som
+   gör ett verifikat av den. Ägaren valde Integrati "Fortnox SIE uppladdning" (129 kr/mån plus Fortnox
+   integrationslicens). Appen känner bara till en e-postadress, så tjänsten kan bytas.
+2. En gång per månad, när månaden är slut och paketet är klart (inte preliminärt). Raden i `bookkeeping_packages` tas
+   med ett villkor innan mejlet skickas. Ett fel eller ett avbrott skickas aldrig om av sig självt: ägaren trycker
+   "Skicka igen" efter att ha sett efter i Fortnox.
+3. Månaden markeras som skickad när mejlet har lämnats, med samma ögonblicksbild som knappen "Markera som skickad", så
+   att paketet inte ändras mer och "Ändrad sedan den skickades" fungerar. Perioden stängs inte av jobbet
+   (`close_period` kräver en ägare eller admin).
+4. E-posten går genom en egen brevlåda med SMTP (`SIE_SMTP_USER`, `SIE_SMTP_PASSWORD`; Gmail med applösenord), eftersom
+   Resend kräver en egen avsändardomän som ägaren inte har. En liten egen klient på `node:tls`, inget nytt beroende.
+   Rapporter och larm går som förut genom `MAIL_PROVIDER`.
+
+**Det som väljs bort.** Bokföring varje natt, verifikat per händelse och appens egen kontroll av vad som finns i
+Fortnox. Appen vet att mejlet lämnades, inte att verifikatet skapades. API-kopplingen ligger kvar som en gren och kan
+tas fram om behovet kommer.
+
+**Konsekvenser.** En tilläggsmigrering (`20270109000200_bokforing_sie_mejl.sql`): nya kolumner i
+`bookkeeping_settings` och `bookkeeping_packages`. Den måste köras innan koden driftsätts, eftersom Drizzle läser alla
+kolumner. Inte bekräftat mot ett riktigt konto: att Integrati tar emot filnamnet `verifikation-ÅÅÅÅ-MM.si` och
+serien i filen.

@@ -256,6 +256,7 @@ describe("jobbet: förra månadens paket sparas", () => {
       version: 1,
       status: "final",
       reason: null,
+      sieMail: null,
     });
   });
 

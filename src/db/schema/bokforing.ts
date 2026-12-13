@@ -40,6 +40,10 @@ export const bookkeepingSettings = pgTable("bookkeeping_settings", {
   openingCarryOre: ore("opening_carry_ore").notNull(),
   /** "VMB i bokföringen" (20261104150000_bokforing_vmb_val.sql). Standard av. */
   vmbEnabled: boolean("vmb_enabled").notNull().default(false),
+  /** SIE-filen mejlas hit när månaden är slut (20270109000200_bokforing_sie_mejl.sql). */
+  sieMailTo: text("sie_mail_to"),
+  /** Första månaden som mejlas (månadens första dag). */
+  sieMailFrom: day("sie_mail_from"),
   ...stamps(),
 });
 
@@ -67,6 +71,7 @@ export const bookkeepingReceipts = pgTable("bookkeeping_receipts", {
 });
 
 export type PackageStatus = "final" | "preliminary";
+export type SieMailStatus = "sending" | "sent" | "failed";
 
 /** Sparade månadspaket (20261104130000_bokforing_paket.sql). Bara servern skriver. */
 export const bookkeepingPackages = pgTable("bookkeeping_packages", {
@@ -82,5 +87,10 @@ export const bookkeepingPackages = pgTable("bookkeeping_packages", {
   sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),
   fileSha256: text("file_sha256").notNull(),
   generatedAt: ts("generated_at").notNull().defaultNow(),
+  /** SIE-filen till Fortnox (20270109000200_bokforing_sie_mejl.sql). Null = inte mejlad. */
+  sieMailState: text("sie_mail_state").$type<SieMailStatus>(),
+  sieMailAt: ts("sie_mail_at"),
+  sieMailTo: text("sie_mail_to"),
+  sieMailError: text("sie_mail_error"),
   ...stamps(),
 });

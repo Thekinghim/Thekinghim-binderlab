@@ -270,6 +270,8 @@ export interface RunResult {
     readonly version?: number;
     readonly packageStatus?: PackageStatus;
     readonly message?: string;
+    /** SIE-filen till Fortnox: "sent" när den mejlades nu, "failed" när utskicket gick fel. */
+    readonly sieMail?: "sent" | "failed";
   }[];
 }
 
@@ -282,6 +284,15 @@ export async function runBokforingForAll(
     readonly now?: Date;
     /** Bara dessa organisationer (tester). */
     readonly organizationIds?: readonly string[];
+    /**
+     * Efter att månadens paket sparats: mejla SIE-filen om organisationen har en adress
+     * (mailSieForMonth i sie-mail.ts; routen ger den, så att modulerna inte importerar varandra).
+     */
+    readonly mailSie?: (
+      org: OrgRef,
+      month: string,
+      today: IsoDate,
+    ) => Promise<{ outcome: string; message?: string }>;
   } = {},
 ): Promise<RunResult> {
   const db = deps.db ?? getServiceDb();
@@ -312,11 +323,23 @@ export async function runBokforingForAll(
     for (const month of months) {
       try {
         const r = await ensureStoredPackage(org, month, today, { ...deps, db });
+        // Ett fel i utskicket får inte stoppa paketen för övriga månader och organisationer.
+        let sieMail: "sent" | "failed" | undefined;
+        if (deps.mailSie && r.stored) {
+          try {
+            const m = await deps.mailSie(org, month, today);
+            if (m.outcome === "sent" || m.outcome === "failed") sieMail = m.outcome;
+          } catch (error) {
+            console.error("bokforing: SIE-filen kunde inte mejlas", org.id, month, error);
+            sieMail = "failed";
+          }
+        }
         out.push({
           id: org.id,
           month,
           status: r.stored === null ? "empty" : r.created ? "created" : "unchanged",
           ...(r.stored ? { version: r.stored.version, packageStatus: r.stored.status } : {}),
+          ...(sieMail ? { sieMail } : {}),
         });
       } catch (error) {
         console.error("bokforing: paketet kunde inte tas fram", org.id, month, error);
