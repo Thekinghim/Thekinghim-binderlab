@@ -108,7 +108,13 @@ describe("påfyllare i butiken", () => {
     const phoneOwner = await page({ width: 390, height: 844 }, true);
     await login(phoneOwner, e2e().users.owner);
     await phoneOwner.goto(`/automater/${machine.code.toLowerCase()}`);
-    await phoneOwner.getByText("Påfyllare i butiken").first().scrollIntoViewIfNeeded();
+    // Kortet strömmas in och flyttas på plats: vänta tills sidan är klar, och ta det synliga.
+    await phoneOwner.waitForLoadState("networkidle");
+    await phoneOwner
+      .getByText("Påfyllare i butiken")
+      .locator("visible=true")
+      .first()
+      .scrollIntoViewIfNeeded();
     await screenshot(phoneOwner, "butikspafyll-2-agare-kort-390");
   });
 
