@@ -8,7 +8,7 @@ import { createServer, type Server, type Socket } from "node:net";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { sieSmtpConfig, SmtpMailer } from "./smtp-mailer";
+import { loginHint, sieSmtpConfig, SmtpMailer } from "./smtp-mailer";
 
 interface Fake {
   server: Server;
@@ -125,7 +125,8 @@ describe("SmtpMailer", () => {
         () => null,
         (e: Error) => e,
       );
-    expect(error?.message).toContain("inloggningen nekades (535");
+    expect(error?.message).toContain("godtog inte inloggningen (535)");
+    expect(error?.message).toContain("är 16 tecken");
     expect(error?.message).not.toContain("hemligt-losenord");
     expect(error?.message).not.toContain(Buffer.from("hemligt-losenord").toString("base64"));
     expect(fake.commands).not.toContain("DATA");
@@ -164,5 +165,33 @@ describe("sieSmtpConfig", () => {
       password: "abcdefghijklmnop",
       secure: true,
     });
+  });
+
+  it("citattecken och osynliga tecken från urklipp tas bort", () => {
+    expect(
+      sieSmtpConfig({
+        SIE_SMTP_USER: '"a@gmail.com"',
+        SIE_SMTP_PASSWORD: "\u201cabcd efgh\u200b ijkl mnop\u201d\n",
+      }),
+    ).toMatchObject({ user: "a@gmail.com", password: "abcdefghijklmnop" });
+  });
+});
+
+describe("loginHint", () => {
+  const gmail = { host: "smtp.gmail.com", user: "a@gmail.com" };
+
+  it("säger när lösenordet inte är ett applösenord, utan att visa det", () => {
+    const hint = loginHint({ ...gmail, password: "MittVanliga1!" });
+    expect(hint).toContain("a@gmail.com");
+    expect(hint).toContain("13 tecken");
+    expect(hint).toContain("inget applösenord");
+    expect(hint).not.toContain("MittVanliga1!");
+  });
+
+  it("säger när det ser ut som ett applösenord", () => {
+    const hint = loginHint({ ...gmail, password: "abcdefghijklmnop" });
+    expect(hint).toContain("16 tecken");
+    expect(hint).toContain("annat Google-konto");
+    expect(hint).not.toContain("abcdefghijklmnop");
   });
 });

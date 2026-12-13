@@ -41,10 +41,29 @@ export interface SmtpConfig {
 const ADDRESS = /^[^@\s<>,;]+@[^@\s<>,;]+$/;
 
 /** Inställningarna ur miljön, eller null när SMTP inte är inställt. Kastar aldrig. */
+/** Skräp från urklipp: raka och typografiska citattecken, nollbreddstecken och BOM. */
+const PASTE_NOISE = /["'\u201c\u201d\u2018\u2019\u200b-\u200d\u2060\ufeff]/g;
+
+/**
+ * Varför inloggningen nekades, så långt det syns utan att visa lösenordet: vilket konto som
+ * användes, hur långt lösenordet är och om det ser ut som ett applösenord hos Google
+ * (16 bokstäver a till z). Visas bara för ägare och admin.
+ */
+export function loginHint(config: Pick<SmtpConfig, "host" | "user" | "password">): string {
+  const n = config.password.length;
+  const base = `Kontot är ${config.user} och lösenordet i SIE_SMTP_PASSWORD är ${n} tecken.`;
+  if (!/(^|\.)(gmail|googlemail|google)\.com$/i.test(config.host)) return base;
+  if (n === 16 && /^[a-z]+$/i.test(config.password)) {
+    return `${base} Det ser ut som ett applösenord, så det hör till ett annat Google-konto eller gäller inte längre.`;
+  }
+  return `${base} Ett applösenord hos Google är 16 bokstäver (a till z), så det här är inget applösenord.`;
+}
+
 export function sieSmtpConfig(env: Env = process.env): SmtpConfig | null {
-  const user = env.SIE_SMTP_USER?.trim();
+  // Citattecken runt värdet och osynliga tecken följer lätt med när man klistrar in.
+  const user = env.SIE_SMTP_USER?.replace(PASTE_NOISE, "").trim();
   // Google visar applösenordet i grupper om fyra med mellanslag: de hör inte till lösenordet.
-  const password = env.SIE_SMTP_PASSWORD?.replace(/\s+/g, "");
+  const password = env.SIE_SMTP_PASSWORD?.replace(PASTE_NOISE, "").replace(/\s+/g, "");
   if (!user || !password || !ADDRESS.test(user)) return null;
   const port = Number(env.SIE_SMTP_PORT?.trim() || "465");
   if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
@@ -181,7 +200,12 @@ export class SmtpMailer implements Mailer {
       }
       await session.command("EHLO binderlab.local", "EHLO", [250]);
       const auth = Buffer.from(`\0${user}\0${password}`, "utf8").toString("base64");
-      await session.command(`AUTH PLAIN ${auth}`, "inloggningen", [235]);
+      const login = await session.command(`AUTH PLAIN ${auth}`, "inloggningen", [235, 535]);
+      if (login.code === 535) {
+        throw new MailError(
+          `SMTP: ${this.config.host} godtog inte inloggningen (535). ${loginHint(this.config)}`,
+        );
+      }
       await session.command(`MAIL FROM:<${user}>`, "avsändaren", [250]);
       await session.command(`RCPT TO:<${mail.to}>`, "mottagaren", [250, 251]);
       await session.command("DATA", "DATA", [354]);
