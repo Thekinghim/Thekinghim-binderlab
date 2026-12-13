@@ -279,7 +279,8 @@ function MonthItem({
               button: "retry",
             }
           : autoMonth && row.status === "closed" && row.hasVoucher
-            ? final
+            ? // Räknat nu, inte det sparade paketet: att skicka sparar ett nytt paket först.
+              !missing
               ? {
                   text: "SIE-filen mejlas till Fortnox vid nästa körning (en gång per dygn).",
                   button: "send",
