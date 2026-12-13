@@ -1806,6 +1806,13 @@ export const ACTIONS: ActionSpec[] = [
     allowed: OP,
     args: () => [{ start: "2025-01-01", end: "2025-01-31", amount: "100", paidOn: "2025-02-01" }],
   },
+  // Kortsystem: utbetalning från Loomis Pay inskriven för hand (bara ägare och admin).
+  {
+    module: "@/app/(app)/ekonomi/actions",
+    name: "addLoomisPayout",
+    allowed: OP,
+    args: () => [{ start: "2025-01-01", end: "2025-01-31", amount: "100", paidOn: "2025-02-01" }],
+  },
   {
     module: "@/app/(app)/ekonomi/actions",
     name: "applyStatementCardFee",
