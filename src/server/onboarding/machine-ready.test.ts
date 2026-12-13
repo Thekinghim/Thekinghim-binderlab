@@ -135,6 +135,41 @@ describe("machineReadiness", () => {
     expect(step?.href).toBe("/inkopspriser?saknar=pris");
   });
 
+  it("Vndy: kapaciteten skrivs in i Binderlab, inget steg nämner Awish", () => {
+    const r = machineReadiness(
+      facts({
+        code: "BL-005",
+        vndy: true,
+        titles: [
+          { id: "t1", name: "Pokémon 151", hasCapacity: false, hasPrice: true },
+          { id: "t2", name: "Mystery Pack", hasCapacity: true, hasPrice: true },
+        ],
+      }),
+    );
+    expect(r.total).toBe(7);
+    expect(ids(r, false)).toEqual(["antal"]);
+    expect(r.headline).toBe(
+      "BL-005: 6 av 7 klart. Nästa: skriv in hur många pack som får plats i facken.",
+    );
+    expect(r.next?.href).toBe("/automater/bl-005?vy=lager#fack");
+    expect(r.next?.detail).toBe(
+      "Kapacitet saknas för Pokémon 151. Den skrivs in under Fack i Vndy.",
+    );
+    expect(JSON.stringify(r)).not.toContain("Awish");
+  });
+
+  it("Vndy: klart när varje titel har kapacitet", () => {
+    const r = machineReadiness(facts({ vndy: true }));
+    expect(r.complete).toBe(true);
+    expect(r.steps.find((s) => s.id === "fack")?.label).toBe("Vndy har läst facken");
+  });
+
+  it("Vndy som inte lästs än: väntar på Vndy", () => {
+    const r = machineReadiness(facts({ vndy: true, slotsReadAt: null, titles: [] }));
+    expect(r.steps.find((s) => s.id === "fack")?.next).toBe("vänta på att facken läses från Vndy");
+    expect(JSON.stringify(r)).not.toContain("Awish");
+  });
+
   it("utan Awish: sex steg, lagret läggs in för hand", () => {
     const r = machineReadiness(facts({ awish: false, slotsReadAt: null, titles: [] }));
     expect(r.total).toBe(6);

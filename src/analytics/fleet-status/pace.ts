@@ -7,7 +7,7 @@
  *               fönster som besöksplanen och påfyllningsregeln), i tusendelar pack per dag
  *   tom om    = pack i automaten ÷ takt, avrundat nedåt till hela dagar (0 = tom i dag)
  *
- * Utan Awish-läsning är fyllnaden okänd (null): sidan skriver "Inte läst från Awish".
+ * Utan läsning från Awish eller Vndy (eller utan kapacitet) är fyllnaden okänd (null): sidan skriver "Fyllnaden är okänd".
  */
 
 /** Ett fack per titel som Awish-synken skriver det (stock_locations.awish_fill). */

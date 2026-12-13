@@ -244,6 +244,40 @@ describe("Startklar per automat", () => {
     );
   });
 
+  it("Vndy-automat: kapaciteten från Fack i Vndy räknas, inget steg nämner Awish", async () => {
+    const load = async () => byCode(await loadMachineReadinessFor(owner.user, f.orgId), "BL-002");
+    const fill = (capacity: number) =>
+      asPostgres((tx) =>
+        tx.execute(
+          sql`update public.stock_locations
+              set awish_fill = ${JSON.stringify([
+                { title_id: titleId, units: 3, capacity, slot_nos: [11], capacity_slot_nos: [11] },
+              ])}::jsonb
+              where organization_id = ${f.orgId}::uuid and machine_id = ${newMachine}::uuid`,
+        ),
+      );
+    // Vndys läsning sätter awish_synced_at. Raden i machine_slot_capacity (Awish) räknas
+    // inte för en Vndy-automat: där gäller kapaciteten i awish_fill.
+    await asPostgres((tx) =>
+      tx.execute(
+        sql`update public.data_sources set provider = 'vndy'
+            where organization_id = ${f.orgId}::uuid`,
+      ),
+    );
+    // Kapaciteten är inte inskriven för fack 11 (0 = okänd).
+    await fill(0);
+    const before = await load();
+    expect(open(before)).toEqual(["antal"]);
+    expect(before.headline).toBe(
+      "BL-002: 6 av 7 klart. Nästa: skriv in hur många pack som får plats i facken.",
+    );
+    expect(before.next?.href).toBe("/automater/bl-002?vy=lager#fack");
+    expect(JSON.stringify(before)).not.toContain("Awish");
+
+    await fill(14);
+    expect((await load()).complete).toBe(true);
+  });
+
   it("läsaren ser listan, påfyllaren och utomstående får en tom lista", async () => {
     expect((await loadMachineReadinessFor(session(reader), f.orgId)).length).toBe(2);
     expect(await loadMachineReadinessFor(session(refiller), f.orgId)).toEqual([]);

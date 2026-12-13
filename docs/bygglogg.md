@@ -703,3 +703,15 @@ Inga egna loggposter skrevs för de här dagarna; sammanfattat ur commit-histori
 - **Tester:** `test/db/gransraknare.test.ts` (delad räknare, samtidiga anrop, kostnad, fönster, gallring, reserv
   utan databas, åtkomst nekad för inloggade och anonyma), gränsen för inbjudningar i
   `test/db/anvandare-members.test.ts` och för utskick i `test/db/rapporter.test.ts`.
+
+## 13 dec. – Startklar: Vndy-automater får Vndys steg
+
+- **Varför:** Vndys läsning skriver samma kolumner som Awishs (`stock_locations.awish_synced_at`), så Startklar tog
+  en Vndy-automat för en Awish-automat. BL-005 fick "Nästa: lägg in antal per fack i Awish", ett steg som aldrig
+  går att bocka av där (Vndy skriver inget i `machine_slot_capacity`).
+- **Nu:** en automat kopplad till en Vndy-källa får stegen "Vndy har läst facken" och "Facken har kapacitet".
+  Kapaciteten är den som skrivs in under Fack i Vndy på automatens sida (fliken Lager); steget länkar dit och är
+  klart när varje titel i automaten har kapacitet på alla sina fack. Inga databasändringar.
+- Fyllnadsstapelns förklaring när fyllnaden är okänd säger "Fyllnaden är okänd" i stället för "Inte läst från
+  Awish".
+- **Tester:** `src/server/onboarding/machine-ready.test.ts` och `test/db/r2-t6-startklar.test.ts`.

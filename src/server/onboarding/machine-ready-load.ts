@@ -48,6 +48,17 @@ function isoOrNull(v: unknown): string | null {
   return Number.isFinite(d.getTime()) ? d.toISOString() : null;
 }
 
+/** Titlarna i en Vndy-automats awish_fill som har känd kapacitet (över 0). */
+export function vndyTitlesWithCapacity(fill: unknown): Set<string> {
+  const out = new Set<string>();
+  if (!Array.isArray(fill)) return out;
+  for (const f of fill as { title_id?: unknown; capacity?: unknown }[]) {
+    if (typeof f?.title_id !== "string") continue;
+    if (typeof f.capacity === "number" && f.capacity > 0) out.add(f.title_id);
+  }
+  return out;
+}
+
 /** Fakta per automat i drift (eller planerad), äldsta först. */
 export async function queryMachineReadyFacts(tx: Tx, orgId: string): Promise<MachineReadyFacts[]> {
   const org = sql`${orgId}::uuid`;
@@ -59,7 +70,15 @@ export async function queryMachineReadyFacts(tx: Tx, orgId: string): Promise<Mac
         )
         select m.id, m.code, t.today::text as today,
                pl.store_id, pl.store_name, pl.valid_from::text as placed_from,
-               loc.awish_synced_at,
+               loc.awish_synced_at, loc.awish_fill,
+               -- Vndy-automat: kopplad till en Vndy-källa. Vndys läsning sätter också
+               -- awish_synced_at, så utan den här raden får automaten Awishs steg.
+               exists (
+                  select 1 from public.source_machines sm
+                  join public.data_sources ds
+                    on ds.organization_id = sm.organization_id and ds.id = sm.data_source_id
+                  where sm.organization_id = m.organization_id and sm.machine_id = m.id
+                    and ds.provider = 'vndy' and ds.archived_at is null) as vndy,
                -- Bara den direkta Awish-kopplingen läser facken (syncSourceStock). En automat
                -- som bara finns i importerade filer får aldrig facken lästa: där läggs lagret
                -- in för hand, och listan ska inte säga "inom några minuter" för alltid.
@@ -125,13 +144,21 @@ export async function queryMachineReadyFacts(tx: Tx, orgId: string): Promise<Mac
         join public.titles ti on ti.organization_id = ${org} and ti.id = i.title_id
         order by ti.name`,
   );
+  // Vndy: kapaciteten per titel står i awish_fill (summan av fackens inställda kapacitet,
+  // 0 när något av titelns fack saknar den, src/server/vndy/stock.ts), inte i
+  // machine_slot_capacity.
+  const vndyCapacity = new Map<string, Set<string>>();
+  for (const m of machines) {
+    if (m.vndy === true) vndyCapacity.set(String(m.id), vndyTitlesWithCapacity(m.awish_fill));
+  }
   const titles = new Map<string, ReadyTitle[]>();
   for (const r of titleRows) {
     const list = titles.get(String(r.machine_id)) ?? [];
+    const vndy = vndyCapacity.get(String(r.machine_id));
     list.push({
       id: String(r.title_id),
       name: String(r.name),
-      hasCapacity: r.has_capacity === true,
+      hasCapacity: vndy ? vndy.has(String(r.title_id)) : r.has_capacity === true,
       hasPrice: r.has_price === true,
     });
     titles.set(String(r.machine_id), list);
@@ -150,6 +177,7 @@ export async function queryMachineReadyFacts(tx: Tx, orgId: string): Promise<Mac
       store: storeId && from ? { id: storeId, name: String(m.store_name ?? ""), from } : null,
       agreements: storeId ? agreements.filter((a) => a.storeId === storeId) : [],
       awish: m.awish === true,
+      vndy: m.vndy === true,
       slotsReadAt: isoOrNull(m.awish_synced_at),
       titles: titles.get(String(m.id)) ?? [],
       investmentOre: Number(m.investment_ore ?? 0),

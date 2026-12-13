@@ -10,13 +10,13 @@ export function fillTone(bp: number | null, low = 2_500): "critical" | "warning"
 
 /**
  * Fyllnadsstapel med procent ("▬▬▬ 53 %"). `bp` 0–10 000; null = okänd (grå, "–", med
- * förklaringen i title, t.ex. "Inte läst från Awish").
+ * förklaringen i title, t.ex. "Fyllnaden är okänd").
  */
 export function FillBar({
   bp,
   width = 120,
   showPct = true,
-  unknownText = "Inte läst från Awish",
+  unknownText = "Fyllnaden är okänd",
   className,
 }: {
   bp: number | null;

@@ -1245,7 +1245,7 @@ Hem, Automater, Rutt och menyns räknare i V2 läser samma flottläge (en rad pe
 
 Listorna sorteras: offline, tom, fyll på i dag, startklar, tom om N d, i drift och sist ström av (planerat och lugnt); lika status sorteras på dagar till tom och sedan kod.
 
-- **Pack och fyllnad**: Awish-läsningen (`stock_locations.awish_fill`): Σ pack ÷ Σ kapacitet, tomma fack = Σ tomma kanaler. Utan Awish-läsning används lagret i appen och fyllnaden är okänd ("Inte läst från Awish").
+- **Pack och fyllnad**: Awish-läsningen (`stock_locations.awish_fill`): Σ pack ÷ Σ kapacitet, tomma fack = Σ tomma kanaler. Utan Awish-läsning används lagret i appen och fyllnaden är okänd ("Fyllnaden är okänd"). Vndy-automater läses på samma sätt, med kapaciteten från Fack i Vndy.
 - **Takt**: sålda pack de 14 hela dagarna t.o.m. i går (samma fönster som besöksplanen), ur försäljningen i lagret, så att den fungerar för påfyllaren.
 - **Tom om** = pack ÷ takt, nedåt till hela dagar. Säljer automaten inte tar den inte slut (inget "tom om").
 

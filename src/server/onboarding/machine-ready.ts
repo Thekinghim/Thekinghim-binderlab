@@ -7,8 +7,10 @@
  * Stegen, i fast ordning:
  *   1. butik    Står i en butik (i dag eller från ett senare datum).
  *   2. avtal    Butiken har avtal den dagen (samma uppslag som beräkningarna: agreementOn).
- *   3. fack     Awish har läst facken. Utan Awish: lagret är inlagt.
- *   4. antal    Varje titel i automaten har antal per fack från Awish (bara med Awish).
+ *   3. fack     Awish eller Vndy har läst facken. Utan något av dem: lagret är inlagt.
+ *   4. antal    Awish: varje titel i automaten har antal per fack från Awish.
+ *               Vndy: varje titel har kapacitet på sina fack. Vndy vet inte hur många pack
+ *               som får plats, så den skrivs in i Binderlab (Fack i Vndy på automatens sida).
  *   5. pris     Varje titel i automaten har inköpspris.
  *   6. kostnad  Vad automaten kostade är inlagt (machine_investments).
  *   7. kop      Första köpet har kommit.
@@ -18,7 +20,7 @@
  * ny kopplas (inheritFromLastMachine i src/server/machines/new-machines.ts).
  *
  * "Nästa" är första steget som ägaren själv kan göra. Steg som bara går att vänta på
- * (Awish läser facken, första köpet) blir "Nästa" först när inget annat är kvar.
+ * (Awish eller Vndy läser facken, första köpet) blir "Nästa" först när inget annat är kvar.
  */
 
 import { agreementOn, daysBetween, type IsoDate, type StoreAgreement } from "@/domain";
@@ -37,7 +39,7 @@ export type ReadyStepId = "butik" | "avtal" | "fack" | "antal" | "pris" | "kostn
 export interface ReadyTitle {
   readonly id: string;
   readonly name: string;
-  /** Antal per fack är läst från Awish. */
+  /** Antal per fack är läst från Awish, eller (Vndy) kapaciteten är inskriven för titelns fack. */
   readonly hasCapacity: boolean;
   /** Titeln har ett inköpspris som gäller i dag. */
   readonly hasPrice: boolean;
@@ -54,7 +56,12 @@ export interface MachineReadyFacts {
   readonly agreements: readonly StoreAgreement[];
   /** Automaten är kopplad till Awish. */
   readonly awish: boolean;
-  /** Senaste gången Awish läste facken (ISO), eller null. */
+  /**
+   * Automaten körs på Vndy. Går före `awish`: Vndys läsning skriver samma kolumner som
+   * Awishs (stock_locations.awish_synced_at), så `awish` är sant även för en Vndy-automat.
+   */
+  readonly vndy?: boolean;
+  /** Senaste gången Awish eller Vndy läste facken (ISO), eller null. */
   readonly slotsReadAt: string | null;
   readonly titles: readonly ReadyTitle[];
   /** Summan av det som lagts in som automatens kostnad, i öre. */
@@ -73,7 +80,7 @@ export interface ReadyStep {
   readonly next: string;
   /** Dit raden går (rätt formulär), eller null när det inte finns något att trycka på. */
   readonly href: string | null;
-  /** Går bara att vänta på (Awish, första köpet). */
+  /** Går bara att vänta på (Awish eller Vndy läser facken, första köpet). */
   readonly waiting: boolean;
 }
 
@@ -147,7 +154,35 @@ export function machineReadiness(facts: MachineReadyFacts): MachineReadiness {
     waiting: false,
   });
 
-  if (facts.awish) {
+  if (facts.vndy) {
+    const read = facts.slotsReadAt !== null;
+    steps.push({
+      id: "fack",
+      label: "Vndy har läst facken",
+      done: read,
+      detail: read ? null : "Facken läses vid nästa hämtning från Vndy.",
+      next: "vänta på att facken läses från Vndy",
+      href: null,
+      waiting: true,
+    });
+    // Vndy vet inte hur många pack som får plats i ett fack: det skrivs in i Binderlab.
+    const without = titles.filter((t) => !t.hasCapacity).map((t) => t.name);
+    steps.push({
+      id: "antal",
+      label: "Facken har kapacitet",
+      done: read && titles.length > 0 && without.length === 0,
+      detail: !read
+        ? "Kommer när facken har lästs från Vndy."
+        : titles.length === 0
+          ? "Automaten har inga titlar i facken än."
+          : without.length > 0
+            ? `Kapacitet saknas för ${names(without)}. Den skrivs in under Fack i Vndy.`
+            : null,
+      next: "skriv in hur många pack som får plats i facken",
+      href: read ? `${page}?vy=lager#fack` : null,
+      waiting: !read,
+    });
+  } else if (facts.awish) {
     const read = facts.slotsReadAt !== null;
     steps.push({
       id: "fack",
@@ -265,7 +300,7 @@ export interface ReadinessTodo {
 
 /**
  * EN rad för Att göra: de NYA automaterna (isNew) som har ett steg kvar som går att GÖRA
- * (inte bara vänta på Awish eller första köpet). En automat: nästa steg och rätt formulär.
+ * (inte bara vänta på Awish, Vndy eller första köpet). En automat: nästa steg och rätt formulär.
  * Flera: antalet och listan. null när inget finns att göra.
  *
  * En automat som sålt i mer än NEW_MACHINE_DAYS dagar ger aldrig någon rad här: raden går
