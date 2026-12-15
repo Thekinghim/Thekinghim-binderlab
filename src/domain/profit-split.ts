@@ -65,6 +65,20 @@ export function shareCostOre(
   return price.unitCostOre;
 }
 
+/**
+ * Sant när reservregeln i `shareCostOre` används: ordern är såld från och med
+ * `CUSTOMER_PRICE_SHARE_FROM` och har ett inköpspris, men prisperioden saknar pris mot kund,
+ * så andelen räknas på vårt inköpspris. Ändrar ingen uträkning; underlag för ägarens
+ * varningar (share-fallback.ts). Pris mot kund 0 kr är ett angivet pris, inte "saknas".
+ */
+export function shareCostFallsBack(
+  price: Pick<PurchasePrice, "unitCostOre" | "customerPriceOre"> | null,
+  businessDate: IsoDate,
+): boolean {
+  if (!price || businessDate < CUSTOMER_PRICE_SHARE_FROM) return false;
+  return price.customerPriceOre === undefined || price.customerPriceOre === null;
+}
+
 /** Sant om avtalet är en vinstdelning. */
 export function isProfitSplit(agreement: StoreAgreement | null | undefined): boolean {
   return agreement?.commissionBase === "profit_after_costs";

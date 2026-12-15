@@ -443,6 +443,7 @@ const KIND_NOUN: Record<TodoKind, [string, string]> = {
   "settlement-drift": ["betald avräkning att rätta", "betalda avräkningar att rätta"],
   agreement: ["butik utan avtal", "butiker utan avtal"],
   "missing-price": ["titel utan inköpspris", "titlar utan inköpspris"],
+  "customer-price": ["saknat pris mot kund", "saknade priser mot kund"],
   "mystery-cost": ["mystery pack med fel pris", "mystery packs med fel pris"],
   "price-advice": ["prisråd", "prisråd"],
   "duplicate-title": ["möjlig dubblett", "möjliga dubbletter"],
@@ -464,6 +465,7 @@ const KIND_LABEL: Record<TodoKind, string> = {
   "settlement-drift": "Utbetalning",
   agreement: "Avtal",
   "missing-price": "Inköpspris",
+  "customer-price": "Pris mot kund",
   "mystery-cost": "Mystery pack",
   "price-advice": "Prisråd",
   "duplicate-title": "Datakvalitet",
@@ -486,6 +488,7 @@ const KIND_ORDER: readonly TodoKind[] = [
   "agreement",
   "contract",
   "missing-price",
+  "customer-price",
   "mystery-cost",
   "price-advice",
   "duplicate-title",
@@ -647,6 +650,13 @@ export function primaryFigures(item: TodoItem, economy: boolean): FigureView[] {
       const revenue = figureValue(item, "unpricedRevenueOre");
       if (orders !== null) out.push({ label: "Order", value: formatInt(orders) });
       if (economy && revenue !== null) out.push({ label: "Intäkt utan pris", value: kr(revenue) });
+      break;
+    }
+    case "customer-price": {
+      const titles = figureValue(item, "titles");
+      const orders = figureValue(item, "orders");
+      if (titles !== null) out.push({ label: "Titlar", value: formatInt(titles) });
+      if (orders !== null) out.push({ label: "Order", value: formatInt(orders) });
       break;
     }
     case "duplicate-title": {
@@ -1116,6 +1126,7 @@ const KIND_BY_PREFIX: Record<string, TodoKind> = {
   "settlement-drift": "settlement-drift",
   agreement: "agreement",
   "missing-price": "missing-price",
+  "customer-price": "customer-price",
   "mystery-cost": "mystery-cost",
   "price-advice": "price-advice",
   "duplicate-title": "duplicate-title",

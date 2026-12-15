@@ -35,7 +35,7 @@ import {
   eligibleRecipients,
   listArchiveFor,
   listRecipientsTx,
-  previewReportFor,
+  previewReportWithWarningsFor,
   ReportError,
   selectableMonths,
   staleDraftFor,
@@ -44,6 +44,8 @@ import {
   type RecipientRow,
   type Viewer,
 } from "./service";
+import type { ShareFallbackWarning } from "@/analytics/todos/share-fallback";
+
 import type { ReportSnapshot } from "./snapshot";
 import { storesPlacedIn } from "./sources";
 import { DONE_DELIVERY } from "./status";
@@ -101,6 +103,11 @@ export interface ReportsPageData {
   readonly ownerId: string | null;
   readonly preview: ReportSnapshot | null;
   readonly previewError: string | null;
+  /**
+   * Butiksrapport: titlar sålda utan pris mot kund (andelen räknas på vårt inköpspris, som
+   * butiken då ser i raden Inköp). Bara ägare och admin; visas före godkännande och utskick.
+   */
+  readonly shareFallbackWarning: ShareFallbackWarning | null;
   /** Senaste sparade versionen för valet (typ, månad, butik). */
   readonly current: ArchiveRow | null;
   /**
@@ -257,6 +264,7 @@ export async function loadReportsPage(
 
   let preview: ReportSnapshot | null = null;
   let previewError: string | null = null;
+  let shareFallbackWarning: ShareFallbackWarning | null = null;
   if (type === "butik" && !storeId) {
     previewError = range
       ? "Ingen butik hade en automat under perioden."
@@ -267,7 +275,7 @@ export async function loadReportsPage(
       : "Ingen butiksägare hade en butik med automat under månaden.";
   } else {
     try {
-      preview = await previewReportFor(
+      const result = await previewReportWithWarningsFor(
         viewer,
         {
           type,
@@ -279,6 +287,8 @@ export async function loadReportsPage(
         },
         now,
       );
+      preview = result.snapshot;
+      shareFallbackWarning = canEdit ? result.shareFallbackWarning : null;
     } catch (error) {
       if (!(error instanceof ReportError)) throw error;
       previewError = error.message;
@@ -359,6 +369,7 @@ export async function loadReportsPage(
     ownerId,
     preview,
     previewError,
+    shareFallbackWarning,
     current,
     currentStale,
     archive,

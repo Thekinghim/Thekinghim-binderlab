@@ -201,6 +201,26 @@ export default async function RapporterPage({ searchParams }: { searchParams: Se
             </p>
           </div>
 
+          {/* Före godkännande och utskick: titlar utan pris mot kund gör att butiken ser vårt
+              inköpspris i raden Inköp (reservregeln). Bara ägare och admin; beloppen ändras inte. */}
+          {view === "aktuell" && preview && data.shareFallbackWarning && !shared ? (
+            <Notice
+              tone="warning"
+              title={`${data.shareFallbackWarning.title}.`}
+              action={
+                <ButtonLink
+                  href={`/inkopspriser?titel=${encodeURIComponent(data.shareFallbackWarning.titles[0]!.titleId)}`}
+                  size="sm"
+                  touch
+                >
+                  Inköpspriser
+                </ButtonLink>
+              }
+            >
+              {`${data.shareFallbackWarning.list}. Butikens andel räknas då på vårt inköpspris, och rapporten visar det priset för butiken i raden Inköp. Lägg in pris mot kund innan du godkänner och skickar, och skapa sedan en ny version.`}
+            </Notice>
+          ) : null}
+
           {shareMode && view === "aktuell" && preview && data.canEdit ? (
             <ShareFlow
               key={builderKey}

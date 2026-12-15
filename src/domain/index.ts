@@ -118,6 +118,11 @@ export {
   type ProfitSplitInput,
   type ProfitSplitResult,
 } from "./profit-split";
+export {
+  shareCostFallbacks,
+  type ShareFallbackInput,
+  type ShareFallbackTitle,
+} from "./share-fallback";
 
 export {
   buildLedger,
