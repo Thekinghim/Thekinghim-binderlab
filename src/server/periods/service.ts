@@ -146,8 +146,8 @@ export async function closeMonthIfDoneTx(
  * Som closeMonthIfDoneTx, men i en transaktion som systemrollen (getServiceDb), där ingen
  * användare är inloggad. close_period kräver ägare eller admin (auth.uid()), så stängningen
  * görs i organisationens ägares namn (den äldsta ägaren) och bara för det anropet:
- * claims sätts före och återställs efter. Ögonblicksbilden säger att jobbet stängde
- * (app.by = "job"). Utan ägare stängs ingenting.
+ * claims sätts före och återställs efter. Ett fel i stängningen kastas som det är.
+ * Ögonblicksbilden säger att jobbet stängde (app.by = "job"). Utan ägare stängs ingenting.
  */
 export async function closeMonthIfDoneAsJobTx(
   tx: Tx,
@@ -163,12 +163,24 @@ export async function closeMonthIfDoneAsJobTx(
   )[0] as { user_id: string; prev: string | null } | undefined;
   if (!owner) return false;
   const claims = JSON.stringify({ sub: owner.user_id, role: "authenticated" });
+  const restore = sql`select set_config('request.jwt.claims', ${owner.prev ?? ""}, true)`;
   await tx.execute(sql`select set_config('request.jwt.claims', ${claims}, true)`);
+  let done: boolean;
   try {
-    return await closeMonthIfDoneTx(tx, { ...input, by: "job" });
-  } finally {
-    await tx.execute(sql`select set_config('request.jwt.claims', ${owner.prev ?? ""}, true)`);
+    done = await closeMonthIfDoneTx(tx, { ...input, by: "job" });
+  } catch (error) {
+    // Efter ett databasfel är transaktionen (eller savepointen) avbruten och återställningen
+    // misslyckas med 25P02. Det felet får inte dölja det riktiga: kasta alltid originalet.
+    // Rullas transaktionen tillbaka försvinner claims ändå (set_config med is_local).
+    try {
+      await tx.execute(restore);
+    } catch {
+      // Avbruten transaktion: ingenting att återställa.
+    }
+    throw error;
   }
+  await tx.execute(restore);
+  return done;
 }
 
 /** Hur många passerade månader nattens körning ser tillbaka. */

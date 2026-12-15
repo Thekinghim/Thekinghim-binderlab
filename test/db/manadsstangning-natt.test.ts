@@ -7,6 +7,10 @@
  * - skickad bokföring stänger, den innevarande månaden och månader äldre än tolv månader rörs inte
  * - en månad som ägaren öppnat igen stängs inte av jobbet
  * - stängningen görs i ägarens namn och ögonblicksbilden säger att jobbet stängde
+ * - gränsen på tolv månader: den äldsta månaden i fönstret stängs, månaden före rörs inte
+ * - en organisation utan ägare: ingenting stängs och inget fel
+ * - ett fel i stängningen (close_period) kommer fram som det är, inte som 25P02 från
+ *   återställningen av claims i den avbrutna transaktionen
  */
 
 import { sql } from "drizzle-orm";
@@ -23,10 +27,14 @@ vi.mock("next/cache", () => ({
   unstable_cache: <T>(fn: T) => fn,
 }));
 
-import { closeDoneMonthsForAll, reopenMonthFor } from "@/server/periods/service";
+import {
+  closeDoneMonthsForAll,
+  closeMonthIfDoneAsJobTx,
+  reopenMonthFor,
+} from "@/server/periods/service";
 import { ensureSettlementsFor } from "@/server/settlements/service";
 
-import { asPostgres, db, rows } from "./helpers";
+import { asPostgres, db, one, pgError, rows, uniqueSuffix } from "./helpers";
 import { seedMoneyFixture, settlementId, type MoneyFixture } from "./pengar-fixture";
 
 const NOW = new Date("2026-11-19T10:00:00Z");
@@ -52,10 +60,10 @@ const paidBehindApp = (id: string) =>
     tx.execute(sql`update public.store_settlements set paid_on = '2026-11-16' where id = ${id}`),
   );
 
-const sentBehindApp = (month: string) =>
+const sentBehindApp = (month: string, orgId = f.orgId) =>
   asPostgres((tx) =>
     tx.execute(sql`insert into public.bookkeeping_months (organization_id, month, sent_at, snapshot)
-      values (${f.orgId}, ${`${month}-01`}::date, now(), '{}'::jsonb)`),
+      values (${orgId}, ${`${month}-01`}::date, now(), '{}'::jsonb)`),
   );
 
 const runJob = () => closeDoneMonthsForAll({ db: db(), now: NOW, organizationIds: [f.orgId] });
@@ -116,5 +124,78 @@ describe("nattens körning stänger klara månader", () => {
     await reopenMonthFor(f.owner, "2026-10", "Fel inköpspris i oktober");
     expect((await runJob()).closed).toEqual([]);
     expect((await closed()).map((c) => c.month)).toEqual(["2026-09"]);
+  });
+});
+
+describe("gränser och fel", () => {
+  it("tolv månader: den äldsta månaden i fönstret stängs, månaden före rörs inte", async () => {
+    // I dag 19 nov. 2026: fönstret börjar i nov. 2025. Okt. 2025 är skickad sedan förut.
+    await sentBehindApp("2025-11");
+    const r = await runJob();
+    expect(r).toEqual({
+      closed: [{ id: f.orgId, month: "2025-11", trigger: "bookkeeping_sent" }],
+      errors: [],
+    });
+    expect((await closed()).map((c) => c.month)).toEqual(["2025-11", "2026-09"]);
+  });
+
+  it("en organisation utan ägare: ingenting stängs och inget fel", async () => {
+    const orgId = (
+      await asPostgres((tx) =>
+        one<{ id: string }>(
+          tx,
+          sql`insert into public.organizations (name, slug)
+              values ('Utan ägare', ${`utan-agare-${uniqueSuffix()}`}) returning id::text as id`,
+        ),
+      )
+    ).id;
+    await sentBehindApp("2026-09", orgId);
+    expect(await closeDoneMonthsForAll({ db: db(), now: NOW, organizationIds: [orgId] })).toEqual({
+      closed: [],
+      errors: [],
+    });
+    expect(
+      await db().transaction((tx) =>
+        closeMonthIfDoneAsJobTx(tx, {
+          organizationId: orgId,
+          month: "2026-09",
+          trigger: "bookkeeping_sent",
+          today: "2026-11-19",
+        }),
+      ),
+    ).toBe(false);
+    const left = await asPostgres((tx) =>
+      rows(tx, sql`select 1 from public.period_closes where organization_id = ${orgId}::uuid`),
+    );
+    expect(left).toEqual([]);
+  });
+
+  it("ett fel i close_period kommer fram som det är, inte som 25P02", async () => {
+    // Databasens innevarande månad, med ett "i dag" långt fram: appens kontroll släpper
+    // igenom månaden men close_period vägrar (22023, bara passerade månader).
+    const { month } = await asPostgres((tx) =>
+      one<{ month: string }>(
+        tx,
+        sql`select to_char(now() at time zone o.timezone, 'YYYY-MM') as month
+            from public.organizations o where o.id = ${f.orgId}::uuid`,
+      ),
+    );
+    let caught: unknown;
+    try {
+      await db().transaction((tx) =>
+        closeMonthIfDoneAsJobTx(tx, {
+          organizationId: f.orgId,
+          month,
+          trigger: "bookkeeping_sent",
+          today: "2099-01-01",
+        }),
+      );
+    } catch (error) {
+      caught = error;
+    }
+    expect(pgError(caught)).toEqual({
+      code: "22023",
+      message: "Bara passerade månader kan stängas.",
+    });
   });
 });
