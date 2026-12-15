@@ -8,8 +8,15 @@
  * påminnelser, kampanjer) får det som är kvar och tas annars nästa körning.
  */
 
-/** Ingenting börjar efter så här långt in i körningen (av 60 s). */
-export const AWISH_CRON_DEADLINE_MS = 52_000;
+/**
+ * Ingenting börjar efter så här långt in i körningen (av 60 s). Med god marginal: pg_cron
+ * (private.cron_call) väntar högst 60 s räknat från anropet, alltså inklusive kallstart, och
+ * ett steg som redan har börjat får avsluta sitt pågående anrop efter gränsen. Med 52 s
+ * slog körningen i 60 s-gränsen flera gånger om dagen.
+ */
+export const AWISH_CRON_DEADLINE_MS = 40_000;
+/** Marginalen till 60 s som gränsen ovan lämnar (kallstart och pågående anrop). */
+export const AWISH_CRON_MARGIN_MS = 60_000 - AWISH_CRON_DEADLINE_MS;
 /** Vakten och utskicken av larm: så här mycket tid lämnas åt dem efter Awish-synken. */
 export const WATCH_RESERVE_MS = 8_000;
 /** Awish-synken får alltid minst så här mycket (även när Nayax tog sin del). */

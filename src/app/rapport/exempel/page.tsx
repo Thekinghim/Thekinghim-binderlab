@@ -8,6 +8,8 @@ import { EXAMPLE_DETAIL_PAGE_COUNT, EXAMPLE_PAGE_COUNT, ExampleReport } from "./
 export const metadata: Metadata = {
   title: reportMeta.title,
   description: `Exempelrapport till ${reportMeta.recipient}. ${EXAMPLE_PAGE_COUNT} sida A4.`,
+  // Öppen för alla men inte i sökmotorer (robots.txt stänger också allt).
+  robots: { index: false, follow: false },
 };
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
