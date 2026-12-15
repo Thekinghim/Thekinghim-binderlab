@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { bookkeepingOverlap, type OverlapInput } from "./overlap";
+import { bookkeepingOverlap, storePaymentOverlap, type OverlapInput } from "./overlap";
 
 const base: OverlapInput = {
   type: "bokforing",
@@ -71,5 +71,69 @@ describe("bookkeepingOverlap", () => {
         range: { start: "2026-10-15", end: "2026-10-31" },
       }),
     ).toBeNull();
+  });
+});
+
+const plain = (t: string | null) => t?.replace(/[\u00a0\u202f]/g, " ") ?? null;
+
+describe("storePaymentOverlap", () => {
+  const stores = [{ id: "a", name: "Butik Ett" }];
+  const payments = [
+    { storeId: "a", periodStart: "2026-10-14", periodEnd: "2026-11-14" },
+    { storeId: "b", periodStart: "2026-11-01", periodEnd: "2026-11-30" },
+  ];
+
+  it("namnger dagarna som redan finns i en betalning till butiken", () => {
+    expect(
+      plain(
+        storePaymentOverlap({
+          type: "butik",
+          range: { start: "2026-11-14", end: "2026-12-13" },
+          stores,
+          payments,
+        }),
+      ),
+    ).toBe("14 nov. finns redan med i betalningen 14 okt.–14 nov.");
+  });
+
+  it("ingen varning när perioderna ligger kant i kant, för andra butiker eller hela månader", () => {
+    const next = { start: "2026-11-15", end: "2026-12-13" };
+    expect(storePaymentOverlap({ type: "butik", range: next, stores, payments })).toBeNull();
+    expect(
+      storePaymentOverlap({
+        type: "butik",
+        range: next,
+        stores: [{ id: "c", name: "Butik Tre" }],
+        payments,
+      }),
+    ).toBeNull();
+    expect(storePaymentOverlap({ type: "butik", range: null, stores, payments })).toBeNull();
+    expect(
+      storePaymentOverlap({
+        type: "bokforing",
+        range: { start: "2026-11-01", end: "2026-11-20" },
+        stores,
+        payments,
+      }),
+    ).toBeNull();
+  });
+
+  it("samlad: butikens namn först", () => {
+    expect(
+      plain(
+        storePaymentOverlap({
+          type: "samlad",
+          range: { start: "2026-11-10", end: "2026-11-20" },
+          stores: [
+            { id: "a", name: "Butik Ett" },
+            { id: "b", name: "Butik Två" },
+          ],
+          payments,
+        }),
+      ),
+    ).toBe(
+      "Butik Ett: 10–14 nov. finns redan med i betalningen 14 okt.–14 nov. " +
+        "Butik Två: 10–20 nov. finns redan med i betalningen hela november.",
+    );
   });
 });

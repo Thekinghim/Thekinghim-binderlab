@@ -7,8 +7,10 @@ import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
 import { useToast } from "@/components/ui/toast";
+import { addDays } from "@/domain";
 import { dayRangeText, parseKrInput } from "@/server/settlements/advance";
 
+import { paymentPrefill } from "../_lib/payment-period";
 import { exactKr } from "../_lib/settlement-headline";
 import {
   deleteStorePayment,
@@ -26,18 +28,21 @@ interface PreviewPart {
 }
 
 /**
- * "Registrera betalning": en betalning till en butik för en egen period (t.ex. 14 okt.–
- * 14 nov.). Först visas hur den delas per månad (servern räknar), sedan sparas den. Inget
- * sparas på en uppdelning som ägaren inte har sett.
+ * "Registrera betalning": en betalning till en butik för en egen period (betalperioden är
+ * den 14:e–13:e och förväljs, se paymentPrefill). Först visas hur den delas per månad
+ * (servern räknar), sedan sparas den. Inget sparas på en uppdelning som ägaren inte har sett.
  */
 export function RegisterPaymentButton({
   stores,
   today,
   defaultStoreId = null,
+  paidThrough = {},
 }: {
   stores: readonly { id: string; name: string }[];
   today: string;
   defaultStoreId?: string | null;
+  /** Senaste betalda periodens slutdag per butik (för den förvalda perioden). */
+  paidThrough?: Readonly<Record<string, string>>;
 }) {
   const router = useRouter();
   const toast = useToast();
@@ -51,7 +56,15 @@ export function RegisterPaymentButton({
   const [final, setFinal] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<PreviewPart[] | null>(null);
+  const [overlap, setOverlap] = useState<string | null>(null);
   const [pending, start] = useTransition();
+  const yesterday = addDays(today, -1);
+
+  const prefill = (id: string) => {
+    const p = paymentPrefill(paidThrough, id, today);
+    setFrom(p.from);
+    setTo(p.to);
+  };
 
   const input = () => {
     const amountOre = parseKrInput(amount);
@@ -83,6 +96,7 @@ export function RegisterPaymentButton({
         return;
       }
       setError(null);
+      setOverlap(res.data.overlap);
       setPreview(res.data.parts);
     });
   };
@@ -121,6 +135,7 @@ export function RegisterPaymentButton({
           setError(null);
           setPreview(null);
           setPaidOn(today);
+          prefill(storeId);
           setOpen(true);
         }}
       >
@@ -176,6 +191,11 @@ export function RegisterPaymentButton({
                 </li>
               ))}
             </ul>
+            {overlap ? (
+              <p role="status" className="text-sm text-signal-fg" data-payment-overlap>
+                {overlap}
+              </p>
+            ) : null}
             {error ? (
               <p role="alert" className="text-sm text-signal-fg">
                 {error}
@@ -187,7 +207,10 @@ export function RegisterPaymentButton({
             <Select
               label="Butik"
               value={storeId}
-              onChange={(e) => setStoreId(e.target.value)}
+              onChange={(e) => {
+                setStoreId(e.target.value);
+                prefill(e.target.value);
+              }}
               options={stores.map((s) => ({ value: s.id, label: s.name }))}
               wrapperClassName="w-full"
             />
@@ -214,6 +237,7 @@ export function RegisterPaymentButton({
                 label="Gäller från"
                 type="date"
                 value={from}
+                max={yesterday}
                 onChange={(e) => setFrom(e.target.value)}
                 wrapperClassName="w-full"
               />
@@ -222,6 +246,7 @@ export function RegisterPaymentButton({
                 type="date"
                 value={to}
                 min={from || undefined}
+                max={yesterday}
                 onChange={(e) => setTo(e.target.value)}
                 wrapperClassName="w-full"
               />

@@ -497,7 +497,32 @@ describe("eget datum", () => {
         },
         NOW,
       ),
-    ).rejects.toThrow(/efter i dag/);
+    ).rejects.toThrow(/senast i går/);
+    // Butikernas rapporter: i dag är inte slut (ADR 33). I går går bra.
+    await expect(
+      previewReportFor(
+        ownerViewer,
+        {
+          type: "butik",
+          month: "2025-11",
+          period: { start: "2025-11-01", end: "2025-11-05" },
+          storeId: storeA,
+        },
+        NOW,
+      ),
+    ).rejects.toThrow("Perioden kan sluta senast i går – i dag är inte slut än.");
+    await expect(
+      previewReportFor(
+        ownerViewer,
+        {
+          type: "butik",
+          month: "2025-11",
+          period: { start: "2025-11-01", end: "2025-11-04" },
+          storeId: storeA,
+        },
+        NOW,
+      ),
+    ).resolves.toBeTruthy();
   });
 
   it("innevarande månad fram till i dag går med eget datum", async () => {

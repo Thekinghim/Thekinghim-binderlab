@@ -35,6 +35,7 @@ import {
 import { CloseMonthButton, ReopenMonthButton } from "../../_manad/period-controls";
 import { MoneyCount } from "./money-count";
 import { StoreFace } from "@/components/v2/store-face";
+import { paidThroughOf } from "../_lib/payment-period";
 import { faceOf, loadStoreFaces, type StoreFaceInfo } from "../_lib/visual-data";
 import {
   exactKr,
@@ -514,7 +515,11 @@ function PaymentsSection({
           Betalningar
         </h2>
         {canEdit && stores.length > 0 ? (
-          <RegisterPaymentButton stores={stores} today={today} />
+          <RegisterPaymentButton
+            stores={stores}
+            today={today}
+            paidThrough={paidThroughOf(payments)}
+          />
         ) : null}
       </div>
       {payments.length === 0 ? (

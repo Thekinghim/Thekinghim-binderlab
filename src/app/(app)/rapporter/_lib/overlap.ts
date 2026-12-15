@@ -9,6 +9,7 @@
  */
 
 import { periodText } from "@/reports/text";
+import { dayRangeText } from "@/server/settlements/advance";
 
 const MONTHS = [
   "januari",
@@ -104,4 +105,53 @@ export function bookkeepingOverlap(input: OverlapInput): string | null {
     (r) => r.type === "bokforing" && r.custom && overlaps(r.period, month),
   );
   return custom ? `Överlappar underlaget ${periodText(custom.period)} – ${WARNING}` : null;
+}
+
+/** En registrerad betalning till en butik (store_payments), båda ändar inräknade. */
+export interface StorePaymentSpan {
+  readonly storeId: string;
+  readonly periodStart: string;
+  readonly periodEnd: string;
+}
+
+/**
+ * Varning när en butiksrapport (butik eller samlad) med eget datum innehåller dagar som redan
+ * ingår i en registrerad betalning till samma butik. Hindrar inget: det är ägaren som vet vad
+ * som faktiskt betalades. Ingen varning för hela månader (det vanliga månadsutskicket).
+ *
+ *   "14 nov. finns redan med i betalningen 14 okt.–14 nov."
+ *
+ * Med flera butiker (samlad) står butikens namn först.
+ */
+export function storePaymentOverlap(input: {
+  readonly type: string;
+  readonly range: Range | null;
+  readonly stores: readonly { readonly id: string; readonly name: string }[];
+  readonly payments: readonly StorePaymentSpan[];
+}): string | null {
+  if ((input.type !== "butik" && input.type !== "samlad") || !input.range) return null;
+  const own = input.range;
+  const named = input.stores.length > 1;
+  const lines: string[] = [];
+  for (const store of input.stores) {
+    const hits = input.payments
+      .filter((p) => p.storeId === store.id)
+      .map((p) => ({ start: p.periodStart, end: p.periodEnd }))
+      .filter((p) => overlaps(p, own))
+      .sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
+    for (const p of hits) {
+      const days = {
+        start: p.start > own.start ? p.start : own.start,
+        end: p.end < own.end ? p.end : own.end,
+      };
+      const paid = dayRangeText(p);
+      const text = `${dayRangeText(days)} finns redan med i betalningen ${paid}${paid.endsWith(".") ? "" : "."}`;
+      lines.push(named ? `${store.name}: ${text}` : capitalizeFirst(text));
+    }
+  }
+  return lines.length > 0 ? lines.join(" ") : null;
+}
+
+function capitalizeFirst(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }

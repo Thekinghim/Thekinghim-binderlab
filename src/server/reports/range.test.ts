@@ -3,7 +3,15 @@ import { describe, expect, it } from "vitest";
 import { octoberExample } from "@/reports/testing/fixtures";
 
 import { reportFileName } from "./files";
-import { allowsRange, defaultRange, isCustomRange, MAX_RANGE_DAYS, rangeError } from "./range";
+import {
+  allowsRange,
+  defaultRange,
+  isCustomRange,
+  isStoreReport,
+  latestRangeEnd,
+  MAX_RANGE_DAYS,
+  rangeError,
+} from "./range";
 import { buildSnapshot } from "./snapshot";
 
 const ORG = { id: "org", name: "Binderlab AB", orgNumber: null, timeZone: "Europe/Stockholm" };
@@ -39,6 +47,48 @@ describe("eget datum: kontroll", () => {
     expect(allowsRange("bokforing")).toBe(true);
     expect(allowsRange("delagare")).toBe(true);
     expect(allowsRange("samlad")).toBe(true);
+  });
+});
+
+describe("eget datum: butikernas rapporter slutar senast i går", () => {
+  const NOT_OVER = "Perioden kan sluta senast i går – i dag är inte slut än.";
+
+  it("butik och samlad: i dag och senare nekas, i går går bra", () => {
+    for (const type of ["butik", "samlad"] as const) {
+      expect(isStoreReport(type)).toBe(true);
+      expect(rangeError("2026-10-14", "2026-11-03", TODAY, type)).toBe(NOT_OVER);
+      expect(rangeError("2026-10-14", "2026-11-04", TODAY, type)).toBe(NOT_OVER);
+      expect(rangeError("2026-11-03", "2026-11-03", TODAY, type)).toBe(NOT_OVER);
+      expect(rangeError("2026-10-14", "2026-11-02", TODAY, type)).toBeNull();
+      expect(latestRangeEnd(type, TODAY)).toBe("2026-11-02");
+    }
+  });
+
+  it("bokföring och delägare: till högst i dag som förut", () => {
+    for (const type of ["bokforing", "delagare"] as const) {
+      expect(isStoreReport(type)).toBe(false);
+      expect(rangeError("2026-11-01", "2026-11-03", TODAY, type)).toBeNull();
+      expect(rangeError("2026-11-01", "2026-11-04", TODAY, type)).toBe(
+        "Till-datumet kan inte vara efter i dag.",
+      );
+      expect(latestRangeEnd(type, TODAY)).toBe(TODAY);
+    }
+  });
+
+  it("förvalet slutar senast i går för butikerna", () => {
+    expect(defaultRange("2026-11", TODAY, "butik")).toEqual({
+      start: "2026-11-01",
+      end: "2026-11-02",
+    });
+    expect(defaultRange("2026-11", TODAY, "bokforing")).toEqual({
+      start: "2026-11-01",
+      end: "2026-11-03",
+    });
+    // Första dagen i månaden: inget i månaden är slut, förvalet blir i går.
+    expect(defaultRange("2026-11", "2026-11-01", "samlad")).toEqual({
+      start: "2026-10-31",
+      end: "2026-10-31",
+    });
   });
 });
 

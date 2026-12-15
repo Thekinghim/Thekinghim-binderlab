@@ -11,6 +11,9 @@ import {
   parseKrInput,
   parseParts,
   partEffectText,
+  paymentOverlapText,
+  PERIOD_NOT_OVER,
+  periodEndError,
   sliceTarget,
   splitPayment,
   type MonthInfo,
@@ -214,5 +217,28 @@ describe("avdraget och texterna", () => {
     expect(parseKrInput("0")).toBeNull();
     expect(parseKrInput("12,345")).toBeNull();
     expect(parseKrInput("-5")).toBeNull();
+  });
+});
+
+describe("betalperioden: slutar senast i går och dagar i två betalningar", () => {
+  it("en period som slutar i dag eller senare nekas", () => {
+    expect(periodEndError("2026-12-15", "2026-12-15")).toBe(PERIOD_NOT_OVER);
+    expect(periodEndError("2027-01-13", "2026-12-15")).toBe(PERIOD_NOT_OVER);
+    expect(periodEndError("2026-12-14", "2026-12-15")).toBeNull();
+    expect(PERIOD_NOT_OVER).toBe("Perioden kan sluta senast i går – i dag är inte slut än.");
+  });
+
+  it("varnar för dagar som redan finns i en annan betalning", () => {
+    const earlier = [
+      { periodStart: "2026-10-14", periodEnd: "2026-11-14", paidOn: "2026-11-16" },
+      { periodStart: "2026-09-14", periodEnd: "2026-10-13", paidOn: "2026-10-15" },
+    ];
+    expect(plain(paymentOverlapText({ start: "2026-11-14", end: "2026-12-13" }, earlier))).toBe(
+      "14 nov. finns redan med i betalningen 14 okt.–14 nov. (betald 16 nov.). " +
+        "Kontrollera att dagarna inte betalas två gånger.",
+    );
+    // Kant i kant (14:e–13:e): ingen varning.
+    expect(paymentOverlapText({ start: "2026-11-15", end: "2026-12-13" }, earlier)).toBeNull();
+    expect(paymentOverlapText({ start: "2026-10-14", end: "2026-11-13" }, earlier)).not.toBeNull();
   });
 });

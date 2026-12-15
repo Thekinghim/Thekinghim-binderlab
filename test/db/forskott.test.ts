@@ -137,6 +137,36 @@ describe("A. förskott för en månad utan avräkning", () => {
     expect(row.advanceText).toBeNull();
   });
 
+  it("perioden slutar senast i går, och dagar som redan är betalda visas i förhandsvisningen", async () => {
+    // NOV = 19 nov.: i dag är inte slut (ADR 33).
+    const base = { storeId: f.stores.vinsten, paidOn: "2026-11-19", amountOre: 100 };
+    for (const periodEnd of ["2026-11-19", "2026-11-20"]) {
+      await expect(
+        previewPaymentFor(f.owner, { ...base, periodStart: "2026-11-15", periodEnd }, NOV),
+      ).rejects.toThrow("Perioden kan sluta senast i går – i dag är inte slut än.");
+      await expect(
+        registerPaymentFor(f.owner, { ...base, periodStart: "2026-11-15", periodEnd }, null, NOV),
+      ).rejects.toThrow("Perioden kan sluta senast i går");
+    }
+    // 14 nov. finns redan i betalningen 5 okt.–14 nov.: varnas, hindras inte.
+    const overlapping = await previewPaymentFor(
+      f.owner,
+      { ...base, periodStart: "2026-11-14", periodEnd: "2026-11-18" },
+      NOV,
+    );
+    expect(overlapping.overlap?.replace(/[\u00a0\u202f]/g, " ")).toBe(
+      "14 nov. finns redan med i betalningen 5 okt.–14 nov. (betald 16 nov.). " +
+        "Kontrollera att dagarna inte betalas två gånger.",
+    );
+    // Kant i kant: ingen varning.
+    const next = await previewPaymentFor(
+      f.owner,
+      { ...base, periodStart: "2026-11-15", periodEnd: "2026-11-18" },
+      NOV,
+    );
+    expect(next.overlap).toBeNull();
+  });
+
   it("listan visar betalningen och vad delarna gör", async () => {
     const list = await loadPaymentListFor(f.owner);
     const p = list.find((x) => x.id === paymentId)!;

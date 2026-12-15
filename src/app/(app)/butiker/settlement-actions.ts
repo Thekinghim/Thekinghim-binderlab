@@ -245,7 +245,9 @@ const paymentSchema = z.object({
 /** Hur en betalning för en period delas upp per månad, innan den sparas. */
 export async function previewStorePayment(
   input: unknown,
-): Promise<SettlementActionResult<{ storeName: string; parts: PaymentPartView[] }>> {
+): Promise<
+  SettlementActionResult<{ storeName: string; parts: PaymentPartView[]; overlap: string | null }>
+> {
   try {
     const viewer = await operator();
     return { ok: true, data: await previewPaymentFor(viewer, paymentSchema.parse(input)) };

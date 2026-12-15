@@ -9,7 +9,18 @@ import "server-only";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 
 import * as s from "@/db/schema";
-import { addMonths, monthEnd, monthOf, monthStart, type IsoMonth, type Period } from "@/domain";
+import {
+  addDays,
+  addMonths,
+  currentStorePaymentPeriod,
+  latestPaidEnd,
+  monthEnd,
+  monthOf,
+  monthStart,
+  nextStorePaymentPeriod,
+  type IsoMonth,
+  type Period,
+} from "@/domain";
 import { businessToday } from "@/server/data/core/loaders";
 import {
   queryFirstOrderDate,
@@ -18,7 +29,7 @@ import {
 } from "@/server/data/core/queries";
 import { requireRoleFor, withUserDbFor } from "@/server/access";
 
-import { allowsRange, isCustomRange, rangeError } from "./range";
+import { allowsRange, isCustomRange, isStoreReport, rangeError } from "./range";
 import { RECIPIENT_KIND, TYPE_BY_RECIPIENT_KIND, isReportType, type ReportType } from "./kinds";
 import {
   eligibleRecipients,
@@ -105,6 +116,14 @@ export interface ReportsPageData {
   readonly ownersConfigured: boolean;
   /** Den valda butiken har minst en inloggning till butiksportalen (länken dit går att dela). */
   readonly storeHasPortal: boolean;
+  /**
+   * Butikernas rapporter (butik, samlad): förvalt eget datum = nästa betalperiod (14:e–13:e,
+   * slutar senast i går) efter den senaste registrerade betalningen till butiken (samlad: till
+   * någon av butiksägarens butiker; annars organisationens senaste). null för andra typer.
+   */
+  readonly paymentPeriod: Period | null;
+  /** Registrerade betalningar till de valda butikerna (för varningen om dagar som redan betalats). */
+  readonly storePayments: readonly { storeId: string; periodStart: string; periodEnd: string }[];
 }
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -120,7 +139,7 @@ export async function loadReportsPage(
   const today = businessToday(now, viewer.organization.timezone);
 
   const base = await withUserDbFor(viewer.user, async (tx) => {
-    const [dataStart, placements, stores, recipients, owners] = await Promise.all([
+    const [dataStart, placements, stores, recipients, owners, payments] = await Promise.all([
       queryFirstOrderDate(tx, orgId),
       queryEffectivePlacements(tx, orgId),
       queryStores(tx, orgId),
@@ -130,8 +149,23 @@ export async function loadReportsPage(
         .from(s.ownerShares)
         .where(eq(s.ownerShares.organizationId, orgId))
         .limit(1),
+      tx
+        .select({
+          storeId: s.storePayments.storeId,
+          periodStart: s.storePayments.periodStart,
+          periodEnd: s.storePayments.periodEnd,
+        })
+        .from(s.storePayments)
+        .where(eq(s.storePayments.organizationId, orgId)),
     ]);
-    return { dataStart, placements, stores, recipients, ownersConfigured: owners.length > 0 };
+    return {
+      dataStart,
+      placements,
+      stores,
+      recipients,
+      ownersConfigured: owners.length > 0,
+      payments,
+    };
   });
 
   const months = selectableMonths(base.dataStart, today);
@@ -149,7 +183,7 @@ export async function loadReportsPage(
   if (params.fran || params.till) {
     const from = params.fran ?? "";
     const to = params.till ?? "";
-    rangeProblem = !allowsRange(type) ? null : rangeError(from, to, today);
+    rangeProblem = !allowsRange(type) ? null : rangeError(from, to, today, type);
     if (allowsRange(type) && !rangeProblem && isCustomRange({ start: from, end: to })) {
       range = { start: from, end: to };
     }
@@ -198,6 +232,18 @@ export async function loadReportsPage(
   const group =
     type === "samlad" ? (groups.find((g) => g.id === params.agare) ?? groups[0] ?? null) : null;
   const ownerId = group?.id ?? null;
+
+  // Betalperioden: dagen efter den senaste betalningen till butiken (butikerna) → den 13:e.
+  const paidIds = new Set(
+    type === "butik" && storeId ? [storeId] : group ? group.stores.map((x) => x.id) : [],
+  );
+  const storePayments = base.payments.filter((p) => paidIds.has(p.storeId));
+  let paymentPeriod: Period | null = null;
+  if (isStoreReport(type)) {
+    const yesterday = addDays(today, -1);
+    const last = latestPaidEnd(storePayments) ?? latestPaidEnd(base.payments);
+    paymentPeriod = nextStorePaymentPeriod(last, yesterday) ?? currentStorePaymentPeriod(yesterday);
+  }
 
   let preview: ReportSnapshot | null = null;
   let previewError: string | null = null;
@@ -313,5 +359,7 @@ export async function loadReportsPage(
     expected,
     ownersConfigured: base.ownersConfigured,
     storeHasPortal,
+    paymentPeriod,
+    storePayments,
   };
 }

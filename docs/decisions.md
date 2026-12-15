@@ -532,3 +532,33 @@ tas fram om behovet kommer.
 `bookkeeping_settings` och `bookkeeping_packages`. Den måste köras innan koden driftsätts, eftersom Drizzle läser alla
 kolumner. Inte bekräftat mot ett riktigt konto: att Integrati tar emot filnamnet `verifikation-ÅÅÅÅ-MM.si` och
 serien i filen.
+
+## ADR 33. Betalperioden till butikerna: 14:e–13:e
+
+**Bakgrund.** Ägaren betalar butikerna en gång i månaden runt den 14:e, med en butiksrapport med eget datum och
+"Registrera betalning" för samma dagar. Två saker gick fel (dec. 2026): perioderna var 14 okt.–14 nov. och 14 nov.–14
+dec., så den 14 nov. kom med i båda och betalades två gånger; och rapporten för 14 nov.–14 dec. gjordes 14 dec. kl.
+09.51, så försäljningen senare den dagen saknades.
+
+**Beslut.**
+
+1. **Betalperioden är den 14:e till och med den 13:e** nästa månad ("14 dec.–13 jan."), `STORE_PAYMENT_PERIOD_START_DAY`
+   i `src/domain/store-payment-period.ts`. Nästa period börjar dagen efter den senast betalda slutade
+   (`nextStorePaymentPeriod`), så perioderna ligger kant i kant. Den första perioden efter det gamla sättet blir en
+   gång kortare: betalt t.o.m. 14 dec. → 15 dec.–13 jan.
+2. **En period slutar senast i går.** Butiksrapporten (butik och samlad) med eget datum nekar ett till-datum i dag
+   eller senare ("Perioden kan sluta senast i går – i dag är inte slut än."), likaså förhandsvisningen och
+   registreringen av en betalning. Bokföring och delägare har kvar sin regel (till högst i dag). Betalningar från en
+   Nayax-utbetalning (Pengar → Utbetalningar) följer sina rader och berörs inte.
+3. **Förval.** Eget datum i butiksrapporten och perioden i "Registrera betalning" förväljs till nästa betalperiod för
+   butiken (samlad: senaste betalningen till någon av butiksägarens butiker; annars organisationens senaste; utan
+   betalning den senaste hela perioden 14:e–13:e som är slut). Byts butiken byts förvalet.
+4. **Dagar i två betalningar varnas, hindras inte.** Har rapportens eller betalningens dagar redan en registrerad
+   betalning till samma butik säger sidan vilka ("14 nov. finns redan med i betalningen 14 okt.–14 nov."). Ägaren kan
+   registrera det han faktiskt betalade. Uppdelningen per månad (`advance.ts`, avsnitt 32 i `docs/berakningar.md`)
+   gör ändå aldrig en månad betald två gånger i det tysta: en månad som inte är den sista får högst det som är
+   kvar av avräkningen efter andra betalningar, och det som blir för mycket på den sista syns som "för mycket" på
+   avräkningen.
+
+**Konsekvenser.** Ingen migrering. Redan registrerade betalningar ändras inte; mellanskillnaden för den dubbla dagen
+14 nov. gör ägaren upp med butiken utanför appen.

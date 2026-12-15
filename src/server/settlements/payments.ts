@@ -1,6 +1,8 @@
 /**
  * "Registrera betalning" på Butiker → Utbetalning: en betalning till en butik för en egen
- * period (t.ex. 14 okt.–14 nov.), uppdelad per kalendermånad med regeln i ./advance.ts.
+ * period (betalperioden är den 14:e–13:e, t.ex. 14 okt.–13 nov.), uppdelad per kalendermånad
+ * med regeln i ./advance.ts. Perioden slutar senast i går, och dagar som redan finns i en
+ * annan betalning till butiken visas som en varning i förhandsvisningen (hindrar inget).
  *
  * - Förhandsvisningen (previewPaymentFor) visar delarna innan något sparas; registreringen
  *   räknar dem igen i samma transaktion och sparar bara om de är desamma som ägaren såg.
@@ -38,6 +40,8 @@ import {
   monthSlices,
   parseParts,
   partEffectText,
+  paymentOverlapText,
+  periodEndError,
   splitPayment,
   type MonthInfo,
   type PaymentPart,
@@ -290,7 +294,18 @@ async function splitTx(
     throw error;
   }
   if (!split.ok) throw new SettlementError(split.message);
-  return { name, settlements, parts: split.parts };
+  const overlap = paymentOverlapText({ start: input.periodStart, end: input.periodEnd }, others);
+  return { name, settlements, parts: split.parts, overlap };
+}
+
+/**
+ * Betalperioden får inte sluta i dag eller senare: dagen är inte slut (docs/decisions.md,
+ * "Betalperioden till butikerna: 14:e–13:e"). Gäller "Registrera betalning"; betalningar från
+ * en Nayax-utbetalning (registerPaymentTx från src/server/payouts/pay.ts) följer sina rader.
+ */
+function assertPeriodOver(input: CleanInput, today: IsoDate): void {
+  const error = periodEndError(input.periodEnd, today);
+  if (error) throw new SettlementError(error);
 }
 
 /** Förhandsvisningen: hur betalningen delas upp, utan att något sparas. */
@@ -298,14 +313,27 @@ export async function previewPaymentFor(
   viewer: Viewer,
   raw: PaymentInput,
   now: Date = new Date(),
-): Promise<{ storeName: string; parts: PaymentPartView[] }> {
+): Promise<{
+  storeName: string;
+  parts: PaymentPartView[];
+  /** Dagar som redan finns i en annan betalning till butiken (hindrar inget), eller null. */
+  overlap: string | null;
+}> {
   const orgId = viewer.organization.id;
   await requireRoleFor(viewer.user, orgId, OPERATOR_ROLES);
   const today = businessToday(now, viewer.organization.timezone);
   const input = cleanPaymentInput(raw, today);
+  assertPeriodOver(input, today);
   return withUserDbFor(viewer.user, async (tx) => {
-    const { name, settlements, parts } = await splitTx(tx, orgId, input, today, now, false);
-    return { storeName: name, parts: partViews(parts, settlements) };
+    const { name, settlements, parts, overlap } = await splitTx(
+      tx,
+      orgId,
+      input,
+      today,
+      now,
+      false,
+    );
+    return { storeName: name, parts: partViews(parts, settlements), overlap };
   });
 }
 
@@ -332,6 +360,7 @@ export async function registerPaymentFor(
   await requireRoleFor(viewer.user, orgId, OPERATOR_ROLES);
   const today = businessToday(now, viewer.organization.timezone);
   const input = cleanPaymentInput(raw, today);
+  assertPeriodOver(input, today);
   try {
     return await withUserDbFor(viewer.user, (tx) =>
       registerPaymentTx(tx, orgId, input, { today, now, expectedParts }),

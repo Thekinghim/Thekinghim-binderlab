@@ -46,6 +46,7 @@ import {
   type SettlementLike,
   type ShopFilter,
 } from "../../_lib/v2-model";
+import { paidThroughOf } from "../../_lib/payment-period";
 import { PaySheet, type PaySheetItem } from "./pay-sheet";
 import { PowerSwitch } from "./power-switch";
 import { RegisterPaymentSheet } from "./register-payment-sheet";
@@ -942,6 +943,7 @@ function ShopPayments({
             stores={storeOptions}
             today={today}
             defaultStoreId={shop.id}
+            paidThrough={paidThroughOf(payments)}
           />
         ) : undefined
       }

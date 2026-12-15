@@ -1182,7 +1182,7 @@ Avräkningar skapas (jobbet och knappen på Utbetalning) för förra månaden **
 
 ## 32. Betalning för en egen period (`src/server/settlements/advance.ts`, Butiker → Utbetalning)
 
-Ägaren betalar ofta butiken från mitten av en månad till mitten av nästa ("14 okt.–14 nov."). Avräkningarna finns per kalendermånad och skapas först när månaden är slut. **Registrera betalning** (ägare och admin) sparar en betalning med dag, belopp, perioden den gäller och en anteckning (`store_payments`). Den delas upp per kalendermånad när den registreras. Delarna sparas och ändras aldrig; en felaktig betalning tas bort och registreras igen.
+Ägaren betalar butiken från mitten av en månad till mitten av nästa. **Betalperioden är den 14:e till och med den 13:e** ("14 dec.–13 jan.", ADR 33): nästa period börjar dagen efter den förra slutade och slutar senast i går (`src/domain/store-payment-period.ts`). Förut var perioderna 14:e–14:e ("14 okt.–14 nov."), så den 14:e kom med två gånger. Avräkningarna finns per kalendermånad och skapas först när månaden är slut. **Registrera betalning** (ägare och admin) sparar en betalning med dag, belopp, perioden den gäller och en anteckning (`store_payments`). Den delas upp per kalendermånad när den registreras. Delarna sparas och ändras aldrig; en felaktig betalning tas bort och registreras igen.
 
 ### Regeln för uppdelningen
 
@@ -1195,6 +1195,8 @@ Perioden delas i kalendermånader och delarna fylls i tur och ordning:
 2. Den **sista** månaden får resten.
 
 Ingen fördelning efter antal dagar. Förhandsvisningen visar delarna innan något sparas, och registreringen sparar bara om delarna är desamma som ägaren såg.
+
+Perioden förväljs till nästa betalperiod för butiken och får inte sluta i dag eller senare ("Perioden kan sluta senast i går – i dag är inte slut än."). Har dagarna redan en registrerad betalning till butiken säger förhandsvisningen vilka ("14 nov. finns redan med i betalningen 14 okt.–14 nov. (betald 16 nov.)"), men hindrar inget. En månad blir ändå inte betald två gånger i det tysta: en månad som inte är den sista får högst det som är kvar av avräkningen efter de andra betalningarnas delar, och blir den sista månaden för mycket syns det på avräkningen.
 
 **Exempel (riktigt fall, påhittat namn).** Automaten placerades 14 okt., vinstdelning 50 %. Oktoberavräkningen är 8 388,08 kr och markerad som betald 16 nov. Ägaren betalade 10 089,32 kr den 16 nov. för 14 okt.–14 nov. Oktober får 8 388,08 kr (samma pengar som oktobers avräkning, inget ändras där), november får resten: **1 701,24 kr i förskott för 1–14 nov.** När novemberavräkningen skapas 1 dec. står "Redan betalt i förskott 1 701,24 kr (1–14 nov., betalt 16 nov.)" och "Kvar att betala" = novemberavräkningen − 1 701,24 kr.
 

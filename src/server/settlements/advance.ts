@@ -50,6 +50,21 @@
  *  - Skillnaden (täckt − betalt) är det som avtalades bort. Den visas bara för ägaren, en gång,
  *    på betalningen ("Uppgjort enligt överenskommelse: …"), aldrig som en skuld.
  * Går dagarna inte att räkna (saknat inköpspris) räknas delen som det som betalades.
+ *
+ * ## Betalperioden och dagar i två betalningar
+ *
+ * Betalperioden till butikerna går från den 14:e till och med den 13:e
+ * (src/domain/store-payment-period.ts) och slutar senast i går (periodEndError). Förut
+ * slutade en period den 14:e och nästa började den 14:e, så den dagen kom med två gånger.
+ * Uppdelningen kan inte göra en månad betald två gånger i det tysta:
+ *  - En månad som inte är den sista får högst det som är kvar av månadens avräkning efter
+ *    andra betalningars delar (`openOre` är redan minus dem), så en dag som redan betalats
+ *    ger inte mer till den månaden.
+ *  - Den sista månaden får resten. Blir det mer än avräkningen syns det som "för mycket" på
+ *    avräkningen (leftLine), och är månaden redan betald nekas betalningen.
+ * Överlappet hindras inte (ägaren registrerar det han faktiskt betalade), men
+ * förhandsvisningen säger vilka dagar som redan finns i en annan betalning
+ * (paymentOverlapText).
  */
 
 import { addDays, monthEnd, monthStart, type IsoDate, type IsoMonth, type Period } from "@/domain";
@@ -469,4 +484,38 @@ export function parseKrInput(text: string): number | null {
   const [whole, frac = ""] = t.split(".");
   const ore = Number(whole) * 100 + Number(frac.padEnd(2, "0"));
   return Number.isSafeInteger(ore) && ore > 0 ? ore : null;
+}
+
+/** Felet när en betalperiod slutar i dag eller senare (dagen i dag är inte slut). */
+export const PERIOD_NOT_OVER = "Perioden kan sluta senast i går – i dag är inte slut än.";
+
+/** PERIOD_NOT_OVER när perioden slutar i dag eller senare, annars null. */
+export function periodEndError(periodEnd: IsoDate, today: IsoDate): string | null {
+  return periodEnd >= today ? PERIOD_NOT_OVER : null;
+}
+
+/**
+ * Varningen i förhandsvisningen när perioden har dagar som redan finns i en annan betalning
+ * till samma butik (båda ändar inräknade). Hindrar inget. null utan överlapp.
+ *
+ *   "14 nov. finns redan med i betalningen 14 okt.–14 nov. (betald 16 nov.). Kontrollera att
+ *    dagarna inte betalas två gånger."
+ */
+export function paymentOverlapText(
+  period: Period,
+  others: readonly Pick<StorePaymentRecord, "periodStart" | "periodEnd" | "paidOn">[],
+): string | null {
+  const hits = others
+    .filter((p) => p.periodStart <= period.end && period.start <= p.periodEnd)
+    .sort((a, b) => (a.periodStart < b.periodStart ? -1 : a.periodStart > b.periodStart ? 1 : 0));
+  if (hits.length === 0) return null;
+  const lines = hits.map((p) => {
+    const days = {
+      start: p.periodStart > period.start ? p.periodStart : period.start,
+      end: p.periodEnd < period.end ? p.periodEnd : period.end,
+    };
+    const what = dayRangeText({ start: p.periodStart, end: p.periodEnd });
+    return `${capitalize(dayRangeText(days))} finns redan med i betalningen ${what} (betald ${shortDateText(p.paidOn)}).`;
+  });
+  return `${lines.join(" ")} Kontrollera att dagarna inte betalas två gånger.`;
 }

@@ -531,7 +531,7 @@ function assertMonth(month: string, today: string): asserts month is IsoMonth {
 function customPeriod(req: ReportRequest, today: string): Period | null {
   if (!req.period) return null;
   const { start, end } = req.period;
-  const error = rangeError(start, end, today);
+  const error = rangeError(start, end, today, req.type);
   if (error) throw new ReportError(error);
   if (isWholeMonth(req.period)) return null;
   if (!allowsRange(req.type)) throw new ReportError("Rapporten görs per månad.");

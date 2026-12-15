@@ -27,7 +27,7 @@ import { RangeDraftProvider } from "./_components/range-draft";
 import { pickView, ViewTabs } from "./_components/view-tabs";
 import { when } from "./_components/when";
 import { ownerReportChoices } from "./_lib/owner-choices";
-import { bookkeepingOverlap } from "./_lib/overlap";
+import { bookkeepingOverlap, storePaymentOverlap } from "./_lib/overlap";
 
 import "./_components/reports.css";
 
@@ -278,13 +278,25 @@ export default async function RapporterPage({ searchParams }: { searchParams: Se
                     canEdit={data.canEdit}
                     canCreate={preview !== null}
                     currentId={data.current?.id ?? null}
-                    overlap={bookkeepingOverlap({
-                      type: data.type,
-                      range: data.range,
-                      month: data.month,
-                      today: data.today,
-                      archive: data.archive,
-                    })}
+                    overlap={
+                      bookkeepingOverlap({
+                        type: data.type,
+                        range: data.range,
+                        month: data.month,
+                        today: data.today,
+                        archive: data.archive,
+                      }) ??
+                      storePaymentOverlap({
+                        type: data.type,
+                        range: data.range,
+                        stores:
+                          data.type === "samlad"
+                            ? (data.groups.find((g) => g.id === data.ownerId)?.stores ?? [])
+                            : data.stores.filter((x) => x.id === data.storeId),
+                        payments: data.storePayments,
+                      })
+                    }
+                    paymentPeriod={data.paymentPeriod}
                   />
                 </div>
               </section>

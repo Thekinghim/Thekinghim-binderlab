@@ -11,7 +11,7 @@ import { StateMessage } from "@/components/ui/state-message";
 import { useToast } from "@/components/ui/toast";
 import type { IsoMonth } from "@/domain";
 import type { ReportType } from "@/server/reports/kinds";
-import { allowsRange, defaultRange, rangeError } from "@/server/reports/range";
+import { allowsRange, defaultRange, latestRangeEnd, rangeError } from "@/server/reports/range";
 
 import { createReport } from "../actions";
 import { OwnerReports, type OwnerReportChoice } from "./owner-reports";
@@ -46,6 +46,7 @@ export function ReportBuilder({
   owners = [],
   groups = [],
   ownerId = null,
+  paymentPeriod = null,
 }: {
   type: ReportType;
   month: string;
@@ -53,7 +54,7 @@ export function ReportBuilder({
   range: { start: string; end: string } | null;
   /** Fel i ett eget datum i adressen. */
   rangeProblem: string | null;
-  /** Affärsdagen i dag, högsta till-datum. */
+  /** Affärsdagen i dag. Högsta till-datum: i dag, eller i går för butikernas rapporter. */
   today: string;
   months: { value: string; label: string }[];
   stores: readonly { id: string; name: string }[];
@@ -61,8 +62,13 @@ export function ReportBuilder({
   canEdit: boolean;
   canCreate: boolean;
   currentId: string | null;
-  /** Kort varning när underlaget överlappar ett annat (bokföring med eget datum). */
+  /**
+   * Kort varning när underlaget överlappar ett annat (bokföring med eget datum), eller när en
+   * butiksrapport med eget datum har dagar som redan finns med i en registrerad betalning.
+   */
   overlap?: string | null;
+  /** Butikernas rapporter: förvalt eget datum = nästa betalperiod (14:e–13:e, t.o.m. i går). */
+  paymentPeriod?: { start: string; end: string } | null;
   /** Butiksägare med flera butiker i perioden: en samlad rapport (eller en per butik). */
   owners?: readonly OwnerReportChoice[];
   /** Samlad butiksrapport: butiksägarna med butiker i perioden, och den valda. */
@@ -81,11 +87,13 @@ export function ReportBuilder({
   const [mode, setMode] = useState<"month" | "range">(
     canRange && (range || rangeProblem) ? "range" : "month",
   );
-  // Det förhandsvisningen räknas på just nu: eget datum eller hela månaden.
-  const shown = range ?? defaultRange(month as IsoMonth, today);
+  // Det förhandsvisningen räknas på just nu: eget datum, annars förvalet (butikernas
+  // rapporter: nästa betalperiod; andra: hela månaden t.o.m. senast tillåtna dag).
+  const shown = range ?? paymentPeriod ?? defaultRange(month as IsoMonth, today, type);
+  const lastDay = latestRangeEnd(type, today);
   const [from, setFrom] = useState(params.get("fran") ?? shown.start);
   const [to, setTo] = useState(params.get("till") ?? shown.end);
-  const draftError = mode === "range" ? rangeError(from, to, today) : null;
+  const draftError = mode === "range" ? rangeError(from, to, today, type) : null;
   // Inmatat men inte visat än: utkastet skapas på det som visas, så Skapa väntar.
   const dirty = mode === "range" && (from !== shown.start || to !== shown.end);
   // Dela (dela-läget) och de andra knapparna väntar tills datumet visas.
@@ -224,14 +232,14 @@ export function ReportBuilder({
                 label="Från"
                 type="date"
                 value={from}
-                max={today}
+                max={lastDay}
                 onChange={(e) => setFrom(e.target.value)}
               />
               <Input
                 label="Till"
                 type="date"
                 value={to}
-                max={today}
+                max={lastDay}
                 onChange={(e) => setTo(e.target.value)}
               />
             </div>

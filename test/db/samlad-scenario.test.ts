@@ -26,7 +26,8 @@ import type { StoreSnapshot } from "@/server/reports/snapshot";
 
 import { asPostgres, createOrg, createUser, db, one, uniqueSuffix, type TestUser } from "./helpers";
 
-const NOW = new Date("2026-12-06T13:00:00Z");
+// Dagen efter den sista försäljningsdagen: butikernas rapporter slutar senast i går (ADR 33).
+const NOW = new Date("2026-12-07T13:00:00Z");
 let owner: TestUser;
 let orgId: string;
 let ownerId: string;

@@ -176,6 +176,11 @@ månadsrapporterna tar tid och att det inte går att säga om en ny plats lönar
   - **Visa detaljer i rapporten** (Butiker → butiken → Kontakt och rapport; ägare och admin; standard av): på =
     den butikens rapport visar också titlarna och service (påfyllningsbesök, flest köp, snittköp), som förut. Sidan,
     PDF:en, mejlet, förhandsvisningen på Rapporter och butiksportalen följer samma val.
+  - **Eget datum följer betalperioden** (ADR 33): butiksrapporten och den samlade rapporten förväljer nästa
+    betalperiod för butiken, den 14:e–13:e ("14 dec.–13 jan."), från dagen efter den senaste registrerade
+    betalningen. Perioden slutar senast i går ("Perioden kan sluta senast i går – i dag är inte slut än."). Har
+    dagarna redan en registrerad betalning till butiken säger sidan vilka ("14 nov. finns redan med i betalningen
+    14 okt.–14 nov."). "Registrera betalning" förväljer samma period.
   - **Valet sparas i rapporten när den skapas.** En godkänd eller skickad rapport ändras inte när valet ändras. Ett
     utkast blir gammalt ("Rapporten har ändrats sedan utkastet skapades.") och godkänns som ny version.
   - **Rapporter från före den korta rapporten** (inget sparat val) visas korta överallt: på skärmen, i PDF:en, i

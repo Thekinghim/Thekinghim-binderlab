@@ -5,9 +5,11 @@ import { useState, useTransition } from "react";
 import { Button } from "@/components/v2/button";
 import { Sheet } from "@/components/v2/sheet";
 import { toastV2 } from "@/components/v2/toast";
+import { addDays } from "@/domain";
 import { dayRangeText, parseKrInput } from "@/server/settlements/advance";
 
 import { krExact } from "../../../pengar/_components/fmt";
+import { paymentPrefill } from "../../_lib/payment-period";
 import { previewStorePayment, registerStorePayment } from "../../settlement-actions";
 
 interface PreviewPart {
@@ -22,18 +24,22 @@ interface PreviewPart {
  * "Registrera betalning" i V2 (förskott eller betalning för en egen period): samma två steg
  * som Utbetalning. Först visar servern hur betalningen delas per månad (previewStorePayment,
  * src/server/settlements/advance.ts), sedan sparas den bara med den uppdelningen
- * (registerStorePayment). Inget sparas på en uppdelning som ägaren inte har sett.
+ * (registerStorePayment). Inget sparas på en uppdelning som ägaren inte har sett. Perioden
+ * förväljs till nästa betalperiod för butiken (den 14:e–13:e, t.o.m. i går; paymentPrefill).
  */
 export function RegisterPaymentSheet({
   stores,
   today,
   defaultStoreId = null,
   label = "Registrera betalning",
+  paidThrough = {},
 }: {
   stores: readonly { id: string; name: string }[];
   today: string;
   defaultStoreId?: string | null;
   label?: string;
+  /** Senaste betalda periodens slutdag per butik (för den förvalda perioden). */
+  paidThrough?: Readonly<Record<string, string>>;
 }) {
   const [open, setOpen] = useState(false);
   const [storeId, setStoreId] = useState(defaultStoreId ?? stores[0]?.id ?? "");
@@ -44,7 +50,15 @@ export function RegisterPaymentSheet({
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<PreviewPart[] | null>(null);
+  const [overlap, setOverlap] = useState<string | null>(null);
   const [pending, start] = useTransition();
+  const yesterday = addDays(today, -1);
+
+  const prefill = (id: string) => {
+    const p = paymentPrefill(paidThrough, id, today);
+    setFrom(p.from);
+    setTo(p.to);
+  };
 
   const input = () => {
     const amountOre = parseKrInput(amount);
@@ -75,6 +89,7 @@ export function RegisterPaymentSheet({
         return;
       }
       setError(null);
+      setOverlap(res.data.overlap);
       setPreview(res.data.parts);
     });
   };
@@ -111,7 +126,9 @@ export function RegisterPaymentSheet({
           setError(null);
           setPreview(null);
           setPaidOn(today);
-          if (defaultStoreId) setStoreId(defaultStoreId);
+          const id = defaultStoreId ?? storeId;
+          setStoreId(id);
+          prefill(id);
         }
         setOpen(next);
       }}
@@ -162,6 +179,11 @@ export function RegisterPaymentSheet({
               </div>
             ))}
           </div>
+          {overlap ? (
+            <p role="status" className="g4-err" data-payment-overlap>
+              {overlap}
+            </p>
+          ) : null}
           {error ? (
             <p role="alert" className="g4-err">
               {error}
@@ -172,7 +194,13 @@ export function RegisterPaymentSheet({
         <div className="g4-form" data-payment-form>
           <label className="g4-field">
             Butik
-            <select value={storeId} onChange={(e) => setStoreId(e.target.value)}>
+            <select
+              value={storeId}
+              onChange={(e) => {
+                setStoreId(e.target.value);
+                prefill(e.target.value);
+              }}
+            >
               {stores.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name}
@@ -202,7 +230,12 @@ export function RegisterPaymentSheet({
           <div className="two">
             <label className="g4-field">
               Gäller från
-              <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+              <input
+                type="date"
+                value={from}
+                max={yesterday}
+                onChange={(e) => setFrom(e.target.value)}
+              />
             </label>
             <label className="g4-field">
               Till och med
@@ -210,6 +243,7 @@ export function RegisterPaymentSheet({
                 type="date"
                 value={to}
                 min={from || undefined}
+                max={yesterday}
                 onChange={(e) => setTo(e.target.value)}
               />
             </label>
