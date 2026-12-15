@@ -251,6 +251,7 @@ export interface Evidence {
 export type TodoKind =
   | "refill"
   | "missing-price"
+  | "customer-price"
   | "duplicate-title"
   | "stale-machine"
   | "silent-title"

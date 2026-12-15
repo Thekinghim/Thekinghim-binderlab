@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
+import { shareFallbackWarning, shareFallbackWindow } from "@/analytics/todos";
 import { AiPageLine } from "@/components/assistant/panel-context";
 import type React from "react";
 import { Suspense } from "react";
@@ -9,6 +10,7 @@ import { describePeriod, toURLSearchParams, wallClockIn } from "@/components/she
 import { StoreShareToggle } from "@/components/shell/store-share-toggle";
 import { StateMessage } from "@/components/ui/state-message";
 import { Badge } from "@/components/v2/badge";
+import { Notice } from "@/components/v2/notice";
 import { ButtonLink } from "@/components/v2/button";
 import { PackImage } from "@/components/v2/pack-image";
 import { formatAmountOre } from "@/components/v2/format";
@@ -141,6 +143,16 @@ export default async function PurchasePricesPage({
       : null;
 
   const today = ctx.today;
+  // Sålda titlar utan pris mot kund (samma varning och fönster som Att göra): butikens andel
+  // räknas då på vårt inköpspris och butiksrapporten visar det. Bara ägare och admin.
+  const fallbackWindow = ctx.canEdit ? shareFallbackWindow(today) : null;
+  const fallbackInput = fallbackWindow ? await loadDomainInput({ period: fallbackWindow }) : null;
+  const fallback = fallbackInput
+    ? shareFallbackWarning(fallbackInput.current, fallbackWindow, (id) => {
+        const t = fallbackInput.titles.find((x) => x.id === id);
+        return t?.name ?? id;
+      })
+    : null;
   // Ny produkt i Awish: ägare och admin.
   const canAddProduct = ctx.role === "owner" || ctx.role === "admin";
   const periodLabel = describePeriod(period.resolved).rangeLabel;
@@ -328,6 +340,20 @@ export default async function PurchasePricesPage({
             href={`/vart-lager/mystery/${d.titleId}#kalkyl`}
           />
         ))}
+
+        {fallback ? (
+          <Notice
+            tone="warning"
+            title={`${fallback.title}.`}
+            action={
+              <ButtonLink href={todoHref(fallback.titles[0]!.titleId)} size="sm" touch>
+                Lägg in pris mot kund
+              </ButtonLink>
+            }
+          >
+            {`${fallback.list}, sålda i butiker med vinstdelning. Butikens andel räknas då på vårt inköpspris, och butiksrapporten visar det priset i raden Inköp.`}
+          </Notice>
+        ) : null}
 
         {target && !target.demo && targetLines ? (
           <StoreTargetCard

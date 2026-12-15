@@ -79,6 +79,10 @@ const LAYER_ALLOWED_TESTS = [
   "src/domain/customer-price-share.test.ts",
   "src/domain/customer-price-target.test.ts",
   "src/server/purchasing/customer-target-plan.test.ts",
+  // Varningen om reservregeln (titlar sålda utan pris mot kund): testerna lägger in priser
+  // med och utan pris mot kund. Själva läsningen sker i profit-split.ts (shareCostFallsBack).
+  "src/domain/share-fallback.test.ts",
+  "src/analytics/todos/share-fallback.test.ts",
 ];
 
 /** Migreringen som lägger till kolumnen. */

@@ -58,7 +58,10 @@ import { isWholeMonth, monthText, periodText } from "@/reports/text";
 
 import { buildSubject, renderReportText } from "@/emails/report-content";
 
+import type { ShareFallbackWarning } from "@/analytics/todos/share-fallback";
+
 import { closeDraftsAlertIfComplete } from "./draft-coverage";
+import { snapshotShareFallbackWarning } from "./share-fallback-warning";
 import { reportEmailProps } from "./email";
 import { cleanEmailText } from "./email-cleanup";
 import { CONTENT_TYPE, excelOf, reportFileName, sieOf } from "./files";
@@ -84,6 +87,7 @@ import {
   storeIdOf,
   type GroupSnapshot,
   type ReportSnapshot,
+  type SnapshotInput,
 } from "./snapshot";
 import { loadSnapshotInput, storesPlacedIn } from "./sources";
 import { DONE_DELIVERY, reportStatuses, type DeliveryStatus, type ReportStatus } from "./status";
@@ -546,6 +550,17 @@ async function snapshotTx(
   req: ReportRequest,
   now: Date,
 ): Promise<ReportSnapshot> {
+  return (await snapshotWithInputTx(tx, orgId, timeZone, req, now)).snapshot;
+}
+
+/** Som snapshotTx, med underlaget som rapporten räknades på (för ägarens varningar). */
+async function snapshotWithInputTx(
+  tx: Tx,
+  orgId: string,
+  timeZone: string,
+  req: ReportRequest,
+  now: Date,
+): Promise<{ snapshot: ReportSnapshot; input: SnapshotInput }> {
   const today = businessToday(now, timeZone);
   const custom = customPeriod(req, today);
   if (!custom) assertMonth(req.month, today);
@@ -599,7 +614,7 @@ async function snapshotTx(
     }
   }
   try {
-    return buildSnapshot(input);
+    return { snapshot: buildSnapshot(input), input };
   } catch (error) {
     if (error instanceof DomainError) throw new ReportError(error.message);
     throw error;
@@ -615,6 +630,42 @@ export async function previewReportFor(
   return as(viewer, READ_ROLES, (tx) =>
     snapshotTx(tx, viewer.organization.id, viewer.organization.timezone, req, now),
   );
+}
+
+/** Förhandsvisningen med ägarens varningar (Rapporter). */
+export interface ReportPreview {
+  readonly snapshot: ReportSnapshot;
+  /**
+   * Butiksrapport (butik, samlad): titlar utan pris mot kund, vars andel räknas på vårt
+   * inköpspris och syns för butiken i raden Inköp. Bara för ägare och admin (annars null).
+   * Sparas aldrig i rapporten.
+   */
+  readonly shareFallbackWarning: ShareFallbackWarning | null;
+}
+
+/**
+ * Som previewReportFor, med varningen om pris mot kund (ägare och admin) räknad på samma
+ * underlag. Läsaren får förhandsvisningen utan varning.
+ */
+export async function previewReportWithWarningsFor(
+  viewer: Viewer,
+  req: ReportRequest,
+  now: Date = new Date(),
+): Promise<ReportPreview> {
+  return as(viewer, READ_ROLES, async (tx, role) => {
+    const { snapshot, input } = await snapshotWithInputTx(
+      tx,
+      viewer.organization.id,
+      viewer.organization.timezone,
+      req,
+      now,
+    );
+    const owner = (EDIT_ROLES as readonly MemberRole[]).includes(role);
+    return {
+      snapshot,
+      shareFallbackWarning: owner ? snapshotShareFallbackWarning(input) : null,
+    };
+  });
 }
 
 /** Sparar en ny rapport (utkast). Ägare och admin. Returnerar rapportens id. */

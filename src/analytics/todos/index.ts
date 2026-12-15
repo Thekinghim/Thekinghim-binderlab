@@ -11,6 +11,7 @@ import { agreementGapTodos, mergeAgreementTodos } from "./agreement-gaps";
 import { alertTodos } from "./alerts";
 import { createTodoContext, sortTodos } from "./context";
 import { contractTodos } from "./contracts";
+import { shareFallbackTodos } from "./share-fallback";
 import { duplicateTitleTodos } from "./duplicates";
 import { missingContractTodos } from "./missing-contract";
 import { missingPriceTodos } from "./missing-price";
@@ -84,6 +85,7 @@ export function computeTodos(
     ...missingPriceTodos(ctx).filter(
       (t) => !t.evidence.titleIds.some((id) => unpricedMystery.has(id)),
     ),
+    ...shareFallbackTodos(ctx),
     ...mysteryCostTodos(ctx, drifts),
     ...priceAdviceTodos(ctx),
     ...duplicateTitleTodos(ctx),
@@ -128,6 +130,15 @@ export { settlementDue, settlementLink, SETTLEMENT_DUE_DAY } from "./settlements
 export { agreementLink } from "./agreement-gaps";
 export { todoInScope, type ScopeMachine, type TodoScope } from "./scope";
 export { missingPriceFingerprint } from "./missing-price";
+export {
+  SHARE_FALLBACK_WINDOW_DAYS,
+  shareFallbackList,
+  shareFallbackTitle,
+  shareFallbackWarning,
+  shareFallbackWindow,
+  type ShareFallbackWarning,
+  type ShareFallbackWarningTitle,
+} from "./share-fallback";
 export { mysteryCostLink } from "./mystery-cost";
 export { PRICE_ADVICE_LINK, priceAdviceFor } from "./price-advice";
 export {
