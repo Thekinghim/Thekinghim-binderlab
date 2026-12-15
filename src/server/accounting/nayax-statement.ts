@@ -111,6 +111,12 @@ interface Column {
 
 const center = (c: PdfCell) => (c.x + c.xEnd) / 2;
 
+/** Kolumnen vars rubrik ligger närmast cellen i sidled. */
+const nearest = (c: PdfCell, columns: readonly Column[]) =>
+  columns.reduce((a, b) =>
+    Math.abs(center(c) - b.center) < Math.abs(center(c) - a.center) ? b : a,
+  );
+
 /** Rubrikcellerna runt en rad (en rubrik kan stå på två rader), ihopslagna per kolumn. */
 function headerColumns(lines: readonly PdfLine[], at: PdfLine): PdfCell[] {
   const near = lines.filter((l) => l.page === at.page && Math.abs(l.y - at.y) <= 10);
@@ -149,9 +155,7 @@ function tableRows(
     for (const line of group) {
       for (const c of line.cells) {
         if (c.x < range.min || c.x > range.max) continue;
-        const col = columns.reduce((a, b) =>
-          Math.abs(center(c) - b.center) < Math.abs(center(c) - a.center) ? b : a,
-        );
+        const col = nearest(c, columns);
         out[col.key] = out[col.key] ? `${out[col.key]} ${c.text}` : c.text;
       }
     }
@@ -269,6 +273,69 @@ function readAdjustments(lines: readonly PdfLine[], deductedOre: number): Statem
     }));
 }
 
+/** Största radavstånd inom en cell som är bruten på flera rader (ytterst i tabellen). */
+const WRAP_GAP = 10;
+
+/**
+ * Raderna i automattabellen på en sida. Varje tabellrad har en rad med löpnumret (#) och
+ * serienumret; den raden är ankaret. En bruten cell (t.ex. en plats på tre rader) står
+ * centrerad i höjdled runt ankaret, så de kringliggande raderna hör till närmaste ankare:
+ * mellan två ankare delas det vid det största mellanrummet (luften mellan två tabellrader),
+ * inte vid ett fast avstånd. Före första och efter sista ankaret tas bara rader med som
+ * hänger ihop tätt (högst `WRAP_GAP`), så att text under tabellen inte följer med.
+ */
+function deviceRows(
+  page: readonly PdfLine[],
+  columns: readonly Column[],
+): Record<string, string>[] {
+  const sorted = [...page].sort((a, b) => a.y - b.y);
+  const isAnchor = (l: PdfLine) =>
+    l.cells.some((c) => nearest(c, columns).key === "no" && /^\d+$/.test(c.text.trim()));
+  const anchors = sorted.flatMap((l, i) => (isAnchor(l) ? [i] : []));
+  if (anchors.length === 0) return [];
+  // Gränserna (index i `sorted`, halvöppna) för varje ankares band.
+  const bounds = anchors.map((a) => ({ from: a, to: a + 1 }));
+  for (let k = 0; k + 1 < anchors.length; k++) {
+    const [a, b] = [anchors[k]!, anchors[k + 1]!];
+    // Dela vid det största mellanrummet; lika stora: det som ligger närmast mitten.
+    let split = b;
+    let best = -1;
+    const mid = (sorted[a]!.y + sorted[b]!.y) / 2;
+    for (let i = a + 1; i <= b; i++) {
+      const gap = sorted[i]!.y - sorted[i - 1]!.y;
+      const at = (sorted[i]!.y + sorted[i - 1]!.y) / 2;
+      const prior = (sorted[split]!.y + sorted[split - 1]!.y) / 2;
+      if (
+        gap > best + 0.01 ||
+        (Math.abs(gap - best) <= 0.01 && Math.abs(at - mid) < Math.abs(prior - mid))
+      ) {
+        best = gap;
+        split = i;
+      }
+    }
+    bounds[k]!.to = split;
+    bounds[k + 1]!.from = split;
+  }
+  const first = bounds[0]!;
+  while (first.from > 0 && sorted[first.from]!.y - sorted[first.from - 1]!.y <= WRAP_GAP) {
+    first.from--;
+  }
+  const last = bounds[bounds.length - 1]!;
+  while (last.to < sorted.length && sorted[last.to]!.y - sorted[last.to - 1]!.y <= WRAP_GAP) {
+    last.to++;
+  }
+  return bounds.map(({ from, to }) => {
+    const out: Record<string, string> = {};
+    for (const line of sorted.slice(from, to)) {
+      for (const c of line.cells) {
+        const col = nearest(c, columns);
+        out[col.key] = out[col.key] ? `${out[col.key]} ${c.text}` : c.text;
+      }
+    }
+    return out;
+  });
+}
+
 /** Tabellen över automater, om beloppen summerar till `grossOre`. */
 function readDevices(lines: readonly PdfLine[], grossOre: number): StatementDevice[] {
   const head = lines.find((l) => l.cells.some((c) => c.text.trim() === "#"));
@@ -292,13 +359,12 @@ function readDevices(lines: readonly PdfLine[], grossOre: number): StatementDevi
   const body = lines.filter(
     (l) => l.page >= head.page && (l.page > head.page || l.y > head.y + 10),
   );
-  // Tabellen kan fortsätta på nästa sida: raderna klumpas per sida.
+  // Tabellen kan fortsätta på nästa sida: raderna läses per sida.
   const pages = [...new Set(body.map((l) => l.page))];
   const rows = pages.flatMap((p) =>
-    tableRows(
+    deviceRows(
       body.filter((l) => l.page === p),
       cols as Column[],
-      { min: -Infinity, max: Infinity },
     ),
   );
   const devices: StatementDevice[] = [];
@@ -318,12 +384,14 @@ function readDevices(lines: readonly PdfLine[], grossOre: number): StatementDevi
       feeOre: Math.abs(fee),
     });
   }
-  // En automat kan ha flera rader (ett betalsätt per rad): de läggs ihop per namn.
-  const byName = new Map<string, StatementDevice>();
+  // En automat kan ha flera rader (ett betalsätt per rad): de läggs ihop per serienummer
+  // (per namn bara när serienumret saknas). Två automater på orter med samma namn hålls isär.
+  const byKey = new Map<string, StatementDevice>();
   for (const d of devices) {
-    const prior = byName.get(d.name);
-    byName.set(
-      d.name,
+    const key = d.serial !== null ? `serial:${d.serial}` : `name:${d.name}`;
+    const prior = byKey.get(key);
+    byKey.set(
+      key,
       prior
         ? {
             ...prior,
@@ -334,7 +402,7 @@ function readDevices(lines: readonly PdfLine[], grossOre: number): StatementDevi
         : d,
     );
   }
-  const merged = [...byName.values()];
+  const merged = [...byKey.values()];
   return merged.reduce((s, d) => s + d.amountOre, 0) === grossOre
     ? merged.sort((a, b) => b.amountOre - a.amountOre)
     : [];

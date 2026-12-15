@@ -264,6 +264,165 @@ describe("andra rapporter", () => {
   });
 });
 
+describe("automattabell med brutna platsnamn (syntetiska rader)", () => {
+  // Uppställt som en riktig rapport där platsen bryts på tre rader och raden med löpnummer
+  // och serienummer står i mitten. Namn och serienummer är påhittade.
+  type Cell = readonly [number, number, string];
+  const no = (n: string): Cell => [36.6, 40.1, n];
+  const serial = (s: string): Cell[] => [
+    [46.9, 88.4, "Varuautomat"],
+    [156.2, 220.1, s],
+    [226.9, 290.9, s],
+  ];
+  const card: Cell[] = [
+    [339.1, 374.4, "Credit Card"],
+    [386.8, 422.1, "Credit Card"],
+  ];
+  const place = (text: string): Cell => [297.7, 297.7 + text.length * 4.5, text];
+  const devicesPage: FixtureLine[] = [
+    [2, -756.0, [place("Exempel")]],
+    [
+      2,
+      -752.0,
+      [
+        no("1"),
+        ...serial("1111222233334444"),
+        [336.2, 340.6, "--"],
+        [383.9, 388.4, "--"],
+        [431.7, 435.2, "0"],
+        [457, 478.4, "kr 0.00"],
+        [500.7, 522.1, "kr 0.00"],
+        [529.4, 550.8, "kr 0.00"],
+      ],
+    ],
+    [2, -747.4, [place("Norrby")]],
+    [2, -732.4, [place("Exempel och")]],
+    [
+      2,
+      -723.8,
+      [
+        no("2"),
+        ...serial("2222333344445555"),
+        place("butik"),
+        ...card,
+        [434.5, 438.1, "6"],
+        [459.9, 489.3, "kr 3,000.00"],
+        [500.7, 522.1, "kr 0.00"],
+        [532.3, 557.7, "kr 120.00"],
+      ],
+    ],
+    [2, -715.2, [place("Norrby")]],
+    [2, -700.2, [place("Exempel och")]],
+    [
+      2,
+      -691.6,
+      [
+        no("3"),
+        ...serial("3333444455556666"),
+        place("butik"),
+        ...card,
+        [434.5, 438.1, "1"],
+        [459.9, 489.3, "kr 734.00"],
+        [500.7, 522.1, "kr 0.00"],
+        [532.3, 553.7, "kr 29.36"],
+      ],
+    ],
+    [2, -682.9, [place("Söderby")]],
+    [
+      2,
+      -665.1,
+      [
+        [297.7, 311.4, "Annan"],
+        [459.9, 465.7, "kr"],
+        [532.3, 538.2, "kr"],
+      ],
+    ],
+    [
+      2,
+      -661.1,
+      [
+        no("4"),
+        [46.9, 72.1, "Vending"],
+        [156.2, 220.1, "4444555566667777"],
+        [226.9, 290.9, "4444555566667777"],
+        ...card,
+        [434.5, 446.2, "420"],
+        [500.7, 522.1, "kr 0.00"],
+      ],
+    ],
+    [
+      2,
+      -656.5,
+      [
+        [297.7, 321.5, "plats"],
+        [459.9, 491, "72,511.00"],
+        [532.3, 559.5, "2,900.44"],
+      ],
+    ],
+  ];
+  // Oktoberrapporten med sidhuvudet till automattabellen kvar men raderna utbytta.
+  const withRows = (rows: readonly FixtureLine[]) => [
+    ...NAYAX_OCTOBER.filter((l) => l[0] !== 2 || l[1] < -760),
+    ...rows,
+  ];
+
+  it("varje rad blir en egen automat med hela platsnamnet", () => {
+    const { statement } = parse(withRows(devicesPage));
+    expect(statement.devices).toEqual([
+      {
+        name: "Annan plats",
+        serial: "4444555566667777",
+        transactions: 420,
+        amountOre: 7_251_100,
+        feeOre: 290_044,
+      },
+      {
+        name: "Exempel och butik Norrby",
+        serial: "2222333344445555",
+        transactions: 6,
+        amountOre: 300_000,
+        feeOre: 12_000,
+      },
+      {
+        name: "Exempel och butik Söderby",
+        serial: "3333444455556666",
+        transactions: 1,
+        amountOre: 73_400,
+        feeOre: 2_936,
+      },
+      {
+        name: "Exempel Norrby",
+        serial: "1111222233334444",
+        transactions: 0,
+        amountOre: 0,
+        feeOre: 0,
+      },
+    ]);
+    expect(statement.grossOre).toBe(7_624_500);
+  });
+
+  it("två automater med samma platsnamn hålls isär (olika serienummer)", () => {
+    const rows = editLines(devicesPage, (text) => (text === "Söderby" ? "Norrby" : undefined));
+    const { statement } = parse(withRows(rows));
+    expect(statement.devices.map((d) => [d.name, d.serial, d.transactions])).toEqual([
+      ["Annan plats", "4444555566667777", 420],
+      ["Exempel och butik Norrby", "2222333344445555", 6],
+      ["Exempel och butik Norrby", "3333444455556666", 1],
+      ["Exempel Norrby", "1111222233334444", 0],
+    ]);
+  });
+
+  it("samma automat på två rader (två betalsätt) läggs ihop", () => {
+    const rows = editLines(devicesPage, (text) =>
+      text === "3333444455556666" ? "2222333344445555" : undefined,
+    );
+    const { statement } = parse(withRows(rows));
+    const merged = statement.devices.find((d) => d.serial === "2222333344445555");
+    expect(merged).toMatchObject({ transactions: 7, amountOre: 373_400, feeOre: 14_936 });
+    expect(statement.devices).toHaveLength(3);
+  });
+});
+
 describe("en PDF gjord för att ta tid eller minne nekas snabbt", () => {
   const pdf = (objects: readonly string[]) =>
     new Uint8Array(
