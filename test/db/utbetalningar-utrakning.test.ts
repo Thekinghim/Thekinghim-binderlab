@@ -49,7 +49,12 @@ vi.mock("next/cache", () => ({
 
 import { addManualPayoutFor, archivePayoutFor } from "@/server/accounting/service";
 import { BEFORE_LOCKED_MESSAGE } from "@/server/payouts/allocate";
-import { allocationAlarmKey } from "@/server/payouts/alarm";
+import {
+  allocationAlarmKey,
+  syncAllocationAlarm,
+  WHOLE_FAILED_ONCE_TITLE,
+  WHOLE_FAILED_TITLE,
+} from "@/server/payouts/alarm";
 import { markPaidFor, undoPaidFor } from "@/server/payouts/pay";
 import {
   loadPayoutsPageFor,
@@ -87,12 +92,16 @@ async function alarms() {
   return rows<{
     status: string;
     kind: string;
+    severity: string;
     title: string;
     message: string;
     occurrences: number;
+    notify_count: number;
+    notified_severity: string | null;
   }>(
     db(),
-    sql`select status, kind, title, message, occurrences from public.alerts
+    sql`select status, kind, severity::text as severity, title, message, occurrences,
+               notify_count, notified_severity::text as notified_severity from public.alerts
         where organization_id = ${f.orgId} and incident_key = ${allocationAlarmKey(f.orgId)}
         order by triggered_at`,
   );
@@ -201,5 +210,68 @@ describe("utbetalningar utan uträkning", () => {
       noAi,
     );
     expect(await allocationsOf(r.payoutId)).toHaveLength(1);
+  });
+});
+
+describe("larmet när hela omräkningen faller", () => {
+  const whole = { failed: 1, wholeFailed: true } as const;
+  const ok = { failed: 0, wholeFailed: false, source: "page" } as const;
+  const open = async () => (await alarms()).filter((a) => a.status === "open");
+
+  it("från sidan: första gången tyst, andra gången i rad en varning", async () => {
+    await syncAllocationAlarm(f.orgId, ok, NOW);
+    expect(await open()).toEqual([]);
+
+    await syncAllocationAlarm(f.orgId, { ...whole, source: "page" }, NOW);
+    let a = await open();
+    expect(a).toHaveLength(1);
+    expect(a[0]).toMatchObject({ severity: "info", title: WHOLE_FAILED_ONCE_TITLE });
+    expect(a[0]!.notify_count).toBe(0);
+
+    await syncAllocationAlarm(f.orgId, { ...whole, source: "page" }, NOW);
+    a = await open();
+    expect(a).toHaveLength(1);
+    expect(a[0]).toMatchObject({ severity: "warning", title: WHOLE_FAILED_TITLE, occurrences: 2 });
+    // Höjningen från info till varning är det som aviseras (till ägaren).
+    expect(a[0]!.notify_count).toBe(1);
+    expect(`${a[0]!.title} ${a[0]!.message}`).not.toMatch(/kr\b|\d/);
+
+    await syncAllocationAlarm(f.orgId, ok, NOW);
+    expect(await open()).toEqual([]);
+  });
+
+  it("från sidan: en omräkning som går igenom emellan börjar om räkningen", async () => {
+    await syncAllocationAlarm(f.orgId, { ...whole, source: "page" }, NOW);
+    await syncAllocationAlarm(f.orgId, ok, NOW);
+    await syncAllocationAlarm(f.orgId, { ...whole, source: "page" }, NOW);
+    const a = await open();
+    expect(a).toHaveLength(1);
+    expect(a[0]).toMatchObject({ severity: "info", occurrences: 1, notify_count: 0 });
+    await syncAllocationAlarm(f.orgId, ok, NOW);
+  });
+
+  it("nattens jobb larmar direkt", async () => {
+    await syncAllocationAlarm(f.orgId, { ...whole, source: "job" }, NOW);
+    const a = await open();
+    expect(a).toHaveLength(1);
+    expect(a[0]).toMatchObject({ severity: "warning", title: WHOLE_FAILED_TITLE, occurrences: 1 });
+    expect(a[0]!.notify_count).toBe(1);
+    await syncAllocationAlarm(f.orgId, ok, NOW);
+  });
+
+  it("fel för en utbetalning larmar direkt även från sidan, och sidan sänker det inte", async () => {
+    await syncAllocationAlarm(f.orgId, { failed: 1, wholeFailed: false, source: "page" }, NOW);
+    let a = await open();
+    expect(a[0]).toMatchObject({
+      severity: "warning",
+      title: "En utbetalning från Nayax kunde inte räknas",
+    });
+    // Hela omräkningen faller sedan en gång: larmet står kvar som varning.
+    await syncAllocationAlarm(f.orgId, { ...whole, source: "page" }, NOW);
+    a = await open();
+    expect(a).toHaveLength(1);
+    expect(a[0]).toMatchObject({ severity: "warning", occurrences: 2 });
+    await syncAllocationAlarm(f.orgId, ok, NOW);
+    expect(await open()).toEqual([]);
   });
 });

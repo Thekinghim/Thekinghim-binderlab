@@ -10,7 +10,7 @@ import { requireRoute, requireViewer } from "@/server/data/core";
 import { loadPayoutsPageFor } from "@/server/payouts/service";
 
 import { dayMonth, krExact } from "../../_components/fmt";
-import { countedRows, payoutBadge, warningViews } from "../_lib/model";
+import { countedRows, payoutBadge, recomputeReason, warningViews } from "../_lib/model";
 import { PayoutLines, Warnings } from "../_components/lines";
 import "../_components/utbetalningar.css";
 
@@ -44,8 +44,9 @@ export default async function PayoutPage({ params }: { params: Promise<{ id: str
     p.allocation !== null,
     p.lines.find((l) => l.kind === "owner")?.leftOre ?? 0,
   );
-  const error =
-    page.recompute.errors.find((e) => e.payoutId === p.id || e.payoutId === "")?.message ?? null;
+  // Felet som orsak på svenska (okända fel loggas här på servern, visas inte).
+  const raw = page.recompute.errors.find((e) => e.payoutId === p.id || e.payoutId === "");
+  const error = raw ? recomputeReason(raw.message) : null;
   const t = p.allocation?.totals;
 
   return (

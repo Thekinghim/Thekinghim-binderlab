@@ -29,6 +29,7 @@ import {
   type Period,
   type SplitWarning,
 } from "@/domain";
+import { RECOMPUTE_FAILED_MESSAGE } from "@/domain/payout-messages";
 import { sha256Hex } from "@/import/hash";
 import { parseCsvTable } from "@/import/csv-table";
 import { ImportValidationError } from "@/import/errors";
@@ -125,9 +126,7 @@ export interface PayoutsPage extends PayOverview {
   readonly recompute: RecomputeResult;
 }
 
-/** Felet när hela omräkningen föll (ingen utbetalning angiven: payoutId ""). */
-export const RECOMPUTE_FAILED_MESSAGE =
-  "Uträkningarna kunde inte göras om just nu. Det som visas är senast sparade uträkningar.";
+export { RECOMPUTE_FAILED_MESSAGE };
 
 /**
  * Räknar om utkasten som användaren, i en egen transaktion, och öppnar eller stänger larmet
@@ -151,12 +150,21 @@ export async function recomputePayoutsFor(
       errors: [{ payoutId: "", message: RECOMPUTE_FAILED_MESSAGE }],
     };
   }
-  await syncAllocationAlarm(orgId, result.errors.length, now);
+  await syncAllocationAlarm(
+    orgId,
+    {
+      failed: result.errors.length,
+      wholeFailed: result.errors.some((e) => e.payoutId === ""),
+      source: "page",
+    },
+    now,
+  );
   return result;
 }
 
 /**
- * Efter att en utbetalning sparats, importerats eller arkiverats någon annanstans (Ekonomi):
+ * Efter att en utbetalning sparats, importerats eller arkiverats, eller kortavgiften ändrats
+ * från kontoutdraget, någon annanstans (Ekonomi):
  * uträkningarna görs om direkt, inte först när Utbetalningar öppnas eller i nattens jobb.
  * Bara för ägare och admin (andra roller får inget gjort, och inget fel). Kastar aldrig:
  * det som sparades är redan sparat.
@@ -1325,14 +1333,19 @@ export async function runPayoutJob(
         r = await db.transaction((tx) => recomputeAllocationsTx(tx, org.id, now));
       } catch (error) {
         // Hela omräkningen föll: larmet säger det också (en utbetalning eller fler saknar
-        // uträkning tills den går igenom).
-        await syncAllocationAlarm(org.id, 1, now, db);
+        // uträkning tills den går igenom). Nattens jobb larmar direkt (inget försök till).
+        await syncAllocationAlarm(org.id, { failed: 1, wholeFailed: true, source: "job" }, now, db);
         throw error;
       }
       recomputed += r.computed;
       errors += r.errors.length;
       // Utbetalningar som inte gick att räkna ger ett larm; inga fel stänger det.
-      await syncAllocationAlarm(org.id, r.errors.length, now, db);
+      await syncAllocationAlarm(
+        org.id,
+        { failed: r.errors.length, wholeFailed: false, source: "job" },
+        now,
+        db,
+      );
       // Bara utbetalningar med en uträkning (äldre än "från och med" har ingen).
       const missing = Array.from(
         await db.execute(sql`

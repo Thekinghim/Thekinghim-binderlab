@@ -149,6 +149,9 @@ export async function applyStatementCardFee(
       fiscalYearStartMonth: settings.fiscalYearStartMonth,
     });
     if (!result.ok) return { ok: false, error: result.error };
+    // Kortavgiften ingår i uträkningarna: de görs om direkt, inte först när Utbetalningar
+    // öppnas eller i nattens jobb.
+    await recomputeAfterPayoutChangeFor(viewer);
     await revalidateAppData();
     return { ok: true, data: { cardFeeBp, from: result.data?.cardFeeFrom ?? null } };
   } catch (error) {

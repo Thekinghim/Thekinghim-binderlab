@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { BEFORE_LOCKED_MESSAGE, RECOMPUTE_FAILED_MESSAGE } from "@/domain/payout-messages";
+
 import {
   countedRows,
   oreToField,
@@ -7,7 +9,9 @@ import {
   payoutBadge,
   periodsText,
   recomputeErrorViews,
+  recomputeReason,
   storeComponentText,
+  UNKNOWN_RECOMPUTE_REASON,
   warningViews,
 } from "./model";
 
@@ -137,35 +141,62 @@ describe("countedRows (Så räknade vi)", () => {
   });
 
   it("utbetalningar som inte gick att räkna står som kritiska varningar med orsak och länk", () => {
+    const logged: string[] = [];
     const v = recomputeErrorViews(
       [
-        { payoutId: "p1", message: "Utbetalningen ligger före en betald." },
-        { payoutId: "p1", message: "Utbetalningen ligger före en betald." },
+        { payoutId: "p1", message: BEFORE_LOCKED_MESSAGE },
+        { payoutId: "p1", message: BEFORE_LOCKED_MESSAGE },
         { payoutId: "p2", message: "  " },
-        { payoutId: "", message: "Uträkningarna kunde inte göras om just nu." },
+        { payoutId: "", message: RECOMPUTE_FAILED_MESSAGE },
       ],
       [{ id: "p1", periodText: "1–30 nov." }],
+      (raw) => logged.push(raw),
     );
     expect(v).toEqual([
       {
         key: "recompute:p1",
         tone: "critical",
-        text: "Utbetalningen för 1–30 nov. kunde inte räknas, så den visar inte vad någon ska ha. Orsak: Utbetalningen ligger före en betald.",
+        text: `Utbetalningen för 1–30 nov. kunde inte räknas, så den visar inte vad någon ska ha. Orsak: ${BEFORE_LOCKED_MESSAGE}`,
         action: { label: "Visa utbetalningen", href: "/pengar/utbetalningar/p1" },
       },
       {
         key: "recompute:p2",
         tone: "critical",
-        text: "Utbetalningen kunde inte räknas, så den visar inte vad någon ska ha. Orsak: Okänt fel.",
+        text: `Utbetalningen kunde inte räknas, så den visar inte vad någon ska ha. Orsak: ${UNKNOWN_RECOMPUTE_REASON}`,
         action: { label: "Visa utbetalningen", href: "/pengar/utbetalningar/p2" },
       },
       {
         key: "recompute:",
         tone: "critical",
-        text: "Uträkningarna kunde inte göras om just nu.",
+        text: RECOMPUTE_FAILED_MESSAGE,
         action: null,
       },
     ]);
+    expect(logged).toEqual([""]);
     expect(recomputeErrorViews([], [])).toEqual([]);
+  });
+
+  it("orsaken: kända fel på svenska, okända som ett allmänt fel som bara loggas", () => {
+    const logged: string[] = [];
+    const log = (raw: string) => logged.push(raw);
+    expect(recomputeReason(BEFORE_LOCKED_MESSAGE, log)).toBe(BEFORE_LOCKED_MESSAGE);
+    expect(recomputeReason("deadlock detected", log)).toMatch(/^Uträkningen krockade/);
+    expect(recomputeReason("could not serialize access due to concurrent update", log)).toMatch(
+      /krockade/,
+    );
+    expect(recomputeReason("Raderna blir 1200 öre, inte 1300.", log)).toMatch(
+      /^Uträkningens rader gick inte jämnt ut/,
+    );
+    expect(
+      recomputeReason(
+        "Avtalet för butik 3f1c0d7e-0000-4000-8000-000000000001 har okänt underlag.",
+        log,
+      ),
+    ).not.toMatch(/3f1c0d7e/);
+    expect(recomputeReason("Okänd förlusthantering i avtalet.", log)).toMatch(/Avtal\.$/);
+    expect(logged).toEqual([]);
+    const raw = "Failed query: select * from public.payouts where id = $1 params: x";
+    expect(recomputeReason(raw, log)).toBe(UNKNOWN_RECOMPUTE_REASON);
+    expect(logged).toEqual([raw]);
   });
 });
