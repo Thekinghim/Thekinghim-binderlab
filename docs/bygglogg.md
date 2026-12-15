@@ -715,3 +715,16 @@ Inga egna loggposter skrevs för de här dagarna; sammanfattat ur commit-histori
 - Fyllnadsstapelns förklaring när fyllnaden är okänd säger "Fyllnaden är okänd" i stället för "Inte läst från
   Awish".
 - **Tester:** `src/server/onboarding/machine-ready.test.ts` och `test/db/r2-t6-startklar.test.ts`.
+
+## 15 dec. – Vndy: NEEDS_REFUND räknas bara med de utlämnade packen
+
+- **Felet:** sedan 12 dec. blev varje `NEEDS_REFUND`-köp order för alla pack (regeln "kunden har betalt"). Pack som
+  inte kom ut räknades som försäljning (intäkt, butikens andel, saldo). I produktionen 18 köp och 38 order.
+  Integrations-API:t skickar inte `unitsDelivered` (bara Vndys adminvy har det), så antalet var alltid okänt.
+- **Nu:** bara de utlämnade packen blir order (`unitsDelivered`, `deliveredAny: false` eller `owedNow`); okänt antal
+  väntar tills antalet syns eller slutstatus (DISPENSED alla, REFUNDED inga). Redan räknade köp rättas vid nästa
+  läsning: ordern räknas inte (testköp) och saldot får tillbaka packet med en ny rad. Stängd månad ändras inte.
+  Beloppet per pack följer styckpriset (Vndys `finalPrice` är radens summa). Se `docs/vndy-api.md`.
+- **Migrering** `20270110000000_vndy_ej_utlamnat.sql` (bara tillägg): `vndy_order_products.not_delivered_at` och
+  källan `vndy` på återföringen i saldot.
+- **Tester:** `src/server/vndy/vndy.test.ts` och `test/db/vndy.test.ts` (låtsas-Vndy).

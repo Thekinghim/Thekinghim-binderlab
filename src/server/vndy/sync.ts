@@ -9,10 +9,12 @@
  *
  * Köpen: varje körning läser om de senaste 48 timmarna (Vndy ändrar status efteråt, t.ex.
  * PAID → DISPENSED eller → REFUNDED) och längre bakåt om ett köp fortfarande väntar (högst
- * 30 dagar). Ett köp som räknats men inte är klart hos Vndy (NEEDS_REFUND: kan betalas tillbaka
- * dagar senare) läses också om tills det är klart, högst 30 dagar och högst en gång i timmen
- * (VNDY_REFUND_RECHECK_S); en återbetalning markerar då orderna som vanligt. Första gången läses hela historiken, högst MAX_PAGES sidor per körning; resten
- * läses nästa körning (config.vndy.machines.<id>.txResume).
+ * 30 dagar). Ett NEEDS_REFUND med okänd utlämnad del väntar (pending) och läses om varje körning.
+ * Ett NEEDS_REFUND som räknats (den utlämnade delen, eller hela köpet enligt regeln 12–15 dec.
+ * 2026) läses om tills det är klart, högst 30 dagar och högst en gång i timmen
+ * (VNDY_REFUND_RECHECK_S); orderna rättas då efter den utlämnade delen (./import.ts), och en
+ * återbetalning markerar dem som vanligt. Första gången läses hela historiken, högst MAX_PAGES
+ * sidor per körning; resten läses nästa körning (config.vndy.machines.<id>.txResume).
  *
  * Läget sparas i data_sources.config.vndy (lastOkAt, lastError utan hemligheter, per automat
  * hälsan och köpens läge). Efter 429 hoppas källan över i fem minuter.

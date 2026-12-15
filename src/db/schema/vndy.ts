@@ -72,6 +72,8 @@ export const vndyOrderProducts = pgTable("vndy_order_products", {
   transactionId: uuid("transaction_id").notNull(),
   productId: text("product_id"),
   slotNo: integer("slot_no"),
+  /** NEEDS_REFUND: packet kom inte ut (ordern räknas inte, försäljningen återförd i saldot). */
+  notDeliveredAt: ts("not_delivered_at"),
   ...stamps(),
 });
 

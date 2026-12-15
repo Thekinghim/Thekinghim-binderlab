@@ -17,8 +17,9 @@ const {
   validVndyQuantity,
   VndyError,
 } = await import("./client");
-const { classifyVndyStatus, splitOre, vndyPaymentMethod, vndySaleUnits } = await import("./parse");
-const NO_PARTIAL = { unitsDelivered: null, deliveredAny: null } as const;
+const { classifyVndyStatus, splitOre, vndyDeliveredPart, vndyPaymentMethod, vndySaleUnits } =
+  await import("./parse");
+const NO_PARTIAL = { unitsDelivered: null, deliveredAny: null, owedOre: null } as const;
 const { planLaneTargets, planVndyWrites, vndyTitleTarget } = await import("./plan");
 const { vndyPushEnabled } = await import("./push-flag");
 const { vndyRetryDelayMs, vndyWriteKey } = await import("./push");
@@ -28,12 +29,12 @@ const { summariseAwishPush } = await import("@/server/awish/push-status");
 const TOKEN = `vndy_${"t".repeat(32)}`;
 
 describe("status", () => {
-  it("betalda köp blir order (även NEEDS_REFUND); okänt väntar", () => {
+  it("levererade köp blir order; NEEDS_REFUND och okänt väntar", () => {
     expect(classifyVndyStatus("DISPENSED")).toBe("sale");
     expect(classifyVndyStatus("completed")).toBe("sale");
     expect(classifyVndyStatus("FREE_VEND_DISPENSED")).toBe("free");
     expect(classifyVndyStatus("PAY_PENDING")).toBe("wait");
-    expect(classifyVndyStatus("NEEDS_REFUND")).toBe("sale");
+    expect(classifyVndyStatus("NEEDS_REFUND")).toBe("wait");
     expect(classifyVndyStatus("REFUNDED")).toBe("refund");
     expect(classifyVndyStatus("CHARGE_VOIDED")).toBe("refund");
     expect(classifyVndyStatus("CANCELLED")).toBe("none");
@@ -123,36 +124,139 @@ describe("öre och pack", () => {
     );
   });
 
-  it("NEEDS_REFUND: kunden har betalt, hela köpet blir order oavsett unitsDelivered", () => {
+  it("riktiga Vndy: finalPrice är radens summa, beloppet följer styckpriset", () => {
+    // Som i produktionen: 3 + 4 pack, finalPrice = pris × antal, totalAmount = summan.
+    const units = vndySaleUnits({
+      tradeNo: "q",
+      status: "DISPENSED",
+      paymentMethod: "terminal",
+      createdAt: at(1_765_000_000),
+      completedAt: null,
+      totalOre: 25000,
+      ...NO_PARTIAL,
+      items: [
+        {
+          slotNo: 29,
+          productId: "a",
+          name: "A",
+          category: null,
+          priceOre: 5000,
+          finalPriceOre: 15000,
+          quantity: 3,
+        },
+        {
+          slotNo: 30,
+          productId: "b",
+          name: "B",
+          category: null,
+          priceOre: 2500,
+          finalPriceOre: 10000,
+          quantity: 4,
+        },
+      ],
+    });
+    expect(units.map((u) => u.amountOre)).toEqual([5000, 5000, 5000, 2500, 2500, 2500, 2500]);
+  });
+
+  describe("NEEDS_REFUND: bara de utlämnade packen blir order", () => {
+    // Som köpet i produktionen: 2 × 199 kr och 2 × 125 kr, 648 kr, ett pack kom inte ut.
     const tx = {
       tradeNo: "q",
       status: "NEEDS_REFUND",
       paymentMethod: "terminal",
       createdAt: at(1_765_000_000),
       completedAt: null,
-      totalOre: 15000,
-      deliveredAny: true,
+      totalOre: 64800,
+      ...NO_PARTIAL,
       items: [
         {
-          slotNo: 1,
-          productId: "p",
-          name: "V",
+          slotNo: 16,
+          productId: "a",
+          name: "A",
           category: null,
-          priceOre: 5000,
-          finalPriceOre: 5000,
-          quantity: 3,
+          priceOre: 19900,
+          finalPriceOre: 39800,
+          quantity: 2,
+        },
+        {
+          slotNo: 17,
+          productId: "b",
+          name: "B",
+          category: null,
+          priceOre: 12500,
+          finalPriceOre: 25000,
+          quantity: 2,
         },
       ],
     };
-    const full = [
-      ["q:1:1", 5000],
-      ["q:1:2", 5000],
-      ["q:1:3", 5000],
-    ];
-    for (const unitsDelivered of [2, 0, null, 9]) {
-      const units = vndySaleUnits({ ...tx, unitsDelivered });
-      expect(units.map((u) => [u.externalId, u.amountOre])).toEqual(full);
-    }
+    const rows = (t: Parameters<typeof vndySaleUnits>[0]) =>
+      vndySaleUnits(t).map((u) => [u.externalId, u.amountOre]);
+
+    it("unitsDelivered: de första packen, beloppet efter styckpriset", () => {
+      expect(rows({ ...tx, unitsDelivered: 3 })).toEqual([
+        ["q:1:1", 19900],
+        ["q:1:2", 19900],
+        ["q:2:1", 12500],
+      ]);
+      expect(rows({ ...tx, unitsDelivered: 0 })).toEqual([]);
+      // Fler än i köpet: högst alla pack.
+      expect(rows({ ...tx, unitsDelivered: 9 })).toHaveLength(4);
+    });
+
+    it("okänt antal: inga order (väntar på slutstatus)", () => {
+      expect(vndyDeliveredPart(tx)).toBeNull();
+      expect(rows(tx)).toEqual([]);
+      expect(rows({ ...tx, deliveredAny: true })).toEqual([]);
+    });
+
+    it("deliveredAny = false: inget pack kom ut", () => {
+      expect(vndyDeliveredPart({ ...tx, deliveredAny: false })).toBe(0);
+      expect(rows({ ...tx, deliveredAny: false })).toEqual([]);
+    });
+
+    it("owedNow: antalet räknas fram bara när exakt ett antal stämmer", () => {
+      // 125 kr kvar att betala tillbaka: de tre första packen kom ut.
+      expect(vndyDeliveredPart({ ...tx, owedOre: 12500, deliveredAny: true })).toBe(3);
+      expect(rows({ ...tx, owedOre: 12500 })).toHaveLength(3);
+      // 250 kr: två pack kom ut.
+      expect(vndyDeliveredPart({ ...tx, owedOre: 25000 })).toBe(2);
+      // Hela beloppet: inget kom ut (men inte om Vndy säger att något kom ut).
+      expect(vndyDeliveredPart({ ...tx, owedOre: 64800 })).toBe(0);
+      expect(vndyDeliveredPart({ ...tx, owedOre: 64800, deliveredAny: true })).toBeNull();
+      // Stämmer inte med något antal: okänt.
+      expect(vndyDeliveredPart({ ...tx, owedOre: 19900 })).toBeNull();
+      expect(vndyDeliveredPart({ ...tx, owedOre: 0 })).toBeNull();
+      // Två antal stämmer (ett gratis pack före de två sista): okänt.
+      const withFree = {
+        ...tx,
+        items: [
+          tx.items[0]!,
+          {
+            slotNo: 18,
+            productId: "c",
+            name: "C",
+            category: null,
+            priceOre: 0,
+            finalPriceOre: 0,
+            quantity: 1,
+          },
+          tx.items[1]!,
+        ],
+      };
+      expect(vndyDeliveredPart({ ...withFree, owedOre: 25000 })).toBeNull();
+      expect(vndyDeliveredPart({ ...withFree, owedOre: 12500 })).toBe(4);
+      // unitsDelivered går före beloppet.
+      expect(vndyDeliveredPart({ ...tx, unitsDelivered: 1, owedOre: 12500 })).toBe(1);
+    });
+
+    it("slutstatus: levererat ger alla pack, återbetalt inga", () => {
+      expect(rows({ ...tx, status: "DISPENSED" })).toHaveLength(4);
+      expect(rows({ ...tx, status: "REFUNDED", unitsDelivered: 3 })).toEqual([]);
+      expect(vndyDeliveredPart({ ...tx, status: "DISPENSED", unitsDelivered: 3 })).toBeNull();
+    });
+  });
+
+  it("testköp visas som testköp", () => {
     expect(vndyPaymentMethod({ status: "DISPENSED", paymentMethod: "simulated" })).toBe(
       "Testköp (Vndy)",
     );
@@ -228,6 +332,7 @@ describe("tolkningen", () => {
           totalAmount: 0,
           unitsDelivered: 1,
           deliveredAny: true,
+          owedNow: 1,
           items: [
             { slotNo: 1, productId: "p", price: 1, quantity: 0 },
             { slotNo: 2, productId: "p", price: 1 },
@@ -236,7 +341,11 @@ describe("tolkningen", () => {
       ],
     });
     expect(page.transactions[0]!.items.map((i) => i.quantity)).toEqual([0, 1]);
-    expect(page.transactions[0]).toMatchObject({ unitsDelivered: 1, deliveredAny: true });
+    expect(page.transactions[0]).toMatchObject({
+      unitsDelivered: 1,
+      deliveredAny: true,
+      owedOre: 1,
+    });
   });
 
   it("text från Vndy visas aldrig med något som liknar en token", () => {

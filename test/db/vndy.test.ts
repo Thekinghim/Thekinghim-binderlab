@@ -37,7 +37,7 @@ import {
   pushStockToVndy,
   retryPendingVndyPushes,
 } from "../../src/server/vndy/push";
-import { oldestPendingVndy } from "../../src/server/vndy/import";
+import { importVndyTransactions, oldestPendingVndy } from "../../src/server/vndy/import";
 import {
   pollVndySource,
   VNDY_PENDING_MAX_S,
@@ -222,7 +222,8 @@ async function warehouseOut(st: Setup): Promise<number> {
   const r = await one<{ n: number }>(
     db(),
     sql`select coalesce(-sum(quantity), 0)::int as n from public.stock_events
-        where organization_id = ${st.orgId}::uuid and source = 'vndy' and kind = 'adjustment'`,
+        where organization_id = ${st.orgId}::uuid and source = 'vndy' and kind = 'adjustment'
+          and note not like 'Vndy: packet kom %'`,
   );
   return r.n;
 }
@@ -1066,11 +1067,12 @@ describe("Vndy från token till order, saldo och sändning", () => {
     st.fake.slots.set("vm_test1", saved);
   });
 
-  it("NEEDS_REFUND: kunden har betalt, hela köpet blir order; återbetalt räknas inte", async () => {
+  it("NEEDS_REFUND: bara de utlämnade packen blir order; okänt väntar tills slutstatus", async () => {
     const t = sec(new Date()) - 60;
     const item = { slotNo: 1, productId: "p_a", name: "Vara A", price: 7900, quantity: 2 };
     const list = st.fake.transactions.get("vm_test1")!;
     list.push(
+      // Ett av två pack kom ut.
       {
         tradeNo: "quote_nr_part",
         status: "NEEDS_REFUND",
@@ -1080,57 +1082,88 @@ describe("Vndy från token till order, saldo och sändning", () => {
         deliveredAny: true,
         items: [item],
       },
+      // Inget pack kom ut.
       {
-        tradeNo: "quote_nr_unknown",
+        tradeNo: "quote_nr_none",
         status: "NEEDS_REFUND",
         createdAt: t + 1,
         totalAmount: 7900,
+        deliveredAny: false,
         items: [{ ...item, quantity: 1 }],
+      },
+      // Okänt hur många som kom ut: väntar.
+      {
+        tradeNo: "quote_nr_unknown",
+        status: "NEEDS_REFUND",
+        createdAt: t + 2,
+        totalAmount: 15800,
+        items: [item],
       },
       // Betalningen inte klar: väntar (läses om).
       {
         tradeNo: "quote_nr_wait",
         status: "PAY_PENDING",
-        createdAt: t + 2,
+        createdAt: t + 3,
         totalAmount: 7900,
         items: [{ ...item, quantity: 1 }],
       },
     );
     await pollOff();
-    let orders = (await ordersOf(st.orgId)).filter((o) => o.external_id.startsWith("quote_nr"));
-    expect(orders.map((o) => [o.external_id, o.amount_ore, o.test])).toEqual([
-      ["quote_nr_part:1:1", 7900, false],
-      ["quote_nr_part:1:2", 7900, false],
-      ["quote_nr_unknown:1:1", 7900, false],
-    ]);
-    const tx = await rows<{ trade_no: string; outcome: string; delivered_units: number | null }>(
-      db(),
-      sql`select trade_no, outcome, delivered_units from public.vndy_transactions
-          where data_source_id = ${st.sourceId}::uuid and trade_no like 'quote_nr%'
-          order by trade_no`,
-    );
-    expect(tx).toEqual([
-      { trade_no: "quote_nr_part", outcome: "imported", delivered_units: null },
-      { trade_no: "quote_nr_unknown", outcome: "imported", delivered_units: null },
+    const nrOrders = async () =>
+      (await ordersOf(st.orgId))
+        .filter((o) => o.external_id.startsWith("quote_nr"))
+        .map((o) => [o.external_id, o.amount_ore, o.test, o.sale_events]);
+    expect(await nrOrders()).toEqual([["quote_nr_part:1:1", 7900, false, 1]]);
+    const txs = () =>
+      rows<{ trade_no: string; outcome: string; delivered_units: number | null }>(
+        db(),
+        sql`select trade_no, outcome, delivered_units from public.vndy_transactions
+            where data_source_id = ${st.sourceId}::uuid and trade_no like 'quote_nr%'
+            order by trade_no`,
+      );
+    expect(await txs()).toEqual([
+      { trade_no: "quote_nr_none", outcome: "skipped", delivered_units: 0 },
+      { trade_no: "quote_nr_part", outcome: "imported", delivered_units: 1 },
+      { trade_no: "quote_nr_unknown", outcome: "pending", delivered_units: null },
       { trade_no: "quote_nr_wait", outcome: "pending", delivered_units: null },
+    ]);
+    expect((await loadVndyPanelFor(await st.viewer())).source?.needsRefund).toBe(1);
+
+    // Samma läsning igen: inget nytt.
+    await pollOff();
+    expect(await nrOrders()).toEqual([["quote_nr_part:1:1", 7900, false, 1]]);
+
+    // Vndy visar antalet senare (beloppet som ska betalas tillbaka): ett pack kom ut.
+    const unknown = list.find((x) => x.tradeNo === "quote_nr_unknown")!;
+    unknown.owedNow = 7900;
+    await pollOff();
+    expect(await nrOrders()).toEqual([
+      ["quote_nr_part:1:1", 7900, false, 1],
+      ["quote_nr_unknown:1:1", 7900, false, 1],
+    ]);
+    // Till sist lämnades båda ut (Vndy: "Mark as delivered"): det andra packet räknas också.
+    unknown.status = "DISPENSED";
+    delete unknown.owedNow;
+    await pollOff();
+    expect(await nrOrders()).toEqual([
+      ["quote_nr_part:1:1", 7900, false, 1],
+      ["quote_nr_unknown:1:1", 7900, false, 1],
+      ["quote_nr_unknown:1:2", 7900, false, 1],
     ]);
     expect((await loadVndyPanelFor(await st.viewer())).source?.needsRefund).toBe(0);
 
-    // Vndy betalar tillbaka: orderna räknas inte längre i intäkten (packen står kvar i lagret).
+    // Vndy betalar tillbaka resten: orderna för det utlämnade packet står kvar.
     list.find((x) => x.tradeNo === "quote_nr_part")!.status = "REFUNDED";
+    list.find((x) => x.tradeNo === "quote_nr_none")!.status = "REFUNDED";
     await pollOff();
-    orders = (await ordersOf(st.orgId)).filter((o) => o.external_id.startsWith("quote_nr"));
-    expect(orders.map((o) => [o.external_id, o.test])).toEqual([
-      ["quote_nr_part:1:1", true],
-      ["quote_nr_part:1:2", true],
-      ["quote_nr_unknown:1:1", false],
-    ]);
-    const part = await one<{ outcome: string; refund_open: boolean }>(
-      db(),
-      sql`select outcome, refund_open from public.vndy_transactions
-          where data_source_id = ${st.sourceId}::uuid and trade_no = 'quote_nr_part'`,
-    );
-    expect(part).toEqual({ outcome: "refunded", refund_open: false });
+    expect((await nrOrders()).slice(0, 1)).toEqual([["quote_nr_part:1:1", 7900, false, 1]]);
+    const after = await txs();
+    expect(after.find((x) => x.trade_no === "quote_nr_part")).toMatchObject({
+      outcome: "refunded",
+    });
+    expect(after.find((x) => x.trade_no === "quote_nr_none")).toMatchObject({
+      outcome: "skipped",
+    });
   });
 
   it("ett köp som aldrig blir klart läses inte om efter 30 dagar (stale, syns i kortet)", async () => {
@@ -1427,11 +1460,12 @@ describe("token syns aldrig i fel", () => {
   });
 });
 
-describe("NEEDS_REFUND äldre än 48 timmar läses om tills Vndy betalat tillbaka", () => {
+describe("NEEDS_REFUND som räknats med hela köpet rättas vid nästa läsning", () => {
   let st: Setup;
   const now = new Date();
   const nowS = sec(now);
-  const item = { slotNo: 1, productId: "p_a", name: "Vara A", price: 7900 };
+  const itemA = { slotNo: 1, productId: "p_a", name: "Vara A", price: 7900 };
+  const itemB = { slotNo: 2, productId: "p_b", name: "Vara B", price: 12900 };
   // Fem dagar gammalt (utanför 48 timmar), och 40 dagar (utanför 30 dagar: läses inte om).
   const oldAt = nowS - 5 * 86_400;
   const ancientAt = nowS - 40 * 86_400;
@@ -1439,20 +1473,53 @@ describe("NEEDS_REFUND äldre än 48 timmar läses om tills Vndy betalat tillbak
   beforeAll(async () => {
     st = await setup({ code: "BL-005" });
     st.fake.machines.push({ id: "vm_refund", vmNumber: "3001" });
+    st.fake.slots.set("vm_refund", [
+      { slotNo: 1, quantity: 10, productId: "p_a", name: "Vara A", price: 7900 },
+      { slotNo: 2, quantity: 10, productId: "p_b", name: "Vara B", price: 12900 },
+    ]);
+    // Först levererade (som orderna regeln 12–15 dec. 2026 skapade för hela köpet).
     st.fake.transactions.set("vm_refund", [
       {
         tradeNo: "quote_nr_ancient",
-        status: "NEEDS_REFUND",
+        status: "DISPENSED",
         createdAt: ancientAt,
         totalAmount: 7900,
-        items: [item],
+        items: [itemA],
       },
+      // Fyra pack, ett kom inte ut (129 kr ska betalas tillbaka).
       {
-        tradeNo: "quote_nr_old",
-        status: "NEEDS_REFUND",
+        tradeNo: "quote_nr_part",
+        status: "DISPENSED",
         createdAt: oldAt,
+        totalAmount: 41600,
+        items: [
+          { ...itemA, quantity: 2 },
+          { ...itemB, quantity: 2 },
+        ],
+      },
+      // Okänt hur många som kom ut; lämnas ut till sist.
+      {
+        tradeNo: "quote_nr_late",
+        status: "DISPENSED",
+        createdAt: oldAt + 10,
         totalAmount: 7900,
-        items: [item],
+        items: [itemA],
+      },
+      // Okänt; Vndy betalar tillbaka.
+      {
+        tradeNo: "quote_nr_refund",
+        status: "DISPENSED",
+        createdAt: oldAt + 20,
+        totalAmount: 12900,
+        items: [itemB],
+      },
+      // Inget pack kom ut.
+      {
+        tradeNo: "quote_nr_none",
+        status: "DISPENSED",
+        createdAt: nowS - 3600,
+        totalAmount: 12900,
+        items: [itemB],
       },
       {
         tradeNo: "quote_recent",
@@ -1460,7 +1527,7 @@ describe("NEEDS_REFUND äldre än 48 timmar läses om tills Vndy betalat tillbak
         createdAt: nowS - 600,
         completedAt: nowS - 590,
         totalAmount: 7900,
-        items: [item],
+        items: [itemA],
       },
     ]);
     const { dataSourceId } = await saveVndyTokenFor(
@@ -1492,58 +1559,220 @@ describe("NEEDS_REFUND äldre än 48 timmar läses om tills Vndy betalat tillbak
     (await ordersOf(st.orgId))
       .filter((o) => o.external_id.startsWith("quote_nr"))
       .map((o) => [o.external_id, o.test]);
+  const fake = (tradeNo: string) =>
+    st.fake.transactions.get("vm_refund")!.find((x) => x.tradeNo === tradeNo)!;
+  /**
+   * Pack som köpet drog ur automatens saldo per titel: försäljningarna (−1 per order) och
+   * rättelserna (adjustment, källan 'vndy', noteringen med köpet).
+   */
+  const drawn = async (): Promise<Record<string, number>> => {
+    const r = await rows<{ k: string; n: number }>(
+      db(),
+      sql`with ev as (
+            select split_part(o.external_id, ':', 1) as trade, e.title_id, e.quantity
+            from public.stock_events e
+            join public.orders o on o.organization_id = e.organization_id and o.id = e.order_id
+            where e.organization_id = ${st.orgId}::uuid and e.kind = 'sale'
+              and o.external_id like 'quote_nr%'
+            union all
+            select substring(a.note from '[(]köp ([^)]+)[)]'), a.title_id, a.quantity
+            from public.stock_events a
+            where a.organization_id = ${st.orgId}::uuid and a.kind = 'adjustment'
+              and a.source = 'vndy' and a.location_id = ${st.locationId}::uuid
+          )
+          select ev.trade || ' ' || t.name as k, sum(ev.quantity)::int as n
+          from ev join public.titles t on t.id = ev.title_id
+          group by 1 order by 1`,
+    );
+    return Object.fromEntries(r.map((x) => [x.k, x.n]));
+  };
+  const txRow = (tradeNo: string) =>
+    one<{ outcome: string; delivered_units: number | null; refund_open: boolean }>(
+      db(),
+      sql`select outcome, delivered_units, refund_open from public.vndy_transactions
+          where data_source_id = ${st.sourceId}::uuid and trade_no = ${tradeNo}`,
+    );
 
-  it("räknas som försäljning, läses om en gång i timmen, återbetalningen tas om hand", async () => {
-    // Första gången: hela historiken, båda köpen blir order.
+  it("orderna för pack som inte kom ut räknas inte och dras inte ur saldot", async () => {
+    // Första gången: hela historiken; automaten kopplas (orderna får automaten och saldot).
     expect((await pollAt(now)).ok).toBe(true);
+    await asUser(st.owner, (tx) =>
+      tx.execute(
+        sql`select public.vndy_link_machine(${st.orgId}::uuid, 'vm_refund', ${st.machineId}::uuid)`,
+      ),
+    );
     expect(await nrOrders()).toEqual([
       ["quote_nr_ancient:1:1", false],
-      ["quote_nr_old:1:1", false],
+      ["quote_nr_late:1:1", false],
+      ["quote_nr_none:1:1", false],
+      ["quote_nr_part:1:1", false],
+      ["quote_nr_part:1:2", false],
+      ["quote_nr_part:2:1", false],
+      ["quote_nr_part:2:2", false],
+      ["quote_nr_refund:1:1", false],
     ]);
+    expect(await drawn()).toEqual({
+      "quote_nr_ancient Vara A": -1,
+      "quote_nr_late Vara A": -1,
+      "quote_nr_none Vara B": -1,
+      "quote_nr_part Vara A": -2,
+      "quote_nr_part Vara B": -2,
+      "quote_nr_refund Vara B": -1,
+    });
 
+    // Som i produktionen: köpen står som NEEDS_REFUND men räknades med hela köpet.
+    await asPostgres((tx) =>
+      tx.execute(
+        sql`update public.vndy_transactions set vndy_status = 'NEEDS_REFUND'
+            where data_source_id = ${st.sourceId}::uuid and trade_no like 'quote_nr%'`,
+      ),
+    );
+    for (const t of st.fake.transactions.get("vm_refund")!) {
+      if (t.tradeNo.startsWith("quote_nr")) t.status = "NEEDS_REFUND";
+    }
+    fake("quote_nr_part").owedNow = 12900;
+    fake("quote_nr_none").deliveredAny = false;
+
+    // Nästa läsning: fönstret går tillbaka till det äldsta räknade NEEDS_REFUND (inom 30 dagar).
+    const r = await pollAt(now);
+    expect(lastSince()).toBe(oldAt);
+    expect(r.summary?.notDelivered).toBe(4);
+    expect(await nrOrders()).toEqual([
+      // Äldre än 30 dagar: läses inte om, står kvar.
+      ["quote_nr_ancient:1:1", false],
+      ["quote_nr_late:1:1", true],
+      ["quote_nr_none:1:1", true],
+      ["quote_nr_part:1:1", false],
+      ["quote_nr_part:1:2", false],
+      ["quote_nr_part:2:1", false],
+      ["quote_nr_part:2:2", true],
+      ["quote_nr_refund:1:1", true],
+    ]);
+    // Packen som inte kom ut är tillbaka i saldot.
+    expect(await drawn()).toEqual({
+      "quote_nr_ancient Vara A": -1,
+      "quote_nr_late Vara A": 0,
+      "quote_nr_none Vara B": 0,
+      "quote_nr_part Vara A": -2,
+      "quote_nr_part Vara B": -1,
+      "quote_nr_refund Vara B": 0,
+    });
+    expect(await txRow("quote_nr_part")).toMatchObject({
+      outcome: "imported",
+      delivered_units: 3,
+    });
+    expect(await txRow("quote_nr_none")).toMatchObject({ outcome: "skipped", delivered_units: 0 });
+    expect(await txRow("quote_nr_late")).toMatchObject({ outcome: "pending" });
+    expect((await loadVndyPanelFor(await st.viewer())).source?.needsRefund).toBe(2);
     // Läget per automat står kvar efter körningen (antalet automater skriver inte över det).
     expect(await machineState()).toMatchObject({ txWatermark: nowS - 600 });
 
-    // Nästa körning: fönstret går tillbaka till det äldsta köpet med NEEDS_REFUND (inom 30 dagar).
-    await pollAt(now);
-    expect(lastSince()).toBe(oldAt);
+    // Samma läsning igen: inget rättas två gånger.
+    const again = await pollAt(new Date(now.getTime() + 60_000));
+    expect(again.summary?.notDelivered ?? 0).toBe(0);
+    expect((await drawn())["quote_nr_part Vara B"]).toBe(-1);
+  });
 
-    // Vndy betalar tillbaka. Inom timmen: bara de senaste 48 timmarna läses (inget ändras än).
-    for (const t of st.fake.transactions.get("vm_refund")!) {
-      if (t.status === "NEEDS_REFUND") t.status = "REFUNDED";
-    }
-    const soon = new Date(now.getTime() + 60_000);
+  it("okänt antal: lämnas ut till sist räknas igen; återbetalt förblir borta", async () => {
+    fake("quote_nr_late").status = "DISPENSED";
+    fake("quote_nr_refund").status = "REFUNDED";
+    const later = new Date(now.getTime() + 120_000);
+    const r = await pollAt(later);
+    expect(r.summary?.restored).toBe(1);
+    const orders = Object.fromEntries(await nrOrders());
+    expect(orders["quote_nr_late:1:1"]).toBe(false);
+    expect(orders["quote_nr_refund:1:1"]).toBe(true);
+    const d = await drawn();
+    expect(d["quote_nr_late Vara A"]).toBe(-1);
+    expect(d["quote_nr_refund Vara B"]).toBe(0);
+    expect(await txRow("quote_nr_late")).toMatchObject({ outcome: "imported" });
+    expect(await txRow("quote_nr_refund")).toMatchObject({ outcome: "refunded" });
+  });
+
+  it("räknat NEEDS_REFUND läses om en gång i timmen; återbetalningen gäller resten", async () => {
+    // Inom timmen: bara de senaste 48 timmarna (och väntande köp) läses.
+    const soon = new Date(now.getTime() + 180_000);
     await pollAt(soon);
     expect(lastSince()).toBe(nowS - 600 - VNDY_TRAILING_S);
-    expect(await nrOrders()).toEqual([
-      ["quote_nr_ancient:1:1", false],
-      ["quote_nr_old:1:1", false],
-    ]);
 
-    // En timme senare: köpet läses om och orderna räknas inte längre i intäkten (testköp).
-    // Köpet äldre än 30 dagar läses inte om.
+    fake("quote_nr_part").status = "REFUNDED";
     const later = new Date(now.getTime() + (VNDY_REFUND_RECHECK_S + 60) * 1000);
-    const r = await pollAt(later);
+    await pollAt(later);
     expect(lastSince()).toBe(oldAt);
-    expect(r.summary?.refunded).toBe(1);
-    expect(await nrOrders()).toEqual([
-      ["quote_nr_ancient:1:1", false],
-      ["quote_nr_old:1:1", true],
-    ]);
-    const tx = await rows<{ trade_no: string; outcome: string; refund_open: boolean }>(
-      db(),
-      sql`select trade_no, outcome, refund_open from public.vndy_transactions
-          where data_source_id = ${st.sourceId}::uuid and trade_no like 'quote_nr%'
-          order by trade_no`,
-    );
-    expect(tx).toEqual([
-      { trade_no: "quote_nr_ancient", outcome: "imported", refund_open: false },
-      { trade_no: "quote_nr_old", outcome: "refunded", refund_open: false },
-    ]);
+    expect(await txRow("quote_nr_part")).toMatchObject({ outcome: "refunded" });
+    const orders = Object.fromEntries(await nrOrders());
+    // De utlämnade packen står kvar som försäljning.
+    expect([1, 2].map((k) => orders[`quote_nr_part:1:${k}`])).toEqual([false, false]);
+    expect(orders["quote_nr_part:2:1"]).toBe(false);
+    expect(orders["quote_nr_part:2:2"]).toBe(true);
 
     // Klart hos Vndy: inget mer att läsa om bakåt.
     await pollAt(new Date(later.getTime() + (VNDY_REFUND_RECHECK_S + 60) * 1000));
     expect(lastSince()).toBe(nowS - 600 - VNDY_TRAILING_S);
+  });
+
+  it("stängd månad: orderna ändras inte, köpet syns i kortet", async () => {
+    const sm = await one<{ id: string }>(
+      db(),
+      sql`select id::text as id from public.source_machines
+          where data_source_id = ${st.sourceId}::uuid and external_id = 'vm_refund'`,
+    );
+    // Mitt i förra månaden (i Sverige).
+    const d = new Date(now);
+    d.setUTCDate(1);
+    d.setUTCHours(12, 0, 0, 0);
+    d.setUTCDate(d.getUTCDate() - 15);
+    const month = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-01`;
+    const base = {
+      tradeNo: "quote_nr_closed",
+      paymentMethod: "terminal",
+      createdAt: d,
+      completedAt: d,
+      totalOre: 7900,
+      unitsDelivered: null,
+      deliveredAny: null,
+      owedOre: null,
+      items: [
+        {
+          slotNo: 1,
+          productId: "p_a",
+          name: "Vara A",
+          category: null,
+          priceOre: 7900,
+          finalPriceOre: 7900,
+          quantity: 1,
+        },
+      ],
+    };
+    const source = { id: st.sourceId, organization_id: st.orgId };
+    const sourceMachine = { id: sm.id, externalId: "vm_refund", machineId: st.machineId };
+    await importVndyTransactions(db(), {
+      source,
+      sourceMachine,
+      transactions: [{ ...base, status: "DISPENSED" }],
+    });
+    await asPostgres((tx) =>
+      tx.execute(
+        sql`insert into public.period_closes (organization_id, month)
+            values (${st.orgId}::uuid, ${month}::date)`,
+      ),
+    );
+    await asPostgres((tx) =>
+      tx.execute(
+        sql`update public.vndy_transactions set vndy_status = 'NEEDS_REFUND'
+            where data_source_id = ${st.sourceId}::uuid and trade_no = 'quote_nr_closed'`,
+      ),
+    );
+    const s = await importVndyTransactions(db(), {
+      source,
+      sourceMachine,
+      transactions: [{ ...base, status: "NEEDS_REFUND", deliveredAny: false }],
+    });
+    expect(s.notDelivered).toBe(0);
+    expect(s.refundOpen).toBe(1);
+    expect(Object.fromEntries(await nrOrders())["quote_nr_closed:1:1"]).toBe(false);
+    expect(await txRow("quote_nr_closed")).toMatchObject({ refund_open: true });
+    expect((await loadVndyPanelFor(await st.viewer())).source?.refundOpen).toBe(1);
   });
 
   it("antalet automater som skrivit över läget per automat: läget börjar om", async () => {

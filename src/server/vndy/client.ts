@@ -109,7 +109,10 @@ export interface VndyItem {
   readonly category: string | null;
   /** Ordinarie styckpris i öre. */
   readonly priceOre: number | null;
-  /** Styckpriset efter kampanj i öre. */
+  /**
+   * Vndys finalPrice i öre: efter kampanj. I riktiga Vndy är det radens summa (styckpris ×
+   * antal), inte styckpriset; ./parse.ts (vndyUnitPrices) räknar fram styckpriset.
+   */
   readonly finalPriceOre: number | null;
   /** Pack av varan (0 = inget pack, varan räknas inte; saknas fältet räknas 1). */
   readonly quantity: number;
@@ -126,11 +129,14 @@ export interface VndyTransaction {
   readonly items: VndyItem[];
   /**
    * NEEDS_REFUND: pack som lämnades ut (Vndys unitsDelivered). null = okänt (fältet saknas):
-   * köpet väntar på slutstatus.
+   * köpet väntar på slutstatus. Fälten unitsDelivered, deliveredAny och owedNow finns i Vndys
+   * egen adminvy; integrations-API:t (v1) har hittills inte skickat dem.
    */
   readonly unitsDelivered: number | null;
-  /** Vndys deliveredAny (null = saknas). */
+  /** Vndys deliveredAny (null = saknas). false = inget pack kom ut. */
   readonly deliveredAny: boolean | null;
+  /** NEEDS_REFUND: beloppet som ska betalas tillbaka i öre (Vndys owedNow; null = saknas). */
+  readonly owedOre: number | null;
 }
 
 export interface VndyIssue {
@@ -406,6 +412,7 @@ export function parseTransactionPage(body: unknown): VndyTransactionPage {
           return n !== null && n >= 0 ? Math.min(n, 100_000) : null;
         })(),
         deliveredAny: bool(t.deliveredAny),
+        owedOre: ore(t.owedNow),
       },
     ];
   });

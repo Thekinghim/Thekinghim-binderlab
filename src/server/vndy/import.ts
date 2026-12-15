@@ -13,9 +13,14 @@
  *   som får automaten när den kopplas (t50_backfill_orders). Ett köp som återbetalas efter att
  *   orderna räknats markeras som testköp (räknas inte i intäkten; packet lämnades ut och dras
  *   ur lagret ändå). Ligger orderna i en stängd månad ändras inget: köpet visas i kortet.
- * - NEEDS_REFUND (kortet drogs, en vara fastnade): kunden har betalt, så hela köpet blir order.
- *   Återbetalar Vndy köpet efteråt markeras orderna som ovan. Köp som lagrats med bara den
- *   utlämnade delen (delivered_units, äldre regel) får resten av packen vid nästa läsning.
+ * - NEEDS_REFUND (kortet drogs, minst ett pack kom inte ut): bara de utlämnade packen blir order
+ *   (./parse.ts, delivered_units). Okänt antal: köpet väntar (pending) tills antalet syns eller
+ *   Vndy satt slutstatus (DISPENSED: alla pack; REFUNDED, CHARGE_VOIDED: inga order). Ett räknat
+ *   NEEDS_REFUND prövas om vid varje läsning. Order för pack som inte kom ut (till exempel från
+ *   regeln 12–15 dec. 2026 som räknade hela köpet) rättas: ordern räknas inte i intäkten
+ *   (test_purchase_at) och försäljningen tas tillbaka i saldot med en ny rad
+ *   (vndy_order_products.not_delivered_at). Kommer packet ut ändå ångras rättelsen. Ligger
+ *   ordern i en stängd månad ändras den inte (refund_open, syns i kortet).
  *   Ett köp som väntat längre än 30 dagar blir 'stale' och läses inte om.
  * - Betalsättet "simulated" (testköp i Vndy): orderna markeras som testköp (räknas inte i
  *   intäkten; packet lämnades ut och dras ur lagret).
@@ -368,8 +373,12 @@ export interface VndyImportSummary {
   refundOpen: number;
   /** Köp som väntar på slutstatus. */
   pending: number;
-  /** Väntande NEEDS_REFUND (bör vara 0: NEEDS_REFUND räknas som försäljning). */
+  /** Väntande NEEDS_REFUND (den utlämnade delen är okänd). */
   needsRefund: number;
+  /** Order för pack som inte kom ut (NEEDS_REFUND) som rättades: räknas inte, saldot återfört. */
+  notDelivered: number;
+  /** Rättade order vars pack kom ut ändå (Vndy satte DISPENSED): räknas igen. */
+  restored: number;
   /** Order från testköp (betalsättet "simulated"), markerade som testköp. */
   testOrders: number;
   importId: string | null;
@@ -385,6 +394,8 @@ export function emptyImportSummary(): VndyImportSummary {
     refundOpen: 0,
     pending: 0,
     needsRefund: 0,
+    notDelivered: 0,
+    restored: 0,
     testOrders: 0,
     importId: null,
   };
@@ -400,6 +411,8 @@ export function addImportSummary(total: VndyImportSummary, s: VndyImportSummary)
   total.refundOpen += s.refundOpen;
   total.pending += s.pending;
   total.needsRefund += s.needsRefund;
+  total.notDelivered += s.notDelivered;
+  total.restored += s.restored;
   total.testOrders += s.testOrders;
   total.importId = s.importId ?? total.importId;
 }
@@ -409,6 +422,117 @@ interface StoredTx extends Record<string, unknown> {
   outcome: "pending" | "imported" | "skipped" | "refunded" | "stale";
   vndy_status: string;
   delivered_units: number | null;
+  /** Statusen före den här läsningen (null = nytt köp). */
+  prev_status: string | null;
+}
+
+/** Noteringen på saldots rättelse när ett pack inte kom ut (NEEDS_REFUND). */
+export function vndyNotDeliveredNote(tradeNo: string): string {
+  return `Vndy: packet kom inte ut (köp ${tradeNo}), ingen försäljning`.slice(0, 500);
+}
+
+/** Noteringen när ett pack som rättats bort kom ut ändå (Vndy satte DISPENSED). */
+export function vndyDeliveredAfterAllNote(tradeNo: string): string {
+  return `Vndy: packet kom ut ändå (köp ${tradeNo})`.slice(0, 500);
+}
+
+/**
+ * Köpets befintliga order mot packen som ska räknas (`wanted`, ordernas external_id):
+ *
+ * - En order för ett pack som inte kom ut räknas inte längre (test_purchase_at, som ett
+ *   återbetalt köp) och markeras i vndy_order_products.not_delivered_at. Försäljningen tas
+ *   tillbaka i saldot med en ny rad (adjustment +1, källan 'vndy', samma tid som
+ *   försäljningen): stock_events ändras aldrig. Saldot i automaten läses ändå om från Vndy;
+ *   raden gör att försäljningen och rättelsen tar ut varandra i varje period.
+ * - En rättad order vars pack kom ut ändå räknas igen (test_purchase_at null, utom testköp
+ *   med betalsättet "simulated") och får tillbaka försäljningen (adjustment −1).
+ * - Ligger ordern i en stängd månad ändras inget (räknas i `closed`; kortet visar köpet).
+ *
+ * `existing` = alla befintliga order för köpet (external_id), så att de inte skapas igen.
+ */
+async function settleVndyOrders(
+  tx: Tx,
+  input: {
+    org: string;
+    transactionId: string;
+    tradeNo: string;
+    wanted: ReadonlySet<string>;
+    simulated: boolean;
+  },
+): Promise<{ existing: Set<string>; notDelivered: number; restored: number; closed: number }> {
+  const { org } = input;
+  const rows = await query<{
+    order_id: string;
+    external_id: string;
+    not_delivered: boolean;
+    closed: boolean;
+  }>(
+    tx,
+    sql`select o.id::text as order_id, o.external_id,
+               v.not_delivered_at is not null as not_delivered,
+               private.is_closed_day(o.organization_id, o.business_date) as closed
+        from public.vndy_order_products v
+        join public.orders o on o.organization_id = v.organization_id and o.id = v.order_id
+        where v.organization_id = ${org}::uuid and v.transaction_id = ${input.transactionId}::uuid
+        order by o.external_id
+        for update of v`,
+  );
+  const result = { existing: new Set<string>(), notDelivered: 0, restored: 0, closed: 0 };
+  for (const r of rows) {
+    result.existing.add(r.external_id);
+    const wanted = input.wanted.has(r.external_id);
+    if (wanted !== r.not_delivered) continue;
+    if (r.closed) {
+      // Stängd månad: ordern ändras inte (månadens siffror står kvar).
+      result.closed += 1;
+      continue;
+    }
+    if (!wanted) {
+      await tx.execute(
+        sql`update public.orders set test_purchase_at = clock_timestamp()
+            where organization_id = ${org}::uuid and id = ${r.order_id}::uuid
+              and test_purchase_at is null`,
+      );
+      await tx.execute(
+        sql`update public.vndy_order_products set not_delivered_at = clock_timestamp()
+            where organization_id = ${org}::uuid and order_id = ${r.order_id}::uuid`,
+      );
+      await tx.execute(
+        sql`insert into public.stock_events
+              (organization_id, location_id, title_id, kind, quantity, occurred_at, performed_by,
+               source, note)
+            select e.organization_id, e.location_id, e.title_id, 'adjustment', 1, e.occurred_at,
+                   null, 'vndy', ${vndyNotDeliveredNote(input.tradeNo)}
+            from public.stock_events e
+            where e.organization_id = ${org}::uuid and e.order_id = ${r.order_id}::uuid
+              and e.kind = 'sale'`,
+      );
+      result.notDelivered += 1;
+    } else {
+      if (!input.simulated) {
+        await tx.execute(
+          sql`update public.orders set test_purchase_at = null
+              where organization_id = ${org}::uuid and id = ${r.order_id}::uuid`,
+        );
+      }
+      await tx.execute(
+        sql`update public.vndy_order_products set not_delivered_at = null
+            where organization_id = ${org}::uuid and order_id = ${r.order_id}::uuid`,
+      );
+      await tx.execute(
+        sql`insert into public.stock_events
+              (organization_id, location_id, title_id, kind, quantity, occurred_at, performed_by,
+               source, note)
+            select e.organization_id, e.location_id, e.title_id, 'adjustment', -1, e.occurred_at,
+                   null, 'vndy', ${vndyDeliveredAfterAllNote(input.tradeNo)}
+            from public.stock_events e
+            where e.organization_id = ${org}::uuid and e.order_id = ${r.order_id}::uuid
+              and e.kind = 'sale'`,
+      );
+      result.restored += 1;
+    }
+  }
+  return result;
 }
 
 /**
@@ -474,9 +598,15 @@ export async function importVndyTransactions(
 
     for (const t of input.transactions) {
       const cls = classifyVndyStatus(t.status);
+      const needsRefund = isNeedsRefund(t.status);
       const [stored] = await query<StoredTx>(
         tx,
-        sql`insert into public.vndy_transactions
+        sql`with prev as (
+              select vndy_status from public.vndy_transactions
+              where organization_id = ${org}::uuid and data_source_id = ${sourceId}::uuid
+                and trade_no = ${t.tradeNo}
+            )
+            insert into public.vndy_transactions
               (organization_id, data_source_id, trade_no, source_machine_id, vndy_status,
                payment_method, created_at_source, completed_at, total_ore, items)
             values (${org}::uuid, ${sourceId}::uuid, ${t.tradeNo}, ${sm.id}::uuid, ${t.status},
@@ -494,13 +624,18 @@ export async function importVndyTransactions(
                  or vndy_transactions.total_ore is distinct from excluded.total_ore
                  -- Väntande köp prövas om varje gång (t.ex. efter en ändrad regel för en status).
                  or vndy_transactions.outcome = 'pending'
-            returning id::text as id, outcome, vndy_status, delivered_units`,
+                 -- Ett räknat NEEDS_REFUND prövas om varje gång: den utlämnade delen kan synas
+                 -- senare, och order för pack som inte kom ut rättas.
+                 or (vndy_transactions.outcome = 'imported'
+                     and upper(btrim(vndy_transactions.vndy_status)) = 'NEEDS_REFUND')
+            returning id::text as id, outcome, vndy_status, delivered_units,
+                      (select vndy_status from prev) as prev_status`,
       );
       // Ingen ändring hos Vndy: inget att göra (samma köp igen).
       if (!stored) continue;
-      // NEEDS_REFUND: packet kom kanske inte ut. Facken behöver räknas, men bara för ett färskt
-      // köp som är nyare än fackets senaste räkning (./lane-history.ts).
-      if (isNeedsRefund(t.status)) {
+      // NEEDS_REFUND: packet kom kanske inte ut. Facken behöver räknas, men bara när statusen
+      // ändras och för ett färskt köp som är nyare än fackets senaste räkning (./lane-history.ts).
+      if (needsRefund && !isNeedsRefund(stored.prev_status ?? "")) {
         await markVndyLanesNeedCount(tx, {
           org,
           sourceId,
@@ -512,24 +647,27 @@ export async function importVndyTransactions(
           now: input.now ?? new Date(),
         });
       }
-      const delivered = cls === "sale" || cls === "free";
-      // Äldre regel: bara den utlämnade delen av NEEDS_REFUND räknades. NEEDS_REFUND räknas nu
-      // som försäljning (./parse.ts), så partial används bara för köp som redan lagrats så.
+      // NEEDS_REFUND: pack som lämnades ut (null = inte NEEDS_REFUND, eller okänt).
       const partial = vndyDeliveredPart(t);
 
-      if (
-        ((stored.outcome === "pending" ||
-          stored.outcome === "skipped" ||
-          stored.outcome === "stale") &&
-          (delivered || (partial !== null && partial > 0))) ||
-        // Bara en del räknades (NEEDS_REFUND), nu levererat helt: resten av packen.
-        (stored.outcome === "imported" && stored.delivered_units !== null && delivered)
-      ) {
+      // Levererat, eller NEEDS_REFUND: orderna ska vara exakt de utlämnade packen.
+      if ((cls === "sale" || cls === "free" || needsRefund) && stored.outcome !== "refunded") {
         const units = vndySaleUnits(t);
+        const fixed = await settleVndyOrders(tx, {
+          org,
+          transactionId: stored.id,
+          tradeNo: t.tradeNo,
+          wanted: new Set(units.map((u) => u.externalId)),
+          simulated: isSimulatedPayment(t),
+        });
+        summary.notDelivered += fixed.notDelivered;
+        summary.restored += fixed.restored;
         const simulated = isSimulatedPayment(t);
-        const imp = await ensureImport();
         let created = 0;
+        let imp: string | null = null;
         for (const u of units) {
+          if (fixed.existing.has(u.externalId)) continue;
+          imp ??= await ensureImport();
           const titleId = u.productId ? (titles.get(u.productId) ?? null) : null;
           const [order] = await query<{ id: string }>(
             tx,
@@ -564,12 +702,36 @@ export async function importVndyTransactions(
           summary.ordersOre += u.amountOre;
           if (!titleId) summary.untitled += 1;
         }
-        await tx.execute(
-          sql`update public.vndy_transactions
-              set outcome = 'imported', orders = orders + ${created}, import_id = ${imp}::uuid,
-                  delivered_units = ${delivered ? null : partial}::int
-              where organization_id = ${org}::uuid and id = ${stored.id}::uuid`,
-        );
+        const next: StoredTx["outcome"] =
+          units.length > 0 || !needsRefund
+            ? "imported"
+            : partial === 0
+              ? // NEEDS_REFUND där inget pack lämnades ut.
+                "skipped"
+              : // NEEDS_REFUND med okänd utlämnad del: väntar på antalet eller slutstatus.
+                "pending";
+        if (next === "pending") {
+          summary.pending += 1;
+          summary.needsRefund += 1;
+        }
+        const deliveredUnits = needsRefund ? partial : null;
+        if (
+          next !== stored.outcome ||
+          created > 0 ||
+          fixed.closed > 0 ||
+          deliveredUnits !==
+            (stored.delivered_units === null ? null : Number(stored.delivered_units))
+        ) {
+          await tx.execute(
+            sql`update public.vndy_transactions
+                set outcome = ${next}, orders = orders + ${created},
+                    import_id = coalesce(${imp}::uuid, import_id),
+                    delivered_units = ${deliveredUnits}::int,
+                    refund_open = refund_open or ${fixed.closed > 0}
+                where organization_id = ${org}::uuid and id = ${stored.id}::uuid`,
+          );
+        }
+        if (fixed.closed > 0) summary.refundOpen += 1;
         continue;
       }
 
@@ -621,15 +783,9 @@ export async function importVndyTransactions(
 
       if (stored.outcome === "pending" || stored.outcome === "stale") {
         const next =
-          cls === "refund"
-            ? "refunded"
-            : cls === "none" || partial === 0
-              ? // Avbrutet, eller NEEDS_REFUND där inget pack lämnades ut.
-                "skipped"
-              : ("pending" as const);
+          cls === "refund" ? "refunded" : cls === "none" ? "skipped" : ("pending" as const);
         if (next === "pending") {
           summary.pending += 1;
-          if (isNeedsRefund(t.status)) summary.needsRefund += 1;
           if (stored.outcome === "stale") {
             // Vndy visar köpet igen (ny status, fortfarande inte klar): läses om igen.
             await tx.execute(

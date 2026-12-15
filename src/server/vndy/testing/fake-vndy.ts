@@ -76,6 +76,7 @@ export interface FakeVndyItem {
   name: string;
   category?: string;
   price: number;
+  /** Styckpriset efter kampanj. Svaret har radens summa (× antal), som riktiga Vndy. */
   finalPrice?: number;
   quantity?: number;
 }
@@ -89,9 +90,13 @@ export interface FakeVndyTransaction {
   totalAmount: number;
   discount?: number;
   items: FakeVndyItem[];
-  /** NEEDS_REFUND (admin-fälten): pack som lämnades ut. */
+  /**
+   * NEEDS_REFUND (fälten i Vndys adminvy; integrations-API:t har hittills inte skickat dem):
+   * pack som lämnades ut, om något kom ut, och beloppet som ska betalas tillbaka (öre).
+   */
   unitsDelivered?: number;
   deliveredAny?: boolean;
+  owedNow?: number;
 }
 
 export interface FakeVndyCall {
@@ -203,12 +208,14 @@ function txJson(t: FakeVndyTransaction) {
       quantity: i.quantity ?? 1,
       stock: 0,
       enabled: true,
-      finalPrice: i.finalPrice ?? i.price,
+      // Riktiga Vndy: finalPrice är radens summa (styckpris efter kampanj × antal).
+      finalPrice: (i.finalPrice ?? i.price) * (i.quantity ?? 1),
       campaignId: null,
     })),
     campaignIds: [],
     ...(t.unitsDelivered !== undefined ? { unitsDelivered: t.unitsDelivered } : {}),
     ...(t.deliveredAny !== undefined ? { deliveredAny: t.deliveredAny } : {}),
+    ...(t.owedNow !== undefined ? { owedNow: t.owedNow } : {}),
   };
 }
 

@@ -24,10 +24,26 @@ läses om varje körning, eftersom Vndy ändrar status efteråt. `DISPENSED` och
 köp, `CANCELLED`, `REFUNDED`, `CHARGE_VOIDED` och `PAY_PENDING` är det inte. Belopp i öre, tider
 i sekunder sedan 1970.
 
-- `NEEDS_REFUND`: med `unitsDelivered` blir de utlämnade packen order (de första packen,
-  beloppet fördelat efter styckpriset; `vndy_transactions.delivered_units`). Återbetalningen
-  efteråt gäller resten, så orderna står kvar. Utan `unitsDelivered` väntar köpet och kortet
-  visar det ("ska återbetalas").
+- `NEEDS_REFUND` (kortet drogs, minst ett pack kom inte ut): bara de utlämnade packen blir order
+  (de första packen i köpets ordning, beloppet efter styckpriset; `vndy_transactions.delivered_units`).
+  Antalet kommer från `unitsDelivered`, `deliveredAny: false` (inget pack) eller `owedNow` (öre som
+  ska betalas tillbaka; bara när exakt ett antal stämmer). Fälten finns i Vndys adminvy ("Refund owed
+  3/4"), men **integrations-API:t (v1) har inte skickat dem** (produktionen 11–15 dec. 2026: inget
+  NEEDS_REFUND-köp fick ett antal). Okänt antal: köpet väntar (inga order, kortet visar "ska
+  återbetalas") och läses om varje körning i högst 30 dagar, tills antalet syns eller Vndy satt
+  slutstatus: `DISPENSED` ("Mark as delivered" i Vndy) ger alla pack, `REFUNDED`/`CHARGE_VOIDED`
+  inga order. Återbetalningen efter ett känt antal gäller resten, så orderna står kvar.
+- Rättelse (från 15 dec. 2026; 12–15 dec. räknades hela NEEDS_REFUND-köpet): ett räknat
+  `NEEDS_REFUND` prövas om vid varje läsning. En order för ett pack som inte kom ut räknas inte
+  längre (`test_purchase_at`, som ett återbetalt köp; `vndy_order_products.not_delivered_at`), och
+  försäljningen tas tillbaka i saldot med en ny rad (`stock_events` adjustment +1, källan `vndy`,
+  noteringen "Vndy: packet kom inte ut (köp …)", samma tid som försäljningen). Kommer packet ut ändå
+  ångras rättelsen (−1, "kom ut ändå"). En order i en stängd månad ändras inte; köpet räknas i
+  kortets "återbetalda eller inte utlämnade i en stängd månad" (`refund_open`). Migrering
+  `20270110000000_vndy_ej_utlamnat.sql`.
+- Belopp per pack: Vndys `finalPrice` är **radens summa** (styckpris efter kampanj × antal), inte
+  styckpriset (bekräftat i produktionens köp). Styckpriset räknas fram (`vndyUnitPrices`); tidigare
+  fördelades köp med olika antal per vara fel mellan packen (summan stämde).
 - Ett köp som väntar läses om högst 30 dagar; sedan blir det `stale` (syns i kortet).
 - Betalsättet `simulated` (testköp i Vndy) blir order markerade som testköp (ingen intäkt,
   packet dras ur saldot). En automat med `isSimulated` läses utan köp.
