@@ -47,19 +47,19 @@ export const CRON_JOBS = {
     checkinMarginMinutes: 30,
     maxRuntimeMinutes: 15,
   },
-  // Daglig kontroll: pg_cron varje timme 03:52–09:52 UTC
-  // (20261220110100_cron_svar_och_fler_tillfallen.sql).
+  // Daglig kontroll: pg_cron varje timme 03:54–09:54 UTC
+  // (20270109000300_cron_tider_efter_awish.sql).
   kontroll: {
     slug: "binderlab-kontroll",
-    schedule: "52 3-9 * * *",
+    schedule: "54 3-9 * * *",
     checkinMarginMinutes: 30,
     maxRuntimeMinutes: 5,
   },
-  // Veckosammanfattningen: pg_cron måndagar 05:07, 06:07 och 07:07 UTC
-  // (20261123000000_veckosammanfattning.sql).
+  // Veckosammanfattningen: pg_cron måndagar 05:09, 06:09 och 07:09 UTC
+  // (20270109000300_cron_tider_efter_awish.sql).
   vecka: {
     slug: "binderlab-vecka",
-    schedule: "7 5,6,7 * * 1",
+    schedule: "9 5,6,7 * * 1",
     checkinMarginMinutes: 30,
     maxRuntimeMinutes: 5,
   },

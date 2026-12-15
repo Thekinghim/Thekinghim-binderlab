@@ -21,9 +21,9 @@ Inget behöver göras för hand. Det som körs av sig självt:
 | --------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `/api/cron/larm`      | `7 5 * * *`     | Maskinhälsa, lager, importer, avvikande dag; utskick. Sedan avräkningarna, dagens kontroll om den inte redan har kört, och vakten (se "Vakten" nedan). Vercel Cron                                                                                                                                                  |
 | `/api/cron/rapporter` | `17 5 1 * *`    | Utkast för förra månadens rapporter (ingenting skickas)                                                                                                                                                                                                                                                             | Larm `report_drafts:<månad>` + Sentry                                                                             |
-| `/api/cron/bokforing` | `37 3,5 * * *`  | Förra månadens bokföringspaket sparas (pg_cron). Två tillfällen: samma underlag ger inget nytt paket                                                                                                                                                                                                                |
-| `/api/cron/kontroll`  | `52 3-9 * * *`  | Daglig kontroll (pg_cron), en gång per org från 05:00 lokal tid: samma vinst överallt, Awish = appen, påfyllningar nådde Awish, synk, avräkningar, datahygien. Läser bara. De senare tillfällena är nya försök när den inte har kört                                                                                |
-| `/api/cron/vecka`     | `7 5,6,7 * * 1` | Veckosammanfattning (pg_cron), måndag från 07:00 lokal tid: en notis (push) per ägare/admin med knappen på och en telefon med notiser. Sålt och vinst förra veckan mot veckan innan (före butikernas andel), bästa produkten, antal i Att göra. En rad per person och vecka i `weekly_summaries`: aldrig två gånger | Notisen öppnar Veckan (`/veckan`), i Enkel vy Försäljning på engelska; knappen under Notiser och i Enkel vys meny |
+| `/api/cron/bokforing` | `39 3,5 * * *`  | Förra månadens bokföringspaket sparas (pg_cron). Två tillfällen: samma underlag ger inget nytt paket                                                                                                                                                                                                                |
+| `/api/cron/kontroll`  | `54 3-9 * * *`  | Daglig kontroll (pg_cron), en gång per org från 05:00 lokal tid: samma vinst överallt, Awish = appen, påfyllningar nådde Awish, synk, avräkningar, datahygien. Läser bara. De senare tillfällena är nya försök när den inte har kört                                                                                |
+| `/api/cron/vecka`     | `9 5,6,7 * * 1` | Veckosammanfattning (pg_cron), måndag från 07:00 lokal tid: en notis (push) per ägare/admin med knappen på och en telefon med notiser. Sålt och vinst förra veckan mot veckan innan (före butikernas andel), bästa produkten, antal i Att göra. En rad per person och vecka i `weekly_summaries`: aldrig två gånger | Notisen öppnar Veckan (`/veckan`), i Enkel vy Försäljning på engelska; knappen under Notiser och i Enkel vys meny |
 
 **Notis vid varje försäljning.** Awish-cronen (`/api/cron/awish`, var femte minut) skickar sist i körningen en
 push till var och en som har slagit på **Notis vid varje försäljning** (Drift → Notiser, av som standard) och har
@@ -259,7 +259,7 @@ hade legat fryst en timme med en öppen anslutning till databasen: en sådan ans
 processen vet det, och en fråga på den blir hängande tills funktionen dödas efter 300 s, utan att något sparas.
 **Det är den troliga orsaken, inte en bevisad:** svaret från 04:37 var redan rensat när det undersöktes. Åtgärderna
 gäller oavsett: varje cron-route kontrollerar först att anslutningen svarar och byter ut en död
-(`freshServiceDb`), lediga anslutningar stängs efter 20 s, kontrollen anropas varje timme 03:52–09:52 UTC och
+(`freshServiceDb`), lediga anslutningar stängs efter 20 s, kontrollen anropas varje timme 03:54–09:54 UTC (före 9 jan.: :52) och
 dessutom av larmjobbet (Vercel Cron), en kontroll som hänger sparas som fel inom 150 s och larmar
 (`job:kontroll`), och svaren loggas så att orsaken går att läsa nästa gång. **Efter driftsättningen:** läs
 `private.cron_calls` för `kontroll` morgonen efter. Står det `timed_out` eller fel där är orsaken en annan än
@@ -946,3 +946,12 @@ startar servern på 3210 och laddar upp skärmbilder, utkorg och serverlogg. CI-
 bygget kontrolleras av jobbet `build`. Jobbet har inte körts på GitHub än; första körningen
 kan behöva längre `E2E_TIMEOUT_MS` eller `testTimeout` (300 s) om dev-servern kompilerar
 långsamt.
+
+### "Error in the HTTP2 framing layer" på bokföringen, kontrollen och veckan (dec. 2026)
+
+pg_net (libcurl) återanvände anslutningen från Awish-synken (*/5) när jobbet gick två minuter
+efter den: servern hade stängt den oanvända anslutningen, och anropet nådde aldrig appen
+(ingen `<jobb>:run`-rad, ingen kontrollrad). Alla lyckade anrop kom efter ett misslyckat
+Awish-anrop. Jobben går därför fyra minuter efter synken (:39, :54, :09), när libcurl öppnar
+en ny anslutning (20270109000300_cron_tider_efter_awish.sql). Ett nytt jobb i pg_cron ska
+inte läggas 1–2 minuter efter ett annat anrop till appen.

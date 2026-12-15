@@ -5,7 +5,7 @@
  * samma vinst på alla sidor, Awish = appen, påfyllningar som nådde Awish, synken,
  * avräkningarna och datahygienen. Läser bara; sparar resultatet och larmar ägare och
  * admin när en kontroll inte går igenom. Schemaläggs av pg_cron i Supabase varje timme
- * 03:52–09:52 UTC (20261220110100_cron_svar_och_fler_tillfallen.sql,
+ * 03:54–09:54 UTC (20270109000300_cron_tider_efter_awish.sql,
  * private.kontroll_cron_tick); routen kör varje organisation första gången efter 05:00
  * lokal tid, så de senare tillfällena gör ingenting när kontrollen har kört och är nya
  * försök när den inte har det. Larmjobbet (/api/cron/larm, Vercel Cron) kör den också, så

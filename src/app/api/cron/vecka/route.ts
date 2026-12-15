@@ -3,7 +3,7 @@
  *
  * Skickar måndagens notis (push) till ägare och admin som har den på: sålda pack och vinst
  * förra veckan mot veckan innan, bästa produkten och antalet i Att göra
- * (src/server/weekly/job.ts). Schemaläggs av pg_cron i Supabase måndagar 05:07, 06:07 och 07:07 UTC
+ * (src/server/weekly/job.ts). Schemaläggs av pg_cron i Supabase måndagar 05:09, 06:09 och 07:09 UTC
  * (20261123000000_veckosammanfattning.sql, private.vecka_cron_tick); routen skickar första
  * tillfället från 07:00 lokal tid och aldrig två gånger för samma vecka, så en andra körning
  * gör ingenting.
