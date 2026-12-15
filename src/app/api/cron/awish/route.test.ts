@@ -70,8 +70,8 @@ vi.mock("@/server/assistant/reminders", () => ({
   runReminderPushes: vi.fn(async () => ({ sent: 0, reminders: 0 })),
 }));
 
-const { GET } = await import("./route");
-const { AWISH_CRON_DEADLINE_MS, WATCH_RESERVE_MS } = await import("./budget");
+const { GET, maxDuration } = await import("./route");
+const { AWISH_CRON_DEADLINE_MS, AWISH_CRON_MARGIN_MS, WATCH_RESERVE_MS } = await import("./budget");
 
 const SECRET = "en-lang-hemlighet-1234567890";
 const req = (auth?: string) =>
@@ -288,6 +288,8 @@ describe("/api/cron/awish", () => {
     await GET(req(`Bearer ${SECRET}`));
     const { timeBudgetMs } = (sync.mock.calls.at(-1) as unknown as [{ timeBudgetMs: number }])[0];
     expect(timeBudgetMs).toBeLessThanOrEqual(AWISH_CRON_DEADLINE_MS - WATCH_RESERVE_MS);
+    // Gränsen ligger i god tid före maxDuration (kallstart och pågående anrop).
+    expect(AWISH_CRON_DEADLINE_MS + AWISH_CRON_MARGIN_MS).toBe(maxDuration * 1_000);
     // Nayax: egen del av tiden, och anropen avbryts när den är slut.
     const nayaxDeps = nayaxPoll.mock.calls.at(-1)![0] as { deadlineAt: number; signal: unknown };
     expect(nayaxDeps.deadlineAt).toBeLessThanOrEqual(before + 10_000 + 1_000);

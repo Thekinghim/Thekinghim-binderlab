@@ -3,7 +3,11 @@ import type { Metadata } from "next";
 import { AuthFrame } from "../auth-frame";
 import { ConfirmForm } from "./confirm-form";
 
-export const metadata: Metadata = { title: "Logga in" };
+export const metadata: Metadata = {
+  title: "Logga in",
+  // Inte i sökmotorer (robots.txt stänger också allt).
+  robots: { index: false, follow: false },
+};
 
 type SearchParams = Record<string, string | string[] | undefined>;
 

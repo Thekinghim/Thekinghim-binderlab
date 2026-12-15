@@ -12,7 +12,11 @@ import { AuthFrame } from "../auth-frame";
 
 import { PhoneLoginForm } from "./phone-form";
 
-export const metadata: Metadata = { title: "Logga in med mobilnummer" };
+export const metadata: Metadata = {
+  title: "Logga in med mobilnummer",
+  // Inte i sökmotorer (robots.txt stänger också allt).
+  robots: { index: false, follow: false },
+};
 
 type SearchParams = Record<string, string | string[] | undefined>;
 

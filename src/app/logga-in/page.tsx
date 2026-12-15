@@ -15,7 +15,8 @@ import { LOGIN_NOTICES } from "./state";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = messages(await getRequestLocale());
-  return { title: t.auth.login };
+  // Inte i sökmotorer (robots.txt stänger också allt).
+  return { title: t.auth.login, robots: { index: false, follow: false } };
 }
 
 type SearchParams = Record<string, string | string[] | undefined>;

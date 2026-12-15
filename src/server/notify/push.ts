@@ -14,7 +14,7 @@
 
 import "server-only";
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -177,6 +177,17 @@ export class OutboxPushSender implements PushSender {
   }
 }
 
+/**
+ * Topic-huvudet (samma tagg ersätter en väntande notis hos push-tjänsten): en hash av taggen,
+ * exakt 32 tecken ur URL-säkra base64-alfabetet (24 byte, så att den också går att avkoda
+ * som base64). Taggen som den är (bara rensad och kortad) avvisades av Apple med
+ * "BadWebPushTopic". undefined för en tom tagg.
+ */
+export function pushTopic(tag: string): string | undefined {
+  if (tag.length === 0) return undefined;
+  return createHash("sha256").update(tag).digest().subarray(0, 24).toString("base64url");
+}
+
 /** Så länge väntar ett utskick på push-tjänsten. */
 export const PUSH_TIMEOUT_MS = 8_000;
 
@@ -202,7 +213,7 @@ export class WebPushSender implements PushSender {
           timeout: PUSH_TIMEOUT_MS,
           TTL: payload.severity === "critical" ? 24 * 3600 : 6 * 3600,
           urgency: payload.severity === "critical" ? "high" : "normal",
-          topic: payload.tag.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 32) || undefined,
+          topic: pushTopic(payload.tag),
         },
       );
       return { ok: true, detail: `HTTP ${res.statusCode}` };

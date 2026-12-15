@@ -60,7 +60,7 @@ function report(user: TestUser, args: { path?: string; message?: string; stack?:
 }
 
 describe("klientfel", () => {
-  it("den inloggade rapporterar via serverkoden; organisationen bara som medlem", async () => {
+  it("den inloggade rapporterar via serverkoden; organisationen är den aktiva", async () => {
     const owner = await createUser(`klientfel-${uniqueSuffix()}@test.binderlab.se`);
     const org = await createOrg(owner, `Klientfel ${uniqueSuffix()}`);
     const other = await createUser(`klientfel-annan-${uniqueSuffix()}@test.binderlab.se`);
@@ -78,12 +78,15 @@ describe("klientfel", () => {
     expect(await saveClientErrorFor(session, org, input)).toBe(true);
     expect(await saveClientErrorFor(session, otherOrg, input)).toBe(true);
     expect(await saveClientErrorFor(session, "inte-ett-id", input)).toBe(true);
+    // Utan cookien (det vanliga): den aktiva organisationen ändå.
+    expect(await saveClientErrorFor(session, undefined, input)).toBe(true);
     // Ogiltigt (inget meddelande och ingen stack): skickas inte till databasen.
     expect(await saveClientErrorFor(session, org, { path: "/" })).toBe(false);
 
     const stored = await storedFor(owner);
-    expect(stored).toHaveLength(3);
-    expect(stored.map((r) => r.organization_id)).toEqual([org, null, null]);
+    expect(stored).toHaveLength(4);
+    // En annan organisation (inte medlem) eller ett ogiltigt id: den egna, aldrig den andra.
+    expect(stored.map((r) => r.organization_id)).toEqual([org, org, org, org]);
     expect(stored[0]).toMatchObject({
       path: "/",
       message: input.message,
@@ -93,6 +96,25 @@ describe("klientfel", () => {
       user_agent: "Mozilla/5.0 (iPhone)",
       extra: { source: "boundary", online: true, standalone: true, visibility: "visible" },
     });
+  });
+
+  it("med flera organisationer väljs den i cookien; utan medlemskap ingen", async () => {
+    const owner = await createUser(`klientfel-flera-${uniqueSuffix()}@test.binderlab.se`);
+    const orgA = await createOrg(owner, `Klientfel A ${uniqueSuffix()}`);
+    const orgB = await createOrg(owner, `Klientfel B ${uniqueSuffix()}`);
+    const loner = await createUser(`klientfel-ensam-${uniqueSuffix()}@test.binderlab.se`);
+    const input = { path: "/", message: "Error: x" };
+    expect(await saveClientErrorFor({ userId: owner.id, email: owner.email }, orgB, input)).toBe(
+      true,
+    );
+    expect(await saveClientErrorFor({ userId: owner.id, email: owner.email }, orgA, input)).toBe(
+      true,
+    );
+    expect(await saveClientErrorFor({ userId: loner.id, email: loner.email }, orgA, input)).toBe(
+      true,
+    );
+    expect((await storedFor(owner)).map((r) => r.organization_id)).toEqual([orgB, orgA]);
+    expect((await storedFor(loner)).map((r) => r.organization_id)).toEqual([null]);
   });
 
   it("anon kan inte rapportera; ingen klientroll når tabellen direkt", async () => {
