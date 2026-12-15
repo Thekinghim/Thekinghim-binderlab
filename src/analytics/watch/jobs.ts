@@ -85,6 +85,30 @@ export function scheduledJobKey(job: ScheduledJobName): string {
   return `jobb:${job}`;
 }
 
+/**
+ * Jobb som vakten redan larmade om med en äldre rad: kontrollen ("Kontrollen har inte körts
+ * sedan …", selfCheckLine) och schemat för Awish-synken ("Den schemalagda hämtningen från
+ * Awish går inte igenom", awishCronLine). Samma orsak ska bara ge ett larm: medan den äldre
+ * raden visas visas inte jobbets rad (watchLines), och stängs den ena medan den andra är
+ * öppen kommer inget besked om att det fungerar igen (syskon i src/server/monitoring/watch.ts).
+ */
+export const OLDER_WATCH_KEY: Readonly<Partial<Record<ScheduledJobName, string>>> = {
+  kontroll: "kontroll",
+  awish: "schema:awish",
+};
+
+/** Tar bort jobbens rader när den äldre raden för samma jobb redan visas. */
+export function withoutDuplicateJobLines<T extends { key: string }>(lines: readonly T[]): T[] {
+  const keys = new Set(lines.map((l) => l.key));
+  const hidden = new Set(
+    SCHEDULED_JOB_NAMES.filter((job) => {
+      const older = OLDER_WATCH_KEY[job];
+      return older !== undefined && keys.has(older);
+    }).map(scheduledJobKey),
+  );
+  return lines.filter((l) => !hidden.has(l.key));
+}
+
 /** En sparad körning (`<jobb>:run` i private.cron_calls). */
 export interface ScheduledJobRun {
   readonly startedAt: string;

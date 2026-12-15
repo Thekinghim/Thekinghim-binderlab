@@ -24,6 +24,7 @@ import { cache } from "@/server/request-cache";
 import {
   AWISH_CRON_MAX_FAILURES,
   AWISH_WATCH_KEYS,
+  OLDER_WATCH_KEY,
   SCHEDULED_JOB_NAMES,
   SCHEDULED_JOBS,
   awishFreshnessText,
@@ -667,6 +668,18 @@ const RECOVERY_TITLE: Readonly<Record<string, string>> = {
 const SIBLINGS: Readonly<Record<string, string>> = {
   "awish:push": "awish:push-stopped",
   "awish:push-stopped": "awish:push",
+  // Jobbets rad och den äldre raden för samma jobb (kontrollen, schemat för Awish).
+  ...Object.fromEntries(
+    SCHEDULED_JOB_NAMES.flatMap((job) => {
+      const older = OLDER_WATCH_KEY[job];
+      return older
+        ? [
+            [scheduledJobKey(job), older],
+            [older, scheduledJobKey(job)],
+          ]
+        : [];
+    }),
+  ),
 };
 
 function recoveryTitle(key: string): string | null {

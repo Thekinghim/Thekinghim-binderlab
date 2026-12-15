@@ -112,4 +112,38 @@ describe("de schemalagda jobben (vakten)", () => {
     );
     expect(lines.map((l) => l.key)).toEqual(["jobb:bokforing"]);
   });
+
+  it("en orsak ger ett larm: kontrollens och Awish-schemats äldre rader ersätter jobbens", () => {
+    const failed = { calledAt: hoursAgo(1), statusCode: 401, timedOut: false };
+    const jobs: ScheduledJobFacts[] = [
+      { job: "awish", lastSuccessAt: hoursAgo(3), firstCallAt: hoursAgo(700) },
+      { job: "kontroll", lastSuccessAt: hoursAgo(72), firstCallAt: hoursAgo(700) },
+      { job: "bokforing", lastSuccessAt: hoursAgo(72), firstCallAt: hoursAgo(700) },
+    ];
+    const both = watchLines(
+      {
+        reach: null,
+        selfCheck: { lastScheduledAt: hoursAgo(72), organizationCreatedAt: hoursAgo(700) },
+        sync: [],
+        alertRun: null,
+        awishCron: [failed, failed, failed],
+        jobs,
+      },
+      NOW,
+      when,
+    ).map((l) => l.key);
+    expect(both).toContain("kontroll");
+    expect(both).toContain("schema:awish");
+    expect(both).toContain("jobb:bokforing");
+    expect(both).not.toContain("jobb:kontroll");
+    expect(both).not.toContain("jobb:awish");
+
+    // Utan de äldre raderna larmar jobbens egna.
+    const only = watchLines(
+      { reach: null, selfCheck: null, sync: [], alertRun: null, awishCron: [], jobs },
+      NOW,
+      when,
+    ).map((l) => l.key);
+    expect(only).toEqual(["jobb:awish", "jobb:kontroll", "jobb:bokforing"]);
+  });
 });

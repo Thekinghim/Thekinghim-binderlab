@@ -8,6 +8,8 @@
  *   från schemat räknas inte som en körning. Larmet stängs när jobbet går igenom igen.
  * - Veckojobbet larmar först efter åtta dygn. Awish-synken bara för en organisation med en
  *   Awish-källa.
+ * - En orsak ger ett larm: medan schemats äldre rad för Awish (eller kontrollens) visas,
+ *   visas inte jobbets rad.
  */
 
 import { sql } from "drizzle-orm";
@@ -196,7 +198,13 @@ describe("vakten för de schemalagda jobben", () => {
     const org = await newOrg();
     await inRollback(async (tx) => {
       await tx.execute(sql`delete from private.cron_calls`);
-      await cutCalls(tx, "awish", 3);
+      // Schemat anropade, och anropen togs emot (202), men synken gick aldrig igenom.
+      await tx.execute(
+        sql`insert into private.cron_calls (job, request_id, called_at, answered_at, status_code, timed_out)
+            select 'awish', 5000 + g, now() - make_interval(hours => g * 2),
+                   now() - make_interval(hours => g * 2), 202, false
+            from generate_series(1, 3) g`,
+      );
       expect((await watchFor(tx, org, new Date(), ENV)).map((l) => l.key)).not.toContain(
         "jobb:awish",
       );
@@ -206,6 +214,47 @@ describe("vakten för de schemalagda jobben", () => {
             values (${org}::uuid, 'awish_grpc', 'Awish', 'Asia/Shanghai', 'active', ${`${org}/awish:test`})`,
       );
       expect((await watchFor(tx, org, new Date(), ENV)).map((l) => l.key)).toContain("jobb:awish");
+    });
+  });
+
+  it("en orsak ger ett larm: schemats rad för Awish ersätter jobbets, som stängs utan besked", async () => {
+    const org = await newOrg();
+    await inRollback(async (tx) => {
+      await tx.execute(sql`delete from private.cron_calls`);
+      await tx.execute(
+        sql`insert into public.data_sources
+              (organization_id, provider, name, source_timezone, status, secret_ref)
+            values (${org}::uuid, 'awish_grpc', 'Awish', 'Asia/Shanghai', 'active', ${`${org}/awish:test`})`,
+      );
+      await tx.execute(
+        sql`insert into private.cron_calls (job, request_id, called_at, answered_at, status_code, timed_out)
+            select 'awish', 6000 + g, now() - make_interval(hours => g * 2),
+                   now() - make_interval(hours => g * 2), 202, false
+            from generate_series(1, 3) g`,
+      );
+      await syncWatchAlerts(tx, org, new Date(), ENV);
+      expect((await openAlerts(tx, org)).map((a) => a.incident_key)).toEqual(["watch:jobb:awish"]);
+
+      // Nu klipps de senaste anropen också: schemats äldre rad larmar, och jobbets rad (samma
+      // orsak) visas inte längre. Jobbets larm stängs, men Awish fungerar inte igen.
+      await tx.execute(
+        sql`insert into private.cron_calls (job, request_id, called_at, answered_at, timed_out, error)
+            select 'awish', 7000 + g, now() - make_interval(mins => 10 + g * 10),
+                   now() - make_interval(mins => 10 + g * 10) + interval '3 minutes', false,
+                   'Error in the HTTP2 framing layer'
+            from generate_series(1, 3) g`,
+      );
+      const keys = (await watchFor(tx, org, new Date(), ENV)).map((l) => l.key);
+      expect(keys).toContain("schema:awish");
+      expect(keys).not.toContain("jobb:awish");
+      await syncWatchAlerts(tx, org, new Date(), ENV);
+      const open = await rows<{ incident_key: string }>(
+        tx,
+        sql`select incident_key from public.alerts
+            where organization_id = ${org}::uuid and status = 'open'
+              and incident_key in ('watch:jobb:awish', 'watch:schema:awish')`,
+      );
+      expect(open.map((a) => a.incident_key)).toEqual(["watch:schema:awish"]);
     });
   });
 });

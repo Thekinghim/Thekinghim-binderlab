@@ -22,7 +22,7 @@
  */
 
 import { awishLines, type AwishWatchFacts } from "./awish";
-import { scheduledJobLines, type ScheduledJobFacts } from "./jobs";
+import { scheduledJobLines, withoutDuplicateJobLines, type ScheduledJobFacts } from "./jobs";
 import { nayaxLines, type NayaxSourceFacts } from "./nayax";
 import { vndyLines, type VndySourceFacts } from "./vndy";
 
@@ -412,8 +412,9 @@ export function watchLines(f: WatchFacts, now: Date, when: WhenText): WatchLine[
     f.alertRun ? alertRunLine(f.alertRun, now, when) : null,
     f.selfCheck ? selfCheckLine(f.selfCheck, now, when) : null,
   ];
-  // Kritiska först; annars i ordningen ovan (sort är stabil).
-  return lines
-    .filter((l): l is WatchLine => l !== null)
-    .sort((a, b) => (a.level === b.level ? 0 : a.level === "critical" ? -1 : 1));
+  // Kritiska först; annars i ordningen ovan (sort är stabil). Ett jobb som redan har en
+  // äldre rad (kontrollen, schemat för Awish) larmar bara med den.
+  return withoutDuplicateJobLines(lines.filter((l): l is WatchLine => l !== null)).sort((a, b) =>
+    a.level === b.level ? 0 : a.level === "critical" ? -1 : 1,
+  );
 }

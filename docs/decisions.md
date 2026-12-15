@@ -592,8 +592,24 @@ Awish-synken, så inget larmade.
    gick igenom = en sparad körning med 200, eller ett svar 2xx från schemat som inte är 202 (för Awish-synken
    också 500: då larmar synkens egen rad). Larm när det har gått mer än 48 timmar (AI, bokföringen, kontrollen),
    8 dygn (veckan) eller en timme (Awish-synken, bara med en Awish-källa) sedan dess. Utan något anrop från
-   schemat räknas inget. Larmet stängs, med en push om att jobbet går igen, när jobbet går igenom. Vakten körs
-   av GitHub Actions var 15:e minut, Awish-synken och larmjobbet, så larmet kommer även när jobbet självt står.
+   schemat räknas inget. Larmet stängs, med en push om att jobbet går igen, när jobbet går igenom. En orsak ger
+   ett larm: kontrollen och Awish-synken hade redan egna rader (`kontroll`, `schema:awish`), och medan de visas
+   visas inte `jobb:kontroll` respektive `jobb:awish`; stängs den ena medan den andra är öppen kommer inget
+   besked (syskon i `src/server/monitoring/watch.ts`).
+4. **Vem kör vakten.** `syncWatchAlertsForAll` anropas av Awish-synken (`/api/cron/awish`, pg_cron var femte
+   minut), kontrollen (`/api/cron/kontroll`, pg_cron), larmjobbet (`/api/cron/larm`, Vercel Cron en gång per
+   dygn 05:07 UTC) och `/api/cron/vakt`, som GitHub Actions (`.github/workflows/vakt.yml`) anropar var 15:e
+   minut, men bara när repots hemligheter `VAKT_APP_URL` och `CRON_SECRET` är satta (annars hoppar körningen
+   över anropet utan fel). Står ett av de fyra jobben larmar alltså Awish-synken inom fem minuter så länge
+   pg_cron går; står pg_cron helt återstår larmjobbet (en gång per dygn) och GitHub Actions (om det är
+   inställt).
+5. **Anslutningen först.** `runRecorded` kontrollerar anslutningen (`freshServiceDb`) innan startraden sparas
+   och använder samma anslutning för start och slut: efter att funktionen legat fryst kan den delade poolen ha
+   döda anslutningar, och då kunde redan startraden hänga tills `maxDuration`. Svarar databasen inte alls körs
+   inte jobbet; körningen sparas som misslyckad om det går (högst fem sekunder).
+6. **Inga andra organisationers fel på raden.** Felet på `<jobb>:run` visas i varje organisations larm. Vid ett
+   svar på 500 sparas därför bara en sammanfattning ("2 av 3 organisationer misslyckades. Se serverns logg."),
+   aldrig organisationernas id eller felmeddelanden; hela svaret skrivs bara till serverns logg.
 
 **Konsekvenser.** Ett 202 i `private.cron_calls` för de fyra jobben betyder bara att anropet togs emot; hur
 jobbet gick står på raden `<jobb>:run`. Tar ett jobb längre än `maxDuration` stoppas det, raden blir utan
