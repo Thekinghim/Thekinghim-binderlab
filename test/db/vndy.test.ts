@@ -38,7 +38,12 @@ import {
   retryPendingVndyPushes,
 } from "../../src/server/vndy/push";
 import { oldestPendingVndy } from "../../src/server/vndy/import";
-import { pollVndySource, VNDY_PENDING_MAX_S } from "../../src/server/vndy/sync";
+import {
+  pollVndySource,
+  VNDY_PENDING_MAX_S,
+  VNDY_REFUND_RECHECK_S,
+  VNDY_TRAILING_S,
+} from "../../src/server/vndy/sync";
 import {
   markAwishMachinesPending,
   pushSavedMachines,
@@ -1419,6 +1424,144 @@ describe("token syns aldrig i fel", () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe("NEEDS_REFUND äldre än 48 timmar läses om tills Vndy betalat tillbaka", () => {
+  let st: Setup;
+  const now = new Date();
+  const nowS = sec(now);
+  const item = { slotNo: 1, productId: "p_a", name: "Vara A", price: 7900 };
+  // Fem dagar gammalt (utanför 48 timmar), och 40 dagar (utanför 30 dagar: läses inte om).
+  const oldAt = nowS - 5 * 86_400;
+  const ancientAt = nowS - 40 * 86_400;
+
+  beforeAll(async () => {
+    st = await setup({ code: "BL-005" });
+    st.fake.machines.push({ id: "vm_refund", vmNumber: "3001" });
+    st.fake.transactions.set("vm_refund", [
+      {
+        tradeNo: "quote_nr_ancient",
+        status: "NEEDS_REFUND",
+        createdAt: ancientAt,
+        totalAmount: 7900,
+        items: [item],
+      },
+      {
+        tradeNo: "quote_nr_old",
+        status: "NEEDS_REFUND",
+        createdAt: oldAt,
+        totalAmount: 7900,
+        items: [item],
+      },
+      {
+        tradeNo: "quote_recent",
+        status: "DISPENSED",
+        createdAt: nowS - 600,
+        completedAt: nowS - 590,
+        totalAmount: 7900,
+        items: [item],
+      },
+    ]);
+    const { dataSourceId } = await saveVndyTokenFor(
+      await st.viewer(),
+      { token: TOKEN },
+      { serviceDb: db() },
+    );
+    st.sourceId = dataSourceId;
+  });
+  afterAll(async () => {
+    await st.fake.close();
+  });
+
+  const pollAt = (at: Date) =>
+    pollVndySource({ db: db(), connect: st.connect, env: {}, now: () => at }, st.sourceId, {
+      force: true,
+    });
+  const lastSince = () =>
+    Number(st.fake.calls.filter((c) => c.path.endsWith("/transactions")).at(-1)!.query.since);
+  const machineState = async () =>
+    (
+      await one<{ m: Record<string, unknown> | null }>(
+        db(),
+        sql`select config #> '{vndy,machines,vm_refund}' as m from public.data_sources
+            where id = ${st.sourceId}::uuid`,
+      )
+    ).m;
+  const nrOrders = async () =>
+    (await ordersOf(st.orgId))
+      .filter((o) => o.external_id.startsWith("quote_nr"))
+      .map((o) => [o.external_id, o.test]);
+
+  it("räknas som försäljning, läses om en gång i timmen, återbetalningen tas om hand", async () => {
+    // Första gången: hela historiken, båda köpen blir order.
+    expect((await pollAt(now)).ok).toBe(true);
+    expect(await nrOrders()).toEqual([
+      ["quote_nr_ancient:1:1", false],
+      ["quote_nr_old:1:1", false],
+    ]);
+
+    // Läget per automat står kvar efter körningen (antalet automater skriver inte över det).
+    expect(await machineState()).toMatchObject({ txWatermark: nowS - 600 });
+
+    // Nästa körning: fönstret går tillbaka till det äldsta köpet med NEEDS_REFUND (inom 30 dagar).
+    await pollAt(now);
+    expect(lastSince()).toBe(oldAt);
+
+    // Vndy betalar tillbaka. Inom timmen: bara de senaste 48 timmarna läses (inget ändras än).
+    for (const t of st.fake.transactions.get("vm_refund")!) {
+      if (t.status === "NEEDS_REFUND") t.status = "REFUNDED";
+    }
+    const soon = new Date(now.getTime() + 60_000);
+    await pollAt(soon);
+    expect(lastSince()).toBe(nowS - 600 - VNDY_TRAILING_S);
+    expect(await nrOrders()).toEqual([
+      ["quote_nr_ancient:1:1", false],
+      ["quote_nr_old:1:1", false],
+    ]);
+
+    // En timme senare: köpet läses om och orderna räknas inte längre i intäkten (testköp).
+    // Köpet äldre än 30 dagar läses inte om.
+    const later = new Date(now.getTime() + (VNDY_REFUND_RECHECK_S + 60) * 1000);
+    const r = await pollAt(later);
+    expect(lastSince()).toBe(oldAt);
+    expect(r.summary?.refunded).toBe(1);
+    expect(await nrOrders()).toEqual([
+      ["quote_nr_ancient:1:1", false],
+      ["quote_nr_old:1:1", true],
+    ]);
+    const tx = await rows<{ trade_no: string; outcome: string; refund_open: boolean }>(
+      db(),
+      sql`select trade_no, outcome, refund_open from public.vndy_transactions
+          where data_source_id = ${st.sourceId}::uuid and trade_no like 'quote_nr%'
+          order by trade_no`,
+    );
+    expect(tx).toEqual([
+      { trade_no: "quote_nr_ancient", outcome: "imported", refund_open: false },
+      { trade_no: "quote_nr_old", outcome: "refunded", refund_open: false },
+    ]);
+
+    // Klart hos Vndy: inget mer att läsa om bakåt.
+    await pollAt(new Date(later.getTime() + (VNDY_REFUND_RECHECK_S + 60) * 1000));
+    expect(lastSince()).toBe(nowS - 600 - VNDY_TRAILING_S);
+  });
+
+  it("antalet automater som skrivit över läget per automat: läget börjar om", async () => {
+    await asPostgres((tx) =>
+      tx.execute(
+        sql`update public.data_sources
+            set config = jsonb_set(config, '{vndy,machines}', '1'::jsonb)
+            where id = ${st.sourceId}::uuid`,
+      ),
+    );
+    expect((await pollAt(now)).ok).toBe(true);
+    expect(await machineState()).toMatchObject({ txWatermark: nowS - 600 });
+    const top = await one<{ n: number }>(
+      db(),
+      sql`select (config #>> '{vndy,machineCount}')::int as n from public.data_sources
+          where id = ${st.sourceId}::uuid`,
+    );
+    expect(top.n).toBe(1);
   });
 });
 

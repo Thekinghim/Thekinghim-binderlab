@@ -9,7 +9,9 @@
  *
  * Köpen: varje körning läser om de senaste 48 timmarna (Vndy ändrar status efteråt, t.ex.
  * PAID → DISPENSED eller → REFUNDED) och längre bakåt om ett köp fortfarande väntar (högst
- * 30 dagar). Första gången läses hela historiken, högst MAX_PAGES sidor per körning; resten
+ * 30 dagar). Ett köp som räknats men inte är klart hos Vndy (NEEDS_REFUND: kan betalas tillbaka
+ * dagar senare) läses också om tills det är klart, högst 30 dagar och högst en gång i timmen
+ * (VNDY_REFUND_RECHECK_S); en återbetalning markerar då orderna som vanligt. Första gången läses hela historiken, högst MAX_PAGES sidor per körning; resten
  * läses nästa körning (config.vndy.machines.<id>.txResume).
  *
  * Läget sparas i data_sources.config.vndy (lastOkAt, lastError utan hemligheter, per automat
@@ -27,6 +29,7 @@ import {
   addImportSummary,
   emptyImportSummary,
   importVndyTransactions,
+  oldestOpenRefundVndy,
   oldestPendingVndy,
   upsertVndyMachines,
   type VndyImportSummary,
@@ -77,6 +80,11 @@ export const VNDY_POLL_BUDGET_MS = 8_000;
 export const VNDY_TRAILING_S = 48 * 3600;
 /** Ett köp som väntar läses om högst så här länge. */
 export const VNDY_PENDING_MAX_S = 30 * 86_400;
+/**
+ * Köp som räknats men väntar på återbetalning (NEEDS_REFUND) läses om högst så här ofta när de
+ * är äldre än VNDY_TRAILING_S (en återbetalning kommer sällan inom minuter).
+ */
+export const VNDY_REFUND_RECHECK_S = 3600;
 /** Sidor med köp per automat och körning. */
 export const VNDY_MAX_PAGES = 5;
 
@@ -93,6 +101,8 @@ interface TxResume {
   since: number;
   before: string;
   maxSeen: number;
+  /** Fönstret förlängdes för köp med NEEDS_REFUND (txRefundCheckAt sparas när det är klart). */
+  refundCheck?: boolean;
 }
 
 function resumeOf(v: unknown): TxResume | null {
@@ -101,7 +111,7 @@ function resumeOf(v: unknown): TxResume | null {
   const since = num(r.since);
   const maxSeen = num(r.maxSeen);
   return since !== null && maxSeen !== null && typeof r.before === "string" && r.before !== ""
-    ? { since, before: r.before, maxSeen }
+    ? { since, before: r.before, maxSeen, refundCheck: r.refundCheck === true }
     : null;
 }
 
@@ -126,10 +136,12 @@ export async function syncVndyMachineTransactions(
   let since: number;
   let before: string | null = null;
   let maxSeen = watermark ?? 0;
+  let refundCheck = false;
   if (resume) {
     since = resume.since;
     before = resume.before;
     maxSeen = Math.max(maxSeen, resume.maxSeen);
+    refundCheck = resume.refundCheck === true;
   } else if (watermark === null) {
     since = 0;
   } else {
@@ -141,6 +153,23 @@ export async function syncVndyMachineTransactions(
     if (pending) {
       const p = Math.floor(pending.getTime() / 1000);
       since = Math.min(since, Math.max(p, nowS - VNDY_PENDING_MAX_S));
+    }
+    // Räknade köp utan slutstatus (NEEDS_REFUND) utanför fönstret: läses om tills Vndy satt
+    // slutstatus (t.ex. REFUNDED), högst en gång i timmen och högst 30 dagar bakåt.
+    const openRefund = await oldestOpenRefundVndy(deps.db, source.organization_id, sm.id, {
+      now: now(),
+      maxAgeS: VNDY_PENDING_MAX_S,
+    });
+    if (openRefund) {
+      const p = Math.max(Math.floor(openRefund.getTime() / 1000), nowS - VNDY_PENDING_MAX_S);
+      const checkedAt =
+        typeof state.txRefundCheckAt === "string" ? Date.parse(state.txRefundCheckAt) : NaN;
+      const due =
+        !Number.isFinite(checkedAt) || now().getTime() - checkedAt >= VNDY_REFUND_RECHECK_S * 1000;
+      if (p < since && due) {
+        since = p;
+        refundCheck = true;
+      }
     }
   }
   const total = emptyImportSummary();
@@ -177,8 +206,12 @@ export async function syncVndyMachineTransactions(
           txWatermark: maxSeen > 0 ? maxSeen : watermark,
           txResume: null,
           txReadAt: now().toISOString(),
+          ...(refundCheck ? { txRefundCheckAt: now().toISOString() } : {}),
         }
-      : { txResume: { since, before, maxSeen }, txReadAt: now().toISOString() },
+      : {
+          txResume: { since, before, maxSeen, ...(refundCheck ? { refundCheck: true } : {}) },
+          txReadAt: now().toISOString(),
+        },
   );
   return { fetched, complete, summary: total };
 }
@@ -339,9 +372,9 @@ export async function pollVndySource(
             lastError: null,
             lastErrorAt: null,
             lastErrorKind: null,
-            machines: machines.length,
+            machineCount: machines.length,
           }
-        : { lastPartialAt: now().toISOString(), machines: machines.length },
+        : { lastPartialAt: now().toISOString(), machineCount: machines.length },
     );
     if (complete) {
       await deps.db.execute(
@@ -486,7 +519,7 @@ export async function testVndyConnection(
       lastError: null,
       lastErrorAt: null,
       lastErrorKind: null,
-      machines: machines.length,
+      machineCount: machines.length,
     });
     return {
       clientName: me.clientName,
