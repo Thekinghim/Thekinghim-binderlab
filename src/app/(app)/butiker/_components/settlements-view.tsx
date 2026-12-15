@@ -441,20 +441,26 @@ function NoAgreementLines({
  * dagens uträkning, skillnaden och knappen som lägger den på nästa avräkning. Inget när
  * allt stämmer.
  */
-function PaidCompare({ row, canEdit }: { row: SettlementRow; canEdit: boolean }) {
+export function PaidCompare({ row, canEdit }: { row: SettlementRow; canEdit: boolean }) {
   if (!row.paidOn) return null;
   // Slutreglerat och inget kvar: skillnaden mot appens uträkning står en gång, på betalningen.
   if (row.settledAdjustOre !== 0 && row.differenceOre === 0 && row.correctedOre === 0) {
     return null;
   }
-  const line = paidCompareLine({
-    paidOre: row.paidOre,
-    reportOre: row.reportOre,
-    liveOre: row.liveOre,
-    correctedOre: row.correctedOre,
-    correctionsOre: correctionsTotal(row.corrections),
-  });
-  if (!line && row.correctedOre === 0) return null;
+  // Slutreglerad betalning: "Slutreglerat för … räknas som …" står redan på raden, och
+  // skillnaden mot dagens uträkning står nedan. Kontanterna mot uträkningen jämförs inte
+  // (det betalda kan vara lägre än uträkningen fast butiken fått för mycket).
+  const line =
+    row.settledAdjustOre !== 0
+      ? null
+      : paidCompareLine({
+          paidOre: row.paidOre,
+          reportOre: row.reportOre,
+          liveOre: row.liveOre,
+          correctedOre: row.correctedOre,
+          correctionsOre: correctionsTotal(row.corrections),
+        });
+  if (!line && row.correctedOre === 0 && row.differenceOre === 0) return null;
   return (
     <div className="flex flex-col gap-1 text-sm" data-paid-compare={row.id}>
       {line ? <span className="text-signal-fg">{line}</span> : null}
