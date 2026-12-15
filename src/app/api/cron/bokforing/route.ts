@@ -10,6 +10,9 @@
  * Har organisationen en adress till en SIE-import för Fortnox mejlas månadens SIE-fil dit
  * när paketet är klart, en gång per månad (src/server/bokforing/sie-mail.ts).
  *
+ * Sist stängs passerade månader som är klara men aldrig stängts (closeDoneMonthsForAll i
+ * src/server/periods/service.ts), med samma villkor som när det händer i appen.
+ *
  * Utan CRON_SECRET svarar routen 503 och gör ingenting.
  */
 
@@ -17,6 +20,7 @@ import { freshServiceDb } from "@/db/client";
 import { cronAuthorized } from "@/server/alerts/cron-auth";
 import { mailSieForMonth } from "@/server/bokforing/sie-mail";
 import { runBokforingForAll } from "@/server/bokforing/stored";
+import { closeDoneMonthsForAll } from "@/server/periods/service";
 import { getPdfRenderer, pdfStatus } from "@/server/pdf/render";
 
 export const runtime = "nodejs";
@@ -47,9 +51,17 @@ export async function GET(request: Request): Promise<Response> {
     renderPdf,
     mailSie: (org, month, today) => mailSieForMonth(org, month, today),
   });
+  // Ett fel här får inte dölja paketens resultat.
+  let closedMonths: Awaited<ReturnType<typeof closeDoneMonthsForAll>> | { error: string };
+  try {
+    closedMonths = await closeDoneMonthsForAll();
+  } catch (error) {
+    console.error("bokforing: månaderna kunde inte stängas", error);
+    closedMonths = { error: error instanceof Error ? error.message.slice(0, 300) : "Okänt fel." };
+  }
   const failed = result.organizations.filter((o) => o.status === "error").length;
   return json(
-    { ok: failed === 0, organizations: result.organizations },
+    { ok: failed === 0, organizations: result.organizations, closedMonths },
     failed > 0 && failed === result.organizations.length ? 500 : 200,
   );
 }

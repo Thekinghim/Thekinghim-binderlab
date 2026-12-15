@@ -16,6 +16,8 @@
  *      brevlåda (SMTP, smtp-mailer.ts) ett försök.
  *   3. Raden sätts till 'sent' och månaden markeras som skickad (bookkeeping_months), så att
  *      paketet inte ändras mer och "Ändrad sedan den skickades" visas om siffrorna ändras.
+ *      Månaden stängs i samma transaktion, som när den markeras som skickad för hand
+ *      (closeMonthIfDoneAsJobTx).
  *
  * Går steg 2 fel står raden som 'failed' med felet. Avbryts körningen mellan 2 och 3 står den
  * kvar som 'sending': då är det oklart om filen kom fram. I båda fallen skickas INGET igen av
@@ -35,7 +37,7 @@ import { and, eq, sql } from "drizzle-orm";
 
 import { getServiceDb, type Db } from "@/db/client";
 import * as s from "@/db/schema";
-import type { IsoDate } from "@/domain";
+import type { IsoDate, IsoMonth } from "@/domain";
 import { monthText } from "@/reports";
 import { requireRoleFor } from "@/server/access";
 import type { Viewer } from "@/server/data/core/loaders";
@@ -43,6 +45,7 @@ import { OPERATOR_ROLES } from "@/server/data/core/types";
 import { mailCanSend, MAIL_OFF_TEXT } from "@/server/mail/can-send";
 import { getMailer, type Mailer } from "@/server/mail/report-mailer";
 import { sieSmtpConfig, SmtpMailer } from "@/server/mail/smtp-mailer";
+import { closeMonthIfDoneAsJobTx } from "@/server/periods/service";
 
 import {
   BokforingError,
@@ -254,7 +257,8 @@ export async function mailSieForMonth(
     return { outcome: "failed", to, message };
   }
 
-  // 3. Mejlad: raden är klar och månaden står som skickad med dagens siffror.
+  // 3. Mejlad: raden är klar, månaden står som skickad med dagens siffror och stängs (som
+  // "markera som skickad" för hand): det som bokhållaren fått ändras inte sedan.
   const snapshot = JSON.stringify(toSnapshot(src.book));
   await db.transaction(async (tx) => {
     await tx.execute(sql`
@@ -268,6 +272,20 @@ export async function mailSieForMonth(
         sent_at = excluded.sent_at,
         snapshot = case when bookkeeping_months.sent_at is null
                         then excluded.snapshot else bookkeeping_months.snapshot end`);
+    // I en savepoint: går stängningen fel står mejlet ändå som skickat (det har kommit fram),
+    // och nattens körning (closeDoneMonthsForAll) försöker stänga igen.
+    try {
+      await tx.transaction((sp) =>
+        closeMonthIfDoneAsJobTx(sp, {
+          organizationId: org.id,
+          month: month as IsoMonth,
+          trigger: "bookkeeping_sent",
+          today,
+        }),
+      );
+    } catch (error) {
+      console.error("bokforing: månaden kunde inte stängas efter SIE-mejlet", org.id, month, error);
+    }
   });
   return { outcome: "sent", to };
 }
