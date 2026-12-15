@@ -113,7 +113,11 @@ export async function writeVndyState(
   );
 }
 
-/** Läget för en automat i config.vndy.machines.<Vndys id>. */
+/**
+ * Läget för en automat i config.vndy.machines.<Vndys id>. Är config.vndy.machines inte ett
+ * objekt (antalet automater sparades tidigare där och skrev över läget per automat) börjar
+ * det om som ett tomt objekt.
+ */
 export async function writeVndyMachineState(
   db: Db | Tx,
   sourceId: string,
@@ -126,7 +130,8 @@ export async function writeVndyMachineState(
               jsonb_set(
                 jsonb_set(ds.config, '{vndy}', coalesce(ds.config -> 'vndy', '{}'::jsonb)),
                 '{vndy,machines}',
-                coalesce(ds.config #> '{vndy,machines}', '{}'::jsonb)
+                case when jsonb_typeof(ds.config #> '{vndy,machines}') = 'object'
+                  then ds.config #> '{vndy,machines}' else '{}'::jsonb end
               ),
               array['vndy', 'machines', ${externalId}]::text[],
               coalesce(ds.config #> array['vndy', 'machines', ${externalId}]::text[], '{}'::jsonb)

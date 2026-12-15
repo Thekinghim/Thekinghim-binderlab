@@ -690,3 +690,28 @@ export async function oldestPendingVndy(
   const d = row.at instanceof Date ? row.at : new Date(row.at);
   return Number.isFinite(d.getTime()) ? d : null;
 }
+
+/**
+ * Köp som räknats som försäljning men inte har slutstatus hos Vndy (NEEDS_REFUND: Vndy eller
+ * Loomis kan betala tillbaka dagar senare). Det äldsta inom `maxAgeS` sekunder, för att läsa om
+ * dem tills de är klara; en återbetalning tas då om hand som vanligt (orderna blir testköp).
+ * Äldre än så läses inte om (orderna står kvar som försäljning).
+ */
+export async function oldestOpenRefundVndy(
+  db: Db,
+  org: string,
+  sourceMachineId: string,
+  input: { now: Date; maxAgeS: number },
+): Promise<Date | null> {
+  const cutoff = new Date(input.now.getTime() - input.maxAgeS * 1000).toISOString();
+  const [row] = await query<{ at: Date | string | null }>(
+    db,
+    sql`select min(created_at_source) as at from public.vndy_transactions
+        where organization_id = ${org}::uuid and source_machine_id = ${sourceMachineId}::uuid
+          and outcome = 'imported' and upper(btrim(vndy_status)) = 'NEEDS_REFUND'
+          and created_at_source > ${cutoff}::timestamptz`,
+  );
+  if (!row?.at) return null;
+  const d = row.at instanceof Date ? row.at : new Date(row.at);
+  return Number.isFinite(d.getTime()) ? d : null;
+}
