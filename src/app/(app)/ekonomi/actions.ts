@@ -39,6 +39,7 @@ import { AuthorizationError } from "@/server/access";
 import { OPERATOR_ROLES, requireContextRole, revalidateAppData } from "@/server/data/core";
 import { businessToday } from "@/server/data/core/loaders";
 import { dbErrorMessage } from "@/server/errors";
+import { recomputeAfterPayoutChangeFor } from "@/server/payouts/service";
 
 import { updateSettingsFor } from "../installningar/_lib/data";
 import { fixedCostSchema, isoDate, kronorToOre, monthSchema } from "./_lib/schemas";
@@ -102,11 +103,14 @@ export async function uploadPayoutFile(form: FormData): Promise<ActionResult<Pay
       );
       if (data.status === "manual_clash")
         return { ok: true, data: { kind: "nayax_clash", ...data } };
+      // Uträkningen på Utbetalningar direkt, inte först när sidan öppnas.
+      await recomputeAfterPayoutChangeFor(viewer);
       await revalidateAppData();
       return { ok: true, data: { kind: "nayax", ...data } };
     }
     // Underlaget sparas där orderimporten sparar sina filer (IMPORT_FILE_STORE).
     const data = await importPayoutFileFor(viewer, { name: file.name, bytes });
+    await recomputeAfterPayoutChangeFor(viewer);
     await revalidateAppData();
     return { ok: true, data: { kind: "csv", ...data } };
   } catch (error) {
@@ -145,6 +149,9 @@ export async function applyStatementCardFee(
       fiscalYearStartMonth: settings.fiscalYearStartMonth,
     });
     if (!result.ok) return { ok: false, error: result.error };
+    // Kortavgiften ingår i uträkningarna: de görs om direkt, inte först när Utbetalningar
+    // öppnas eller i nattens jobb.
+    await recomputeAfterPayoutChangeFor(viewer);
     await revalidateAppData();
     return { ok: true, data: { cardFeeBp, from: result.data?.cardFeeFrom ?? null } };
   } catch (error) {
@@ -177,6 +184,9 @@ export async function addManualPayout(raw: unknown): Promise<ActionResult<Manual
       },
       today,
     );
+    // Utbetalningen räknas på Utbetalningar direkt (förr först när sidan öppnades eller i
+    // nattens jobb, så att den kunde stå utan uträkning).
+    await recomputeAfterPayoutChangeFor(viewer);
     await revalidateAppData();
     return { ok: true, data };
   } catch (error) {
@@ -304,6 +314,7 @@ export async function archivePayout(raw: unknown): Promise<ActionResult<{ refere
       })
       .parse(raw);
     const data = await archivePayoutFor(viewer, input);
+    await recomputeAfterPayoutChangeFor(viewer);
     await revalidateAppData();
     return { ok: true, data };
   } catch (error) {

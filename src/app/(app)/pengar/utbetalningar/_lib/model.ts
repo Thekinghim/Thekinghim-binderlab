@@ -5,6 +5,7 @@
  */
 
 import { coverageRangeText, type SplitTotals, type SplitWarning } from "@/domain";
+import { BEFORE_LOCKED_MESSAGE, RECOMPUTE_FAILED_MESSAGE } from "@/domain/payout-messages";
 
 import { kr, krExact, monthName } from "../../_components/fmt";
 
@@ -146,6 +147,97 @@ export function warningViews(
     out.push(v);
   }
   return out.sort((a, b) => order[a.tone] - order[b.tone]);
+}
+
+/** Orsaken som visas när felet från omräkningen inte är ett av de kända. */
+export const UNKNOWN_RECOMPUTE_REASON =
+  "Ett oväntat fel uppstod i uträkningen. Försök igen om en stund. Kvarstår felet, kontakta den som sköter Binderlab.";
+
+/**
+ * Kända fel från omräkningen och vad de betyder på enkel svenska. Felen kommer ur
+ * recomputeAllocationsTx (allocate.ts), splitPayout (payout-split.ts), butikernas avtal
+ * (placements.ts, profit-split.ts) och databasen. Allt annat visas som
+ * UNKNOWN_RECOMPUTE_REASON.
+ */
+const KNOWN_RECOMPUTE_ERRORS: readonly { readonly match: RegExp; readonly text: string }[] = [
+  {
+    match: /deadlock detected|could not serialize access|lock timeout|canceling statement/i,
+    text: "Uträkningen krockade med en ändring som gjordes samtidigt. Ladda om sidan om en stund.",
+  },
+  {
+    match: /^Raderna blir -?\d+ öre, inte -?\d+\.$/,
+    text: "Uträkningens rader gick inte jämnt ut mot utbetalningens belopp. Försök igen om en stund.",
+  },
+  {
+    match: /^Avtalet för butik \S+ har okänt underlag\.$/,
+    text: "En butiks avtal har ett okänt underlag för butikens andel. Kontrollera avtalen under Avtal.",
+  },
+  {
+    match: /^Avtalet för butik \S+ har okänt VMB-val\.$/,
+    text: "En butiks avtal saknar ett giltigt val för momsen. Kontrollera avtalen under Avtal.",
+  },
+  {
+    match: /^Avtalet saknar butik\.$/,
+    text: "Ett avtal saknar butik. Kontrollera avtalen under Avtal.",
+  },
+  {
+    match: /^Okänd förlusthantering i avtalet\.$/,
+    text: "Ett avtal har ett okänt val för hur förluster delas. Kontrollera avtalen under Avtal.",
+  },
+];
+
+/**
+ * Felet från omräkningen som orsak på svenska: våra egna texter (BEFORE_LOCKED_MESSAGE,
+ * RECOMPUTE_FAILED_MESSAGE) som de är, kända fel översatta, och för allt annat en allmän
+ * orsak. Det okända felet går till `log` (på servern: console.error), aldrig till sidan:
+ * det kan vara databasens engelska text med frågan i.
+ */
+export function recomputeReason(
+  message: string,
+  log: (raw: string) => void = (raw) =>
+    console.error("[utbetalningar] okänt fel i uträkningen", raw),
+): string {
+  const text = message.trim();
+  if (text === BEFORE_LOCKED_MESSAGE || text === RECOMPUTE_FAILED_MESSAGE) return text;
+  const known = KNOWN_RECOMPUTE_ERRORS.find((k) => k.match.test(text));
+  if (known) return known.text;
+  log(text.slice(0, 2000));
+  return UNKNOWN_RECOMPUTE_REASON;
+}
+
+/**
+ * Felen från omräkningen (RecomputeResult.errors) som varningar överst på Utbetalningar:
+ * en per utbetalning som inte gick att räkna, med orsaken (recomputeReason) och en länk till
+ * utbetalningen. Ett fel utan utbetalning (payoutId "") är att hela omräkningen föll. Bara
+ * ägare och admin ser sidan; texten har inga belopp. Anropas på servern (page.tsx), så
+ * okända fel loggas där.
+ */
+export function recomputeErrorViews(
+  errors: readonly { readonly payoutId: string; readonly message: string }[],
+  payouts: readonly { readonly id: string; readonly periodText: string }[],
+  log?: (raw: string) => void,
+): WarningView[] {
+  const period = new Map(payouts.map((p) => [p.id, p.periodText]));
+  const seen = new Set<string>();
+  const out: WarningView[] = [];
+  for (const e of errors) {
+    const key = `recompute:${e.payoutId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const reason = recomputeReason(e.message, log);
+    if (e.payoutId === "") {
+      out.push({ key, tone: "critical", text: reason, action: null });
+      continue;
+    }
+    const when = period.get(e.payoutId);
+    out.push({
+      key,
+      tone: "critical",
+      text: `Utbetalningen${when ? ` för ${when}` : ""} kunde inte räknas, så den visar inte vad någon ska ha. Orsak: ${reason}`,
+      action: { label: "Visa utbetalningen", href: `/pengar/utbetalningar/${e.payoutId}` },
+    });
+  }
+  return out;
 }
 
 /** "Justering oktober +3 kr", "3–9 nov.: 52 000 kr försäljning". */

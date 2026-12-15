@@ -33,6 +33,7 @@ import {
   type SplitWarning,
   type StoreComponent,
 } from "@/domain";
+import { BEFORE_LOCKED_MESSAGE } from "@/domain/payout-messages";
 
 import {
   loadAllocationInputsTx,
@@ -45,6 +46,8 @@ import {
   type PriorState,
   type StoredPartnerSegment,
 } from "./inputs";
+
+export { BEFORE_LOCKED_MESSAGE };
 
 export interface RecomputeResult {
   readonly computed: number;
@@ -306,9 +309,6 @@ async function lockedAdjustmentsTx(
 function payoutDay(p: { paidOn: IsoDate | null; createdAt: Date }): IsoDate {
   return p.paidOn ?? (p.createdAt.toISOString().slice(0, 10) as IsoDate);
 }
-
-export const BEFORE_LOCKED_MESSAGE =
-  "Utbetalningen ligger före en utbetalning som redan är betald, så den räknas inte. Ångra betalningarna på den senare först, eller arkivera den här.";
 
 /**
  * Räknar om utkasten för organisationen. Utbetalningarna gås igenom äldst först:
