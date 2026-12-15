@@ -4,6 +4,9 @@
  * - En kontroll som hänger sparas som "kunde inte köras" inom tidsgränsen och larmar
  *   (job:kontroll), i stället för att funktionen dödas utan att något har sparats.
  *   Nästa lyckade körning stänger larmet.
+ * - Raden sparas även när poolen är full av frågor som hänger: förra resultatet ges upp
+ *   efter en kort stund och raden sparas på en egen anslutning. En körning som inte gick
+ *   att köra räknas inte som "förra resultatet". "Kör kontrollen nu" har kortare gränser.
  * - Jobbet påbörjar ingen ny organisation när tiden är slut: den tas vid nästa tillfälle.
  * - Vakten: "Kontrollen har aldrig körts av sig själv" / "… inte körts sedan …" när ingen
  *   schemalagd körning finns på 26 timmar, med vad schemat fick till svar när det går att
@@ -30,10 +33,16 @@ vi.mock("next/cache", () => ({
   unstable_cache: <T>(fn: T) => fn,
 }));
 
-import type { CheckResult } from "@/analytics/self-check";
+import { timedOut, type CheckResult } from "@/analytics/self-check";
+import type { Db } from "@/db/client";
 import { syncWatchAlerts, watchFor } from "@/server/monitoring/watch";
 import { runScheduledSelfChecks } from "@/server/self-check/job";
-import { runSelfCheck, withTimeout, type SelfCheckRunResult } from "@/server/self-check/run";
+import {
+  MANUAL_CHECK_TIMEOUT_MS,
+  runSelfCheck,
+  withTimeout,
+  type SelfCheckRunResult,
+} from "@/server/self-check/run";
 
 import { asPostgres, createOrg, createUser, db, one, rows, uniqueSuffix } from "./helpers";
 
@@ -134,6 +143,97 @@ describe("en kontroll som hänger", () => {
       { organizationId: org, trigger: "schedule" },
     );
     expect(third.checks.some((c) => c.timedOut)).toBe(false);
+  });
+
+  it("poolen full av frågor som hänger: förra resultatet ges upp och raden sparas ändå, en gång", async () => {
+    const owner = await createUser(`kontroll-full-${uniqueSuffix()}@test.binderlab.se`);
+    const org = await createOrg(owner, `Kontroll full ${uniqueSuffix()}`);
+    const late = timedOut("synk", "Blev inte klar på 20 sekunder.");
+    // Förra körningen tog också för lång tid: läses förra resultatet blir det ett fel.
+    await runSelfCheck(
+      { db: db(), now: new Date("2026-11-23T04:52:00Z"), checks: async () => [late] },
+      { organizationId: org, trigger: "schedule" },
+    );
+
+    // En pool där varje fråga hänger från det att kontrollerna har körts.
+    let hung = false;
+    const real = db();
+    const saturated = new Proxy(real, {
+      get(target, prop, receiver) {
+        if (prop === "execute" && hung) return () => new Promise(() => {});
+        return Reflect.get(target, prop, receiver) as unknown;
+      },
+    }) as Db;
+    const started = Date.now();
+    const r = await runSelfCheck(
+      {
+        db: saturated,
+        now: new Date("2026-11-24T04:52:00Z"),
+        previousTimeoutMs: 100,
+        savePoolTimeoutMs: 100,
+        checks: async () => {
+          hung = true;
+          return [late];
+        },
+      },
+      { organizationId: org, trigger: "schedule" },
+    );
+    expect(Date.now() - started).toBeLessThan(10_000);
+    // Förra resultatet gick inte att läsa: som utan förra körning, en varning.
+    expect(r.status).toBe("warning");
+    expect(r.id).not.toBeNull();
+    const saved = await rows<{ id: string; status: string }>(
+      real,
+      sql`select id::text as id, status from public.self_check_runs
+          where organization_id = ${org}::uuid and ran_at = '2026-11-24T04:52:00Z'`,
+    );
+    expect(saved).toEqual([{ id: r.id, status: "warning" }]);
+  });
+
+  it("en körning som inte gick att köra räknas inte som förra resultatet", async () => {
+    const owner = await createUser(`kontroll-forra-${uniqueSuffix()}@test.binderlab.se`);
+    const org = await createOrg(owner, `Kontroll förra ${uniqueSuffix()}`);
+    const late = async () => [timedOut("synk", "Blev inte klar på 20 sekunder.")];
+    const run = (now: string, deps: Parameters<typeof runSelfCheck>[0]) =>
+      runSelfCheck(
+        { db: db(), now: new Date(now), ...deps },
+        { organizationId: org, trigger: "schedule" },
+      );
+
+    expect((await run("2026-11-25T04:52:00Z", { checks: late })).status).toBe("warning");
+    // Däremellan: en körning som inte gick att köra (inga kontroller sparade).
+    const broken = await run("2026-11-25T05:52:00Z", { checks: never, runTimeoutMs: 50 });
+    expect(broken.status).toBe("error");
+    // Jämförs med körningen före felet: tiden tog slut då också, så nu är det ett fel.
+    const again = await run("2026-11-25T06:52:00Z", { checks: late });
+    expect(again.status).toBe("failed");
+    expect(again.checks[0]!.summary).toBe(
+      "Kontrollen hann inte bli klar, inte heller förra gången.",
+    );
+  });
+
+  it("Kör kontrollen nu får kortare gränser än den schemalagda (sidans maxDuration är 60 s)", async () => {
+    const owner = await createUser(`kontroll-hand-${uniqueSuffix()}@test.binderlab.se`);
+    const org = await createOrg(owner, `Kontroll hand ${uniqueSuffix()}`);
+    const seen: (number | undefined)[] = [];
+    const spy = async (
+      _db: Db,
+      _viewer: unknown,
+      _now: Date,
+      options?: { readonly checkTimeoutMs?: number },
+    ): Promise<CheckResult[]> => {
+      seen.push(options?.checkTimeoutMs);
+      return [];
+    };
+    await runSelfCheck(
+      { db: db(), now: new Date("2026-11-26T09:00:00Z"), checks: spy },
+      { organizationId: org, trigger: "manual" },
+    );
+    await runSelfCheck(
+      { db: db(), now: new Date("2026-11-26T04:52:00Z"), checks: spy },
+      { organizationId: org, trigger: "schedule" },
+    );
+    expect(seen).toEqual([MANUAL_CHECK_TIMEOUT_MS, undefined]);
   });
 
   it("jobbet påbörjar ingen ny organisation när tiden är slut", async () => {

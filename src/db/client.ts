@@ -78,9 +78,9 @@ export function maxPipelineFor(url: string): number | undefined {
   return isTransactionPooler(url) ? 1 : undefined;
 }
 
-function createDb(url: string): Db {
+function createDb(url: string, max?: number): Db {
   const client = postgres(url, {
-    max: Number.parseInt(process.env.DATABASE_POOL_MAX ?? "10", 10) || 10,
+    max: max ?? (Number.parseInt(process.env.DATABASE_POOL_MAX ?? "10", 10) || 10),
     max_pipeline: maxPipelineFor(url),
     prepare: !isTransactionPooler(url),
     onnotice: () => {},
@@ -385,6 +385,30 @@ export function startWithin<T>(
   });
   stalled.catch(() => {});
   return Promise.race([run, stalled]).finally(() => clearTimeout(timer));
+}
+
+/** En egen anslutning vid sidan av den delade poolen (openOwnServiceDb). */
+export interface OwnDb {
+  readonly db: Db;
+  /** Stänger anslutningen. Väntar inte på en fråga som hänger. */
+  readonly close: () => void;
+}
+
+/**
+ * En egen anslutning (en enda) vid sidan av den delade poolen, för det som måste sparas även
+ * när poolens alla anslutningar hänger på frågor som aldrig blir klara (t.ex. den dagliga
+ * kontrollens resultatrad). Samma inställningar som poolen. Stängs av den som öppnade den.
+ */
+export function openOwnServiceDb(): OwnDb {
+  const url = process.env.DATABASE_URL;
+  if (!url) {
+    throw new Error("DATABASE_URL saknas.");
+  }
+  const db = createDb(url, 1);
+  return {
+    db,
+    close: () => void db.$client.end({ timeout: 0 }).catch(() => {}),
+  };
 }
 
 /** Stänger den delade anslutningen (för skript och tester). */

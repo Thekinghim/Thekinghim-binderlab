@@ -20,7 +20,9 @@ import { RunSelfCheckButton } from "./run-button";
 
 export const metadata: Metadata = { title: "Kontroll" };
 
-// "Kör kontrollen nu" kör alla kontroller i en server action (normalt några sekunder).
+// "Kör kontrollen nu" kör alla kontroller i en server action (normalt några sekunder). För
+// hand har kontrollerna kortare gränser (MANUAL_*_TIMEOUT_MS i src/server/self-check/run.ts),
+// så att raden sparas inom 60 s även när varje kontroll hänger (run.test.ts läser värdet).
 export const maxDuration = 60;
 
 const CHECK_TAG: Record<CheckStatus, { tone: BadgeTone; label: string }> = {
