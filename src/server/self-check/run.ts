@@ -6,6 +6,8 @@
  * (kontroll 1 och 5, så att talen är exakt de hen ser) och select-frågor som systemrollen
  * med organisationens id (./queries.ts). Det enda som skrivs är resultatraden och larmen.
  * Ett fel i en kontroll stoppar inte de andra: kontrollen blir "kunde inte köras" (fel).
+ * En kontroll som bara inte hann bli klar blir en varning, och ett fel om den inte heller
+ * gick att köra förra gången (escalateTimeouts). Kontrollerna körs en i taget, se runChecks.
  * Kontroll 1 läses om en gång när den hittar en skillnad (se runChecks).
  */
 
@@ -16,6 +18,8 @@ import { sql } from "drizzle-orm";
 import {
   awishStockCheck,
   crashed,
+  escalateTimeouts,
+  parseChecks,
   hygieneCheck,
   profitConsistency,
   refillPushCheck,
@@ -23,6 +27,7 @@ import {
   settlementCheck,
   summarize,
   syncFreshnessCheck,
+  timedOut,
   type CheckResult,
   type RunStatus,
   type SelfCheckId,
@@ -66,8 +71,12 @@ export interface SelfCheckRunResult {
   readonly error?: string;
 }
 
-/** En kontroll som inte är klar efter så här länge blir "kunde inte köras". */
-export const CHECK_TIMEOUT_MS = 60_000;
+/**
+ * En kontroll som inte är klar efter så här länge avbryts (timedOut). Kontrollerna körs en
+ * i taget och tar normalt under tre sekunder: sju gånger gränsen ryms i RUN_TIMEOUT_MS, så
+ * att en kontroll som hänger inte tar de andras resultat med sig.
+ */
+export const CHECK_TIMEOUT_MS = 20_000;
 /**
  * Hela körningen för en organisation. Går tiden ut sparas körningen som ett fel: en
  * kontroll som hänger ska synas som "kunde inte köras", inte försvinna när funktionen
@@ -91,11 +100,14 @@ export interface SelfCheckDeps {
   ) => Promise<CheckResult[]>;
 }
 
+/** Felet från withTimeout: tiden gick ut (inget annat gick fel). */
+export class TimeoutError extends Error {}
+
 /** `promise`, eller ett fel med `message` när tiden går ut. Väntar inte på det som hänger. */
 export async function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(message)), ms);
+    timer = setTimeout(() => reject(new TimeoutError(message)), ms);
   });
   // Det som hänger får inte bli ett ohanterat fel om det till slut kastar.
   promise.catch(() => {});
@@ -175,7 +187,10 @@ async function timed(
     result = await withTimeout(fn(), timeoutMs, `Blev inte klar på ${seconds(timeoutMs)}.`);
   } catch (error) {
     console.error(`[self-check] ${id}`, error instanceof Error ? error.message : error);
-    result = crashed(id, errorText(error, 200));
+    result =
+      error instanceof TimeoutError
+        ? timedOut(id, error.message)
+        : crashed(id, errorText(error, 200));
   }
   return { ...result, durationMs: Date.now() - start };
 }
@@ -184,7 +199,15 @@ function monthLabel(month: string): string {
   return `${monthName(month.slice(0, 7) as IsoMonth)} ${month.slice(0, 4)}`;
 }
 
-/** De sju kontrollerna för organisationen. Läser bara. */
+/**
+ * De sju kontrollerna för organisationen, en i taget. Läser bara.
+ *
+ * En i taget: poolen har bara några få anslutningar (DATABASE_POOL_MAX), och sidornas
+ * laddare (kontroll 1, i bakgrunden från början) tar dem också. När alla kontroller körde
+ * samtidigt köade eller staplades frågorna på samma anslutningar, och samma kontroller blev
+ * "inte klar på 60 sekunder" varje morgon fast frågorna tar millisekunder. Var och en får
+ * sin tidsgräns från när den själv börjar.
+ */
 export async function runChecks(
   db: Db,
   viewer: Viewer,
@@ -192,7 +215,8 @@ export async function runChecks(
   options: { readonly checkTimeoutMs?: number } = {},
 ): Promise<CheckResult[]> {
   const limit = options.checkTimeoutMs ?? CHECK_TIMEOUT_MS;
-  const check = (id: SelfCheckId, fn: () => Promise<CheckResult>) => timed(id, fn, limit);
+  // Kontrollen startar först när den står på tur (se loopen nedan).
+  const check = (id: SelfCheckId, fn: () => Promise<CheckResult>) => () => timed(id, fn, limit);
   const orgId = viewer.organization.id;
   const tz = viewer.organization.timezone;
   const today = businessToday(now, tz);
@@ -205,7 +229,7 @@ export async function runChecks(
     .then((p) => p.unpricedTitles)
     .catch(() => unpricedTitlesFor(viewer, from30, today, now));
 
-  const results = await Promise.all([
+  const queue = [
     check("samma_vinst", async () => {
       const first = profitConsistency((await profitP).periods);
       if (first.status !== "fail") return first;
@@ -280,8 +304,23 @@ export async function runChecks(
     }),
     // Bara varningar: kortavgift 0 % trots kortköp, moms 0 % nära momsgränsen.
     check("installningar", async () => settingsCheck(await querySettingsFacts(db, orgId, today))),
-  ]);
+  ];
+  const results: CheckResult[] = [];
+  for (const run of queue) results.push(await run());
   return results;
+}
+
+/** Kontrollerna i organisationens senaste körning (null om ingen finns). */
+async function previousChecks(db: Db, orgId: string): Promise<CheckResult[] | null> {
+  const [row] = Array.from(
+    await db.execute(
+      sql`select checks from public.self_check_runs
+          where organization_id = ${orgId}::uuid
+          order by ran_at desc, created_at desc
+          limit 1`,
+    ),
+  ) as unknown as { checks: unknown }[];
+  return row ? parseChecks(row.checks) : null;
 }
 
 /**
@@ -316,6 +355,10 @@ export async function runSelfCheck(
     );
   } catch (e) {
     error = errorText(e, 500);
+  }
+  // En tidsgräns är en varning bara när kontrollen gick att köra förra gången.
+  if (checks.some((c) => c.timedOut)) {
+    checks = escalateTimeouts(checks, await previousChecks(db, orgId));
   }
   const summary = summarize(checks);
   const status: RunStatus = error ? "error" : summary.status;

@@ -67,6 +67,44 @@ export function crashed(id: SelfCheckId, message: string): CheckResult {
   });
 }
 
+/**
+ * Kontrollen blev inte klar inom sin tidsgräns: en varning, inte ett fel. Att den inte hann
+ * säger ingenting om siffrorna (felet ligger i körningen, och nästa körning försöker igen).
+ * Se escalateTimeouts: en tidsgräns som inte är ett engångsfall blir ett fel.
+ */
+export function timedOut(id: SelfCheckId, message: string): CheckResult {
+  return {
+    ...resultOf(id, {
+      findings: [{ level: "warn", text: `Kontrollen hann inte bli klar: ${message}` }],
+      summary: { pass: "", warn: "Kontrollen hann inte bli klar." },
+    }),
+    timedOut: true,
+  };
+}
+
+/**
+ * En tidsgräns (timedOut) är bara en varning när kontrollen gick att köra förra gången.
+ * Var den ett fel förra körningen (oavsett varför, också en tidsgräns som redan var ett fel)
+ * eller tog tiden slut då också, blir den ett fel: en varning stänger kontrollens larm och
+ * får inte dölja ett fel som finns kvar eller en kontroll som aldrig blir klar.
+ */
+export function escalateTimeouts(
+  checks: readonly CheckResult[],
+  previous: readonly Pick<CheckResult, "id" | "status" | "timedOut">[] | null,
+): CheckResult[] {
+  return checks.map((c) => {
+    if (!c.timedOut) return c;
+    const before = previous?.find((p) => p.id === c.id);
+    if (!before || (before.status !== "fail" && before.timedOut !== true)) return c;
+    return {
+      ...c,
+      status: "fail",
+      summary: "Kontrollen hann inte bli klar, inte heller förra gången.",
+      findings: c.findings.map((f) => ({ ...f, level: "fail" as const })),
+    };
+  });
+}
+
 /** 12 480,50 kr */
 export function kr(ore: number): string {
   return formatKronor(ore / 100);

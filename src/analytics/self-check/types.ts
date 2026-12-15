@@ -59,6 +59,8 @@ export interface CheckResult {
   readonly linkLabel: string;
   /** Tid för kontrollen i ms (sätts av körningen). */
   readonly durationMs?: number;
+  /** Kontrollen blev inte klar inom sin tidsgräns (timedOut i common.ts). */
+  readonly timedOut?: boolean;
 }
 
 /** Fler fynd än så sparas inte per kontroll (resten räknas i `more`). */

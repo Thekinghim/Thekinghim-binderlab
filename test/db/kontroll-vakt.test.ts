@@ -33,7 +33,7 @@ vi.mock("next/cache", () => ({
 import type { CheckResult } from "@/analytics/self-check";
 import { syncWatchAlerts, watchFor } from "@/server/monitoring/watch";
 import { runScheduledSelfChecks } from "@/server/self-check/job";
-import { runSelfCheck, withTimeout } from "@/server/self-check/run";
+import { runSelfCheck, withTimeout, type SelfCheckRunResult } from "@/server/self-check/run";
 
 import { asPostgres, createOrg, createUser, db, one, rows, uniqueSuffix } from "./helpers";
 
@@ -98,6 +98,42 @@ describe("en kontroll som hänger", () => {
       { organizationId: orgId, trigger: "schedule" },
     );
     expect(await openAlert(orgId, "job:kontroll")).toEqual([]);
+  });
+
+  it("en kontroll som bara inte hann bli klar är en varning; samma sak nästa gång är ett fel", async () => {
+    const owner = await createUser(`kontroll-sen-${uniqueSuffix()}@test.binderlab.se`);
+    const org = await createOrg(owner, `Kontroll sen ${uniqueSuffix()}`);
+    const statusOf = (r: SelfCheckRunResult) => r.checks.map((c) => [c.id, c.status]);
+    // En gräns på 1 ms: varje kontroll får sin egen gräns (en i taget) och hinner inte.
+    const first = await runSelfCheck(
+      { db: db(), now: new Date("2026-11-20T04:52:00Z"), checkTimeoutMs: 1 },
+      { organizationId: org, trigger: "schedule" },
+    );
+    expect(first.checks).toHaveLength(7);
+    expect(first.checks.every((c) => c.timedOut === true)).toBe(true);
+    expect(first.status).toBe("warning");
+    expect(first.failed).toBe(0);
+    expect(statusOf(first).every(([, s]) => s === "warn")).toBe(true);
+    expect(await openAlert(org, "self_check:synk")).toEqual([]);
+
+    // Inte heller nästa gång: nu är det ett fel och larmar.
+    const second = await runSelfCheck(
+      { db: db(), now: new Date("2026-11-21T04:52:00Z"), checkTimeoutMs: 1 },
+      { organizationId: org, trigger: "schedule" },
+    );
+    expect(second.status).toBe("failed");
+    expect(second.failed).toBe(7);
+    expect(second.checks[0]!.summary).toBe(
+      "Kontrollen hann inte bli klar, inte heller förra gången.",
+    );
+    expect(await openAlert(org, "self_check:synk")).toHaveLength(1);
+
+    // När den hinner igen gäller kontrollens eget resultat.
+    const third = await runSelfCheck(
+      { db: db(), now: new Date("2026-11-22T04:52:00Z") },
+      { organizationId: org, trigger: "schedule" },
+    );
+    expect(third.checks.some((c) => c.timedOut)).toBe(false);
   });
 
   it("jobbet påbörjar ingen ny organisation när tiden är slut", async () => {

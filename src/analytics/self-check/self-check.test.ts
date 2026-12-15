@@ -4,6 +4,7 @@ import {
   awishStockCheck,
   CHECK_ORDER,
   crashed,
+  escalateTimeouts,
   homeLine,
   hygieneCheck,
   MAX_FINDINGS,
@@ -14,6 +15,7 @@ import {
   settlementCheck,
   summarize,
   syncFreshnessCheck,
+  timedOut,
   type AwishMachineRead,
   type ProfitPeriodFigures,
   type RefillRow,
@@ -593,6 +595,51 @@ describe("körningen", () => {
     expect(homeLine(run)).toBe("Kontrollen hittade 2 fel");
     expect(homeLine({ status: "ok", failed: 0 })).toBeNull();
     expect(homeLine(null)).toBeNull();
+  });
+
+  it("en kontroll som bara inte hann bli klar är en varning, inte ett fel", () => {
+    const late = timedOut("pafyllning_awish", "Blev inte klar på 20 sekunder.");
+    expect(late.status).toBe("warn");
+    expect(late.timedOut).toBe(true);
+    expect(late.summary).toBe("Kontrollen hann inte bli klar.");
+    expect(late.findings).toEqual([
+      { level: "warn", text: "Kontrollen hann inte bli klar: Blev inte klar på 20 sekunder." },
+    ]);
+    expect(summarize([late])).toEqual({ status: "warning", failed: 0, warnings: 1 });
+    // Ett annat fel vid inläsningen är fortfarande ett fel.
+    expect(crashed("pafyllning_awish", "CONNECTION_ENDED").status).toBe("fail");
+  });
+
+  it("escalateTimeouts: en tidsgräns döljer aldrig ett fel som fanns förra gången", () => {
+    const late = timedOut("synk", "Blev inte klar på 20 sekunder.");
+    const pass = { id: "synk" as const, status: "pass" as const };
+    // Första gången, eller efter en körning där den gick igenom: en varning.
+    expect(escalateTimeouts([late], null)[0]!.status).toBe("warn");
+    expect(escalateTimeouts([late], [])[0]!.status).toBe("warn");
+    expect(escalateTimeouts([late], [pass])[0]!.status).toBe("warn");
+    expect(escalateTimeouts([late], [{ id: "synk", status: "warn" }])[0]!.status).toBe("warn");
+    // Ett fel förra gången (t.ex. en gammal körning där tidsgränsen var ett fel): fortfarande fel.
+    const afterFail = escalateTimeouts([late], [{ id: "synk", status: "fail" }])[0]!;
+    expect(afterFail.status).toBe("fail");
+    expect(afterFail.summary).toBe("Kontrollen hann inte bli klar, inte heller förra gången.");
+    expect(afterFail.findings.every((f) => f.level === "fail")).toBe(true);
+    // Tiden tog slut förra gången också: fel.
+    expect(
+      escalateTimeouts([late], [{ id: "synk", status: "warn", timedOut: true }])[0]!.status,
+    ).toBe("fail");
+    // Bara samma kontroll räknas, och kontroller som blev klara rörs inte.
+    const other = crashed("datahygien", "x");
+    const out = escalateTimeouts([late, other], [{ id: "datahygien", status: "fail" }]);
+    expect(out[0]!.status).toBe("warn");
+    expect(out[1]).toBe(other);
+  });
+
+  it("parseChecks behåller att tiden tog slut", () => {
+    const parsed = parseChecks(JSON.parse(JSON.stringify([timedOut("synk", "x")])));
+    expect(parsed[0]!.timedOut).toBe(true);
+    expect(parseChecks(JSON.parse(JSON.stringify([crashed("synk", "x")])))[0]!.timedOut).toBe(
+      undefined,
+    );
   });
 
   it("högst MAX_FINDINGS fynd sparas, resten räknas", () => {
