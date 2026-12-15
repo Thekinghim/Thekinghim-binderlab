@@ -10,6 +10,11 @@
  * Har organisationen en adress till en SIE-import för Fortnox mejlas månadens SIE-fil dit
  * när paketet är klart, en gång per månad (src/server/bokforing/sie-mail.ts).
  *
+ * Svarar 202 direkt och kör jobbet i `after`, så att schemats anrop (pg_net) aldrig väntar
+ * på jobbet; körningen sparas i private.cron_calls ('bokforing:run') och vakten larmar när den
+ * inte går igenom (src/server/monitoring/cron-runs.ts). `?vanta=1` väntar och svarar med
+ * utfallet.
+ *
  * Utan CRON_SECRET svarar routen 503 och gör ingenting.
  */
 
@@ -17,6 +22,7 @@ import { freshServiceDb } from "@/db/client";
 import { cronAuthorized } from "@/server/alerts/cron-auth";
 import { mailSieForMonth } from "@/server/bokforing/sie-mail";
 import { runBokforingForAll } from "@/server/bokforing/stored";
+import { deferredCronResponse, type CronWorkResult } from "@/server/monitoring/cron-runs";
 import { getPdfRenderer, pdfStatus } from "@/server/pdf/render";
 
 export const runtime = "nodejs";
@@ -38,6 +44,10 @@ export async function GET(request: Request): Promise<Response> {
   if (!cronAuthorized(request.headers.get("authorization"), secret)) {
     return json({ error: "Obehörig." }, 401);
   }
+  return deferredCronResponse(request, "bokforing", run);
+}
+
+async function run(): Promise<CronWorkResult> {
   // En anslutning som dött medan funktionen låg fryst byts ut (se freshServiceDb).
   await freshServiceDb();
   const renderPdf = pdfStatus().configured
@@ -48,8 +58,8 @@ export async function GET(request: Request): Promise<Response> {
     mailSie: (org, month, today) => mailSieForMonth(org, month, today),
   });
   const failed = result.organizations.filter((o) => o.status === "error").length;
-  return json(
-    { ok: failed === 0, organizations: result.organizations },
-    failed > 0 && failed === result.organizations.length ? 500 : 200,
-  );
+  return {
+    body: { ok: failed === 0, organizations: result.organizations },
+    status: failed > 0 && failed === result.organizations.length ? 500 : 200,
+  };
 }

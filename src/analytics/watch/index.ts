@@ -16,15 +16,18 @@
  *   Nayax per källa            "Hämtningen från Nayax är stoppad" m.fl. (./nayax.ts)
  *   Vndy per källa             "Köpen har inte hämtats från Vndy sedan …" (./vndy.ts)
  *                              "Påfyllningen i en automat har inte nått Vndy" (./vndy.ts)
+ *   jobben från pg_cron        "Bokföringen har inte gått igenom sedan …" m.fl. (./jobs.ts)
  *
  * Rent: inga anrop, ingen klocka. Texterna är enkel svenska, det viktigaste först.
  */
 
 import { awishLines, type AwishWatchFacts } from "./awish";
+import { scheduledJobLines, withoutDuplicateJobLines, type ScheduledJobFacts } from "./jobs";
 import { nayaxLines, type NayaxSourceFacts } from "./nayax";
 import { vndyLines, type VndySourceFacts } from "./vndy";
 
 export * from "./awish";
+export * from "./jobs";
 export * from "./nayax";
 export * from "./vndy";
 
@@ -392,6 +395,8 @@ export interface WatchFacts {
   readonly vndy?: readonly VndySourceFacts[] | null;
   /** Schemats senaste anrop till Awish-synken, nyast först (private.cron_calls). */
   readonly awishCron?: readonly CronAnswer[] | null;
+  /** De schemalagda jobben och när de senast gick igenom. Utelämnat = inga rader. */
+  readonly jobs?: readonly ScheduledJobFacts[] | null;
 }
 
 /** Raderna som ska visas, de allvarligaste först. */
@@ -402,12 +407,14 @@ export function watchLines(f: WatchFacts, now: Date, when: WhenText): WatchLine[
     ...(f.nayax ? nayaxLines(f.nayax, now, when) : []),
     ...(f.vndy ? vndyLines(f.vndy, now, when) : []),
     awishCronLine(f.awishCron, when),
+    ...scheduledJobLines(f.jobs, now, when),
     f.reach ? reachLine(f.reach) : null,
     f.alertRun ? alertRunLine(f.alertRun, now, when) : null,
     f.selfCheck ? selfCheckLine(f.selfCheck, now, when) : null,
   ];
-  // Kritiska först; annars i ordningen ovan (sort är stabil).
-  return lines
-    .filter((l): l is WatchLine => l !== null)
-    .sort((a, b) => (a.level === b.level ? 0 : a.level === "critical" ? -1 : 1));
+  // Kritiska först; annars i ordningen ovan (sort är stabil). Ett jobb som redan har en
+  // äldre rad (kontrollen, schemat för Awish) larmar bara med den.
+  return withoutDuplicateJobLines(lines.filter((l): l is WatchLine => l !== null)).sort((a, b) =>
+    a.level === b.level ? 0 : a.level === "critical" ? -1 : 1,
+  );
 }

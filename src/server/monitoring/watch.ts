@@ -24,10 +24,14 @@ import { cache } from "@/server/request-cache";
 import {
   AWISH_CRON_MAX_FAILURES,
   AWISH_WATCH_KEYS,
+  OLDER_WATCH_KEY,
+  SCHEDULED_JOB_NAMES,
+  SCHEDULED_JOBS,
   awishFreshnessText,
   awishStatusLines,
   machineAges,
   ordersBannerText,
+  scheduledJobKey,
   syncBroken,
   watchLines,
   type AwishPathFacts,
@@ -41,6 +45,8 @@ import {
   type NayaxChannelFacts,
   type NayaxSourceFacts,
   type ReachMember,
+  type ScheduledJobFacts,
+  type ScheduledJobName,
   type SyncSourceFacts,
   type VndySourceFacts,
   type WatchFacts,
@@ -173,6 +179,99 @@ export async function loadCronAnswers(db: Db, job: string, limit: number): Promi
 /** Senaste anropet från pg_cron till jobbet och svaret, null utan anrop. */
 export async function loadCronAnswer(db: Db, job: string): Promise<CronAnswer | null> {
   return (await loadCronAnswers(db, job, 1))[0] ?? null;
+}
+
+/**
+ * När varje schemalagt jobb senast gick igenom (@/analytics/watch/jobs), ur
+ * private.cron_calls: körningarna som sparats (`<jobb>:run`, src/server/monitoring/cron-runs.ts)
+ * och schemats anrop med svaret. Ett svar 2xx utom 202 är en körning som gick igenom; för
+ * Awish-synken också 500 (synken körde, men Awish svarade inte: det larmar synkens egen
+ * rad). En körning som inte är klar räknas som pågående i en kvart (maxDuration är fem
+ * minuter). Jobb utan anrop saknas i listan. Tomt utan tabellen. Kastar inte.
+ */
+export async function loadScheduledJobFacts(db: Db): Promise<ScheduledJobFacts[]> {
+  return safely(
+    "de schemalagda jobben",
+    async () => {
+      const [exists] = Array.from(
+        await db.execute(sql`select to_regclass('private.cron_calls') is not null as ok`),
+      ) as { ok: boolean }[];
+      if (!exists?.ok) return [];
+      const jobs = [...SCHEDULED_JOB_NAMES];
+      const runs = jobs.map((j) => `${j}:run`);
+      const jobList = sql.join(
+        jobs.map((j) => sql`${j}`),
+        sql`, `,
+      );
+      const runList = sql.join(
+        runs.map((j) => sql`${j}`),
+        sql`, `,
+      );
+      const summary = Array.from(
+        await db.execute(
+          sql`select split_part(job, ':', 1) as job,
+                     greatest(
+                       max(answered_at) filter (
+                         where job like '%:run' and status_code between 200 and 299),
+                       max(called_at) filter (
+                         where job not like '%:run'
+                           and ((status_code between 200 and 299 and status_code <> 202)
+                                or (job = 'awish' and status_code = 500)))
+                     ) as last_ok,
+                     min(called_at) filter (where job not like '%:run') as first_call
+              from private.cron_calls
+              where job in (${jobList}) or job in (${runList})
+              group by 1`,
+        ),
+      ) as { job: string; last_ok: unknown; first_call: unknown }[];
+      const lastRuns = Array.from(
+        await db.execute(
+          sql`select distinct on (job) split_part(job, ':', 1) as job, called_at, answered_at,
+                     status_code, error
+              from private.cron_calls
+              where job in (${runList})
+                and (answered_at is not null or called_at < now() - interval '15 minutes')
+              order by job, called_at desc, id desc`,
+        ),
+      ) as {
+        job: string;
+        called_at: unknown;
+        answered_at: unknown;
+        status_code: number | null;
+        error: string | null;
+      }[];
+      const calls = await Promise.all(jobs.map((j) => loadCronAnswer(db, j)));
+      return summary.flatMap((row) => {
+        const job = row.job as ScheduledJobName;
+        if (!jobs.includes(job)) return [];
+        const run = lastRuns.find((r) => r.job === job);
+        const startedAt = run ? iso(run.called_at) : null;
+        const finishedAt = run ? iso(run.answered_at) : null;
+        return [
+          {
+            job,
+            lastSuccessAt: iso(row.last_ok),
+            firstCallAt: iso(row.first_call),
+            lastRun:
+              run && startedAt
+                ? {
+                    startedAt,
+                    finishedAt,
+                    ok:
+                      finishedAt !== null &&
+                      run.status_code !== null &&
+                      Number(run.status_code) >= 200 &&
+                      Number(run.status_code) < 300,
+                    error: run.error,
+                  }
+                : null,
+            lastCall: calls[jobs.indexOf(job)] ?? null,
+          },
+        ];
+      });
+    },
+    [],
+  );
 }
 
 function str(v: unknown): string | null {
@@ -445,7 +544,7 @@ export async function loadWatchFacts(
   // En demo skickar aldrig något och körs inte av larmjobbet: där finns inget att vakta.
   if (!org || org.is_demo) return null;
   const createdAt = iso(org.created_at) ?? new Date(0).toISOString();
-  const [members, works, sync, lastCall, awish, nayax, awishCron, vndy] = await Promise.all([
+  const [members, works, sync, lastCall, awish, nayax, awishCron, vndy, jobs] = await Promise.all([
     loadReachMembers(db, orgId),
     channelsWorking(env),
     loadSyncFacts(db, orgId),
@@ -456,6 +555,7 @@ export async function loadWatchFacts(
     // Schemat är gemensamt: bara en organisation med en Awish-källa har något att sakna.
     loadCronAnswers(db, "awish", AWISH_CRON_MAX_FAILURES),
     safely("Vndy-hämtningen", () => loadVndyFacts(db, orgId), []),
+    loadScheduledJobFacts(db),
   ]);
   return {
     timeZone: org.timezone,
@@ -472,6 +572,8 @@ export async function loadWatchFacts(
       nayax,
       vndy,
       awishCron: sync.length > 0 ? awishCron : [],
+      // Awish-synken saknas bara för en organisation med en Awish-källa (som schemat ovan).
+      jobs: jobs.filter((j) => j.job !== "awish" || sync.length > 0),
     },
   };
 }
@@ -531,7 +633,7 @@ export async function loadMachineAges(
 }
 
 const WATCH_RULE =
-  "Vakten: larmar när ett schemalagt jobb inte har körts i tid, när hämtningen från Awish eller Nayax står still, när varken Open API eller webbpanelen fungerar på en väg, när påfyllningar inte når Awish, eller när ingen nås av larmen. Stängs när det fungerar igen.";
+  "Vakten: larmar när ett schemalagt jobb inte har körts eller gått igenom i tid, när hämtningen från Awish eller Nayax står still, när varken Open API eller webbpanelen fungerar på en väg, när påfyllningar inte når Awish, eller när ingen nås av larmen. Stängs när det fungerar igen.";
 
 /** Nycklarna vakten kan larma med (utom per källa, som har källans id i nyckeln). */
 const FIXED_KEYS = [
@@ -539,6 +641,7 @@ const FIXED_KEYS = [
   "kontroll",
   "larmjobb",
   "schema:awish",
+  ...SCHEDULED_JOB_NAMES.map(scheduledJobKey),
   ...AWISH_WATCH_KEYS,
 ] as const;
 
@@ -565,6 +668,18 @@ const RECOVERY_TITLE: Readonly<Record<string, string>> = {
 const SIBLINGS: Readonly<Record<string, string>> = {
   "awish:push": "awish:push-stopped",
   "awish:push-stopped": "awish:push",
+  // Jobbets rad och den äldre raden för samma jobb (kontrollen, schemat för Awish).
+  ...Object.fromEntries(
+    SCHEDULED_JOB_NAMES.flatMap((job) => {
+      const older = OLDER_WATCH_KEY[job];
+      return older
+        ? [
+            [scheduledJobKey(job), older],
+            [older, scheduledJobKey(job)],
+          ]
+        : [];
+    }),
+  ),
 };
 
 function recoveryTitle(key: string): string | null {
@@ -572,10 +687,21 @@ function recoveryTitle(key: string): string | null {
   if (key.startsWith("nayax:")) return "Köpen hämtas från Nayax igen";
   if (key.startsWith("vndy:push:")) return "Alla påfyllningar har nått Vndy";
   if (key.startsWith("vndy:")) return "Köpen hämtas från Vndy igen";
+  const job = scheduledJobOf(key);
+  if (job) return `${SCHEDULED_JOBS[job].label} går igenom igen`;
   return RECOVERY_TITLE[key] ?? null;
 }
 
+/** Jobbet för en nyckel `jobb:<jobb>`, annars null. */
+function scheduledJobOf(key: string): ScheduledJobName | null {
+  if (!key.startsWith("jobb:")) return null;
+  const job = key.slice("jobb:".length);
+  return (SCHEDULED_JOB_NAMES as string[]).includes(job) ? (job as ScheduledJobName) : null;
+}
+
 function recoveryLink(key: string): string {
+  const job = scheduledJobOf(key);
+  if (job) return SCHEDULED_JOBS[job].href;
   if (key.startsWith("nayax:")) return "/datakallor#nayax";
   if (key.startsWith("vndy:")) return "/datakallor#vndy";
   if (key.startsWith("awish:push")) return "/fyll-pa";
@@ -628,7 +754,9 @@ async function resolveWithRecovery(
             title,
             detail: key.startsWith("awish:push")
               ? "Påfyllningarna är skickade till Awish."
-              : "Det fungerar igen. Binderlab har hämtat det som saknades.",
+              : scheduledJobOf(key)
+                ? "Det schemalagda jobbet har gått igenom igen."
+                : "Det fungerar igen. Binderlab har hämtat det som saknades.",
             rule: WATCH_RULE,
             link: recoveryLink(key),
             now,
@@ -724,7 +852,8 @@ export async function syncWatchAlerts(
       const unwatched = (key: string) =>
         (key.startsWith("nayax:") && !watchedNayax.has(key)) ||
         (key.startsWith("vndy:") && !watchedVndy.has(key)) ||
-        (key === "schema:awish" && loaded.facts.sync.length === 0);
+        ((key === "schema:awish" || key === scheduledJobKey("awish")) &&
+          loaded.facts.sync.length === 0);
       for (const key of keys) {
         if (open.has(key)) continue;
         const sibling = SIBLINGS[key];
