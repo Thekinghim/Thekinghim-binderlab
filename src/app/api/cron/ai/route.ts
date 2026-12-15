@@ -9,6 +9,11 @@
  * Efter förslagen tas morgonbriefen på Hem fram (src/server/assistant/brief), en gång per
  * organisation och dag. Ett fel i briefen påverkar inte svaret för förslagen.
  *
+ * Svarar 202 direkt och kör jobbet i `after`, så att schemats anrop (pg_net) aldrig väntar
+ * på jobbet; körningen sparas i private.cron_calls ('ai:run') och vakten larmar när den
+ * inte går igenom (src/server/monitoring/cron-runs.ts). `?vanta=1` väntar och svarar med
+ * utfallet.
+ *
  * Utan CRON_SECRET svarar routen 503 och gör ingenting.
  */
 
@@ -16,6 +21,7 @@ import { freshServiceDb, getServiceDb } from "@/db/client";
 import { cronAuthorized } from "@/server/alerts/cron-auth";
 import { runAdvisorForAll } from "@/server/assistant/advisor/service";
 import { runBriefsForAll } from "@/server/assistant/brief/service";
+import { deferredCronResponse, type CronWorkResult } from "@/server/monitoring/cron-runs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -33,6 +39,10 @@ export async function GET(request: Request): Promise<Response> {
   if (!cronAuthorized(request.headers.get("authorization"), secret)) {
     return json({ error: "Obehörig." }, 401);
   }
+  return deferredCronResponse(request, "ai", run);
+}
+
+async function run(): Promise<CronWorkResult> {
   // En anslutning som dött medan funktionen låg fryst byts ut (se freshServiceDb).
   await freshServiceDb();
   const result = await runAdvisorForAll({ db: getServiceDb() });
@@ -41,8 +51,8 @@ export async function GET(request: Request): Promise<Response> {
     return { organizations: [] };
   });
   const failed = result.organizations.filter((o) => o.status === "error").length;
-  return json(
-    { ok: failed === 0, organizations: result.organizations, briefs: briefs.organizations },
-    failed > 0 && failed === result.organizations.length ? 500 : 200,
-  );
+  return {
+    body: { ok: failed === 0, organizations: result.organizations, briefs: briefs.organizations },
+    status: failed > 0 && failed === result.organizations.length ? 500 : 200,
+  };
 }

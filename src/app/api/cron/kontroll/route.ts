@@ -14,12 +14,18 @@
  * Anslutningen till databasen kontrolleras först (freshServiceDb): en anslutning som dött
  * medan funktionen låg fryst byts ut i stället för att körningen hänger tills den dödas.
  *
+ * Svarar 202 direkt och kör jobbet i `after`, så att schemats anrop (pg_net) aldrig väntar
+ * på jobbet; körningen sparas i private.cron_calls ('kontroll:run') och vakten larmar när den
+ * inte går igenom (src/server/monitoring/cron-runs.ts). `?vanta=1` väntar och svarar med
+ * utfallet.
+ *
  * Utan CRON_SECRET svarar routen 503 och gör ingenting.
  */
 
 import { freshServiceDb } from "@/db/client";
 import { cronAuthorized } from "@/server/alerts/cron-auth";
 import { CRON_JOBS, withCronMonitor } from "@/server/monitoring/cron-monitor";
+import { deferredCronResponse, type CronWorkResult } from "@/server/monitoring/cron-runs";
 import { syncWatchAlertsForAll } from "@/server/monitoring/watch";
 import { runScheduledSelfChecks } from "@/server/self-check/job";
 
@@ -42,20 +48,24 @@ export async function GET(request: Request): Promise<Response> {
   if (!cronAuthorized(request.headers.get("authorization"), secret)) {
     return json({ error: "Obehörig." }, 401);
   }
+  return deferredCronResponse(request, "kontroll", run);
+}
+
+async function run(): Promise<CronWorkResult> {
   const db = await freshServiceDb();
   const result = await withCronMonitor(CRON_JOBS.kontroll, () => runScheduledSelfChecks(db));
   // Vakten: stänger "Kontrollen har inte körts" när den nu har kört (och larmar om det andra).
   await syncWatchAlertsForAll(db);
   const ran = result.organizations.filter((o) => o.status !== "skipped");
   const errors = ran.filter((o) => o.status === "error").length;
-  return json(
-    {
+  return {
+    body: {
       ranAt: result.ranAt,
       ran: ran.length,
       failed: ran.filter((o) => o.status === "failed").length,
       errors,
       organizations: result.organizations,
     },
-    ran.length > 0 && errors === ran.length ? 500 : 200,
-  );
+    status: ran.length > 0 && errors === ran.length ? 500 : 200,
+  };
 }

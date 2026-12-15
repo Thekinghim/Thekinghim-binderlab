@@ -1,6 +1,21 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+// `after` (next/server): jobben samlas här och körs i testet, som efter svaret.
+const scheduled: (() => Promise<unknown>)[] = [];
+vi.mock("next/server", () => ({
+  after: (task: () => Promise<unknown>) => {
+    scheduled.push(task);
+  },
+}));
+// Körningen sparas i private.cron_calls (cron-runs.ts): här en databas som tar emot allt.
+const executed: unknown[] = [];
+const fakeDb = {
+  execute: async (query: unknown) => {
+    executed.push(query);
+    return [{ id: 1 }];
+  },
+};
 const run = vi.fn(async (_db: unknown) => ({
   ranAt: "2026-11-09T06:07:00.000Z",
   organizations: [
@@ -19,8 +34,8 @@ const run = vi.fn(async (_db: unknown) => ({
 }));
 vi.mock("@/server/weekly/job", () => ({ runWeeklySummaries: run }));
 vi.mock("@/db/client", () => ({
-  getServiceDb: () => ({}),
-  freshServiceDb: async () => ({}),
+  getServiceDb: () => fakeDb,
+  freshServiceDb: async () => fakeDb,
 }));
 vi.mock("@/server/monitoring/cron-monitor", () => ({
   CRON_JOBS: { vecka: { slug: "binderlab-vecka" } },
@@ -30,8 +45,8 @@ vi.mock("@/server/monitoring/cron-monitor", () => ({
 const { GET } = await import("./route");
 
 const SECRET = "en-lang-hemlighet-1234567890";
-const req = (auth?: string) =>
-  new Request("https://app.example.se/api/cron/vecka", {
+const req = (auth?: string, query = "?vanta=1") =>
+  new Request(`https://app.example.se/api/cron/vecka${query}`, {
     headers: auth ? { authorization: auth } : {},
   });
 
@@ -39,6 +54,8 @@ describe("/api/cron/vecka", () => {
   afterEach(() => {
     delete process.env.CRON_SECRET;
     run.mockClear();
+    scheduled.length = 0;
+    executed.length = 0;
   });
 
   it("utan CRON_SECRET: 503 och ingenting skickas", async () => {
@@ -95,5 +112,27 @@ describe("/api/cron/vecka", () => {
       ],
     });
     expect((await GET(req(`Bearer ${SECRET}`))).status).toBe(500);
+  });
+
+  it("utan ?vanta=1: 202 direkt, jobbet körs efter svaret och körningen sparas", async () => {
+    process.env.CRON_SECRET = SECRET;
+    const res = await GET(req(`Bearer ${SECRET}`, ""));
+    expect(res.status).toBe(202);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(await res.json()).toEqual({ accepted: true, job: "vecka" });
+    // Anropet från schemat väntar inte på jobbet.
+    expect(run).not.toHaveBeenCalled();
+    expect(scheduled).toHaveLength(1);
+    await scheduled[0]!();
+    expect(run).toHaveBeenCalledOnce();
+    // Start och klar i private.cron_calls ('vecka:run').
+    expect(executed).toHaveLength(2);
+  });
+
+  it("fel hemlighet utan ?vanta=1: 401 och inget körs efter svaret", async () => {
+    process.env.CRON_SECRET = SECRET;
+    expect((await GET(req("Bearer fel", ""))).status).toBe(401);
+    expect(scheduled).toHaveLength(0);
+    expect(run).not.toHaveBeenCalled();
   });
 });

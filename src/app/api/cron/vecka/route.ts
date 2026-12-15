@@ -8,12 +8,17 @@
  * tillfället från 07:00 lokal tid och aldrig två gånger för samma vecka, så en andra körning
  * gör ingenting.
  *
+ * Svarar 202 direkt och skickar i `after`, så att schemats anrop (pg_net) aldrig väntar på
+ * jobbet; körningen sparas i private.cron_calls ('vecka:run') och vakten larmar när den inte
+ * går igenom (src/server/monitoring/cron-runs.ts). `?vanta=1` väntar och svarar med utfallet.
+ *
  * Utan CRON_SECRET svarar routen 503 och gör ingenting.
  */
 
 import { freshServiceDb } from "@/db/client";
 import { cronAuthorized } from "@/server/alerts/cron-auth";
 import { CRON_JOBS, withCronMonitor } from "@/server/monitoring/cron-monitor";
+import { deferredCronResponse, type CronWorkResult } from "@/server/monitoring/cron-runs";
 import { runWeeklySummaries } from "@/server/weekly/job";
 
 export const runtime = "nodejs";
@@ -32,6 +37,10 @@ export async function GET(request: Request): Promise<Response> {
   if (!cronAuthorized(request.headers.get("authorization"), secret)) {
     return json({ error: "Obehörig." }, 401);
   }
+  return deferredCronResponse(request, "vecka", run);
+}
+
+async function run(): Promise<CronWorkResult> {
   // En anslutning som dött medan funktionen låg fryst byts ut (se freshServiceDb).
   const db = await freshServiceDb();
   const result = await withCronMonitor(CRON_JOBS.vecka, () => runWeeklySummaries(db));
@@ -39,8 +48,8 @@ export async function GET(request: Request): Promise<Response> {
   const sum = (key: "sent" | "failed" | "errors") => ran.reduce((n, o) => n + (o[key] ?? 0), 0);
   const errors = sum("errors");
   const attempted = ran.reduce((n, o) => n + (o.sent ?? 0) + (o.failed ?? 0) + (o.errors ?? 0), 0);
-  return json(
-    {
+  return {
+    body: {
       ranAt: result.ranAt,
       ran: ran.length,
       sent: sum("sent"),
@@ -48,6 +57,6 @@ export async function GET(request: Request): Promise<Response> {
       errors,
       organizations: result.organizations,
     },
-    attempted > 0 && errors === attempted ? 500 : 200,
-  );
+    status: attempted > 0 && errors === attempted ? 500 : 200,
+  };
 }

@@ -231,7 +231,17 @@ from private.cron_calls
 where job = 'kontroll' order by called_at desc limit 10;
 ```
 
-`status_code` 200 = routen svarade; 401/503 = `CRON_SECRET` stämmer inte eller saknas; `timed_out` = inget svar
+AI, bokföringen, kontrollen och veckan svarar 202 direkt och kör jobbet efter svaret (ADR 34): hur jobbet gick
+står på raden `<jobb>:run` (start i `called_at`, klar i `answered_at`, 200 eller 500 och felet). Vakten larmar
+(`watch:jobb:<jobb>`) när ett jobb inte har gått igenom på 48 timmar (veckan: 8 dygn, Awish-synken: en timme):
+
+```sql
+select job, called_at, answered_at, status_code, left(error, 200) as fel
+from private.cron_calls
+where job like '%:run' order by called_at desc limit 20;
+```
+
+`status_code` 200 = routen svarade; 202 = anropet togs emot och jobbet körs efter svaret; 401/503 = `CRON_SECRET` stämmer inte eller saknas; `timed_out` = inget svar
 inom tidsgränsen (300 s, 60 s för synken); `answered_at` tom efter tio minuter = inget svar alls. En rad utan
 `request_id` med `error` ifyllt betyder att anropet aldrig gick iväg: adressen eller hemligheten saknas i
 Vault (`20270105004100_b4_cron_call_orsak.sql`).

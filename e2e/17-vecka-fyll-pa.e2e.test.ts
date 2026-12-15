@@ -758,7 +758,8 @@ describe("Veckosammanfattningen på iPhone SE", () => {
     expect(open.status).toBe(401);
     const secret = e2e().cronSecret;
     if (!secret) throw new Error("E2E_CRON_SECRET saknas (serverns CRON_SECRET).");
-    const res = await fetch(new URL("/api/cron/vecka", e2e().baseUrl), {
+    // ?vanta=1: väntar på jobbet och svarar med utfallet (utan det svarar routen 202 direkt).
+    const res = await fetch(new URL("/api/cron/vecka?vanta=1", e2e().baseUrl), {
       headers: { authorization: `Bearer ${secret}` },
     });
     expect(res.status).toBe(200);

@@ -568,3 +568,33 @@ dec., så den 14 nov. kom med i båda och betalades två gånger; och rapporten 
 
 **Konsekvenser.** Ingen migrering. Redan registrerade betalningar ändras inte; mellanskillnaden för den dubbla dagen
 14 nov. gör ägaren upp med butiken utanför appen.
+
+## ADR 34. Långa cron-jobb svarar 202 och körs efter svaret; vakten larmar per jobb
+
+**Bakgrund.** pg_cron anropar appens jobb genom pg_net (`private.cron_call`). I december 2026 klipptes anropen
+till bokföringen, kontrollen och veckosammanfattningen ungefär tre minuter efter anropet ("Error in the HTTP2
+framing layer") medan jobbet körde: på 14 dagar 0 av 28 lyckade för bokföringen, 5 av 98 för kontrollen och 1 av
+6 för veckan. Bokföringspaketet togs inte fram av sig självt och ingen veckosammanfattning skickades. AI-jobbet
+svarade 500 varje dag (ogiltig nyckel). pg_cron visade ändå "succeeded", och vakten bevakade bara kontrollen och
+Awish-synken, så inget larmade.
+
+**Beslut.**
+
+1. **Svar direkt, jobbet efter.** `/api/cron/ai`, `/bokforing`, `/kontroll` och `/vecka` kontrollerar
+   hemligheten som förut (503 utan `CRON_SECRET`, 401 med fel) och svarar sedan **202** direkt. Jobbet körs i
+   `after` (next/server) inom routens `maxDuration` (300 s), så schemats anrop väntar aldrig på jobbet.
+   `?vanta=1` kör jobbet medan anropet väntar och svarar med utfallet som förut (e2e och körning för hand).
+2. **Utfallet sparas.** Varje körning blir en rad i `private.cron_calls` med jobbet `<jobb>:run`
+   (`src/server/monitoring/cron-runs.ts`): `called_at` = start, `answered_at` = klar (tom = blev aldrig klar),
+   `status_code` 200 eller 500 och felet. `request_id` är tom, så `cron_collect` rör inte raden. Ingen migrering:
+   tabellen och dess 30 dagar räcker.
+3. **Vakten per jobb** (`src/analytics/watch/jobs.ts`, larm `watch:jobb:<jobb>`, kritiskt). Senaste körning som
+   gick igenom = en sparad körning med 200, eller ett svar 2xx från schemat som inte är 202 (för Awish-synken
+   också 500: då larmar synkens egen rad). Larm när det har gått mer än 48 timmar (AI, bokföringen, kontrollen),
+   8 dygn (veckan) eller en timme (Awish-synken, bara med en Awish-källa) sedan dess. Utan något anrop från
+   schemat räknas inget. Larmet stängs, med en push om att jobbet går igen, när jobbet går igenom. Vakten körs
+   av GitHub Actions var 15:e minut, Awish-synken och larmjobbet, så larmet kommer även när jobbet självt står.
+
+**Konsekvenser.** Ett 202 i `private.cron_calls` för de fyra jobben betyder bara att anropet togs emot; hur
+jobbet gick står på raden `<jobb>:run`. Tar ett jobb längre än `maxDuration` stoppas det, raden blir utan
+`answered_at` och vakten säger "blev aldrig klar".
