@@ -1607,6 +1607,11 @@
     font-size: var(--v2-t-sm);
     color: var(--v2-crit-text);
   }
+  /* Varning som inte hindrar något (t.ex. dagar som redan finns i en betalning). */
+  .g4-warn {
+    font-size: var(--v2-t-sm);
+    color: var(--v2-warn-text);
+  }
   .g4-split {
     border: 1px solid var(--v2-line);
     border-radius: var(--v2-r-md);

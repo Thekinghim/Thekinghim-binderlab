@@ -81,3 +81,25 @@ export function latestPaidEnd(payments: Iterable<{ readonly periodEnd: IsoDate }
   for (const p of payments) if (latest === null || p.periodEnd > latest) latest = p.periodEnd;
   return latest;
 }
+
+/**
+ * Flera butiker (samlad rapport): den tidigaste av butikernas senaste betalda slutdag, så att
+ * nästa period inte hoppar över dagar för den butik som är betald kortast tid. Butiker utan
+ * någon betalning räknas inte. null när ingen av butikerna har fått en betalning.
+ */
+export function earliestPaidThrough(
+  payments: Iterable<{ readonly storeId: string; readonly periodEnd: IsoDate }>,
+  storeIds: Iterable<string>,
+): IsoDate | null {
+  const latest = new Map<string, IsoDate>();
+  for (const p of payments) {
+    const cur = latest.get(p.storeId);
+    if (cur === undefined || p.periodEnd > cur) latest.set(p.storeId, p.periodEnd);
+  }
+  let earliest: IsoDate | null = null;
+  for (const id of storeIds) {
+    const last = latest.get(id);
+    if (last !== undefined && (earliest === null || last < earliest)) earliest = last;
+  }
+  return earliest;
+}

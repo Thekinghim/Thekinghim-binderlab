@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   currentStorePaymentPeriod,
+  earliestPaidThrough,
   latestPaidEnd,
   nextStorePaymentPeriod,
   STORE_PAYMENT_PERIOD_START_DAY,
@@ -86,5 +87,19 @@ describe("betalperioden till butikerna: 14:e–13:e", () => {
         { periodEnd: "2026-10-14" },
       ]),
     ).toBe("2026-12-14");
+  });
+
+  it("flera butiker: den butik som är betald kortast tid avgör", () => {
+    const payments = [
+      { storeId: "a", periodEnd: "2026-11-14" },
+      { storeId: "a", periodEnd: "2026-12-13" },
+      { storeId: "b", periodEnd: "2026-11-13" },
+      { storeId: "c", periodEnd: "2026-10-13" },
+    ];
+    expect(earliestPaidThrough(payments, ["a", "b"])).toBe("2026-11-13");
+    // Butik utan betalning räknas inte.
+    expect(earliestPaidThrough(payments, ["a", "x"])).toBe("2026-12-13");
+    expect(earliestPaidThrough(payments, ["x"])).toBeNull();
+    expect(earliestPaidThrough([], ["a"])).toBeNull();
   });
 });

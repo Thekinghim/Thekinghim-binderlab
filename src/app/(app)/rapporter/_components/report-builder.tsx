@@ -87,12 +87,16 @@ export function ReportBuilder({
   const [mode, setMode] = useState<"month" | "range">(
     canRange && (range || rangeProblem) ? "range" : "month",
   );
-  // Det förhandsvisningen räknas på just nu: eget datum, annars förvalet (butikernas
-  // rapporter: nästa betalperiod; andra: hela månaden t.o.m. senast tillåtna dag).
-  const shown = range ?? paymentPeriod ?? defaultRange(month as IsoMonth, today, type);
+  // Det förhandsvisningen räknas på just nu: eget datum, annars hela månaden (t.o.m. senast
+  // tillåtna dag). Det är det Skapa gör en rapport på.
+  const shown = range ?? defaultRange(month as IsoMonth, today, type);
   const lastDay = latestRangeEnd(type, today);
-  const [from, setFrom] = useState(params.get("fran") ?? shown.start);
-  const [to, setTo] = useState(params.get("till") ?? shown.end);
+  // Förvalt i datumfälten: butikernas rapporter nästa betalperiod (14:e–13:e). Skiljer det sig
+  // från det som visas blir utkastet "inte visat än", och sidan laddas om på betalperioden
+  // (efter pausen nedan) innan Skapa går att trycka.
+  const initial = range ?? paymentPeriod ?? shown;
+  const [from, setFrom] = useState(params.get("fran") ?? initial.start);
+  const [to, setTo] = useState(params.get("till") ?? initial.end);
   const draftError = mode === "range" ? rangeError(from, to, today, type) : null;
   // Inmatat men inte visat än: utkastet skapas på det som visas, så Skapa väntar.
   const dirty = mode === "range" && (from !== shown.start || to !== shown.end);

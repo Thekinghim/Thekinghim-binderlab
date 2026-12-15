@@ -12,7 +12,7 @@ import * as s from "@/db/schema";
 import {
   addDays,
   addMonths,
-  currentStorePaymentPeriod,
+  earliestPaidThrough,
   latestPaidEnd,
   monthEnd,
   monthOf,
@@ -118,8 +118,9 @@ export interface ReportsPageData {
   readonly storeHasPortal: boolean;
   /**
    * Butikernas rapporter (butik, samlad): förvalt eget datum = nästa betalperiod (14:e–13:e,
-   * slutar senast i går) efter den senaste registrerade betalningen till butiken (samlad: till
-   * någon av butiksägarens butiker; annars organisationens senaste). null för andra typer.
+   * slutar senast i går) efter den senaste registrerade betalningen till butiken (samlad: den av
+   * butiksägarens butiker som är betald kortast tid; annars organisationens senaste). null för
+   * andra typer, och när allt redan är betalt t.o.m. i går.
    */
   readonly paymentPeriod: Period | null;
   /** Registrerade betalningar till de valda butikerna (för varningen om dagar som redan betalats). */
@@ -207,6 +208,8 @@ export async function loadReportsPage(
       ? (stores.find((x) => x.id === wantedStore)?.id ?? stores[0]?.id ?? null)
       : null;
 
+  // Alla butiksägarens butiker (även de utan automat i perioden), för betalperioden nedan.
+  let ownerStoreIds = new Map<string, string[]>();
   // Samlad butiksrapport: butiksägarna med minst en butik som hade en automat i perioden.
   const groups: GroupChoice[] =
     type === "samlad"
@@ -220,6 +223,9 @@ export async function loadReportsPage(
             .select({ id: s.stores.id, ownerId: s.stores.ownerId })
             .from(s.stores)
             .where(and(eq(s.stores.organizationId, orgId), isNull(s.stores.archivedAt)));
+          ownerStoreIds = new Map(
+            owners.map((o) => [o.id, owned.filter((r) => r.ownerId === o.id).map((r) => r.id)]),
+          );
           return owners
             .map((o) => ({
               id: o.id,
@@ -233,16 +239,20 @@ export async function loadReportsPage(
     type === "samlad" ? (groups.find((g) => g.id === params.agare) ?? groups[0] ?? null) : null;
   const ownerId = group?.id ?? null;
 
-  // Betalperioden: dagen efter den senaste betalningen till butiken (butikerna) → den 13:e.
-  const paidIds = new Set(
+  // Betalningarna till butikerna i rapporten (för varningen om dagar som redan är betalda).
+  const reportIds = new Set(
     type === "butik" && storeId ? [storeId] : group ? group.stores.map((x) => x.id) : [],
   );
-  const storePayments = base.payments.filter((p) => paidIds.has(p.storeId));
+  const storePayments = base.payments.filter((p) => reportIds.has(p.storeId));
+  // Betalperioden: dagen efter den senaste betalningen till butiken → den 13:e. Samlad: alla
+  // butiksägarens butiker, och den butik som är betald kortast tid avgör (ingen lucka för den).
+  // Allt redan betalt t.o.m. i går → inget förval (hela månaden som vanligt).
   let paymentPeriod: Period | null = null;
   if (isStoreReport(type)) {
-    const yesterday = addDays(today, -1);
-    const last = latestPaidEnd(storePayments) ?? latestPaidEnd(base.payments);
-    paymentPeriod = nextStorePaymentPeriod(last, yesterday) ?? currentStorePaymentPeriod(yesterday);
+    const paidIds =
+      type === "samlad" && group ? (ownerStoreIds.get(group.id) ?? []) : [...reportIds];
+    const last = earliestPaidThrough(base.payments, paidIds) ?? latestPaidEnd(base.payments);
+    paymentPeriod = nextStorePaymentPeriod(last, addDays(today, -1));
   }
 
   let preview: ReportSnapshot | null = null;

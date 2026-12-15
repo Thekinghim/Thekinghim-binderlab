@@ -551,9 +551,15 @@ dec., så den 14 nov. kom med i båda och betalades två gånger; och rapporten 
    registreringen av en betalning. Bokföring och delägare har kvar sin regel (till högst i dag). Betalningar från en
    Nayax-utbetalning (Pengar → Utbetalningar) följer sina rader och berörs inte.
 3. **Förval.** Eget datum i butiksrapporten och perioden i "Registrera betalning" förväljs till nästa betalperiod för
-   butiken (samlad: senaste betalningen till någon av butiksägarens butiker; annars organisationens senaste; utan
-   betalning den senaste hela perioden 14:e–13:e som är slut). Byts butiken byts förvalet.
-4. **Dagar i två betalningar varnas, hindras inte.** Har rapportens eller betalningens dagar redan en registrerad
+   butiken (samlad: alla butiksägarens butiker, och den som är betald kortast tid avgör, så att ingen butik får en
+   lucka; har ingen av dem en betalning, organisationens senaste; utan någon betalning den senaste hela perioden
+   14:e–13:e som är slut). Byts butiken byts förvalet. Är allt redan betalt t.o.m. i går förväljs ingen period
+   (rapporten: hela månaden som vanligt, betalningen: tomma fält). I rapporten fylls bara datumfälten i; sidan visar
+   perioden efter en kort paus och först då går "Skapa" att trycka, så rapporten görs aldrig på något annat än det
+   som står i fälten.
+4. **Hela månader varnas inte.** Varningen nedan gäller bara eget datum: det vanliga månadsutskicket (hela månaden)
+   skulle annars varna varje månad, eftersom betalperioden går över månadsskiftet.
+5. **Dagar i två betalningar varnas, hindras inte.** Har rapportens eller betalningens dagar redan en registrerad
    betalning till samma butik säger sidan vilka ("14 nov. finns redan med i betalningen 14 okt.–14 nov."). Ägaren kan
    registrera det han faktiskt betalade. Uppdelningen per månad (`advance.ts`, avsnitt 32 i `docs/berakningar.md`)
    gör ändå aldrig en månad betald två gånger i det tysta: en månad som inte är den sista får högst det som är

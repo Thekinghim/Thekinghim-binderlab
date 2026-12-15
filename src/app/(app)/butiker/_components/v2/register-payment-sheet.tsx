@@ -180,7 +180,7 @@ export function RegisterPaymentSheet({
             ))}
           </div>
           {overlap ? (
-            <p role="status" className="g4-err" data-payment-overlap>
+            <p role="status" className="g4-warn" data-payment-overlap>
               {overlap}
             </p>
           ) : null}
