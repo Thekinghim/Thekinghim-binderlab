@@ -60,6 +60,7 @@ import {
   type PayoutReaderModel,
   type ReaderInput,
 } from "./ai-read";
+import { syncAllocationAlarm } from "./alarm";
 import { recomputeAllocationsTx, type RecomputeResult } from "./allocate";
 import { loadPayOverviewTx, type PayOverview } from "./balances";
 import {
@@ -120,12 +121,62 @@ export interface PayoutsPage extends PayOverview {
     readonly fileName: string | null;
     readonly createdAt: string;
   }[];
-  readonly recompute: RecomputeResult | null;
+  /** Omräkningen när sidan öppnades; `errors` visas på sidan (utan utbetalning: ""). */
+  readonly recompute: RecomputeResult;
+}
+
+/** Felet när hela omräkningen föll (ingen utbetalning angiven: payoutId ""). */
+export const RECOMPUTE_FAILED_MESSAGE =
+  "Uträkningarna kunde inte göras om just nu. Det som visas är senast sparade uträkningar.";
+
+/**
+ * Räknar om utkasten som användaren, i en egen transaktion, och öppnar eller stänger larmet
+ * (./alarm.ts). Kastar inte: föll hela omräkningen blir det ett fel utan utbetalning
+ * (payoutId "") med RECOMPUTE_FAILED_MESSAGE, så att sidan och larmet ändå säger det.
+ */
+export async function recomputePayoutsFor(
+  viewer: Viewer,
+  now: Date = new Date(),
+): Promise<RecomputeResult> {
+  const orgId = viewer.organization.id;
+  let result: RecomputeResult;
+  try {
+    result = await withUserDbFor(viewer.user, (tx) => recomputeAllocationsTx(tx, orgId, now));
+  } catch (error) {
+    console.error("[utbetalningar] omräkning", error instanceof Error ? error.message : error);
+    result = {
+      computed: 0,
+      unchanged: 0,
+      locked: 0,
+      errors: [{ payoutId: "", message: RECOMPUTE_FAILED_MESSAGE }],
+    };
+  }
+  await syncAllocationAlarm(orgId, result.errors.length, now);
+  return result;
+}
+
+/**
+ * Efter att en utbetalning sparats, importerats eller arkiverats någon annanstans (Ekonomi):
+ * uträkningarna görs om direkt, inte först när Utbetalningar öppnas eller i nattens jobb.
+ * Bara för ägare och admin (andra roller får inget gjort, och inget fel). Kastar aldrig:
+ * det som sparades är redan sparat.
+ */
+export async function recomputeAfterPayoutChangeFor(
+  viewer: Viewer,
+  now: Date = new Date(),
+): Promise<RecomputeResult | null> {
+  try {
+    await requireRoleFor(viewer.user, viewer.organization.id, OPERATOR_ROLES);
+  } catch {
+    return null;
+  }
+  return recomputePayoutsFor(viewer, now);
 }
 
 /**
  * "Att betala just nu": räknar om utkasten (snabbt när inget har ändrats) och läser allt.
- * Går omräkningen inte (t.ex. ett fel i en butiks avtal) visas de sparade uträkningarna.
+ * Går omräkningen inte (t.ex. ett fel i en butiks avtal) visas de sparade uträkningarna, och
+ * felen (`recompute.errors`) visas på sidan och ger ett larm.
  */
 export async function loadPayoutsPageFor(
   viewer: Viewer,
@@ -134,12 +185,7 @@ export async function loadPayoutsPageFor(
 ): Promise<PayoutsPage> {
   const orgId = viewer.organization.id;
   await requireRoleFor(viewer.user, orgId, OPERATOR_ROLES);
-  let recompute: RecomputeResult | null = null;
-  try {
-    recompute = await withUserDbFor(viewer.user, (tx) => recomputeAllocationsTx(tx, orgId, now));
-  } catch (error) {
-    console.error("[utbetalningar] omräkning", error instanceof Error ? error.message : error);
-  }
+  const recompute = await recomputePayoutsFor(viewer, now);
   return withUserDbFor(viewer.user, async (tx) => {
     const overview = await loadPayOverviewTx(tx, orgId, options);
     const drafts = await tx
@@ -1274,9 +1320,19 @@ export async function runPayoutJob(
     (o) => !options.organizationIds || options.organizationIds.includes(o.id),
   )) {
     try {
-      const r = await db.transaction((tx) => recomputeAllocationsTx(tx, org.id, now));
+      let r: RecomputeResult;
+      try {
+        r = await db.transaction((tx) => recomputeAllocationsTx(tx, org.id, now));
+      } catch (error) {
+        // Hela omräkningen föll: larmet säger det också (en utbetalning eller fler saknar
+        // uträkning tills den går igenom).
+        await syncAllocationAlarm(org.id, 1, now, db);
+        throw error;
+      }
       recomputed += r.computed;
       errors += r.errors.length;
+      // Utbetalningar som inte gick att räkna ger ett larm; inga fel stänger det.
+      await syncAllocationAlarm(org.id, r.errors.length, now, db);
       // Bara utbetalningar med en uträkning (äldre än "från och med" har ingen).
       const missing = Array.from(
         await db.execute(sql`

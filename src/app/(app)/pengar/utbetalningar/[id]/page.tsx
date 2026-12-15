@@ -44,7 +44,8 @@ export default async function PayoutPage({ params }: { params: Promise<{ id: str
     p.allocation !== null,
     p.lines.find((l) => l.kind === "owner")?.leftOre ?? 0,
   );
-  const error = page.recompute?.errors.find((e) => e.payoutId === p.id)?.message ?? null;
+  const error =
+    page.recompute.errors.find((e) => e.payoutId === p.id || e.payoutId === "")?.message ?? null;
   const t = p.allocation?.totals;
 
   return (

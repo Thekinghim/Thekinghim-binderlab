@@ -10,7 +10,7 @@ import { bankRows } from "@/server/payouts/balances";
 import { loadPayoutsPageFor } from "@/server/payouts/service";
 
 import { dayMonth, krExact } from "../_components/fmt";
-import { payoutBadge, warningViews } from "./_lib/model";
+import { payoutBadge, recomputeErrorViews, warningViews } from "./_lib/model";
 import { AddPayout } from "./_components/add-payout";
 import { BankList } from "./_components/bank-list";
 import { RecipientList, Warnings } from "./_components/lines";
@@ -39,6 +39,8 @@ export default async function PayoutsPage({
     for (const l of p.lines) for (const c of l.stores) storeNames.set(c.storeId, c.storeName);
   }
   const latest = page.payouts[0] ?? null;
+  // Utbetalningar som inte gick att räkna står först (förr syntes felen ingenstans här).
+  const failed = recomputeErrorViews(page.recompute.errors, page.payouts);
   const warnings = warningViews(
     [
       ...page.warnings,
@@ -111,7 +113,7 @@ export default async function PayoutsPage({
         </Card>
 
         <div className="ut-full">
-          <Warnings items={warnings} />
+          <Warnings items={[...failed, ...warnings]} />
         </div>
 
         <Card title="Betala ut" count={page.recipients.length || null}>

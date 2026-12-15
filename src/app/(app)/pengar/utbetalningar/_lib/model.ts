@@ -148,6 +148,39 @@ export function warningViews(
   return out.sort((a, b) => order[a.tone] - order[b.tone]);
 }
 
+/**
+ * Felen från omräkningen (RecomputeResult.errors) som varningar överst på Utbetalningar:
+ * en per utbetalning som inte gick att räkna, med orsaken och en länk till utbetalningen.
+ * Ett fel utan utbetalning (payoutId "") är att hela omräkningen föll. Bara ägare och admin
+ * ser sidan; texten har inga belopp.
+ */
+export function recomputeErrorViews(
+  errors: readonly { readonly payoutId: string; readonly message: string }[],
+  payouts: readonly { readonly id: string; readonly periodText: string }[],
+): WarningView[] {
+  const period = new Map(payouts.map((p) => [p.id, p.periodText]));
+  const seen = new Set<string>();
+  const out: WarningView[] = [];
+  for (const e of errors) {
+    const key = `recompute:${e.payoutId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const reason = e.message.trim().slice(0, 300) || "Okänt fel.";
+    if (e.payoutId === "") {
+      out.push({ key, tone: "critical", text: reason, action: null });
+      continue;
+    }
+    const when = period.get(e.payoutId);
+    out.push({
+      key,
+      tone: "critical",
+      text: `Utbetalningen${when ? ` för ${when}` : ""} kunde inte räknas, så den visar inte vad någon ska ha. Orsak: ${reason}`,
+      action: { label: "Visa utbetalningen", href: `/pengar/utbetalningar/${e.payoutId}` },
+    });
+  }
+  return out;
+}
+
 /** "Justering oktober +3 kr", "3–9 nov.: 52 000 kr försäljning". */
 export function storeComponentText(c: {
   readonly month: string;

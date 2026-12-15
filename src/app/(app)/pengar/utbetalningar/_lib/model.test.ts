@@ -6,6 +6,7 @@ import {
   parseKr,
   payoutBadge,
   periodsText,
+  recomputeErrorViews,
   storeComponentText,
   warningViews,
 } from "./model";
@@ -133,5 +134,38 @@ describe("countedRows (Så räknade vi)", () => {
     const rows = countedRows(t, false);
     expect(rows.map((r) => r.label)).toContain("Inköpet tillbaka till partnern");
     expect(rows.at(-1)).toEqual({ label: "Vinst att dela", ore: 41_000 });
+  });
+
+  it("utbetalningar som inte gick att räkna står som kritiska varningar med orsak och länk", () => {
+    const v = recomputeErrorViews(
+      [
+        { payoutId: "p1", message: "Utbetalningen ligger före en betald." },
+        { payoutId: "p1", message: "Utbetalningen ligger före en betald." },
+        { payoutId: "p2", message: "  " },
+        { payoutId: "", message: "Uträkningarna kunde inte göras om just nu." },
+      ],
+      [{ id: "p1", periodText: "1–30 nov." }],
+    );
+    expect(v).toEqual([
+      {
+        key: "recompute:p1",
+        tone: "critical",
+        text: "Utbetalningen för 1–30 nov. kunde inte räknas, så den visar inte vad någon ska ha. Orsak: Utbetalningen ligger före en betald.",
+        action: { label: "Visa utbetalningen", href: "/pengar/utbetalningar/p1" },
+      },
+      {
+        key: "recompute:p2",
+        tone: "critical",
+        text: "Utbetalningen kunde inte räknas, så den visar inte vad någon ska ha. Orsak: Okänt fel.",
+        action: { label: "Visa utbetalningen", href: "/pengar/utbetalningar/p2" },
+      },
+      {
+        key: "recompute:",
+        tone: "critical",
+        text: "Uträkningarna kunde inte göras om just nu.",
+        action: null,
+      },
+    ]);
+    expect(recomputeErrorViews([], [])).toEqual([]);
   });
 });
