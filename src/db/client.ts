@@ -65,9 +65,23 @@ const IDLE_TIMEOUT_S = 20;
 /** Sekunder att vänta på en ny anslutning innan det blir ett fel i stället för en väntan. */
 const CONNECT_TIMEOUT_S = 10;
 
-function createDb(url: string): Db {
+/**
+ * Högst så många frågor åt gången på en anslutning. postgres.js skickar annars nästa fråga
+ * på en anslutning som redan väntar på svar (pipelining, upp till 100) när poolen är full.
+ * Genom Supabase-poolern i transaktionsläge (Supavisor) har sådana frågor blivit hängande
+ * utan svar (jfr porsager/postgres#970): den dagliga kontrollen, som kör flera frågor
+ * samtidigt i en pool med tre anslutningar, fick samma kontroller "Blev inte klar på 60
+ * sekunder" varje morgon fast frågorna tar millisekunder. Mot poolern väntar en fråga därför
+ * på en ledig anslutning i stället; mot en direkt anslutning gäller standardvärdet.
+ */
+export function maxPipelineFor(url: string): number | undefined {
+  return isTransactionPooler(url) ? 1 : undefined;
+}
+
+function createDb(url: string, max?: number): Db {
   const client = postgres(url, {
-    max: Number.parseInt(process.env.DATABASE_POOL_MAX ?? "10", 10) || 10,
+    max: max ?? (Number.parseInt(process.env.DATABASE_POOL_MAX ?? "10", 10) || 10),
+    max_pipeline: maxPipelineFor(url),
     prepare: !isTransactionPooler(url),
     onnotice: () => {},
     idle_timeout: Number.parseInt(process.env.DATABASE_IDLE_TIMEOUT ?? "", 10) || IDLE_TIMEOUT_S,
@@ -179,12 +193,23 @@ export function startThawWatch(deps: ThawWatchDeps): () => void {
 
 const globalForThaw = globalThis as typeof globalThis & { __binderlabThawWatch?: boolean };
 
+/**
+ * Efter en frysning kan poolen ha anslutningar som dött och försök som just "tog för lång
+ * tid" (CONNECT_TIMEOUT): nytt arbete får en ny pool. Den gamla stängs INTE (retireServiceDb):
+ * ett jobb som redan har den (cron-routerna tar den en gång, t.ex. den dagliga kontrollen)
+ * ska köra klart, och en sen timer betyder inte alltid en frysning (en händelseloop som
+ * varit upptagen i fem sekunder ser likadan ut). Förut revs den gamla poolen efter 10 s,
+ * och jobbets frågor avbröts eller avvisades mitt i. Lediga anslutningar i den gamla
+ * stängs efter IDLE_TIMEOUT_S.
+ */
+export function retireAfterThaw(): void {
+  retireServiceDb();
+}
+
 function watchForThaw(): void {
   if (globalForThaw.__binderlabThawWatch) return;
   globalForThaw.__binderlabThawWatch = true;
-  // Efter en frysning kan poolen ha anslutningar som dött och försök som just "tog för lång
-  // tid" (CONNECT_TIMEOUT). Nästa fråga öppnar en ny pool i stället.
-  startThawWatch({ onThaw: () => dropServiceDb(undefined, DROP_GRACE_S) });
+  startThawWatch({ onThaw: retireAfterThaw });
 }
 
 /** Så länge får frågan "lever anslutningen?" ta innan anslutningen byts ut. */
@@ -360,6 +385,30 @@ export function startWithin<T>(
   });
   stalled.catch(() => {});
   return Promise.race([run, stalled]).finally(() => clearTimeout(timer));
+}
+
+/** En egen anslutning vid sidan av den delade poolen (openOwnServiceDb). */
+export interface OwnDb {
+  readonly db: Db;
+  /** Stänger anslutningen. Väntar inte på en fråga som hänger. */
+  readonly close: () => void;
+}
+
+/**
+ * En egen anslutning (en enda) vid sidan av den delade poolen, för det som måste sparas även
+ * när poolens alla anslutningar hänger på frågor som aldrig blir klara (t.ex. den dagliga
+ * kontrollens resultatrad). Samma inställningar som poolen. Stängs av den som öppnade den.
+ */
+export function openOwnServiceDb(): OwnDb {
+  const url = process.env.DATABASE_URL;
+  if (!url) {
+    throw new Error("DATABASE_URL saknas.");
+  }
+  const db = createDb(url, 1);
+  return {
+    db,
+    close: () => void db.$client.end({ timeout: 0 }).catch(() => {}),
+  };
 }
 
 /** Stänger den delade anslutningen (för skript och tester). */

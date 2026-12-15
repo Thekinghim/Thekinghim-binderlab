@@ -116,6 +116,7 @@ export function parseChecks(value: unknown): CheckResult[] {
       link: meta.link,
       linkLabel: meta.linkLabel,
       ...(typeof r.durationMs === "number" ? { durationMs: r.durationMs } : {}),
+      ...(r.timedOut === true ? { timedOut: true } : {}),
     });
   }
   return out.sort((a, b) => CHECK_ORDER.indexOf(a.id) - CHECK_ORDER.indexOf(b.id));

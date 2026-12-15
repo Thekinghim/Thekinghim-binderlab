@@ -276,6 +276,30 @@ förfrågan når den, och `withRls` försöker en gång till på en ny pool när
 transaktionen börjat (inget har körts då). Lokalt återskapat genom att frysa next-server (SIGSTOP) medan en
 ny anslutning öppnas, vänta längre än 10 s och sedan skicka en ny förfrågan.
 
+**Poolen efter en frysning och mot poolern (15 dec. 2026).** Två ändringar i `src/db/client.ts` efter att den
+dagliga kontrollen fallerat varje morgon sedan 21 nov. ("Blev inte klar på 60 sekunder" för samma kontroller,
+fast frågorna tar millisekunder):
+
+- **`retireAfterThaw`: den gamla poolen pensioneras, den stängs inte.** När frysningsvakten slår till pekar
+  `getServiceDb()` om till en ny pool för nytt arbete, men den gamla får inget `end()`. Förut revs den efter 10 s,
+  och ett jobb som redan höll den (cron-routerna tar poolen en gång, t.ex. den dagliga kontrollen) fick sina frågor
+  avbrutna eller avvisade mitt i, med bara en del av stegen sparade. En sen timer betyder dessutom inte alltid en
+  frysning (en händelseloop som varit upptagen i fem sekunder ser likadan ut). Den gamla poolen kör klart det den
+  har; lediga anslutningar stängs efter 20 s (`idle_timeout`) och en död anslutning faller på TCP-keepalive.
+  Kostnaden för ett falskt larm är bara några anslutningar till under en stund.
+- **`max_pipeline: 1` mot poolern i transaktionsläge** (port 6543 eller `?pgbouncer=true`, `maxPipelineFor`).
+  postgres.js skickar annars nästa fråga på en anslutning som redan väntar på svar (pipelining, upp till 100
+  frågor) när poolen är full. Genom Supavisor har sådana staplade frågor blivit hängande utan svar (jfr
+  [porsager/postgres#970](https://github.com/porsager/postgres/issues/970)): kontrollen, som körde flera
+  frågor samtidigt i en pool med tre anslutningar, fick sina köade frågor hängande medan de som fick en ledig
+  anslutning gick igenom på under 100 ms. Med `max_pipeline: 1` väntar en fråga på en ledig anslutning i stället.
+  Direkta anslutningar (port 5432, lokalt och i testerna) har standardvärdet.
+
+Kontrollen själv körs nu en kontroll i taget, var och en med egen tidsgräns (20 s schemalagt, 4,5 s med "Kör
+kontrollen nu" eftersom sidan har `maxDuration` 60 s). Förra resultatet läses med en gräns på 3 s, och
+resultatraden sparas på en egen anslutning (`openOwnServiceDb`) om poolen inte svarar inom 4 s, så att raden
+alltid sparas även när poolen är full av frågor som hänger.
+
 ## Om Awish krånglar
 
 Binderlab pratar med Awish på två sätt: **Open API** (gRPC, synken var femte minut: order, automater, fack,

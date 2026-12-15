@@ -1,5 +1,5 @@
 export * from "./types";
-export { crashed, skipped, statusOf } from "./common";
+export { crashed, escalateTimeouts, skipped, statusOf, timedOut } from "./common";
 export {
   profitConsistency,
   type ProfitPeriodFigures,

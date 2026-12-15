@@ -8,7 +8,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-const { isConnectionError, startThawWatch, withConnectionRetry } = await import("./client");
+const { isConnectionError, maxPipelineFor, startThawWatch, withConnectionRetry } =
+  await import("./client");
 
 const connectTimeout = () =>
   Object.assign(new Error("write CONNECT_TIMEOUT 127.0.0.1:5432"), { code: "CONNECT_TIMEOUT" });
@@ -125,5 +126,17 @@ describe("startThawWatch", () => {
     vi.advanceTimersByTime(1_000);
     expect(onThaw).toHaveBeenCalledTimes(1);
     stop();
+  });
+});
+
+describe("maxPipelineFor", () => {
+  it("mot poolern i transaktionsläge: en fråga åt gången per anslutning", () => {
+    expect(maxPipelineFor("postgresql://u:p@pooler.example.com:6543/postgres")).toBe(1);
+    expect(maxPipelineFor("postgresql://u:p@db.example.com:5432/postgres?pgbouncer=true")).toBe(1);
+  });
+
+  it("mot en direkt anslutning: postgres.js standardvärde", () => {
+    expect(maxPipelineFor("postgresql://u:p@localhost:54322/postgres")).toBeUndefined();
+    expect(maxPipelineFor("inte en url")).toBeUndefined();
   });
 });

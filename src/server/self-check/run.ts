@@ -6,16 +6,22 @@
  * (kontroll 1 och 5, så att talen är exakt de hen ser) och select-frågor som systemrollen
  * med organisationens id (./queries.ts). Det enda som skrivs är resultatraden och larmen.
  * Ett fel i en kontroll stoppar inte de andra: kontrollen blir "kunde inte köras" (fel).
+ * En kontroll som bara inte hann bli klar blir en varning, och ett fel om den inte heller
+ * gick att köra förra gången (escalateTimeouts). Kontrollerna körs en i taget, se runChecks.
  * Kontroll 1 läses om en gång när den hittar en skillnad (se runChecks).
  */
 
 import "server-only";
+
+import { randomUUID } from "node:crypto";
 
 import { sql } from "drizzle-orm";
 
 import {
   awishStockCheck,
   crashed,
+  escalateTimeouts,
+  parseChecks,
   hygieneCheck,
   profitConsistency,
   refillPushCheck,
@@ -23,6 +29,7 @@ import {
   settlementCheck,
   summarize,
   syncFreshnessCheck,
+  timedOut,
   type CheckResult,
   type RunStatus,
   type SelfCheckId,
@@ -30,7 +37,7 @@ import {
   type SettlementRow,
 } from "@/analytics/self-check";
 import { monthName } from "@/analytics/todos/text";
-import { getServiceDb, type Db } from "@/db/client";
+import { getServiceDb, openOwnServiceDb, type Db, type OwnDb } from "@/db/client";
 import type { SelfCheckTrigger } from "@/db/schema";
 import { addDays, addMonths, monthOf, monthStart, type IsoMonth } from "@/domain";
 import { withUserDbFor, type OrganizationMembership } from "@/server/access";
@@ -66,14 +73,41 @@ export interface SelfCheckRunResult {
   readonly error?: string;
 }
 
-/** En kontroll som inte är klar efter så här länge blir "kunde inte köras". */
-export const CHECK_TIMEOUT_MS = 60_000;
+/**
+ * En kontroll som inte är klar efter så här länge avbryts (timedOut). Kontrollerna körs en
+ * i taget och tar normalt under tre sekunder: sju gånger gränsen ryms i RUN_TIMEOUT_MS, så
+ * att en kontroll som hänger inte tar de andras resultat med sig.
+ */
+export const CHECK_TIMEOUT_MS = 20_000;
 /**
  * Hela körningen för en organisation. Går tiden ut sparas körningen som ett fel: en
  * kontroll som hänger ska synas som "kunde inte köras", inte försvinna när funktionen
  * dödas (300 s) utan att något har sparats.
  */
 export const RUN_TIMEOUT_MS = 150_000;
+
+/**
+ * "Kör kontrollen nu" körs i sidans server action, och sidan (installningar/kontroll) har
+ * maxDuration 60 s. Med de schemalagda gränserna kan sju kontroller som hänger ta 140 s,
+ * och då dödas funktionen innan något har sparats. För hand får varje kontroll därför
+ * 4,5 s (sju ryms i 35 s), så att körningen, förra resultatet och raden ryms i 60 s med
+ * marginal (se run.test.ts). Normalt tar en kontroll under tre sekunder.
+ */
+export const MANUAL_CHECK_TIMEOUT_MS = 4_500;
+export const MANUAL_RUN_TIMEOUT_MS = 35_000;
+/**
+ * Förra körningens resultat (escalateTimeouts). Läses bara när något inte hann bli klart,
+ * dvs. just när poolen kan vara full av frågor som hänger: svarar den inte inom gränsen
+ * räknas det som att ingen förra körning finns (en varning i stället för ett fel).
+ */
+export const PREVIOUS_TIMEOUT_MS = 3_000;
+/**
+ * Så länge resultatraden väntar på den delade poolen. Hänger poolens alla anslutningar
+ * (frågor som aldrig får svar) sparas raden i stället på en egen anslutning, som får
+ * SAVE_OWN_TIMEOUT_MS (anslutningen tar upp till 10 s att öppna, connect_timeout).
+ */
+export const SAVE_POOL_TIMEOUT_MS = 4_000;
+export const SAVE_OWN_TIMEOUT_MS = 12_000;
 
 export interface SelfCheckDeps {
   /** Systemrollens databas. Standard: getServiceDb(). */
@@ -82,6 +116,10 @@ export interface SelfCheckDeps {
   /** Tidsgränser (tester). */
   readonly checkTimeoutMs?: number;
   readonly runTimeoutMs?: number;
+  readonly previousTimeoutMs?: number;
+  readonly savePoolTimeoutMs?: number;
+  /** Egen anslutning när poolen inte svarar (tester). Standard: openOwnServiceDb. */
+  readonly openOwnDb?: () => OwnDb;
   /** Själva kontrollerna (tester). Standard: runChecks. */
   readonly checks?: (
     db: Db,
@@ -91,11 +129,14 @@ export interface SelfCheckDeps {
   ) => Promise<CheckResult[]>;
 }
 
+/** Felet från withTimeout: tiden gick ut (inget annat gick fel). */
+export class TimeoutError extends Error {}
+
 /** `promise`, eller ett fel med `message` när tiden går ut. Väntar inte på det som hänger. */
 export async function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(message)), ms);
+    timer = setTimeout(() => reject(new TimeoutError(message)), ms);
   });
   // Det som hänger får inte bli ett ohanterat fel om det till slut kastar.
   promise.catch(() => {});
@@ -175,7 +216,10 @@ async function timed(
     result = await withTimeout(fn(), timeoutMs, `Blev inte klar på ${seconds(timeoutMs)}.`);
   } catch (error) {
     console.error(`[self-check] ${id}`, error instanceof Error ? error.message : error);
-    result = crashed(id, errorText(error, 200));
+    result =
+      error instanceof TimeoutError
+        ? timedOut(id, error.message)
+        : crashed(id, errorText(error, 200));
   }
   return { ...result, durationMs: Date.now() - start };
 }
@@ -184,7 +228,15 @@ function monthLabel(month: string): string {
   return `${monthName(month.slice(0, 7) as IsoMonth)} ${month.slice(0, 4)}`;
 }
 
-/** De sju kontrollerna för organisationen. Läser bara. */
+/**
+ * De sju kontrollerna för organisationen, en i taget. Läser bara.
+ *
+ * En i taget: poolen har bara några få anslutningar (DATABASE_POOL_MAX), och sidornas
+ * laddare (kontroll 1, i bakgrunden från början) tar dem också. När alla kontroller körde
+ * samtidigt köade eller staplades frågorna på samma anslutningar, och samma kontroller blev
+ * "inte klar på 60 sekunder" varje morgon fast frågorna tar millisekunder. Var och en får
+ * sin tidsgräns från när den själv börjar.
+ */
 export async function runChecks(
   db: Db,
   viewer: Viewer,
@@ -192,7 +244,8 @@ export async function runChecks(
   options: { readonly checkTimeoutMs?: number } = {},
 ): Promise<CheckResult[]> {
   const limit = options.checkTimeoutMs ?? CHECK_TIMEOUT_MS;
-  const check = (id: SelfCheckId, fn: () => Promise<CheckResult>) => timed(id, fn, limit);
+  // Kontrollen startar först när den står på tur (se loopen nedan).
+  const check = (id: SelfCheckId, fn: () => Promise<CheckResult>) => () => timed(id, fn, limit);
   const orgId = viewer.organization.id;
   const tz = viewer.organization.timezone;
   const today = businessToday(now, tz);
@@ -205,7 +258,7 @@ export async function runChecks(
     .then((p) => p.unpricedTitles)
     .catch(() => unpricedTitlesFor(viewer, from30, today, now));
 
-  const results = await Promise.all([
+  const queue = [
     check("samma_vinst", async () => {
       const first = profitConsistency((await profitP).periods);
       if (first.status !== "fail") return first;
@@ -280,8 +333,107 @@ export async function runChecks(
     }),
     // Bara varningar: kortavgift 0 % trots kortköp, moms 0 % nära momsgränsen.
     check("installningar", async () => settingsCheck(await querySettingsFacts(db, orgId, today))),
-  ]);
+  ];
+  const results: CheckResult[] = [];
+  for (const run of queue) results.push(await run());
   return results;
+}
+
+/**
+ * Kontrollerna i organisationens senaste körning som kom fram till kontrollerna (null om
+ * ingen finns). En körning som inte gick att köra (status 'error') eller saknar kontroller
+ * säger ingenting om hur kontrollerna gick, och hoppas över: annars skulle en tidsgräns
+ * efter en sådan körning aldrig jämföras med den senaste riktiga.
+ */
+async function previousChecks(db: Db, orgId: string): Promise<CheckResult[] | null> {
+  const [row] = Array.from(
+    await db.execute(
+      sql`select checks from public.self_check_runs
+          where organization_id = ${orgId}::uuid
+            and status <> 'error'
+            and (case when jsonb_typeof(checks) = 'array' then jsonb_array_length(checks)
+                      else 0 end) > 0
+          order by ran_at desc, created_at desc
+          limit 1`,
+    ),
+  ) as unknown as { checks: unknown }[];
+  return row ? parseChecks(row.checks) : null;
+}
+
+/** previousChecks inom tidsgränsen; null när poolen inte svarar (se PREVIOUS_TIMEOUT_MS). */
+async function previousChecksWithin(
+  db: Db,
+  orgId: string,
+  ms: number,
+): Promise<CheckResult[] | null> {
+  try {
+    return await withTimeout(previousChecks(db, orgId), ms, "Förra körningen gick inte att läsa.");
+  } catch (error) {
+    console.error("[self-check] förra körningen", error instanceof Error ? error.message : error);
+    return null;
+  }
+}
+
+interface RunRow {
+  readonly id: string;
+  readonly organizationId: string;
+  readonly ranAt: Date;
+  readonly trigger: SelfCheckTrigger;
+  readonly status: RunStatus;
+  readonly failed: number;
+  readonly warnings: number;
+  readonly durationMs: number;
+  readonly checks: readonly CheckResult[];
+  readonly error: string | null;
+  readonly createdBy: string | null;
+}
+
+/**
+ * Sparar raden. Idet sätts här och `on conflict do nothing`: om insättningen på poolen till
+ * slut går igenom efter att raden redan sparats på den egna anslutningen blir det ingen
+ * dubblett.
+ */
+async function insertRun(db: Db, r: RunRow): Promise<void> {
+  await db.execute(
+    sql`insert into public.self_check_runs
+          (id, organization_id, ran_at, trigger, status, failed, warnings, duration_ms, checks,
+           error, created_by)
+        values (${r.id}::uuid, ${r.organizationId}::uuid, ${r.ranAt.toISOString()}::timestamptz,
+                ${r.trigger}, ${r.status}, ${r.failed}, ${r.warnings}, ${r.durationMs},
+                ${JSON.stringify(r.checks)}::jsonb, ${r.error}, ${r.createdBy}::uuid)
+        on conflict (id) do nothing`,
+  );
+}
+
+/**
+ * Sparar raden på poolen, eller på en egen anslutning när poolen inte svarar inom
+ * `poolMs`. Ger anslutningen som svarade (det som följer, larmen, ska inte heller fastna i
+ * en full pool) och, för en egen anslutning, hur den stängs.
+ */
+async function saveRun(
+  db: Db,
+  r: RunRow,
+  options: { readonly poolMs: number; readonly openOwnDb: () => OwnDb },
+): Promise<{ readonly db: Db; readonly close: () => void }> {
+  try {
+    await withTimeout(insertRun(db, r), options.poolMs, "Poolen svarade inte.");
+    return { db, close: () => {} };
+  } catch (error) {
+    if (!(error instanceof TimeoutError)) throw error;
+    console.error("[self-check] resultatraden sparas på en egen anslutning:", error.message);
+  }
+  const own = options.openOwnDb();
+  try {
+    await withTimeout(
+      insertRun(own.db, r),
+      SAVE_OWN_TIMEOUT_MS,
+      `Resultatet kunde inte sparas på ${seconds(SAVE_OWN_TIMEOUT_MS)}.`,
+    );
+  } catch (error) {
+    own.close();
+    throw error;
+  }
+  return own;
 }
 
 /**
@@ -308,46 +460,72 @@ export async function runSelfCheck(
   try {
     const viewer = input.viewer ?? (await checkViewerFor(db, orgId));
     if (!viewer) throw new Error("Organisationen saknar ägare och admin.");
-    const runLimit = deps.runTimeoutMs ?? RUN_TIMEOUT_MS;
+    // För hand kortare gränser: sidans server action har 60 s (MANUAL_CHECK_TIMEOUT_MS).
+    const manual = input.trigger === "manual";
+    const runLimit = deps.runTimeoutMs ?? (manual ? MANUAL_RUN_TIMEOUT_MS : RUN_TIMEOUT_MS);
+    const checkTimeoutMs = deps.checkTimeoutMs ?? (manual ? MANUAL_CHECK_TIMEOUT_MS : undefined);
     checks = await withTimeout(
-      (deps.checks ?? runChecks)(db, viewer, now, { checkTimeoutMs: deps.checkTimeoutMs }),
+      (deps.checks ?? runChecks)(db, viewer, now, { checkTimeoutMs }),
       runLimit,
       `Kontrollen blev inte klar på ${seconds(runLimit)}.`,
     );
   } catch (e) {
     error = errorText(e, 500);
   }
+  // En tidsgräns är en varning bara när kontrollen gick att köra förra gången.
+  if (checks.some((c) => c.timedOut)) {
+    const previous = await previousChecksWithin(
+      db,
+      orgId,
+      deps.previousTimeoutMs ?? PREVIOUS_TIMEOUT_MS,
+    );
+    checks = escalateTimeouts(checks, previous);
+  }
   const summary = summarize(checks);
   const status: RunStatus = error ? "error" : summary.status;
   const durationMs = Math.min(3_600_000, Date.now() - start);
-  const [row] = Array.from(
-    await db.execute(
-      sql`insert into public.self_check_runs
-            (organization_id, ran_at, trigger, status, failed, warnings, duration_ms, checks,
-             error, created_by)
-          values (${orgId}::uuid, ${now.toISOString()}::timestamptz, ${input.trigger}, ${status},
-                  ${summary.failed}, ${summary.warnings}, ${durationMs},
-                  ${JSON.stringify(checks)}::jsonb, ${error ?? null},
-                  ${input.trigger === "manual" ? (input.viewer?.user.userId ?? null) : null}::uuid)
-          returning id`,
-    ),
-  ) as { id: string }[];
+  const id = randomUUID();
+  const saved = await saveRun(
+    db,
+    {
+      id,
+      organizationId: orgId,
+      ranAt: now,
+      trigger: input.trigger,
+      status,
+      failed: summary.failed,
+      warnings: summary.warnings,
+      durationMs,
+      checks,
+      error: error ?? null,
+      createdBy: input.trigger === "manual" ? (input.viewer?.user.userId ?? null) : null,
+    },
+    {
+      poolMs: deps.savePoolTimeoutMs ?? SAVE_POOL_TIMEOUT_MS,
+      openOwnDb: deps.openOwnDb ?? openOwnServiceDb,
+    },
+  );
 
-  // Larmen: ett per kontroll som inte gick igenom; inget utskick från en demo.
-  const alerts = error
-    ? null
-    : await syncSelfCheckAlerts(db, orgId, checks, { now, notify: !org.is_demo });
-  // En schemalagd körning som inte gick att köra ska höras (job:kontroll); en körning som
-  // gick stänger larmet. "Kör kontrollen nu" visar sitt fel direkt för den som tryckte.
-  if (!org.is_demo && (input.trigger === "schedule" || !error)) {
-    await recordJobOutcome(
-      { db, now },
-      { organizationId: orgId, job: "kontroll", error: error ? new Error(error) : null },
-    );
+  let alerts: AlertOutcome | null;
+  try {
+    // Larmen: ett per kontroll som inte gick igenom; inget utskick från en demo.
+    alerts = error
+      ? null
+      : await syncSelfCheckAlerts(saved.db, orgId, checks, { now, notify: !org.is_demo });
+    // En schemalagd körning som inte gick att köra ska höras (job:kontroll); en körning som
+    // gick stänger larmet. "Kör kontrollen nu" visar sitt fel direkt för den som tryckte.
+    if (!org.is_demo && (input.trigger === "schedule" || !error)) {
+      await recordJobOutcome(
+        { db: saved.db, now },
+        { organizationId: orgId, job: "kontroll", error: error ? new Error(error) : null },
+      );
+    }
+  } finally {
+    saved.close();
   }
 
   return {
-    id: row?.id ?? null,
+    id,
     organizationId: orgId,
     status,
     failed: summary.failed,
