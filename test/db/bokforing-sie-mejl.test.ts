@@ -276,6 +276,15 @@ describe("SIE-filen mejlas av sig själv", () => {
     expect(sie).toContain("#SIETYP 4");
     expect(sie).toContain('#VER "A" "10" 20261031');
     expect(await state(o, "2026-10")).toMatchObject({ state: "sent", to: TO, error: null });
+    // Månaden stängs, som när den markeras som skickad för hand.
+    const closes = await getServiceDb().execute(sql`
+      select to_char(month, 'YYYY-MM') as month, closed_by::text as closed_by,
+             snapshot->'app' as app
+      from public.period_closes
+      where organization_id = ${o.orgId}::uuid and reopened_at is null`);
+    expect(Array.from(closes)).toEqual([
+      { month: "2026-10", closed_by: o.owner.id, app: { trigger: "bookkeeping_sent", by: "job" } },
+    ]);
 
     const view = await loadBokforingFor(o.ownerV, TODAY);
     expect(view.sieMail).toEqual({ to: TO, fromMonth: "2026-10" });

@@ -4,6 +4,8 @@
  *
  * - closeMonthIfDoneTx: anropas i samma transaktion som "markera som betald" (avräkning)
  *   och "markera som skickad" (bokföring). Stänger månaden med databasens close_period.
+ * - closeMonthIfDoneAsJobTx / closeDoneMonthsForAll: samma stängning från serverjobben (det
+ *   automatiska SIE-mejlet och nattens körning), där ingen användare är inloggad.
  * - reopenAfterUndoTx: anropas från "ångra betald" och "ångra skickad". Öppnar månaden
  *   om inget längre håller den stängd. Bara ägaren kan öppna (databasen); för en admin
  *   ligger månaden kvar stängd och svaret säger det.
@@ -18,8 +20,8 @@ import "server-only";
 
 import { sql } from "drizzle-orm";
 
-import type { Tx } from "@/db/client";
-import { monthEnd, monthStart, type IsoDate, type IsoMonth } from "@/domain";
+import { getServiceDb, type Db, type Tx } from "@/db/client";
+import { addMonths, monthEnd, monthStart, type IsoDate, type IsoMonth } from "@/domain";
 import { requireRoleFor, withUserDbFor } from "@/server/access";
 import { businessToday, type Viewer } from "@/server/data/core/loaders";
 import { queryEffectivePlacements } from "@/server/data/core/queries";
@@ -120,17 +122,144 @@ async function bookkeepingSentTx(tx: Tx, orgId: string, month: IsoMonth): Promis
  */
 export async function closeMonthIfDoneTx(
   tx: Tx,
-  input: { organizationId: string; month: IsoMonth; trigger: CloseTrigger; today: IsoDate },
+  input: {
+    organizationId: string;
+    month: IsoMonth;
+    trigger: CloseTrigger;
+    today: IsoDate;
+    /** "job": stängd av ett serverjobb (sparas i ögonblicksbilden). */
+    by?: "job";
+  },
 ): Promise<boolean> {
   const { organizationId: orgId, month, trigger } = input;
   if (month >= input.today.slice(0, 7)) return false;
   if (await isClosed(tx, orgId, month)) return false;
   if (trigger === "settlement_paid" && !(await settlementsDoneTx(tx, orgId, month))) return false;
-  const snapshot = JSON.stringify({ trigger });
+  const snapshot = JSON.stringify(input.by ? { trigger, by: input.by } : { trigger });
   await tx.execute(
     sql`select public.close_period(${orgId}::uuid, ${`${month}-01`}::date, ${snapshot}::jsonb)`,
   );
   return true;
+}
+
+/**
+ * Som closeMonthIfDoneTx, men i en transaktion som systemrollen (getServiceDb), där ingen
+ * användare är inloggad. close_period kräver ägare eller admin (auth.uid()), så stängningen
+ * görs i organisationens ägares namn (den äldsta ägaren) och bara för det anropet:
+ * claims sätts före och återställs efter. Ett fel i stängningen kastas som det är.
+ * Ögonblicksbilden säger att jobbet stängde (app.by = "job"). Utan ägare stängs ingenting.
+ */
+export async function closeMonthIfDoneAsJobTx(
+  tx: Tx,
+  input: { organizationId: string; month: IsoMonth; trigger: CloseTrigger; today: IsoDate },
+): Promise<boolean> {
+  const owner = Array.from(
+    await tx.execute(sql`
+      select m.user_id::text as user_id, current_setting('request.jwt.claims', true) as prev
+      from public.memberships m
+      where m.organization_id = ${input.organizationId}::uuid and m.role = 'owner'
+      order by m.created_at, m.id
+      limit 1`),
+  )[0] as { user_id: string; prev: string | null } | undefined;
+  if (!owner) return false;
+  const claims = JSON.stringify({ sub: owner.user_id, role: "authenticated" });
+  const restore = sql`select set_config('request.jwt.claims', ${owner.prev ?? ""}, true)`;
+  await tx.execute(sql`select set_config('request.jwt.claims', ${claims}, true)`);
+  let done: boolean;
+  try {
+    done = await closeMonthIfDoneTx(tx, { ...input, by: "job" });
+  } catch (error) {
+    // Efter ett databasfel är transaktionen (eller savepointen) avbruten och återställningen
+    // misslyckas med 25P02. Det felet får inte dölja det riktiga: kasta alltid originalet.
+    // Rullas transaktionen tillbaka försvinner claims ändå (set_config med is_local).
+    try {
+      await tx.execute(restore);
+    } catch {
+      // Avbruten transaktion: ingenting att återställa.
+    }
+    throw error;
+  }
+  await tx.execute(restore);
+  return done;
+}
+
+/** Hur många passerade månader nattens körning ser tillbaka. */
+export const CLOSE_LOOKBACK_MONTHS = 12;
+
+export interface CloseRunResult {
+  readonly closed: readonly { id: string; month: IsoMonth; trigger: CloseTrigger }[];
+  readonly errors: readonly { id: string; month: IsoMonth; message: string }[];
+}
+
+/**
+ * Nattens körning: stänger passerade månader (de senaste CLOSE_LOOKBACK_MONTHS) som är
+ * klara men aldrig stängts, med samma villkor som när det händer i appen: skickad bokföring
+ * stänger, annars när alla avräkningar är klara (settlementsDoneTx). Så stängs också
+ * månader som blev klara innan appen började stänga månader, eller som mejlades av jobbet.
+ * En månad som har stängts någon gång (också en som ägaren öppnat igen) rörs inte: att
+ * öppna är ägarens beslut. Ett fel i en månad stoppar inte de andra.
+ */
+export async function closeDoneMonthsForAll(
+  deps: {
+    readonly db?: Db;
+    readonly now?: Date;
+    readonly organizationIds?: readonly string[];
+  } = {},
+): Promise<CloseRunResult> {
+  const db = deps.db ?? getServiceDb();
+  const now = deps.now ?? new Date();
+  const only = deps.organizationIds ? `{${deps.organizationIds.join(",")}}` : null;
+  const orgs = Array.from(
+    await db.execute(sql`
+      select o.id::text as id, o.timezone
+      from public.organizations o
+      where o.archived_at is null and not o.is_demo
+        and (${only}::uuid[] is null or o.id = any (${only}::uuid[]))
+      order by o.created_at`),
+  ) as { id: string; timezone: string }[];
+  const closed: { id: string; month: IsoMonth; trigger: CloseTrigger }[] = [];
+  const errors: { id: string; month: IsoMonth; message: string }[] = [];
+  for (const o of orgs) {
+    const today = businessToday(now, o.timezone);
+    const current = today.slice(0, 7) as IsoMonth;
+    const from = addMonths(current, -CLOSE_LOOKBACK_MONTHS);
+    // Bara månader där något kan ha gjort dem klara: en betald avräkning eller skickad
+    // bokföring. Och aldrig en månad som stängts någon gång.
+    const candidates = Array.from(
+      await db.execute(sql`
+        select to_char(x.m, 'YYYY-MM') as month, bool_or(x.sent) as sent
+        from (
+          select ss.month as m, false as sent from public.store_settlements ss
+           where ss.organization_id = ${o.id}::uuid and ss.paid_on is not null
+          union all
+          select bm.month, true from public.bookkeeping_months bm
+           where bm.organization_id = ${o.id}::uuid and bm.sent_at is not null
+        ) x
+        where x.m >= ${`${from}-01`}::date and x.m < ${`${current}-01`}::date
+          and not exists (
+            select 1 from public.period_closes pc
+            where pc.organization_id = ${o.id}::uuid and pc.month = x.m)
+        group by x.m
+        order by x.m`),
+    ) as { month: IsoMonth; sent: boolean }[];
+    for (const c of candidates) {
+      const trigger: CloseTrigger = c.sent ? "bookkeeping_sent" : "settlement_paid";
+      try {
+        const done = await db.transaction((tx) =>
+          closeMonthIfDoneAsJobTx(tx, { organizationId: o.id, month: c.month, trigger, today }),
+        );
+        if (done) closed.push({ id: o.id, month: c.month, trigger });
+      } catch (error) {
+        console.error("perioder: månaden kunde inte stängas", o.id, c.month, error);
+        errors.push({
+          id: o.id,
+          month: c.month,
+          message: error instanceof Error ? error.message.slice(0, 300) : "Okänt fel.",
+        });
+      }
+    }
+  }
+  return { closed, errors };
 }
 
 export type UndoOutcome =

@@ -15,6 +15,10 @@
  * inte går igenom (src/server/monitoring/cron-runs.ts). `?vanta=1` väntar och svarar med
  * utfallet.
  *
+ * Sist stängs passerade månader som är klara men aldrig stängts (closeDoneMonthsForAll i
+ * src/server/periods/service.ts), med samma villkor som när det händer i appen. Det sker
+ * också i `after`, inuti samma körning.
+ *
  * Utan CRON_SECRET svarar routen 503 och gör ingenting.
  */
 
@@ -23,6 +27,7 @@ import { cronAuthorized } from "@/server/alerts/cron-auth";
 import { mailSieForMonth } from "@/server/bokforing/sie-mail";
 import { runBokforingForAll } from "@/server/bokforing/stored";
 import { deferredCronResponse, type CronWorkResult } from "@/server/monitoring/cron-runs";
+import { closeDoneMonthsForAll } from "@/server/periods/service";
 import { getPdfRenderer, pdfStatus } from "@/server/pdf/render";
 
 export const runtime = "nodejs";
@@ -57,9 +62,17 @@ async function run(): Promise<CronWorkResult> {
     renderPdf,
     mailSie: (org, month, today) => mailSieForMonth(org, month, today),
   });
+  // Ett fel här får inte dölja paketens resultat.
+  let closedMonths: Awaited<ReturnType<typeof closeDoneMonthsForAll>> | { error: string };
+  try {
+    closedMonths = await closeDoneMonthsForAll();
+  } catch (error) {
+    console.error("bokforing: månaderna kunde inte stängas", error);
+    closedMonths = { error: error instanceof Error ? error.message.slice(0, 300) : "Okänt fel." };
+  }
   const failed = result.organizations.filter((o) => o.status === "error").length;
   return {
-    body: { ok: failed === 0, organizations: result.organizations },
+    body: { ok: failed === 0, organizations: result.organizations, closedMonths },
     status: failed > 0 && failed === result.organizations.length ? 500 : 200,
   };
 }

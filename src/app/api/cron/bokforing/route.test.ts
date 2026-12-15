@@ -22,6 +22,11 @@ const run = vi.fn(async (_deps: unknown) => ({
   ],
 }));
 vi.mock("@/server/bokforing/stored", () => ({ runBokforingForAll: run }));
+const close = vi.fn(async () => ({
+  closed: [{ id: "org-1", month: "2026-09", trigger: "settlement_paid" }],
+  errors: [],
+}));
+vi.mock("@/server/periods/service", () => ({ closeDoneMonthsForAll: close }));
 vi.mock("@/db/client", () => ({
   getServiceDb: () => fakeDb,
   freshServiceDb: async () => fakeDb,
@@ -43,6 +48,7 @@ describe("/api/cron/bokforing", () => {
   afterEach(() => {
     delete process.env.CRON_SECRET;
     run.mockClear();
+    close.mockClear();
     scheduled.length = 0;
     executed.length = 0;
   });
@@ -51,6 +57,7 @@ describe("/api/cron/bokforing", () => {
     const res = await GET(req(`Bearer ${SECRET}`));
     expect(res.status).toBe(503);
     expect(run).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
   });
 
   it("fel hemlighet: 401", async () => {
@@ -69,8 +76,23 @@ describe("/api/cron/bokforing", () => {
       organizations: [
         { id: "org-1", month: "2026-10", status: "created", version: 1, packageStatus: "final" },
       ],
+      closedMonths: {
+        closed: [{ id: "org-1", month: "2026-09", trigger: "settlement_paid" }],
+        errors: [],
+      },
     });
     expect(run).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("stängningen går fel: paketens resultat svaras ändå", async () => {
+    process.env.CRON_SECRET = SECRET;
+    close.mockRejectedValueOnce(new Error("trasig"));
+    const res = await GET(req(`Bearer ${SECRET}`));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.ok).toBe(true);
+    expect(body.closedMonths).toEqual({ error: "trasig" });
   });
 
   it("utan ?vanta=1: 202 direkt, jobbet körs efter svaret och körningen sparas", async () => {
@@ -81,9 +103,12 @@ describe("/api/cron/bokforing", () => {
     expect(await res.json()).toEqual({ accepted: true, job: "bokforing" });
     // Anropet från schemat väntar inte på jobbet.
     expect(run).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
     expect(scheduled).toHaveLength(1);
     await scheduled[0]!();
     expect(run).toHaveBeenCalledOnce();
+    // Månadsstängningen körs i samma jobb efter svaret.
+    expect(close).toHaveBeenCalledOnce();
     // Start och klar i private.cron_calls ('bokforing:run').
     expect(executed).toHaveLength(2);
   });
