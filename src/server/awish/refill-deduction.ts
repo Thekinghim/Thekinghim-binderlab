@@ -77,7 +77,7 @@ export function vndyRefillNote(code: string, place: string): string {
 
 /**
  * Samma uttag när någon fyller på i automatens egen app (src/server/kiosk/stock.ts):
- * "Automat-påfyllning BL-004 …". register_refill kvittar mot prefixet (20270110000200).
+ * "Automat-påfyllning BL-004 …". register_refill kvittar mot prefixet (20270110000210).
  */
 export const KIOSK_REFILL_NOTE_PREFIX = "Automat-påfyllning ";
 

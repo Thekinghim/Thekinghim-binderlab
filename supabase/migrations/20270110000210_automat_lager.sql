@@ -5,40 +5,24 @@
 --   titelns fack), svinn från automaten, och uttaget ur vårt lager när någon fyller på i
 --   automatens servicemeny (adjustment < 0, noteringen "Automat-påfyllning <kod> …"). Ingen
 --   'refill' med en källa: register_refill läser refill utan källa som påfyllningar i appen.
---   Bytet av kontrollen görs utan att låsa tabellen länge: den nya läggs till NOT VALID och
---   valideras sedan (SHARE UPDATE EXCLUSIVE), därefter tas den gamla bort. Den nya regeln är
---   bara vidare, så valideringen kan inte misslyckas.
+--   Den nya kontrollen lades till NOT VALID i 20270110000200 (egen transaktion, låset släpps
+--   direkt). Här valideras den (SHARE UPDATE EXCLUSIVE: skrivningar fortsätter under
+--   genomgången) och allra sist tas den gamla bort (ACCESS EXCLUSIVE, utan genomgång, hålls
+--   bara till commit). Den nya regeln är bara vidare, så valideringen kan inte misslyckas.
 -- * register_refill: samma kvittning som för Awish, nu också mot automatens egna uttag, så att
 --   en påfyllning som registreras i appen inom 30 minuter före till två timmar efter att
 --   automaten visade den inte drar packen ur lagret två gånger. Kopia av
 --   20261228000200_butikspafyllare_last.sql, i övrigt oförändrad.
+-- * kiosk_events.stock_title_id/app_refill_netted: en påfyllning i automaten som kvittades mot
+--   en påfyllning i appen (inget uttag skrevs) sparar kvittningen, så att samma påfyllning i
+--   appen bara kvittas en gång.
 -- * kiosk_price_acks: prisvaktens "OK, avsiktligt" per fack i en automat med Egen app
 --   (som vndy_price_acks). Har priser: bara ägare och admin.
 -- =============================================================================
 
 set lock_timeout = '5s';
 
-do $$
-begin
-  if not exists (
-    select 1 from pg_constraint
-    where conrelid = 'public.stock_events'::regclass and conname = 'stock_events_source_check_v2'
-  ) then
-    alter table public.stock_events
-      add constraint stock_events_source_check_v2
-        check (
-          source is null
-          or (source = 'awish' and (kind = 'count' or (kind = 'adjustment' and quantity < 0)))
-          or (source = 'vndy' and (kind = 'count' or (kind = 'adjustment' and quantity < 0)))
-          or (source = 'kiosk' and (kind in ('count', 'waste') or (kind = 'adjustment' and quantity < 0)))
-        ) not valid;
-  end if;
-end
-$$;
-
 alter table public.stock_events validate constraint stock_events_source_check_v2;
-
-alter table public.stock_events drop constraint if exists stock_events_source_check;
 
 comment on column public.stock_events.source is
   'Inventeringens källa: null = registrerad i Binderlab, ''awish'' = Awish-synken (count, eller adjustment = Awish-påfyllning ur vårt lager), ''vndy'' = Vndys fack (count, eller adjustment = Vndy-påfyllning ur vårt lager), ''kiosk'' = Egen app i automaten (count, waste, eller adjustment = Automat-påfyllning ur vårt lager).';
@@ -342,3 +326,38 @@ create policy kiosk_price_acks_update on public.kiosk_price_acks for update to a
   with check (organization_id = any (array(select private.orgs_with_role('owner', 'admin'))));
 
 reset lock_timeout;
+
+-- -----------------------------------------------------------------------------
+-- kiosk_events: påfyllningar i automaten som kvittades mot en påfyllning i appen.
+-- En sådan påfyllning skriver inget uttag ur lagret, så kvittningen sparas här (titeln och
+-- antalet). Annars skulle samma påfyllning i appen kunna kvittas en gång till mot nästa
+-- påfyllning i automaten (src/server/kiosk/stock.ts).
+-- -----------------------------------------------------------------------------
+alter table public.kiosk_events add column if not exists stock_title_id uuid;
+alter table public.kiosk_events add column if not exists app_refill_netted integer not null default 0;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conrelid = 'public.kiosk_events'::regclass and conname = 'kiosk_events_app_refill_netted_check'
+  ) then
+    alter table public.kiosk_events
+      add constraint kiosk_events_app_refill_netted_check
+        check (app_refill_netted between 0 and 999 and (app_refill_netted = 0 or stock_title_id is not null));
+  end if;
+end
+$$;
+
+create index if not exists kiosk_events_refill_netted_idx
+  on public.kiosk_events (organization_id, machine_id, stock_title_id, occurred_at)
+  where app_refill_netted > 0;
+
+drop trigger if exists t10_append_only on public.kiosk_events;
+create trigger t10_append_only before update on public.kiosk_events
+  for each row execute function private.kiosk_append_only_guard(
+    'projected_at', 'projection_error', 'projection_attempts', 'stock_title_id', 'app_refill_netted');
+
+-- -----------------------------------------------------------------------------
+-- Sist: den gamla kontrollen bort (kort ACCESS EXCLUSIVE, ingen genomgång av tabellen).
+-- -----------------------------------------------------------------------------
+alter table public.stock_events drop constraint if exists stock_events_source_check;

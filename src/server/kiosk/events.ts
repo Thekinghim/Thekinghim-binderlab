@@ -5,7 +5,8 @@
  * 1. Spara och kvittera (en transaktion, lås per enhet): händelsens tid flyttas om enhetens
  *    klocka skiljer mer än 2 minuter (clock_shift_ms), varje händelse sparas en gång per seq
  *    (on conflict do nothing). Samma seq med ett annat event_id loggas (kiosk_actions
- *    'event_conflict') och kvitteras ändå, så att automatens kö aldrig fastnar. last_seq flyttas
+ *    'event_conflict') och kvitteras ändå, så att automatens kö aldrig fastnar. Samma event_id
+ *    på en ny seq loggas likadant och seq fylls med en platshållare (fault, redan projicerad). last_seq flyttas
  *    till högsta seq i en obruten följd; svaret ackedSeq. Finns ett hål stannar ackedSeq under
  *    det och automaten skickar igen.
  * 2. Projicera (efter commit), en händelse i taget i seq-ordning, var och en i sin egen
@@ -19,7 +20,9 @@
  * blir sedan lagerhändelser (./stock.ts, steg 2: inventering per titel, uttag ur vårt lager,
  * svinn). Händelser som projicerades under steg 1 skrivs aldrig om i efterhand; automatens
  * första räkning efter steg 2 sätter saldot. Inga order (steg 3): köp markeras som projicerade
- * med "före försäljningsimport" och blir aldrig order i efterhand (Nayax gör orderna tills dess).
+ * med "före försäljningsimport" och blir aldrig order i efterhand (Nayax gör orderna tills dess);
+ * köpets quantityAfter (fackens antal efter köpet) sparas i facken. En spärrad enhets väntande
+ * händelser parkeras utan att räknas in.
  */
 
 import "server-only";
@@ -31,7 +34,7 @@ import type { Db, Tx } from "@/db/client";
 import { safeErrorForLog } from "@/server/errors";
 
 import { EVENT_SKEW_SHIFT_MS, MAX_EVENTS_PER_BATCH, MAX_PROJECTION_ATTEMPTS } from "./limits";
-import { writeKioskStock } from "./stock";
+import { refreshKioskFill, writeKioskStock } from "./stock";
 
 type Row = Record<string, unknown>;
 type Executor = Db | Tx;
@@ -156,10 +159,15 @@ export async function storeKioskEvents(
         const stored = bySeq.get(r.seq);
         if (stored === r.event_id) continue;
         conflicts += 1;
-        console.error("[automat] händelse med samma seq men annat id", {
-          device: scope.deviceId,
-          seq: r.seq,
-        });
+        console.error(
+          stored
+            ? "[automat] händelse med samma seq men annat id"
+            : "[automat] händelse med samma id på en annan seq",
+          {
+            device: scope.deviceId,
+            seq: r.seq,
+          },
+        );
         await tx.execute(
           sql`insert into public.kiosk_actions (organization_id, machine_id, kind, request,
                 idempotency_key, status, error)
@@ -169,6 +177,20 @@ export async function storeKioskEvents(
                 ${stored ? "Samma seq med ett annat event_id." : "Samma event_id på en annan seq."})
               on conflict (organization_id, idempotency_key) do nothing`,
         );
+        if (!stored) {
+          // Samma event_id på en annan seq: ingen rad har den här seq. En platshållare (fault,
+          // redan projicerad) fyller hålet, annars skulle ackedSeq aldrig passera den och
+          // automaten skicka om samma händelse för alltid.
+          await tx.execute(
+            sql`insert into public.kiosk_events (organization_id, device_id, machine_id, seq, event_id,
+                  kind, occurred_at, payload, clock_shift_ms, projected_at, projection_error)
+                values (${scope.orgId}::uuid, ${scope.deviceId}::uuid, ${scope.machineId}::uuid,
+                  ${r.seq}, gen_random_uuid(), 'fault', ${r.occurred_at}::timestamptz,
+                  ${JSON.stringify({ duplicateOf: r.event_id, kind: r.kind })}::jsonb, ${shift},
+                  now(), 'Samma event_id som en tidigare händelse: hoppas över.')
+                on conflict do nothing`,
+          );
+        }
       }
     }
     const [device] = await q<{ last_seq: string | number }>(
@@ -238,6 +260,10 @@ const bootSlot = z.object({
   isNew: z.boolean().optional(),
 });
 const bootPayload = z.object({ planogram: z.array(bootSlot).max(200).optional() });
+/** Köp: bara fackens antal efter köpet läses här (orderna kommer i steg 3). */
+const orderPayload = z.object({
+  quantityAfter: z.record(z.string(), units).optional(),
+});
 
 function parsePayload<T>(schema: z.ZodType<T>, payload: unknown): T {
   const r = schema.safeParse(payload);
@@ -264,7 +290,20 @@ async function slotIdOf(tx: Executor, scope: DeviceScope, code: string): Promise
   return row.id;
 }
 
-/** Automatens antal i facket (bara om händelsen inte är äldre än det sparade antalet). */
+/** Fackets sparade antal (null: okänt). */
+async function slotQuantity(tx: Executor, scope: DeviceScope, slotId: string): Promise<number | null> {
+  const [row] = await q<{ quantity: number | null }>(
+    tx,
+    sql`select quantity from public.kiosk_slots
+        where organization_id = ${scope.orgId}::uuid and id = ${slotId}::uuid`,
+  );
+  return row?.quantity === null || row?.quantity === undefined ? null : Number(row.quantity);
+}
+
+/**
+ * Automatens antal i facket (bara om händelsen inte är äldre än det sparade antalet). Ett
+ * uttryck som blir null (en ändring av ett okänt antal) lämnar antalet okänt.
+ */
 async function setQuantity(
   tx: Executor,
   scope: DeviceScope,
@@ -276,7 +315,9 @@ async function setQuantity(
 ): Promise<void> {
   await tx.execute(
     sql`update public.kiosk_slots
-        set quantity = least(999, greatest(0, ${quantity})), quantity_at = ${at.toISOString()}::timestamptz,
+        set quantity = case when (${quantity}) is null then null
+                            else least(999, greatest(0, ${quantity})) end,
+            quantity_at = ${at.toISOString()}::timestamptz,
             count_status = ${status}, count_reason = ${reason}
         where organization_id = ${scope.orgId}::uuid and id = ${slotId}::uuid
           and (quantity_at is null or quantity_at <= ${at.toISOString()}::timestamptz)`,
@@ -353,10 +394,20 @@ export async function projectEvent(
     case "count": {
       const p = parsePayload(countPayload, e.payload);
       const slotId = await slotIdOf(tx, scope, p.slot);
+      const before = await slotQuantity(tx, scope, slotId);
       await setQuantity(tx, scope, slotId, sql`${p.quantity}::int`, e.occurredAt, sql`'raknat'`, sql`'manuell'`);
       const r = await writeKioskStock(
         tx,
-        { orgId: scope.orgId, machineId: scope.machineId, slotId, kind: "count", n: 0, at: e.occurredAt, performedBy: null },
+        {
+          orgId: scope.orgId,
+          machineId: scope.machineId,
+          slotId,
+          kind: "count",
+          n: 0,
+          at: e.occurredAt,
+          performedBy: null,
+          slotBefore: before,
+        },
         now,
       );
       return r.note;
@@ -365,12 +416,15 @@ export async function projectEvent(
     case "waste": {
       const p = parsePayload(deltaPayload, e.payload);
       const slotId = await slotIdOf(tx, scope, p.slot);
+      const before = await slotQuantity(tx, scope, slotId);
+      // Utan quantityAfter: ändringen av det sparade antalet; ett okänt antal förblir okänt
+      // (annars skulle facket få antalet n och titelns summa sänka saldot fel).
       const quantity =
         p.quantityAfter !== null && p.quantityAfter !== undefined
           ? sql`${p.quantityAfter}::int`
           : e.kind === "refill"
-            ? sql`coalesce(quantity, 0) + ${p.n}::int`
-            : sql`coalesce(quantity, 0) - ${p.n}::int`;
+            ? sql`quantity + ${p.n}::int`
+            : sql`quantity - ${p.n}::int`;
       await setQuantity(
         tx,
         scope,
@@ -392,9 +446,18 @@ export async function projectEvent(
           performedBy: null,
           reason: p.reason ?? null,
           netAppRefills: e.kind === "refill",
+          slotBefore: before,
         },
         now,
       );
+      if (r.netted > 0 && r.titleId) {
+        // Kvittningen sparas, så att samma påfyllning i appen inte kvittas en gång till.
+        await tx.execute(
+          sql`update public.kiosk_events
+              set stock_title_id = ${r.titleId}::uuid, app_refill_netted = ${r.netted}
+              where organization_id = ${scope.orgId}::uuid and id = ${e.id}::uuid`,
+        );
+      }
       return r.note;
     }
     case "slot_stop":
@@ -433,9 +496,36 @@ export async function projectEvent(
       await importBootPlanogram(tx, scope, p.planogram ?? []);
       return null;
     }
-    case "order":
-      // Steg 3 gör order av köpen från orders_from; tidigare köp har Nayax redan räknat.
+    case "order": {
+      // Steg 3 gör order av köpen från orders_from; tidigare köp har Nayax redan räknat. Fackens
+      // antal efter köpet (quantityAfter) sparas redan nu, så att kommandonas jämförelse och
+      // titelns summa utgår från automatens antal och inte från antalet före köpen.
+      const p = orderPayload.safeParse(e.payload);
+      const after = p.success ? (p.data.quantityAfter ?? {}) : {};
+      let changed = 0;
+      for (const [code, n] of Object.entries(after).slice(0, 200)) {
+        if (!/^[A-Z][0-9]{1,2}$/.test(code)) continue;
+        const [slot] = await q<{ id: string }>(
+          tx,
+          sql`select id::text as id from public.kiosk_slots
+              where organization_id = ${scope.orgId}::uuid and machine_id = ${scope.machineId}::uuid
+                and slot_code = ${code} and archived_at is null`,
+        );
+        if (!slot) continue;
+        await setQuantity(
+          tx,
+          scope,
+          slot.id,
+          sql`${n}::int`,
+          e.occurredAt,
+          sql`coalesce(count_status, 'uppskattat')`,
+          sql`count_reason`,
+        );
+        changed += 1;
+      }
+      if (changed > 0) await refreshKioskFill(tx, scope.orgId, scope.machineId, now);
       return "före försäljningsimport";
+    }
     default:
       // fault, review_local, command_result: sparade som rådata.
       return null;
@@ -446,6 +536,32 @@ function messageOf(error: unknown): string {
   if (error instanceof ProjectionError) return error.message.slice(0, 300);
   const safe = safeErrorForLog(error);
   return `${safe.code ? `${safe.code}: ` : ""}${safe.message}`.slice(0, 300);
+}
+
+/** Varför enhetens händelser inte får räknas in, eller null. */
+async function projectionBlocked(tx: Executor, scope: DeviceScope): Promise<string | null> {
+  const [d] = await q<{
+    revoked: boolean;
+    org_blocked: boolean;
+    machine_archived: boolean;
+    other_machine: boolean;
+  }>(
+    tx,
+    sql`select d.revoked_at is not null as revoked,
+               (o.archived_at is not null or o.is_demo) as org_blocked,
+               m.archived_at is not null as machine_archived,
+               d.machine_id <> ${scope.machineId}::uuid as other_machine
+        from public.kiosk_devices d
+        join public.organizations o on o.id = d.organization_id
+        join public.machines m on m.organization_id = d.organization_id and m.id = d.machine_id
+        where d.organization_id = ${scope.orgId}::uuid and d.id = ${scope.deviceId}::uuid`,
+  );
+  if (!d) return "Enheten finns inte.";
+  if (d.revoked) return "Enheten är spärrad: händelsen räknas inte in.";
+  if (d.other_machine) return "Enheten hör till en annan automat.";
+  if (d.org_blocked) return "Organisationen kan inte ta emot händelser från automaten.";
+  if (d.machine_archived) return "Automaten är arkiverad: händelsen räknas inte in.";
+  return null;
 }
 
 /**
@@ -470,6 +586,21 @@ export async function projectDeviceEvents(
   for (let i = 0; i < limit; i += 1) {
     const outcome = await db.transaction(async (tx) => {
       await tx.execute(deviceLock(scope.deviceId));
+      // En spärrad enhet (eller en arkiverad automat/organisation, eller demo) räknas aldrig in,
+      // inte ens det den skickade före spärren: dess väntande händelser parkeras med en notering.
+      const blocked = await projectionBlocked(tx, scope);
+      if (blocked) {
+        const rows = await q<{ seq: string | number }>(
+          tx,
+          sql`update public.kiosk_events
+              set projection_error = ${blocked}, projection_attempts = ${MAX_PROJECTION_ATTEMPTS}
+              where organization_id = ${scope.orgId}::uuid and device_id = ${scope.deviceId}::uuid
+                and projected_at is null and projection_attempts < ${MAX_PROJECTION_ATTEMPTS}
+              returning seq`,
+        );
+        for (const r of rows) parked.push({ seq: Number(r.seq), error: blocked });
+        return { done: true as const };
+      }
       const [row] = await q<Row>(
         tx,
         sql`select e.id::text as id, e.seq, e.kind, e.occurred_at, e.payload
@@ -526,7 +657,8 @@ export async function projectDeviceEvents(
 
 /**
  * Cron (kiosk-project): enheter med händelser som väntar på projektion (inte parkerade).
- * Ett fel för en enhet stoppar inte de andra.
+ * Ett fel för en enhet stoppar inte de andra. Spärrade enheter (och arkiverade automater)
+ * tas med: projectDeviceEvents parkerar deras händelser utan att räkna in dem.
  */
 export async function projectPendingKioskEvents(
   db: Db,

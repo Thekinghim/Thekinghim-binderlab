@@ -18,14 +18,18 @@ import "server-only";
 import { sql } from "drizzle-orm";
 
 import type { Db } from "@/db/client";
+import { AWISH_REFILL_NOTE_PREFIX, KIOSK_REFILL_NOTE_PREFIX } from "@/server/awish/refill-deduction";
 import { withUserDbFor } from "@/server/access";
 import type { Viewer } from "@/server/data/core/loaders";
 import { safeErrorForLog } from "@/server/errors";
 
 import {
+  appRefillOffsets,
+  commandExpectedQuantity,
   commandLine,
   COMMAND_TTL_MS,
   lagerCommandSlot,
+  type RefillLedgerRow,
   stockCommandSchema,
 } from "./commands-model";
 import {
@@ -41,6 +45,7 @@ import {
   serviceDbOf,
 } from "./panel-common";
 import { publishKioskConfig } from "./publish";
+import { undoNettedAppRefill } from "./stock";
 
 export interface StockCommandResult {
   readonly commandId: string;
@@ -110,7 +115,7 @@ export async function createStockCommandFor(
           expected_quantity, origin, expires_at, from_location_id, note, idempotency_key, actor_id,
           created_by)
         values (${orgId}::uuid, ${machine.id}::uuid, ${slot.id}::uuid, ${input.kind}, ${input.quantity},
-          ${input.kind === "count" ? (input.expectedQuantity ?? slot.quantity ?? null) : input.expectedQuantity}::int,
+          ${commandExpectedQuantity(input.kind, input.expectedQuantity)}::int,
           ${input.origin}, ${new Date(now.getTime() + COMMAND_TTL_MS).toISOString()}::timestamptz,
           ${input.kind === "refill" ? (input.fromLocationId ?? null) : null}::uuid,
           ${input.note?.trim() || null}, ${input.idempotencyKey}, ${viewer.user.userId}::uuid,
@@ -137,7 +142,7 @@ export async function createStockCommandFor(
       slot: slot.code,
       kind: input.kind,
       quantity: input.quantity,
-      expectedQuantity: input.expectedQuantity ?? null,
+      expectedQuantity: commandExpectedQuantity(input.kind, input.expectedQuantity),
       origin: input.origin,
     },
     idempotencyKey: `cmd:${input.idempotencyKey}`,
@@ -149,6 +154,58 @@ export async function createStockCommandFor(
     replayed: false,
     message: `${commandLine(input.kind, input.quantity, slot.code)} skickat. Lagret ändras när automaten har bekräftat.`,
   };
+}
+
+/**
+ * Kvittningen register_refill gjorde för titlarnas påfyllningar i appen (det senaste dygnet):
+ * pack per påfyllning (stock_events.id) som redan fanns i automaten.
+ */
+async function refillOffsets(
+  db: Db,
+  orgId: string,
+  machineId: string,
+  titleIds: readonly string[],
+  now: Date,
+): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  const titles = [...new Set(titleIds)];
+  if (titles.length === 0) return out;
+  const [machine] = await rowsOf<{ code: string }>(
+    db,
+    sql`select code from public.machines where organization_id = ${orgId}::uuid and id = ${machineId}::uuid`,
+  );
+  if (!machine) return out;
+  const kprefix = `${KIOSK_REFILL_NOTE_PREFIX}${machine.code}`;
+  const aprefix = `${AWISH_REFILL_NOTE_PREFIX}${machine.code}`;
+  for (const titleId of titles) {
+    const rows = await rowsOf<{ id: string; seq: string | number; at: Date | string; qty: number; app: boolean }>(
+      db,
+      sql`select e.id::text as id, e.seq, e.occurred_at as at, -e.quantity as qty, false as app
+          from public.stock_events e
+          join public.stock_locations w on w.organization_id = e.organization_id and w.id = e.location_id
+          where e.organization_id = ${orgId}::uuid and w.kind = 'warehouse' and w.archived_at is null
+            and e.title_id = ${titleId}::uuid and e.kind = 'adjustment' and e.quantity < 0
+            and ((e.source = 'kiosk' and (e.note = ${kprefix} or left(e.note, ${kprefix.length + 1}) = ${`${kprefix} `}))
+                 or (e.source = 'awish' and (e.note = ${aprefix} or left(e.note, ${aprefix.length + 1}) = ${`${aprefix} `})))
+            and e.created_at >= ${now.toISOString()}::timestamptz - interval '1 day 30 minutes'
+          union all
+          select e.id::text as id, e.seq, e.occurred_at as at, e.quantity as qty, true as app
+          from public.stock_events e
+          join public.stock_locations l on l.organization_id = e.organization_id and l.id = e.location_id
+          where e.organization_id = ${orgId}::uuid and l.kind = 'machine' and l.machine_id = ${machineId}::uuid
+            and e.title_id = ${titleId}::uuid and e.kind = 'refill' and e.source is null
+            and e.created_at >= ${now.toISOString()}::timestamptz - interval '1 day 30 minutes'`,
+    );
+    const ledger: RefillLedgerRow[] = rows.map((r) => ({
+      seq: Number(r.seq),
+      atMs: (r.at instanceof Date ? r.at : new Date(String(r.at))).getTime(),
+      quantity: Number(r.qty),
+      kind: r.app ? "app" : "withdrawal",
+      id: r.app ? r.id : undefined,
+    }));
+    for (const [id, n] of appRefillOffsets(ledger)) out.set(id, n);
+  }
+  return out;
 }
 
 /** Vad Lager-flödet gjorde för en automat med Egen app. */
@@ -165,7 +222,10 @@ export interface LagerCommandOutcome {
  * med Egen app: lagerhändelserna i appen (källa null, inte köp) som inget kommando har tagit
  * hand om blir kommandon till automaten (origin 'lager', stock_event_id ifyllt, så att
  * kvittensen inte skriver en händelse till). Bara de senaste 30 minuterna, bara när titeln
- * ligger i exakt ett levande fack. Systemroll, organisationen från den inloggade. Kastar aldrig.
+ * ligger i exakt ett levande fack. En påfyllning som register_refill kvittade mot ett uttag som
+ * automaten redan visat (samma påfyllning, gjord i automatens servicemeny) finns redan i
+ * automaten: den delen blir inget kommando. Systemroll, organisationen från den inloggade.
+ * Kastar aldrig.
  */
 export async function createLagerCommands(
   db: Db,
@@ -197,6 +257,13 @@ export async function createLagerCommands(
                 where c.organization_id = e.organization_id and c.stock_event_id = e.id)
             order by e.seq`,
       );
+      const offsets = await refillOffsets(
+        db,
+        input.orgId,
+        machineId,
+        events.filter((e) => e.kind === "refill").map((e) => e.title_id),
+        now,
+      );
       let created = 0;
       let skipped = 0;
       // Antalet i facket som nästa kommando jämförs med (efter de tidigare i samma omgång).
@@ -211,22 +278,47 @@ export async function createLagerCommands(
           continue;
         }
         const kind = e.kind as "refill" | "count" | "waste";
-        const n = kind === "waste" ? -Number(e.quantity) : Number(e.quantity);
-        if (kind !== "count" && n <= 0) continue;
+        const netted = kind === "refill" ? Math.min(Number(e.quantity), offsets.get(e.id) ?? 0) : 0;
+        const n =
+          kind === "waste"
+            ? -Number(e.quantity)
+            : kind === "refill"
+              ? Number(e.quantity) - netted
+              : Number(e.quantity);
+        if (kind !== "count" && n <= 0 && netted === 0) continue;
         const exp = slot.quantity!;
-        const rows = await rowsOf<{ id: string }>(
-          db,
-          sql`insert into public.kiosk_stock_commands (organization_id, machine_id, slot_id, kind,
-                quantity, expected_quantity, origin, expires_at, stock_event_id, idempotency_key,
-                actor_id, created_by)
-              values (${input.orgId}::uuid, ${machineId}::uuid, ${slot.id}::uuid, ${kind}, ${Math.min(999, n)},
-                ${exp}, 'lager', ${new Date(now.getTime() + COMMAND_TTL_MS).toISOString()}::timestamptz,
-                ${e.id}::uuid, ${`lager-${e.id}`}, ${e.performed_by ?? input.actorId}::uuid,
-                ${e.performed_by ?? input.actorId}::uuid)
-              on conflict (organization_id, idempotency_key) do nothing
-              returning id::text as id`,
-        );
-        if (rows.length === 0) continue;
+        const inserted = await db.transaction(async (tx) => {
+          // Hela påfyllningen fanns redan i automaten: ett avgjort kommando utan version
+          // (märker händelsen som hanterad, skickas aldrig).
+          const rows = await rowsOf<{ id: string }>(
+            tx,
+            sql`insert into public.kiosk_stock_commands (organization_id, machine_id, slot_id, kind,
+                  quantity, expected_quantity, origin, expires_at, stock_event_id, idempotency_key,
+                  actor_id, created_by, status, note)
+                values (${input.orgId}::uuid, ${machineId}::uuid, ${slot.id}::uuid, ${kind},
+                  ${Math.min(999, kind === "refill" && n <= 0 ? netted : n)},
+                  ${commandExpectedQuantity(kind, exp)}::int, 'lager',
+                  ${new Date(now.getTime() + COMMAND_TTL_MS).toISOString()}::timestamptz,
+                  ${e.id}::uuid, ${`lager-${e.id}`}, ${e.performed_by ?? input.actorId}::uuid,
+                  ${e.performed_by ?? input.actorId}::uuid,
+                  ${n > 0 || kind !== "refill" ? "pending" : "cancelled"},
+                  ${netted > 0 ? `${netted} pack fanns redan i automaten` : null})
+                on conflict (organization_id, idempotency_key) do nothing
+                returning id::text as id`,
+          );
+          if (rows.length === 0) return false;
+          if (netted > 0) {
+            await undoNettedAppRefill(tx, {
+              orgId: input.orgId,
+              machineId,
+              titleId: e.title_id,
+              netted,
+              now,
+            });
+          }
+          return n > 0 || kind !== "refill";
+        });
+        if (!inserted) continue;
         created += 1;
         expected.set(
           slot.id,

@@ -263,7 +263,7 @@ describe("tabeller", () => {
         "kiosk_devices",
         "kiosk_events",
         "kiosk_machine_controls",
-        // Prisvakten för Egen app: godkända priser per fack (20270110000200_automat_lager.sql).
+        // Prisvakten för Egen app: godkända priser per fack (20270110000210_automat_lager.sql).
         "kiosk_price_acks",
         "kiosk_slot_prices",
         "kiosk_slots",

@@ -83,7 +83,8 @@ ny kod **och en ny nyckel**: fingeravtrycket är unikt över alla enheter, ocks�
   "lastFault": null, "outboxLen": 0, "lastSeq": 41, "appliedRevision": 3, "uptimeS": 3600 }
 ```
 
-Alla fält är valfria. En bekräftad enhet markerar automaten online (samma anslutning som
+Alla fält är valfria. `appliedRevision` flyttas aldrig bakåt (en ominstallerad app som
+rapporterar 0 ändrar den inte). En bekräftad enhet markerar automaten online (samma anslutning som
 Awish och Vndy: `source_machines`); utan livstecken på 10 minuter blir den offline i
 cron-jobbet `/api/cron/awish`, och offlinelarmet gäller som för andra automater.
 `configRevision` är 0 för en obekräftad enhet.
@@ -101,7 +102,10 @@ cron-jobbet `/api/cron/awish`, och offlinelarmet gäller som för andra automate
   händelser med seq ≤ ackedSeq ur sin kö.
 - **Idempotent:** samma (seq, eventId) igen är redan sparat. Samma seq med ett annat
   eventId (eller samma eventId med en annan seq) kvitteras ändå, sparas inte och loggas som
-  `event_conflict` för granskning. Kön fastnar aldrig.
+  `event_conflict` för granskning. Samma eventId på en ny seq fyller den seq med en
+  platshållare (`fault`, räknas inte in). Kön fastnar aldrig.
+- En **spärrad** enhets händelser som ännu inte räknats in räknas aldrig in (de parkeras med
+  noteringen "Enheten är spärrad"), inte heller de som skickades före spärren.
 - **Förgiftad händelse** (t.ex. okänt fack): sparas och kvitteras, räknas inte in, och
   felet står på händelsen (`projection_error`). Den hindrar inte senare händelser.
 - Klockan: ligger `sentAtMs` mer än 2 minuter från serverns tid flyttas `occurredAt` med
@@ -110,7 +114,10 @@ cron-jobbet `/api/cron/awish`, och offlinelarmet gäller som för andra automate
   `quantityAfter`), `slot_stop`/`slot_start` (`slot`, `reason`), `machine_stop`/`machine_start`,
   `boot` (`planogram`: facken som appen har; importeras bara om automaten saknar fack i
   Binderlab), `fault`, `review_local`, `command_result`. `order` sparas men räknas in först
-  med försäljningsimporten (nästa steg).
+  med försäljningsimporten (nästa steg). Redan nu läses köpets `quantityAfter`
+  (`{ "A1": 6, "A2": 3 }`: fackens antal efter köpet) in i facken; utan det blir fackens antal
+  gamla efter ett köp och lagret ändras då med fackets ändring i stället för titelns summa.
+  `refill`/`waste` utan `quantityAfter` på ett fack med okänt antal lämnar antalet okänt.
 
 ### Inställningar
 
@@ -141,8 +148,11 @@ cron-jobbet `/api/cron/awish`, och offlinelarmet gäller som för andra automate
 ```
 
 Godtar varje version vars avtryck stämmer (en äldre version som appen just tillämpat
-också), annars 409. Kvittensen sparas en gång; kommandon avgörs bara från `pending`, så en
-upprepad kvittens ändrar ingenting.
+också), annars 409. Kvittensen sparas en gång; kommandon avgörs bara från `pending` (eller
+ett kommando som gick ut efter att det publicerats: appen har hämtat och utfört det), så en
+upprepad kvittens ändrar ingenting. Inventeringar (`count`) har aldrig `expectedQuantity`:
+antalet är absolut, och köp efter att kommandot skapades får inte göra det till en konflikt.
+Kommandon för ett arkiverat fack skickas aldrig (koden kan ha fått ett nytt fack).
 
 ## Lagret (steg 2)
 
@@ -151,16 +161,22 @@ kvitterade kommandon, aldrig av att ett antal gick upp eller ner (`src/server/ki
 
 - `count` (händelse eller kommando): titelns antal i automaten är summan av titelns levande
   fack. En `stock_events`-räkning (källa `kiosk`) skrivs när summan skiljer sig från saldot.
-  Ett fack med titeln men utan känt antal ger ingen räkning.
+  Summan används bara när varje annat fack med titeln har ett antal som är nyare än titelns
+  senaste köp (två minuters marginal); annars blir räkningen saldot + fackets ändring, så att
+  köp som redan dragits inte läggs tillbaka. Ett fack med titeln men utan känt antal ger
+  ingen räkning från summan.
 - `refill` n: räkningen och n pack ur lagret (justering −n, källa `kiosk`, noteringen
   `Automat-påfyllning <kod> <plats>`), från kommandots lager eller automatens "Fylls på från".
   En påfyllning i appen (`register_refill`) inom två timmar kvittas åt båda hållen, så att
-  samma pack inte dras två gånger.
+  samma pack inte dras två gånger. Kvittningen sparas (`kiosk_events.app_refill_netted`), så
+  att en påfyllning i appen bara kvittas en gång.
 - `waste` n: svinn −n (källa `kiosk`) och räkningen.
 - Ett kommando blir en lagerhändelse först när kvittensen säger `applied`. `conflict` (automatens
   antal var inte `expectedQuantity`) skriver ingen; automatens antal sparas i facket.
 - Kommandon från Lager (`origin` `lager`) har redan sin händelse i appen; kvittensen skriver
-  ingen till. De skapas bara när titeln ligger i exakt ett fack i automaten.
+  ingen till. De skapas bara när titeln ligger i exakt ett fack i automaten, och bara för den
+  del av påfyllningen som `register_refill` inte kvittade mot automatens egen påfyllning (den
+  finns redan i automaten).
 - En händelse i en stängd månad sparas nu, med noteringen `Sen uppladdning, hände <datum>`.
 - `stock_locations.awish_fill` skrivs per titel med `slot_codes` (aldrig `slot_nos`, som är
   Vndys facknummer), så att Lager och Fyll på ser automatens fyllnad.

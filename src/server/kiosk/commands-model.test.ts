@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  appRefillOffsets,
+  commandExpectedQuantity,
   commandLine,
   commandStockEffect,
   lagerCommandSlot,
@@ -113,5 +115,45 @@ describe("lagerCommandSlot", () => {
     expect(lagerCommandSlot(slots, "t2")).toBeNull();
     expect(lagerCommandSlot(slots, "t3")).toBeNull();
     expect(lagerCommandSlot(slots, "t9")).toBeNull();
+  });
+});
+
+describe("commandExpectedQuantity", () => {
+  it("inventeringen jämförs aldrig; påfyllning och svinn behåller antalet", () => {
+    expect(commandExpectedQuantity("count", 5)).toBeNull();
+    expect(commandExpectedQuantity("refill", 5)).toBe(5);
+    expect(commandExpectedQuantity("waste", undefined)).toBeNull();
+  });
+});
+
+describe("appRefillOffsets", () => {
+  const t0 = Date.UTC(2026, 11, 16, 12, 0, 0);
+  const min = 60_000;
+
+  it("kvittar mot ett uttag i fönstret, varje uttag bara en gång", () => {
+    const out = appRefillOffsets([
+      { seq: 1, atMs: t0, quantity: 3, kind: "withdrawal" },
+      { seq: 2, atMs: t0 + 10 * min, quantity: 2, kind: "app", id: "a" },
+      { seq: 3, atMs: t0 + 20 * min, quantity: 2, kind: "app", id: "b" },
+    ]);
+    expect(out.get("a")).toBe(2);
+    expect(out.get("b")).toBe(1);
+  });
+
+  it("ett uttag efter påfyllningen (i seq) kvittas inte; utanför fönstret inte heller", () => {
+    const out = appRefillOffsets([
+      { seq: 1, atMs: t0 - 31 * min, quantity: 5, kind: "withdrawal" },
+      { seq: 2, atMs: t0, quantity: 2, kind: "app", id: "a" },
+      { seq: 3, atMs: t0 + min, quantity: 5, kind: "withdrawal" },
+    ]);
+    expect(out.get("a")).toBe(0);
+  });
+
+  it("uttaget får ligga upp till två timmar efter påfyllningen", () => {
+    const out = appRefillOffsets([
+      { seq: 1, atMs: t0 + 119 * min, quantity: 4, kind: "withdrawal" },
+      { seq: 2, atMs: t0, quantity: 6, kind: "app", id: "a" },
+    ]);
+    expect(out.get("a")).toBe(4);
   });
 });

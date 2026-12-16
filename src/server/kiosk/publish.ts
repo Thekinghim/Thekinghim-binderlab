@@ -109,7 +109,9 @@ export async function loadConfigDraft(
         from public.kiosk_stock_commands c
         join public.kiosk_slots s on s.organization_id = c.organization_id and s.id = c.slot_id
         where c.organization_id = ${orgId}::uuid and c.machine_id = ${machineId}::uuid
-          and c.status = 'pending' and c.expires_at > ${now.toISOString()}::timestamptz`,
+          and c.status = 'pending' and c.expires_at > ${now.toISOString()}::timestamptz
+          -- Ett arkiverat facks kod kan ha fått ett nytt fack: kommandot skickas aldrig.
+          and s.archived_at is null`,
   );
   return {
     machine: { code: machine.code, name: machine.name },
@@ -176,6 +178,14 @@ async function publishIn(
     sql`update public.kiosk_stock_commands set status = 'cancelled'
         where organization_id = ${input.orgId}::uuid and machine_id = ${input.machineId}::uuid
           and status = 'pending' and expires_at <= ${now.toISOString()}::timestamptz`,
+  );
+  // Kommandon för ett arkiverat fack skickas aldrig (koden kan ha fått ett nytt fack).
+  await tx.execute(
+    sql`update public.kiosk_stock_commands c set status = 'cancelled'
+        from public.kiosk_slots s
+        where c.organization_id = ${input.orgId}::uuid and c.machine_id = ${input.machineId}::uuid
+          and c.status = 'pending' and s.organization_id = c.organization_id and s.id = c.slot_id
+          and s.archived_at is not null`,
   );
   const draft = await loadConfigDraft(tx, input.orgId, input.machineId, now);
   const revision = current + 1;

@@ -267,7 +267,9 @@ export async function handleHeartbeat(req: Request, deps: DeviceApiDeps = {}): P
             latch = ${latch === null ? null : JSON.stringify(latch)}::jsonb,
             last_fault = ${input.lastFault ?? null},
             outbox_len = ${input.outboxLen ?? null},
-            applied_revision = coalesce(${input.appliedRevision ?? null}::int, applied_revision)
+            -- Aldrig bakåt (en ominstallerad app börjar om på 0); som i kvittensen.
+            applied_revision = case when ${input.appliedRevision ?? null}::int is null then applied_revision
+                                    else greatest(coalesce(applied_revision, 0), ${input.appliedRevision ?? null}::int) end
         where organization_id = ${a.orgId}::uuid and id = ${a.device.id}::uuid`,
   );
   const confirmed = a.device.confirmedAt !== null;
@@ -380,10 +382,19 @@ export async function handleAck(req: Request, deps: DeviceApiDeps = {}): Promise
       );
     }
     // Kommandona efter id, oberoende av version, och bara från 'pending' (en andra kvittens
-    // gör ingenting). Ett utfört kommando blir lagerhändelser (./stock.ts), utom från Lager
+    // gör ingenting), eller ett kommando som avbröts (gick ut) efter att ha publicerats: automaten
+    // har hämtat och utfört det, så lagret måste följa med. Ett utfört kommando blir lagerhändelser (./stock.ts), utom från Lager
     // (där händelsen redan finns) och vid en konflikt.
     let settled = 0;
     for (const c of input.commands) {
+      const [prev] = await q<{ quantity: number | null }>(
+        tx,
+        sql`select s.quantity from public.kiosk_stock_commands c
+            join public.kiosk_slots s on s.organization_id = c.organization_id and s.id = c.slot_id
+            where c.organization_id = ${a.orgId}::uuid and c.machine_id = ${a.machineId}::uuid
+              and c.id = ${c.id}::uuid`,
+      );
+      const slotBefore = prev?.quantity === null || prev?.quantity === undefined ? null : Number(prev.quantity);
       const updated = await q<{
         slot_id: string;
         kind: StockCommandKind;
@@ -398,7 +409,8 @@ export async function handleAck(req: Request, deps: DeviceApiDeps = {}): Promise
             set status = ${c.status}, applied_at = ${at.toISOString()}::timestamptz,
                 device_quantity = ${c.quantityAfter ?? null}::int
             where organization_id = ${a.orgId}::uuid and machine_id = ${a.machineId}::uuid
-              and id = ${c.id}::uuid and status = 'pending'
+              and id = ${c.id}::uuid
+              and (status = 'pending' or (status = 'cancelled' and config_revision is not null))
             returning slot_id::text as slot_id, kind, quantity, origin, actor_id::text as actor_id,
                       from_location_id::text as from_location_id, note`,
       );
@@ -438,6 +450,7 @@ export async function handleAck(req: Request, deps: DeviceApiDeps = {}): Promise
               performedBy: cmd.actor_id,
               fromLocationId: cmd.from_location_id,
               reason: cmd.note,
+              slotBefore,
             },
             at,
           ),

@@ -8,8 +8,11 @@
  * - Händelser: boot läser in facken, count sätter antalet, en förgiftad händelse kvitteras och
  *   parkeras utan att stoppa senare, samma seq med ett annat eventId kvitteras och loggas,
  *   nextSeq över 1.
- * - Kvittensen: två versioner med samma kommando; kvittens av den äldre avgör kommandot, en
- *   andra kvittens av den nyare ändrar ingenting.
+ * - Kvittensen: två versioner med samma kommando; kvittens av den äldre avgör kommandot och
+ *   skriver exakt en räkning och ett uttag, en andra kvittens av den nyare ändrar ingenting.
+ *   Ett kommando som gick ut efter publiceringen avgörs ändå av en sen kvittens; ett arkiverat
+ *   facks kommando skickas aldrig. Hjärtslaget flyttar aldrig appliedRevision bakåt.
+ * - Samma eventId på två seq: kön fastnar inte.
  * - Spärr: 401 med samma meddelande som för en okänd enhet.
  */
 
@@ -271,6 +274,30 @@ describe("händelser", () => {
     expect(conflicts).toEqual([{ status: "failed" }]);
   });
 
+  it("samma eventId på seq N och N+1: kön går vidare (platshållare på N+1)", async () => {
+    const e = fake.event("fault", { code: "dubblett" });
+    const again = { ...fake.event("fault", { code: "dubblett" }), eventId: e.eventId };
+    const r = await fake.send([e, again]);
+    expect(r.status).toBe(200);
+    expect(r.body.ackedSeq).toBe(again.seq);
+    const ev = await asPostgres((tx) =>
+      rows<{ seq: number; kind: string; dup: string | null; projected: boolean }>(
+        tx,
+        sql`select seq::int as seq, kind, payload->>'duplicateOf' as dup, projected_at is not null as projected
+            from public.kiosk_events
+            where device_id = ${fake.deviceId!}::uuid and seq in (${e.seq}, ${again.seq})
+            order by seq`,
+      ),
+    );
+    expect(ev).toEqual([
+      { seq: e.seq, kind: "fault", dup: null, projected: true },
+      { seq: again.seq, kind: "fault", dup: e.eventId, projected: true },
+    ]);
+    // Nästa händelse kvitteras som vanligt.
+    const next = fake.event("fault", { code: "efter" });
+    expect((await fake.send([next])).body.ackedSeq).toBe(next.seq);
+  });
+
   it("en lucka i seq kvitteras bara fram till luckan", async () => {
     const skipped = fake.event("fault", { code: "a" });
     const later = fake.event("fault", { code: "b" });
@@ -311,6 +338,28 @@ describe("inställningar och kvittens", () => {
             where organization_id = ${o.orgId}::uuid and machine_id = ${machineId}::uuid`,
       ),
     );
+    // Facket får en titel, så att kvittensen skriver lagerhändelser (räkning + uttag).
+    const [title] = await asUser(o.owner, (tx) =>
+      tx.insert(s.titles).values({ organizationId: o.orgId, name: "Kvittenspack" }).returning(),
+    );
+    await asPostgres((tx) =>
+      tx.execute(
+        sql`update public.kiosk_slots set title_id = ${title!.id}::uuid
+            where organization_id = ${o.orgId}::uuid and id = ${slot.id}::uuid`,
+      ),
+    );
+    const kioskStock = () =>
+      asPostgres((tx) =>
+        rows<{ kind: string; quantity: number; loc: string }>(
+          tx,
+          sql`select e.kind::text as kind, e.quantity, l.kind::text as loc
+              from public.stock_events e
+              join public.stock_locations l on l.organization_id = e.organization_id and l.id = e.location_id
+              where e.organization_id = ${o.orgId}::uuid and e.source = 'kiosk'
+              order by e.seq`,
+        ),
+      );
+    expect(await kioskStock()).toEqual([]);
     const cmd = await asPostgres((tx) =>
       one<{ id: string }>(
         tx,
@@ -365,6 +414,12 @@ describe("inställningar och kvittens", () => {
       ),
     );
     expect(before).toMatchObject({ status: "applied", device_quantity: 7 });
+    // Exakt en räkning i automaten och ett uttag ur lagret.
+    const stockAfterN = await kioskStock();
+    expect(stockAfterN).toEqual([
+      { kind: "count", quantity: 7, loc: "machine" },
+      { kind: "adjustment", quantity: -5, loc: "warehouse" },
+    ]);
 
     const ackN1 = await fake.ack(n1.revision, String(cfg.body.fingerprint), {
       commands: [{ id: cmd.id, status: "conflict", quantityAfter: 1 }],
@@ -380,6 +435,8 @@ describe("inställningar och kvittens", () => {
     );
     expect(after).toEqual(before);
     expect((await slotsOf(o.orgId, machineId))[0]).toMatchObject({ quantity: 7 });
+    // Den andra kvittensen skriver ingen lagerhändelse till.
+    expect(await kioskStock()).toEqual(stockAfterN);
 
     const wrong = await fake.ack(n1.revision, "a".repeat(64));
     expect(wrong.status).toBe(409);
@@ -390,6 +447,115 @@ describe("inställningar och kvittens", () => {
       ),
     );
     expect(dev.applied_revision).toBe(n1.revision);
+
+    // Ett hjärtslag med en lägre version (appen ominstallerad) flyttar den aldrig bakåt.
+    expect((await fake.heartbeat({ appliedRevision: 0 })).status).toBe(200);
+    const dev2 = await asPostgres((tx) =>
+      one<{ applied_revision: number }>(
+        tx,
+        sql`select applied_revision from public.kiosk_devices where id = ${fake.deviceId!}::uuid`,
+      ),
+    );
+    expect(dev2.applied_revision).toBe(n1.revision);
+  });
+
+  it("ett kommando som gick ut efter publiceringen avgörs ändå av en sen kvittens", async () => {
+    const o = await makeOrg();
+    const machineId = await addMachine(o, "C-02");
+    const fake = device();
+    await pairAndConfirm(o, machineId, fake);
+    await fake.send([
+      fake.event("boot", { planogram: [{ code: "A1", motorAddr: 1, motorSlot: 1, name: "Testpack" }] }),
+      fake.event("count", { slot: "A1", quantity: 2 }),
+    ]);
+    const slot = await asPostgres((tx) =>
+      one<{ id: string }>(
+        tx,
+        sql`select id::text as id from public.kiosk_slots
+            where organization_id = ${o.orgId}::uuid and machine_id = ${machineId}::uuid`,
+      ),
+    );
+    const cmd = await asPostgres((tx) =>
+      one<{ id: string }>(
+        tx,
+        sql`insert into public.kiosk_stock_commands (organization_id, machine_id, slot_id, kind,
+              quantity, expected_quantity, expires_at, idempotency_key)
+            values (${o.orgId}::uuid, ${machineId}::uuid, ${slot.id}::uuid, 'refill', 3, 2,
+              now() + interval '1 day', ${`test-${crypto.randomUUID()}`})
+            returning id::text as id`,
+      ),
+    );
+    const n = await publishKioskConfig(db(), { orgId: o.orgId, machineId, reason: "command", actorId: o.owner.id });
+    const cfg = await fake.pullConfig();
+    expect(cfg.body.revision).toBe(n.revision);
+    // Automaten var borta i mer än ett dygn: kommandot gick ut och en ny publicering avbröt det.
+    await asPostgres((tx) =>
+      tx.execute(
+        sql`update public.kiosk_stock_commands set expires_at = now() - interval '1 minute'
+            where id = ${cmd.id}::uuid`,
+      ),
+    );
+    await publishKioskConfig(db(), { orgId: o.orgId, machineId, reason: "planogram", actorId: o.owner.id });
+    const cancelled = await asPostgres((tx) =>
+      one<{ status: string }>(tx, sql`select status from public.kiosk_stock_commands where id = ${cmd.id}::uuid`),
+    );
+    expect(cancelled.status).toBe("cancelled");
+    const ack = await fake.ack(n.revision, String(cfg.body.fingerprint), {
+      commands: [{ id: cmd.id, status: "applied", quantityAfter: 5 }],
+    });
+    expect(ack.body.commands).toBe(1);
+    const done = await asPostgres((tx) =>
+      one<{ status: string; device_quantity: number }>(
+        tx,
+        sql`select status, device_quantity from public.kiosk_stock_commands where id = ${cmd.id}::uuid`,
+      ),
+    );
+    expect(done).toEqual({ status: "applied", device_quantity: 5 });
+    expect((await slotsOf(o.orgId, machineId))[0]).toMatchObject({ quantity: 5 });
+  });
+
+  it("ett arkiverat facks väntande kommando skickas aldrig och avbryts", async () => {
+    const o = await makeOrg();
+    const machineId = await addMachine(o, "C-03");
+    const fake = device();
+    await pairAndConfirm(o, machineId, fake);
+    await fake.send([
+      fake.event("boot", { planogram: [{ code: "A1", motorAddr: 1, motorSlot: 1, name: "Testpack" }] }),
+    ]);
+    const slot = await asPostgres((tx) =>
+      one<{ id: string }>(
+        tx,
+        sql`select id::text as id from public.kiosk_slots
+            where organization_id = ${o.orgId}::uuid and machine_id = ${machineId}::uuid`,
+      ),
+    );
+    const cmd = await asPostgres((tx) =>
+      one<{ id: string }>(
+        tx,
+        sql`insert into public.kiosk_stock_commands (organization_id, machine_id, slot_id, kind,
+              quantity, expires_at, idempotency_key)
+            values (${o.orgId}::uuid, ${machineId}::uuid, ${slot.id}::uuid, 'count', 4,
+              now() + interval '1 day', ${`test-${crypto.randomUUID()}`})
+            returning id::text as id`,
+      ),
+    );
+    await asPostgres(async (tx) => {
+      await tx.execute(sql`update public.kiosk_slots set archived_at = now() where id = ${slot.id}::uuid`);
+      await tx.execute(
+        sql`insert into public.kiosk_slots (organization_id, machine_id, slot_code, motor_addr, motor_slot)
+            values (${o.orgId}::uuid, ${machineId}::uuid, 'A1', 1, 1)`,
+      );
+    });
+    await publishKioskConfig(db(), { orgId: o.orgId, machineId, reason: "planogram", actorId: o.owner.id });
+    const cfg = await fake.pullConfig();
+    expect(cfg.body.commands).toEqual([]);
+    const row = await asPostgres((tx) =>
+      one<{ status: string; config_revision: number | null }>(
+        tx,
+        sql`select status, config_revision from public.kiosk_stock_commands where id = ${cmd.id}::uuid`,
+      ),
+    );
+    expect(row).toEqual({ status: "cancelled", config_revision: null });
   });
 });
 

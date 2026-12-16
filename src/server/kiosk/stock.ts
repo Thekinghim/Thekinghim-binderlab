@@ -5,13 +5,17 @@
  *
  * - Automatens titel räknas (stock_events 'count', source 'kiosk'): summan av titelns levande
  *   fack (kiosk_slots.quantity). Skrivs när summan skiljer sig från saldot eller titeln aldrig
- *   har inventerats i automaten. Ett fack med titeln men utan känt antal: ingen räkning (den
- *   skulle sänka saldot fel).
+ *   har inventerats i automaten. Summan används bara när alla titelns fack har ett känt antal
+ *   som inte är äldre än titelns senaste köp i automaten (köp sänker saldot via orderna, inte
+ *   facken, om automaten inte skickat facket antal efter köpet). Annars ändras saldot med
+ *   fackets ändring (saldot + efter − före; för en påfyllning utan känt antal före: + n), så
+ *   att redan dragna köp inte läggs tillbaka och ett okänt fack inte sänker saldot.
  * - Påfyllning ('refill' n): räkningen ovan, och n pack ur vårt lager (adjustment −n, source
  *   'kiosk') från kommandots lager eller automatens "Fylls på från" (private.refill_source_for),
  *   noteringen "Automat-påfyllning <kod> <plats>". En påfyllning i appen (register_refill) som
- *   gjorts inom två timmar före kvittas, så att samma pack inte dras två gånger; åt andra hållet
- *   kvittar register_refill (20270110000200).
+ *   gjorts inom två timmar före kvittas, så att samma pack inte dras två gånger; kvittningen
+ *   sparas på automatens händelse (kiosk_events.app_refill_netted) så att samma påfyllning i
+ *   appen bara kvittas en gång. Åt andra hållet kvittar register_refill (20270110000210).
  * - Svinn ('waste' n): stock_events 'waste' −n (source 'kiosk') och sedan räkningen.
  * - Inventering ('count'): bara räkningen.
  * - Köp blir aldrig lagerhändelser här (steg 3: orderna och t50_sale_event).
@@ -59,6 +63,11 @@ export interface KioskStockInput {
   readonly reason?: string | null;
   /** Kvitta mot påfyllningar i appen (bara för det som gjordes i automaten). */
   readonly netAppRefills?: boolean;
+  /**
+   * Fackets antal före ändringen (null eller utelämnat: okänt). Används när titelns summa
+   * inte går att lita på (se ovan).
+   */
+  readonly slotBefore?: number | null;
 }
 
 export interface KioskStockResult {
@@ -66,6 +75,10 @@ export interface KioskStockResult {
   readonly eventId: string | null;
   /** Notering för projektionen ("Sen uppladdning …", "Facket har ingen titel."), eller null. */
   readonly note: string | null;
+  /** Titeln i facket (null: ingen). */
+  readonly titleId: string | null;
+  /** Pack av påfyllningen som kvittades mot påfyllningar i appen (inget uttag skrevs). */
+  readonly netted: number;
 }
 
 const isoDay = (d: Date | string): string =>
@@ -118,17 +131,48 @@ async function performer(tx: Executor, orgId: string, userId: string | null): Pr
   return m ? userId : null;
 }
 
+/**
+ * Har titeln sålts i automaten efter att något av dess andra fack fick sitt antal? Då är
+ * summan av facken för hög (köpet drogs från saldot men inte från facket). Två minuters
+ * marginal: automatens och betalterminalens klockor skiljer några sekunder.
+ */
+async function soldSinceOtherSlots(
+  tx: Executor,
+  orgId: string,
+  machineId: string,
+  titleId: string,
+  slotId: string,
+  locationId: string,
+): Promise<boolean> {
+  const [row] = await q<{ stale: boolean }>(
+    tx,
+    sql`select exists (
+          select 1 from public.stock_events e
+          where e.organization_id = ${orgId}::uuid and e.location_id = ${locationId}::uuid
+            and e.title_id = ${titleId}::uuid and e.kind = 'sale'
+            and e.occurred_at > (
+              select min(s.quantity_at) from public.kiosk_slots s
+              where s.organization_id = ${orgId}::uuid and s.machine_id = ${machineId}::uuid
+                and s.title_id = ${titleId}::uuid and s.archived_at is null
+                and s.id <> ${slotId}::uuid
+            ) + interval '2 minutes'
+        ) as stale`,
+  );
+  return row?.stale === true;
+}
+
 /** Påfyllningar i appen (register_refill) för titeln som ännu inte kvittats mot automaten. */
 async function unclaimedAppRefills(
   tx: Executor,
   orgId: string,
+  machineId: string,
   locationId: string,
   titleId: string,
   machineCode: string,
   at: Date,
 ): Promise<number> {
   const prefix = `${KIOSK_REFILL_NOTE_PREFIX}${machineCode}`;
-  const [row] = await q<{ app: number; claimed: number }>(
+  const [row] = await q<{ app: number; claimed: number; netted: number }>(
     tx,
     sql`select
           coalesce((select sum(e.quantity) from public.stock_events e
@@ -142,9 +186,18 @@ async function unclaimedAppRefills(
                       and e.title_id = ${titleId}::uuid and e.kind = 'adjustment' and e.source = 'kiosk'
                       and (e.note = ${prefix} or left(e.note, ${prefix.length + 1}) = ${`${prefix} `})
                       and e.occurred_at between ${at.toISOString()}::timestamptz - interval '2 hours 30 minutes'
-                                            and ${at.toISOString()}::timestamptz + interval '30 minutes'), 0)::int as claimed`,
+                                            and ${at.toISOString()}::timestamptz + interval '30 minutes'), 0)::int as claimed,
+          -- Påfyllningar i automaten som redan kvittats (inget uttag skrevs för dem).
+          coalesce((select sum(k.app_refill_netted) from public.kiosk_events k
+                    where k.organization_id = ${orgId}::uuid and k.machine_id = ${machineId}::uuid
+                      and k.stock_title_id = ${titleId}::uuid and k.app_refill_netted > 0
+                      and k.occurred_at between ${at.toISOString()}::timestamptz - interval '2 hours 30 minutes'
+                                            and ${at.toISOString()}::timestamptz + interval '30 minutes'), 0)::int as netted`,
   );
-  return Math.max(0, Number(row?.app ?? 0) - Number(row?.claimed ?? 0));
+  return Math.max(
+    0,
+    Number(row?.app ?? 0) - Number(row?.claimed ?? 0) - Number(row?.netted ?? 0),
+  );
 }
 
 /**
@@ -173,10 +226,15 @@ export async function writeKioskStock(
         where s.organization_id = ${input.orgId}::uuid and s.id = ${input.slotId}::uuid
           and s.machine_id = ${input.machineId}::uuid`,
   );
-  if (!slot) return { eventId: null, note: "Facket finns inte." };
+  if (!slot) return { eventId: null, note: "Facket finns inte.", titleId: null, netted: 0 };
   if (!slot.title_id) {
     await refreshKioskFill(tx, input.orgId, input.machineId, now);
-    return { eventId: null, note: "Facket har ingen titel: inget saldo ändrat." };
+    return {
+      eventId: null,
+      note: "Facket har ingen titel: inget saldo ändrat.",
+      titleId: null,
+      netted: 0,
+    };
   }
   const titleId = slot.title_id;
   const { at, late } = await clampedAt(tx, input.orgId, input.at, now);
@@ -203,32 +261,61 @@ export async function writeKioskStock(
     );
   }
 
-  // Titelns räkning (automaten är sanningen).
+  // Titelns räkning (automaten är sanningen): summan av facken, eller saldot + fackets ändring
+  // när summan inte går att lita på (ett fack utan antal, eller köp efter ett annat facks antal).
   const units = await titleUnits(tx, input.orgId, input.machineId, titleId);
+  const stale =
+    units !== null &&
+    (await soldSinceOtherSlots(tx, input.orgId, input.machineId, titleId, input.slotId, locationId));
+  const [level] = await q<{ quantity: number; counted: boolean }>(
+    tx,
+    sql`select quantity, (last_counted_at is not null) as counted from public.stock_levels
+        where organization_id = ${input.orgId}::uuid and location_id = ${locationId}::uuid
+          and title_id = ${titleId}::uuid`,
+  );
   let countNote: string | null = null;
-  if (units === null) {
-    countNote = "Ett fack med titeln saknar antal: ingen inventering.";
+  let target: number | null = null;
+  let relative = false;
+  if (units !== null && !stale) {
+    target = units;
   } else {
-    const [level] = await q<{ quantity: number; counted: boolean }>(
+    const [after] = await q<{ quantity: number | null }>(
       tx,
-      sql`select quantity, (last_counted_at is not null) as counted from public.stock_levels
-          where organization_id = ${input.orgId}::uuid and location_id = ${locationId}::uuid
-            and title_id = ${titleId}::uuid`,
+      sql`select quantity from public.kiosk_slots
+          where organization_id = ${input.orgId}::uuid and id = ${input.slotId}::uuid`,
     );
-    if (!level || !level.counted || Number(level.quantity) !== units) {
-      remember(
-        await q<{ id: string }>(
-          tx,
-          sql`insert into public.stock_events
-                (organization_id, location_id, title_id, kind, quantity, occurred_at, performed_by, source, note)
-              values (${input.orgId}::uuid, ${locationId}::uuid, ${titleId}::uuid, 'count', ${units},
-                      ${at.toISOString()}::timestamptz, ${by}::uuid, 'kiosk', ${late})
-              returning id::text as id`,
-        ),
-      );
+    const before = input.slotBefore ?? null;
+    const afterQty = after?.quantity ?? null;
+    const delta =
+      input.kind === "waste"
+        ? 0 // svinnet är redan dragit ovan
+        : before !== null && afterQty !== null
+          ? Number(afterQty) - before
+          : input.kind === "refill"
+            ? input.n
+            : null;
+    if (delta === null) {
+      countNote = "Ett fack med titeln saknar antal: ingen inventering.";
+    } else if (delta !== 0) {
+      target = Math.max(0, Number(level?.quantity ?? 0) + delta);
+      relative = true;
     }
   }
+  if (target !== null && (relative || !level || !level.counted || Number(level.quantity) !== target)) {
+    remember(
+      await q<{ id: string }>(
+        tx,
+        sql`insert into public.stock_events
+              (organization_id, location_id, title_id, kind, quantity, occurred_at, performed_by, source, note)
+            values (${input.orgId}::uuid, ${locationId}::uuid, ${titleId}::uuid, 'count', ${target},
+                    ${at.toISOString()}::timestamptz, ${by}::uuid, 'kiosk',
+                    ${[relative ? "Saldot + fackets ändring (övriga fack inte räknade efter senaste köp)" : null, late].filter(Boolean).join(" · ").slice(0, 500) || null})
+            returning id::text as id`,
+      ),
+    );
+  }
 
+  let netted = 0;
   if (input.kind === "refill" && input.n > 0) {
     const source =
       input.fromLocationId ??
@@ -239,8 +326,11 @@ export async function writeKioskStock(
         )
       )[0]?.id ??
       null;
-    const netted = input.netAppRefills
-      ? Math.min(input.n, await unclaimedAppRefills(tx, input.orgId, locationId, titleId, slot.code, at))
+    netted = input.netAppRefills
+      ? Math.min(
+          input.n,
+          await unclaimedAppRefills(tx, input.orgId, input.machineId, locationId, titleId, slot.code, at),
+        )
       : 0;
     const take = input.n - netted;
     if (source && take > 0) {
@@ -261,7 +351,12 @@ export async function writeKioskStock(
   }
 
   await refreshKioskFill(tx, input.orgId, input.machineId, now);
-  return { eventId: firstEvent, note: [late, countNote].filter(Boolean).join(" · ") || null };
+  return {
+    eventId: firstEvent,
+    note: [late, countNote].filter(Boolean).join(" · ") || null,
+    titleId,
+    netted,
+  };
 }
 
 /**
@@ -314,4 +409,33 @@ export async function refreshKioskFill(
         set awish_synced_at = ${at.toISOString()}::timestamptz, awish_fill = ${JSON.stringify(fill)}::jsonb
         where organization_id = ${orgId}::uuid and id = ${locationId}::uuid`,
   );
+}
+
+/**
+ * En påfyllning i appen (Lager, Fyll på) som register_refill kvittade mot automatens egen
+ * påfyllning: packen fanns redan i automatens antal, men påfyllningen i appen höjde saldot en
+ * gång till. Saldot sänks med den kvittade delen (räkning, källa 'kiosk', nu).
+ */
+export async function undoNettedAppRefill(
+  tx: Executor,
+  input: { orgId: string; machineId: string; titleId: string; netted: number; now: Date },
+): Promise<void> {
+  if (input.netted <= 0) return;
+  const locationId = await machineLocation(tx as Tx, input.orgId, input.machineId);
+  await tx.execute(sql`select private.lock_own_stock(${input.orgId}::uuid, ${input.titleId}::uuid)`);
+  const [level] = await q<{ quantity: number }>(
+    tx,
+    sql`select quantity from public.stock_levels
+        where organization_id = ${input.orgId}::uuid and location_id = ${locationId}::uuid
+          and title_id = ${input.titleId}::uuid`,
+  );
+  await tx.execute(
+    sql`insert into public.stock_events
+          (organization_id, location_id, title_id, kind, quantity, occurred_at, performed_by, source, note)
+        values (${input.orgId}::uuid, ${locationId}::uuid, ${input.titleId}::uuid, 'count',
+                ${Math.max(0, Number(level?.quantity ?? 0) - input.netted)},
+                ${input.now.toISOString()}::timestamptz, null, 'kiosk',
+                'Påfyllningen i appen fanns redan i automaten')`,
+  );
+  await refreshKioskFill(tx, input.orgId, input.machineId, input.now);
 }

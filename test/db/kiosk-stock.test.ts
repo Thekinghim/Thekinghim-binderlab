@@ -1,5 +1,5 @@
 /**
- * Egen app, steg 2 (20270110000200_automat_lager.sql, src/server/kiosk/stock.ts och
+ * Egen app, steg 2 (20270110000200/0210_automat_lager*.sql, src/server/kiosk/stock.ts och
  * commands.ts) mot testdatabasen med låtsasenheten (riktiga P-256-signaturer):
  *
  * - Automatens typade händelser blir lagerhändelser med källan 'kiosk': inventering räknar
@@ -7,7 +7,12 @@
  * - Ett kommando från webben: publicera → hämta → kvittera → lagerhändelse; en konflikt skriver
  *   ingen.
  * - Lager: en påfyllning i appen blir ett kommando (origin 'lager') vars kvittens inte skriver
- *   en händelse till, så att packen inte dras två gånger.
+ *   en händelse till, så att packen inte dras två gånger; en påfyllning som automaten redan
+ *   visat (register_refill kvittade) blir inget kommando och höjer inte saldot två gånger.
+ * - En påfyllning i appen kvittas bara en gång mot automatens påfyllningar.
+ * - En titel i två fack: köp efter det andra fackets antal läggs aldrig tillbaka; köpets
+ *   quantityAfter ger facken automatens antal; inventering från webben jämförs aldrig.
+ * - En spärrad enhets sparade händelser räknas aldrig in.
  * - Källkontrollen: 'kiosk' får räkning, svinn och negativ justering, aldrig köp.
  * - En händelse i en stängd månad sparas nu med en notering.
  * - Påfyllaren kan skicka antal men ser inga versioner, priser eller prisgodkännanden och kan
@@ -32,7 +37,12 @@ import {
   type DeviceApiDeps,
 } from "../../src/server/kiosk/device-api";
 import { handle } from "../../src/server/kiosk/http";
-import { confirmKioskDeviceFor, createPairingCodeFor } from "../../src/server/kiosk/manage";
+import { projectPendingKioskEvents, storeKioskEvents } from "../../src/server/kiosk/events";
+import {
+  confirmKioskDeviceFor,
+  createPairingCodeFor,
+  revokeKioskDeviceFor,
+} from "../../src/server/kiosk/manage";
 import { saveKioskSlotsFor } from "../../src/server/kiosk/slots";
 import {
   createFakeDevice,
@@ -205,6 +215,17 @@ async function eventsAt(orgId: string, locationId: string) {
   );
 }
 
+async function slotQty(orgId: string, slotId: string): Promise<number | null> {
+  const r = await asPostgres((tx) =>
+    one<{ quantity: number | null }>(
+      tx,
+      sql`select quantity from public.kiosk_slots
+          where organization_id = ${orgId}::uuid and id = ${slotId}::uuid`,
+    ),
+  );
+  return r.quantity === null ? null : Number(r.quantity);
+}
+
 async function level(orgId: string, locationId: string, titleId: string): Promise<number> {
   const r = await asPostgres((tx) =>
     rows<{ quantity: number }>(
@@ -357,9 +378,11 @@ describe("Egen app: automaten och lagret", () => {
     expect(await eventsAt(st.orgId, st.machineLocId)).toHaveLength(count);
   });
 
-  it("Lager: påfyllning i appen och kommandot drar packen en gång", async () => {
+  it("Lager: en påfyllning som automaten redan visat blir inget kommando och inget dubbelt saldo", async () => {
     const whBefore = await level(st.orgId, st.centralId, st.titleId);
     const machineBefore = await level(st.orgId, st.machineLocId, st.titleId);
+    const deviceBefore = (await slotQty(st.orgId, st.slot.A1!)) ?? 0;
+    const revBefore = Number((await st.fake.pullConfig()).body.revision);
     await asUser(st.owner, (tx) =>
       tx.execute(
         sql`select public.register_refill(${st.orgId}::uuid, ${st.machineId}::uuid, ${st.titleId}::uuid,
@@ -373,33 +396,30 @@ describe("Egen app: automaten och lagret", () => {
       machineIds: [st.machineId],
       actorId: st.owner.id,
     });
-    expect(out).toEqual([{ machineId: st.machineId, created: 1, skipped: 0 }]);
-    // En andra körning skapar inget nytt.
+    // Påfyllningen är samma som automaten redan visat: inget kommando (automaten fick inte +2
+    // en gång till), och saldot i automaten är automatens eget igen.
+    expect(out).toEqual([{ machineId: st.machineId, created: 0, skipped: 0 }]);
+    const marked = await asPostgres((tx) =>
+      rows<{ status: string; config_revision: number | null; note: string | null }>(
+        tx,
+        sql`select status, config_revision, note from public.kiosk_stock_commands
+            where organization_id = ${st.orgId}::uuid and origin = 'lager'`,
+      ),
+    );
+    expect(marked).toEqual([
+      { status: "cancelled", config_revision: null, note: "2 pack fanns redan i automaten" },
+    ]);
     const again = await createLagerCommands(db(), {
       orgId: st.orgId,
       machineIds: [st.machineId],
       actorId: st.owner.id,
     });
     expect(again[0]?.created ?? 0).toBe(0);
-    const eventsBefore = (await eventsAt(st.orgId, st.machineLocId)).length;
-    const sent = await pullAndAck(st, (c) => ({
-      status: "applied",
-      quantityAfter: (c.expectedQuantity ?? 0) + c.quantity,
-    }));
-    expect(sent.map((c) => [c.kind, c.quantity])).toEqual([["refill", 2]]);
-    const cmd = await asPostgres((tx) =>
-      one<{ origin: string; status: string; stock_event_id: string | null }>(
-        tx,
-        sql`select origin, status, stock_event_id::text as stock_event_id from public.kiosk_stock_commands
-            where id = ${sent[0]!.id}::uuid`,
-      ),
-    );
-    expect(cmd).toMatchObject({ origin: "lager", status: "applied" });
-    expect(cmd.stock_event_id).not.toBeNull();
-    // Kvittensen av ett Lager-kommando skriver ingen lagerhändelse.
-    expect(await eventsAt(st.orgId, st.machineLocId)).toHaveLength(eventsBefore);
+    // Ingen ny version publicerades: automaten får inget kommando.
+    expect(Number((await st.fake.pullConfig()).body.revision)).toBe(revBefore);
     expect(await level(st.orgId, st.centralId, st.titleId)).toBe(whBefore);
-    expect(await level(st.orgId, st.machineLocId, st.titleId)).toBe(machineBefore + 2);
+    expect(await level(st.orgId, st.machineLocId, st.titleId)).toBe(machineBefore);
+    expect(await slotQty(st.orgId, st.slot.A1!)).toBe(deviceBefore);
   });
 
   it("påfyllaren skickar antal men ser inga versioner, priser eller godkännanden", async () => {
@@ -504,5 +524,166 @@ describe("Egen app: automaten och lagret", () => {
     );
     expect(last).toMatchObject({ kind: "waste", quantity: -1, recent: true });
     expect(last.note).toContain(`Sen uppladdning, hände ${old.toISOString().slice(0, 7)}`);
+  });
+});
+
+describe("Egen app: Lager utan påfyllning i automaten", () => {
+  it("en ny påfyllning i appen blir ett kommando; kvittensen drar inget en gång till", async () => {
+    const st = await setup();
+    await st.fake.send([st.fake.event("count", { slot: "A1", quantity: 4 })]);
+    await asUser(st.owner, (tx) =>
+      tx.execute(
+        sql`select public.register_refill(${st.orgId}::uuid, ${st.machineId}::uuid, ${st.titleId}::uuid,
+              2, true, now(), null)`,
+      ),
+    );
+    expect(await level(st.orgId, st.centralId, st.titleId)).toBe(18);
+    expect(await level(st.orgId, st.machineLocId, st.titleId)).toBe(6);
+    const out = await createLagerCommands(db(), {
+      orgId: st.orgId,
+      machineIds: [st.machineId],
+      actorId: st.owner.id,
+    });
+    expect(out).toEqual([{ machineId: st.machineId, created: 1, skipped: 0 }]);
+    const eventsBefore = (await eventsAt(st.orgId, st.machineLocId)).length;
+    const sent = await pullAndAck(st, (c) => ({
+      status: "applied",
+      quantityAfter: (c.expectedQuantity ?? 0) + c.quantity,
+    }));
+    expect(sent.map((c) => [c.kind, c.quantity, c.expectedQuantity])).toEqual([["refill", 2, 4]]);
+    expect(await eventsAt(st.orgId, st.machineLocId)).toHaveLength(eventsBefore);
+    expect(await level(st.orgId, st.centralId, st.titleId)).toBe(18);
+    expect(await level(st.orgId, st.machineLocId, st.titleId)).toBe(6);
+    expect(await slotQty(st.orgId, st.slot.A1!)).toBe(6);
+  });
+});
+
+describe("Egen app: påfyllning i automaten efter en i appen", () => {
+  it("samma påfyllning i appen kvittas bara en gång", async () => {
+    const st = await setup();
+    await st.fake.send([st.fake.event("count", { slot: "A1", quantity: 4 })]);
+    await asUser(st.owner, (tx) =>
+      tx.execute(
+        sql`select public.register_refill(${st.orgId}::uuid, ${st.machineId}::uuid, ${st.titleId}::uuid,
+              5, true, now(), null)`,
+      ),
+    );
+    expect(await level(st.orgId, st.centralId, st.titleId)).toBe(15);
+    // Samma påfyllning visas i automaten: kvittas, inget uttag.
+    const same = st.fake.event("refill", { slot: "A1", n: 5, quantityAfter: 9 });
+    await st.fake.send([same]);
+    expect(await level(st.orgId, st.centralId, st.titleId)).toBe(15);
+    const netted = await asPostgres((tx) =>
+      one<{ app_refill_netted: number; stock_title_id: string | null }>(
+        tx,
+        sql`select app_refill_netted, stock_title_id::text as stock_title_id from public.kiosk_events
+            where device_id = ${st.fake.deviceId!}::uuid and seq = ${same.seq}`,
+      ),
+    );
+    expect(netted).toEqual({ app_refill_netted: 5, stock_title_id: st.titleId });
+    // En annan påfyllning i automaten: påfyllningen i appen är redan använd, 3 pack dras.
+    await st.fake.send([st.fake.event("refill", { slot: "A1", n: 3, quantityAfter: 12 })]);
+    expect(await level(st.orgId, st.centralId, st.titleId)).toBe(12);
+    expect(await level(st.orgId, st.machineLocId, st.titleId)).toBe(12);
+  });
+});
+
+describe("Egen app: en titel i två fack och köp", () => {
+  it("köp efter det andra fackets antal lägger aldrig tillbaka sålda pack", async () => {
+    const st = await setup();
+    await saveKioskSlotsFor(st.viewer, {
+      machineId: st.machineId,
+      rows: [
+        { slotId: st.slot.A1!, titleId: st.titleId, priceOre: 6900, capacity: 10, hidden: false },
+        { slotId: st.slot.A2!, titleId: st.titleId, priceOre: 6900, capacity: 10, hidden: false },
+      ],
+    });
+    const tenMinAgo = Date.now() - 10 * 60_000;
+    await st.fake.send([
+      st.fake.event("count", { slot: "A1", quantity: 4 }, tenMinAgo),
+      st.fake.event("count", { slot: "A2", quantity: 5 }, tenMinAgo + 1000),
+    ]);
+    expect(await level(st.orgId, st.machineLocId, st.titleId)).toBe(9);
+    // Ett köp ur A2 (Nayax-ordern drar ett pack från saldot, automaten har inte skickat A2:s antal).
+    await asPostgres(async (tx) => {
+      const src = await one<{ id: string }>(
+        tx,
+        sql`insert into public.data_sources (organization_id, provider, name, source_timezone)
+            values (${st.orgId}::uuid, 'awish_csv'::public.data_source_provider, 'Test', 'Europe/Stockholm')
+            returning id::text as id`,
+      );
+      await tx.execute(
+        sql`insert into public.orders
+              (organization_id, data_source_id, external_id, raw_title, title_id, ordered_at,
+               amount_ore, payment_method, machine_id, source_hash)
+            values (${st.orgId}::uuid, ${src.id}::uuid, 'testkop-1', 'x', ${st.titleId}::uuid,
+                    now() - interval '5 minutes', 6900, 'Card', ${st.machineId}::uuid, md5('testkop-1'))`,
+      );
+    });
+    expect(await level(st.orgId, st.machineLocId, st.titleId)).toBe(8);
+    // Påfyllning i A1: summan (6 + gamla 5 = 11) skulle lägga tillbaka köpet. Saldot + 2 = 10.
+    await st.fake.send([st.fake.event("refill", { slot: "A1", n: 2, quantityAfter: 6 })]);
+    expect(await level(st.orgId, st.machineLocId, st.titleId)).toBe(10);
+    // Köpets quantityAfter ger facken automatens antal (inga lagerhändelser).
+    const before = (await eventsAt(st.orgId, st.machineLocId)).length;
+    await st.fake.send([st.fake.event("order", { quantityAfter: { A2: 4, Q1: 2 } })]);
+    expect(await slotQty(st.orgId, st.slot.A2!)).toBe(4);
+    expect(await eventsAt(st.orgId, st.machineLocId)).toHaveLength(before);
+    // Nu stämmer facken: nästa inventering räknar summan igen (6 + 4 = 10, inget nytt).
+    await st.fake.send([st.fake.event("count", { slot: "A1", quantity: 6 })]);
+    expect(await level(st.orgId, st.machineLocId, st.titleId)).toBe(10);
+    // En inventering från webben jämförs aldrig (absolut), även om webben såg ett annat antal.
+    const r = await createStockCommandFor(
+      st.viewer,
+      {
+        machineId: st.machineId,
+        slotId: st.slot.A2,
+        kind: "count",
+        quantity: 3,
+        expectedQuantity: 5,
+        idempotencyKey: key(),
+      },
+      { serviceDb: db() },
+    );
+    const cfg = await st.fake.pullConfig();
+    const cmds = cfg.body.commands as Array<{ id: string; expectedQuantity: number | null }>;
+    expect(cmds.find((c) => c.id === r.commandId)?.expectedQuantity).toBeNull();
+  });
+
+  it("påfyllning utan quantityAfter i ett fack utan antal lämnar antalet okänt och sänker inte saldot", async () => {
+    const st = await setup();
+    await asPostgres((tx) =>
+      tx.execute(
+        sql`insert into public.stock_events (organization_id, location_id, title_id, kind, quantity, occurred_at)
+            values (${st.orgId}::uuid, ${st.machineLocId}::uuid, ${st.titleId}::uuid, 'count', 8, now() - interval '1 hour')`,
+      ),
+    );
+    await st.fake.send([st.fake.event("refill", { slot: "A1", n: 2 })]);
+    expect(await slotQty(st.orgId, st.slot.A1!)).toBeNull();
+    // Saldot + 2, aldrig "2" (fackets okända antal räknas inte som 0).
+    expect(await level(st.orgId, st.machineLocId, st.titleId)).toBe(10);
+  });
+});
+
+describe("Egen app: spärrad enhet", () => {
+  it("händelser som sparats före spärren räknas aldrig in", async () => {
+    const st = await setup();
+    const scope = { orgId: st.orgId, deviceId: st.fake.deviceId!, machineId: st.machineId };
+    const e = st.fake.event("count", { slot: "A1", quantity: 7 });
+    const stored = await storeKioskEvents(db(), scope, { sentAtMs: Date.now(), events: [e] });
+    expect(stored.ackedSeq).toBe(e.seq);
+    await revokeKioskDeviceFor(st.viewer, { deviceId: st.fake.deviceId!, typed: "L-01" });
+    await projectPendingKioskEvents(db());
+    expect(await eventsAt(st.orgId, st.machineLocId)).toEqual([]);
+    expect(await slotQty(st.orgId, st.slot.A1!)).toBeNull();
+    const ev = await asPostgres((tx) =>
+      one<{ projected_at: Date | null; projection_error: string | null }>(
+        tx,
+        sql`select projected_at, projection_error from public.kiosk_events
+            where device_id = ${st.fake.deviceId!}::uuid and seq = ${e.seq}`,
+      ),
+    );
+    expect(ev.projected_at).toBeNull();
+    expect(ev.projection_error).toContain("spärrad");
   });
 });

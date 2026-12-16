@@ -84,7 +84,8 @@ export function StockSheet({
           slotId: slot.id,
           kind,
           quantity: n,
-          expectedQuantity: current,
+          // Inventeringen är absolut: ingen jämförelse (köp sedan sidan laddades gör den aldrig fel).
+          expectedQuantity: kind === "count" ? null : current,
           note: note.trim() || null,
           origin,
           idempotencyKey: key,

@@ -222,5 +222,8 @@ export const kioskEvents = pgTable("kiosk_events", {
   projectedAt: ts("projected_at"),
   projectionError: text("projection_error"),
   projectionAttempts: integer("projection_attempts").notNull().default(0),
+  // Påfyllning i automaten som kvittades mot en påfyllning i appen (20270110000210).
+  stockTitleId: uuid("stock_title_id"),
+  appRefillNetted: integer("app_refill_netted").notNull().default(0),
   ...stamps(),
 });

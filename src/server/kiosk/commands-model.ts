@@ -121,3 +121,55 @@ export function lagerCommandSlot<S extends { id: string; titleId: string | null;
 
 export const LAGER_MULTI_SLOT_TEXT =
   "Fyll på per fack under Fyll på → Fack så att automaten får rätt antal.";
+
+/** Automatens jämförelse för ett kommando: inventeringen är absolut och jämförs aldrig. */
+export function commandExpectedQuantity(
+  kind: StockCommandKind,
+  expected: number | null | undefined,
+): number | null {
+  return kind === "count" ? null : (expected ?? null);
+}
+
+/** En rad i kvittningen mellan påfyllningar i appen och uttag som automaten (eller Awish) visat. */
+export interface RefillLedgerRow {
+  /** stock_events.seq (ordningen register_refill går igenom raderna i). */
+  readonly seq: number;
+  readonly atMs: number;
+  /** Uttagets antal pack (positivt) eller påfyllningens antal. */
+  readonly quantity: number;
+  /** 'withdrawal': uttag (Automat-/Awish-påfyllning); 'app': påfyllning i appen. */
+  readonly kind: "withdrawal" | "app";
+  /** Påfyllningens stock_events.id ('app'). */
+  readonly id?: string;
+}
+
+const NET_BEFORE_MS = 30 * 60_000;
+const NET_AFTER_MS = 2 * 3_600_000;
+
+/**
+ * Hur mycket av varje påfyllning i appen som register_refill kvittade mot ett uttag som
+ * automaten redan visat (samma genomgång som i 20270110000210: raderna i seq-ordning, ett
+ * uttag används bara en gång, fönstret 30 minuter före till 2 timmar efter påfyllningen).
+ * Den kvittade delen finns redan i automaten och blir inget kommando.
+ */
+export function appRefillOffsets(rows: readonly RefillLedgerRow[]): Map<string, number> {
+  const out = new Map<string, number>();
+  const withdrawals: { atMs: number; left: number }[] = [];
+  for (const r of [...rows].sort((a, b) => a.seq - b.seq)) {
+    if (r.kind === "withdrawal") {
+      withdrawals.push({ atMs: r.atMs, left: r.quantity });
+      continue;
+    }
+    let need = r.quantity;
+    for (const w of withdrawals) {
+      if (need === 0) break;
+      if (w.left > 0 && w.atMs >= r.atMs - NET_BEFORE_MS && w.atMs <= r.atMs + NET_AFTER_MS) {
+        const take = Math.min(need, w.left);
+        w.left -= take;
+        need -= take;
+      }
+    }
+    if (r.id) out.set(r.id, r.quantity - need);
+  }
+  return out;
+}
