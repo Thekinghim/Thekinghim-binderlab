@@ -29,6 +29,7 @@ import {
   type TenantFixture,
   type TestUser,
 } from "./helpers";
+import { seedKiosk } from "./kiosk-fixture";
 
 const tables = await publicTables();
 const views = await publicViews();
@@ -65,6 +66,11 @@ const REFILLER_ALLOWLIST = [
   "product_swaps",
   // Vndy: kapacitet och räknestatus per fack (antal pack, inga belopp).
   "vndy_lane_settings",
+  // Egen app: fack, styrning och antalskommandon (antal pack, inga belopp; priserna ligger i
+  // kiosk_slot_prices som påfyllaren inte ser).
+  "kiosk_slots",
+  "kiosk_machine_controls",
+  "kiosk_stock_commands",
 ];
 /** Påfyllaren ser bara sin egen rad. */
 const OWN_ROW_ONLY = ["profiles", "memberships"];
@@ -134,6 +140,9 @@ const VIEWER_OWN_ROWS_ONLY = [
   "vndy_products",
   "vndy_pushes",
   "vndy_transactions",
+  // Egen app: åtgärdsloggen och enhetens händelser (med belopp), bara ägare och admin.
+  "kiosk_actions",
+  "kiosk_events",
 ];
 
 let F: TenantFixture;
@@ -143,6 +152,8 @@ let admin: TestUser;
 
 beforeAll(async () => {
   F = await seedTenantFixture();
+  // Egen app: kiosk-tabellerna finns inte i den delade fixturen.
+  await seedKiosk(F);
   refiller = await createMember(F.orgId, "refiller");
   viewer = await createMember(F.orgId, "viewer");
   admin = await createMember(F.orgId, "admin");

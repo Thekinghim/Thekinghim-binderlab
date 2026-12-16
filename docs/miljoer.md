@@ -54,10 +54,14 @@ Tester:
   sessionen (`sub`, `email`), så RLS gäller fullt ut.
 - **`getServiceDb()` kringgår RLS.** Den används bara i systemjobb och skript:
   schemalagd import, gallring, migrering och seed. Den används aldrig för att svara
-  på en användares förfrågan. Det finns två dokumenterade undantag, som båda gäller
-  steget innan någon är inloggad:
+  på en användares förfrågan. Det finns tre dokumenterade undantag, som alla gäller
+  förfrågningar utan en inloggad användare:
   - inloggningstjänstens egen tabell `auth.users` i dev-providern
   - uppslaget av en inbjudan från länken (`src/server/invitations.ts`)
+  - enhetens API för Egen app (`/api/automat/v1/*`, `src/server/kiosk/device-api.ts`,
+    docs/automat-api.md). Enheten är ingen användare: varje anrop är signerat med enhetens
+    egen nyckel (ECDSA P-256), och servern skriver bara till den organisation och automat
+    som enheten är kopplad till. Proxyn släpper igenom vägen utan session.
 - **Proxyn** (`src/proxy.ts`) skickar oinloggade till `/logga-in` och förnyar
   Supabase-sessionen. Den är bara en bekvämlighet; skyddet sitter i serverkoden
   och i RLS.

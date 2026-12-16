@@ -1,0 +1,81 @@
+/**
+ * Hjälp för routerna under /api/automat/v1: läsa kroppen med en storleksgräns, svara JSON
+ * utan cache och göra om fel till svar. Ett okänt fel loggas utan detaljer och svarar 500.
+ */
+
+import "server-only";
+
+import { unstable_rethrow } from "next/navigation";
+import { ZodError } from "zod";
+
+import { safeErrorForLog } from "@/server/errors";
+
+import { kioskApiEnabled } from "./flag";
+
+/** Ett fel med en status och ett svenskt meddelande till automaten. */
+export class KioskHttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+    readonly extra: Record<string, unknown> = {},
+    readonly headers: Record<string, string> = {},
+  ) {
+    super(message);
+    this.name = "KioskHttpError";
+  }
+}
+
+export const DISABLED_MESSAGE = "Tillfälligt avstängt.";
+
+export function json(
+  status: number,
+  body: unknown,
+  headers: Record<string, string> = {},
+): Response {
+  return Response.json(body, {
+    status,
+    headers: { "cache-control": "no-store", ...headers },
+  });
+}
+
+/**
+ * Kroppen som text och bytes, högst maxBytes. content-length kontrolleras först, sedan den
+ * lästa storleken (en klient kan ljuga om längden).
+ */
+export async function readBody(req: Request, maxBytes: number): Promise<Uint8Array> {
+  const declared = Number(req.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new KioskHttpError(413, "För stort anrop.");
+  }
+  const bytes = new Uint8Array(await req.arrayBuffer());
+  if (bytes.byteLength > maxBytes) throw new KioskHttpError(413, "För stort anrop.");
+  return bytes;
+}
+
+/** JSON ur kroppen (tom kropp = {}). */
+export function parseJson(bytes: Uint8Array): unknown {
+  if (bytes.byteLength === 0) return {};
+  try {
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    throw new KioskHttpError(400, "Ogiltig JSON.");
+  }
+}
+
+/** Kör hanteraren; flaggan först, fel blir svar. */
+export async function handle(fn: () => Promise<Response>): Promise<Response> {
+  if (!kioskApiEnabled()) return json(503, { error: DISABLED_MESSAGE });
+  try {
+    return await fn();
+  } catch (error) {
+    unstable_rethrow(error);
+    if (error instanceof KioskHttpError) {
+      return json(error.status, { error: error.message, ...error.extra }, error.headers);
+    }
+    if (error instanceof ZodError) {
+      return json(400, { error: error.issues[0]?.message ?? "Ogiltigt anrop." });
+    }
+    console.error("[automat]", safeErrorForLog(error));
+    return json(500, { error: "Något gick fel." });
+  }
+}

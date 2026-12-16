@@ -38,6 +38,7 @@ import {
   type TestUser,
 } from "./helpers";
 import { seedNayax } from "./nayax-fixture";
+import { seedKiosk } from "./kiosk-fixture";
 import { seedVndy } from "./vndy-fixture";
 
 const scoped = await orgScopedTables();
@@ -52,6 +53,8 @@ beforeAll(async () => {
   await seedNayax(B);
   // Vndy: B:s varor, köp, fack och sändningar att försöka nå.
   await seedVndy(B);
+  // Egen app: B:s enhet, fack, priser, versioner och händelser att försöka nå.
+  await seedKiosk(B);
   // B:s hemligheter som A inte ska kunna lära sig: tidszon och automatgräns.
   // (Fixturen har en automat och december 2024 stängd.)
   await db().execute(

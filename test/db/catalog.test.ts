@@ -84,6 +84,11 @@ const RPCS = [
   "create_store_invitation",
   // Flera lager: nytt eget lager (ägare, admin).
   "create_warehouse",
+  // Egen app (20270110000100_automat_enheter.sql): kopplingskod, bekräftelse och spärr av
+  // enheten i automaten (ägare, admin, aldrig i en demo).
+  "kiosk_confirm_device",
+  "kiosk_create_pairing_code",
+  "kiosk_revoke_device",
   // Lager (fas 5): visningsnamn för dem som registrerat lagerhändelser, alla roller.
   "lager_performers",
   // Lager (fas 7): sortimentets perioder per automat och titel, alla roller.
@@ -251,6 +256,16 @@ describe("tabeller", () => {
         "imports",
         "incidents",
         "invitations",
+        // Egen app: enheter, fack, priser, styrning, versioner, kommandon, åtgärder, händelser
+        // (20270110000100_automat_enheter.sql).
+        "kiosk_actions",
+        "kiosk_configs",
+        "kiosk_devices",
+        "kiosk_events",
+        "kiosk_machine_controls",
+        "kiosk_slot_prices",
+        "kiosk_slots",
+        "kiosk_stock_commands",
         "ledger_accounts",
         "machine_investments",
         "machine_placements",
@@ -663,6 +678,10 @@ describe("policyer", () => {
       // Fas 6b: påfyllarens egna frågor till assistenten (bara lagerdata).
       "assistant_logs",
       "field_submissions",
+      // Egen app: styrning, fack och antalskommandon (antal pack, inga belopp).
+      "kiosk_machine_controls",
+      "kiosk_slots",
+      "kiosk_stock_commands",
       "machine_placements",
       // Fyllnadsgrad: kapacitet och fack från Awish (antal pack, inga belopp).
       "machine_slot_capacity",
@@ -730,6 +749,9 @@ describe("anon", () => {
       create_organization: sql`'x', 'x'`,
       create_store_invitation: sql`gen_random_uuid(), gen_random_uuid(), 'a@b.se'`,
       create_warehouse: sql`gen_random_uuid(), 'x'`,
+      kiosk_confirm_device: sql`gen_random_uuid(), gen_random_uuid(), 'x'`,
+      kiosk_create_pairing_code: sql`gen_random_uuid(), gen_random_uuid(), 'x'`,
+      kiosk_revoke_device: sql`gen_random_uuid(), gen_random_uuid()`,
       lager_performers: sql`gen_random_uuid()`,
       lager_slot_periods: sql`gen_random_uuid()`,
       list_customer_demos: sql`gen_random_uuid()`,

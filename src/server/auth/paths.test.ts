@@ -17,6 +17,8 @@ describe("öppna sökvägar", () => {
     "/api/cron/larm",
     "/api/cron/awish",
     "/api/version",
+    "/api/automat/v1/pair",
+    "/api/automat/v1/config/ack",
     "/m",
     "/m/abc",
   ])("%s är öppen", (path) => {
@@ -47,6 +49,10 @@ describe("öppna sökvägar", () => {
     "/api/export.csv.php",
     "/api/cron",
     "/api/cronjobb",
+    // Bara v1 av automatens API är öppet (signerat), inte resten av /api/automat.
+    "/api/automat",
+    "/api/automat/v2/pair",
+    "/api/automatv1/pair",
     "/api/ingest",
     // Chrome-tilläggets ingest-API är borttaget (ersatt av Awish gRPC-API).
     "/api/ingest/awish",

@@ -1,0 +1,214 @@
+/**
+ * Drizzle-schema för Binderlab Automat, "Egen app" (20270110000100_automat_enheter.sql).
+ * Re-exporteras från src/db/schema.ts. Enhetens API skriver med systemrollen
+ * (src/server/kiosk); utkasten (fack, priser, stopp) skrivs av ägare och admin under RLS.
+ */
+
+import {
+  bigint,
+  boolean,
+  customType,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
+
+const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({
+  dataType: () => "bytea",
+});
+
+const stamps = () => ({
+  createdAt: ts("created_at").notNull().defaultNow(),
+  createdBy: uuid("created_by"),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+export type KioskMode = "SIMULATOR" | "REAL";
+export type KioskCountStatus = "raknat" | "uppskattat" | "behover_raknas";
+export type KioskCountReason = "manuell" | "inventering" | "granskning";
+export type KioskCategory = "booster" | "box" | "graded";
+export type KioskConfigReason = "planogram" | "stop" | "command" | "decision" | "theme" | "pairing";
+export type KioskCommandKind = "refill" | "count" | "waste";
+export type KioskCommandStatus = "pending" | "applied" | "conflict" | "cancelled";
+export type KioskActionKind =
+  | "pair_code"
+  | "pair"
+  | "confirm"
+  | "revoke"
+  | "publish"
+  | "stop_machine"
+  | "start_machine"
+  | "stop_slot"
+  | "start_slot"
+  | "stock_command"
+  | "review_decision"
+  | "theme"
+  | "event_conflict";
+export type KioskEventKind =
+  | "order"
+  | "refill"
+  | "count"
+  | "waste"
+  | "slot_stop"
+  | "slot_start"
+  | "machine_stop"
+  | "machine_start"
+  | "fault"
+  | "review_local"
+  | "command_result"
+  | "boot";
+
+/** En kopplad enhet (Android-appen i automaten). */
+export const kioskDevices = pgTable("kiosk_devices", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").notNull(),
+  dataSourceId: uuid("data_source_id").notNull(),
+  sourceMachineId: uuid("source_machine_id").notNull(),
+  machineId: uuid("machine_id").notNull(),
+  /** SPKI DER (EC P-256). */
+  publicKey: bytea("public_key").notNull(),
+  keyFingerprint: text("key_fingerprint").notNull(),
+  label: text("label"),
+  pairedAt: ts("paired_at").notNull().defaultNow(),
+  pairedBy: uuid("paired_by"),
+  confirmedAt: ts("confirmed_at"),
+  confirmedBy: uuid("confirmed_by"),
+  ordersFrom: ts("orders_from"),
+  revokedAt: ts("revoked_at"),
+  revokedBy: uuid("revoked_by"),
+  lastSeenAt: ts("last_seen_at"),
+  appVersion: text("app_version"),
+  mode: text("mode").$type<KioskMode>(),
+  latch: jsonb("latch").$type<{ vend: string | null; payment: string | null }>(),
+  lastFault: text("last_fault"),
+  outboxLen: integer("outbox_len"),
+  lastSeq: bigint("last_seq", { mode: "number" }).notNull().default(0),
+  appliedRevision: integer("applied_revision"),
+  ...stamps(),
+});
+
+/** Ett fack i planogrammet (utan kronor). */
+export const kioskSlots = pgTable("kiosk_slots", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").notNull(),
+  machineId: uuid("machine_id").notNull(),
+  slotCode: text("slot_code").notNull(),
+  motorAddr: integer("motor_addr").notNull(),
+  motorSlot: integer("motor_slot").notNull(),
+  titleId: uuid("title_id"),
+  displayName: text("display_name"),
+  category: text("category").$type<KioskCategory>(),
+  isPopular: boolean("is_popular").notNull().default(false),
+  isNew: boolean("is_new").notNull().default(false),
+  capacity: integer("capacity"),
+  hidden: boolean("hidden").notNull().default(false),
+  stoppedAt: ts("stopped_at"),
+  stoppedReason: text("stopped_reason"),
+  archivedAt: ts("archived_at"),
+  quantity: integer("quantity"),
+  quantityAt: ts("quantity_at"),
+  countStatus: text("count_status").$type<KioskCountStatus>(),
+  countReason: text("count_reason").$type<KioskCountReason>(),
+  ...stamps(),
+});
+
+/** Priset per fack (öre). */
+export const kioskSlotPrices = pgTable("kiosk_slot_prices", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").notNull(),
+  machineId: uuid("machine_id").notNull(),
+  slotId: uuid("slot_id").notNull(),
+  priceOre: bigint("price_ore", { mode: "number" }).notNull(),
+  ...stamps(),
+});
+
+/** Automatens stopp (och tema från steg 4). */
+export const kioskMachineControls = pgTable("kiosk_machine_controls", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").notNull(),
+  machineId: uuid("machine_id").notNull(),
+  stoppedAt: ts("stopped_at"),
+  stoppedReason: text("stopped_reason"),
+  themeId: uuid("theme_id"),
+  ...stamps(),
+});
+
+/** En publicerad version av inställningarna (det automaten hämtar). */
+export const kioskConfigs = pgTable("kiosk_configs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").notNull(),
+  machineId: uuid("machine_id").notNull(),
+  revision: integer("revision").notNull(),
+  body: jsonb("body").$type<Record<string, unknown>>().notNull(),
+  fingerprint: text("fingerprint").notNull(),
+  reason: text("reason").$type<KioskConfigReason>().notNull(),
+  publishedAt: ts("published_at").notNull().defaultNow(),
+  publishedBy: uuid("published_by"),
+  ackedAt: ts("acked_at"),
+  ackStatus: text("ack_status").$type<"applied" | "rejected">(),
+  ackDetail: jsonb("ack_detail").$type<Record<string, unknown>>(),
+  ...stamps(),
+});
+
+/** Antal från webben till automaten. */
+export const kioskStockCommands = pgTable("kiosk_stock_commands", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").notNull(),
+  machineId: uuid("machine_id").notNull(),
+  slotId: uuid("slot_id").notNull(),
+  kind: text("kind").$type<KioskCommandKind>().notNull(),
+  quantity: integer("quantity").notNull(),
+  expectedQuantity: integer("expected_quantity"),
+  origin: text("origin").$type<"panel" | "lager" | "fyll_pa">().notNull().default("panel"),
+  expiresAt: ts("expires_at").notNull(),
+  fromLocationId: uuid("from_location_id"),
+  note: text("note"),
+  status: text("status").$type<KioskCommandStatus>().notNull().default("pending"),
+  configRevision: integer("config_revision"),
+  appliedAt: ts("applied_at"),
+  deviceQuantity: integer("device_quantity"),
+  stockEventId: uuid("stock_event_id"),
+  idempotencyKey: text("idempotency_key").notNull(),
+  actorId: uuid("actor_id"),
+  ...stamps(),
+});
+
+/** Granskningsloggen: allt som webben gör mot automaten. */
+export const kioskActions = pgTable("kiosk_actions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").notNull(),
+  machineId: uuid("machine_id").notNull(),
+  actorId: uuid("actor_id"),
+  actorRole: text("actor_role"),
+  kind: text("kind").$type<KioskActionKind>().notNull(),
+  request: jsonb("request").$type<Record<string, unknown>>().notNull().default({}),
+  idempotencyKey: text("idempotency_key").notNull(),
+  status: text("status").$type<"ok" | "failed" | "blocked">().notNull(),
+  error: text("error"),
+  configRevision: integer("config_revision"),
+  ...stamps(),
+});
+
+/** Rådata från automaten, en rad per händelse (seq). */
+export const kioskEvents = pgTable("kiosk_events", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").notNull(),
+  deviceId: uuid("device_id").notNull(),
+  machineId: uuid("machine_id").notNull(),
+  seq: bigint("seq", { mode: "number" }).notNull(),
+  eventId: uuid("event_id").notNull(),
+  kind: text("kind").$type<KioskEventKind>().notNull(),
+  occurredAt: ts("occurred_at").notNull(),
+  payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+  clockShiftMs: bigint("clock_shift_ms", { mode: "number" }).notNull().default(0),
+  receivedAt: ts("received_at").notNull().defaultNow(),
+  projectedAt: ts("projected_at"),
+  projectionError: text("projection_error"),
+  projectionAttempts: integer("projection_attempts").notNull().default(0),
+  ...stamps(),
+});

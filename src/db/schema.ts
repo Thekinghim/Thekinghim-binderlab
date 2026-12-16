@@ -71,6 +71,8 @@ export const dataSourceProvider = pgEnum("data_source_provider", [
   "nayax",
   // Vndys automater, köp och fack (20270105005000_vndy_kalla.sql).
   "vndy",
+  // Binderlab Automat, "Egen app" (20270110000000_automat_kalla.sql).
+  "kiosk",
 ]);
 export const dataSourceStatus = pgEnum("data_source_status", ["active", "paused", "error"]);
 export const importTrigger = pgEnum("import_trigger", [
@@ -998,3 +1000,5 @@ export * from "./schema/awish-styrning";
 export * from "./schema/nayax";
 // Vndy som automatplattform (20270105005100_vndy.sql).
 export * from "./schema/vndy";
+// Binderlab Automat, "Egen app" (20270110000100_automat_enheter.sql).
+export * from "./schema/kiosk";

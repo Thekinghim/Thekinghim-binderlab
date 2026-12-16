@@ -27,6 +27,8 @@ import { freshServiceDb, getServiceDb } from "@/db/client";
 import { getServerEnv } from "@/lib/env";
 import { cronAuthorized } from "@/server/alerts/cron-auth";
 import { runOfflineAlerts } from "@/server/awish/offline-alerts";
+import { kioskOrgIds, markStaleKioskOffline } from "@/server/kiosk/connectivity";
+import { projectPendingKioskEvents } from "@/server/kiosk/events";
 import { resolveAppBaseUrl } from "@/server/request-info";
 import { syncAllAwishSources, TIME_BUDGET_MS } from "@/server/awish/sync";
 import {
@@ -200,6 +202,17 @@ export async function GET(request: Request): Promise<Response> {
   // organisationer med en automat som är offline (eller ett öppet offlinelarm) utvärderas här
   // (src/server/awish/offline-alerts.ts), och allt som ligger i kön skickas, också vaktens
   // nya larm. Utan adress köas utskicken; larmjobbet skickar dem.
+  // Egen app (Binderlab Automat, docs/automat-api.md): automater vars enhet inte hörts av på
+  // tio minuter blir offline (samma anslutning som Awish och Vndy), före offlinelarmet.
+  const kioskOffline = await step(
+    timings,
+    "kioskOffline",
+    async () => {
+      const marked = await markStaleKioskOffline(db);
+      return { marked, orgs: await kioskOrgIds(db) };
+    },
+    { log: "Egen app offline" },
+  );
   const offline = await step(
     timings,
     "offlineAlerts",
@@ -212,6 +225,7 @@ export async function GET(request: Request): Promise<Response> {
           ...new Set([
             ...result.sources.filter((s) => s.skipped === null).map((s) => s.organizationId),
             ...(vndy ?? []).filter((r) => r.skipped === null).map((r) => r.organizationId),
+            ...(kioskOffline?.orgs ?? []),
           ]),
         ],
         {
@@ -299,6 +313,13 @@ export async function GET(request: Request): Promise<Response> {
     () => publishAllDueCampaigns({ db: getServiceDb(), deadlineAt }),
     { optional, log: "schemalagda kampanjer" },
   );
+  // Egen app: händelser som inte hann räknas in när enheten skickade dem (valfritt, inom tiden).
+  const kioskProject = await step(
+    timings,
+    "kioskProject",
+    () => projectPendingKioskEvents(getServiceDb(), { deadlineAt }),
+    { optional, log: "Egen app händelser" },
+  );
   timings.total = Date.now() - startedAt;
   // Inga hemligheter och inga order i svaret, bara räknare, felmeddelanden och tider.
   return json(
@@ -349,6 +370,11 @@ export async function GET(request: Request): Promise<Response> {
       watch,
       salePush,
       reminders,
+      kiosk: {
+        offline: kioskOffline ? kioskOffline.marked.length : null,
+        projected: kioskProject ? kioskProject.projected : null,
+        failed: kioskProject ? kioskProject.failed : null,
+      },
       offlineAlerts: offline
         ? {
             organizations: offline.organizations.length,
@@ -362,7 +388,9 @@ export async function GET(request: Request): Promise<Response> {
         vndyRetry: timings.vndyRetry ?? null,
         awish: timings.awish ?? null,
         watch: timings.watch ?? null,
+        kioskOffline: timings.kioskOffline ?? null,
         offlineAlerts: timings.offlineAlerts ?? null,
+        kioskProject: timings.kioskProject ?? null,
         pushRetry: timings.pushRetry ?? null,
         salePush: timings.salePush ?? null,
         reminders: timings.reminders ?? null,

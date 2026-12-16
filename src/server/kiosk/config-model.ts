@@ -1,0 +1,198 @@
+/**
+ * Inställningarna som automaten hämtar (GET /api/automat/v1/config), schema 1. Ren kod:
+ * bygger kroppen ur utkastet och räknar fingeravtrycket. Se docs/automat-api.md.
+ *
+ * Regler som enheten följer:
+ * - priceOre 0 = "Ej i försäljning" (PlanogramSlot.forSale).
+ * - En tom `slots` ändrar aldrig automatens planogram: enheten behåller sitt eget tills en
+ *   version med minst ett fack kommer (vid kopplingen och för en obekräftad enhet).
+ * - imageUrl är reserverat (null i steg 1); enheten använder sina egna bilder.
+ */
+
+import { createHash } from "node:crypto";
+
+import { z } from "zod";
+
+export const CONFIG_SCHEMA = 1;
+
+export interface ConfigSlot {
+  readonly code: string;
+  readonly motorAddr: number;
+  readonly motorSlot: number;
+  readonly titleId: string | null;
+  readonly title: string | null;
+  readonly name: string;
+  readonly priceOre: number;
+  readonly capacity: number | null;
+  readonly hidden: boolean;
+  readonly stopped: boolean;
+  readonly category: "booster" | "box" | "graded" | null;
+  readonly isPopular: boolean;
+  readonly isNew: boolean;
+  readonly imageUrl: string | null;
+}
+
+export interface ConfigCommand {
+  readonly id: string;
+  readonly slot: string;
+  readonly kind: "refill" | "count" | "waste";
+  readonly quantity: number;
+  readonly expectedQuantity: number | null;
+}
+
+export interface ConfigDecision {
+  readonly orderRef: string;
+  readonly decision: "REFUND_APPROVED" | "NO_REFUND";
+  readonly decidedAt: string;
+}
+
+export interface ConfigBody {
+  readonly schema: typeof CONFIG_SCHEMA;
+  readonly revision: number;
+  readonly publishedAt: string;
+  readonly machine: {
+    readonly code: string;
+    readonly name: string;
+    readonly stopped: boolean;
+    readonly stoppedReason: string | null;
+  };
+  readonly slots: readonly ConfigSlot[];
+  readonly commands: readonly ConfigCommand[];
+  readonly decisions: readonly ConfigDecision[];
+  readonly theme: Record<string, unknown> | null;
+}
+
+/** Utkastet som publiceringen läser (./publish.ts). */
+export interface ConfigDraft {
+  readonly machine: { code: string; name: string };
+  readonly controls: { stoppedAt: Date | string | null; stoppedReason: string | null } | null;
+  readonly slots: ReadonlyArray<{
+    readonly code: string;
+    readonly motorAddr: number;
+    readonly motorSlot: number;
+    readonly titleId: string | null;
+    readonly titleName: string | null;
+    readonly displayName: string | null;
+    readonly priceOre: number | null;
+    readonly capacity: number | null;
+    readonly hidden: boolean;
+    readonly stoppedAt: Date | string | null;
+    readonly category: "booster" | "box" | "graded" | null;
+    readonly isPopular: boolean;
+    readonly isNew: boolean;
+  }>;
+  readonly commands: readonly ConfigCommand[];
+  readonly decisions: readonly ConfigDecision[];
+  readonly theme: Record<string, unknown> | null;
+}
+
+/** Fack sorterade som på automaten: bokstav, sedan nummer (A2 före A10). */
+export function compareSlotCodes(a: string, b: string): number {
+  const ra = /^([A-Z])(\d+)$/.exec(a);
+  const rb = /^([A-Z])(\d+)$/.exec(b);
+  if (!ra || !rb) return a < b ? -1 : a > b ? 1 : 0;
+  if (ra[1] !== rb[1]) return ra[1]! < rb[1]! ? -1 : 1;
+  return Number(ra[2]) - Number(rb[2]);
+}
+
+/** Kroppen för en version. */
+export function buildConfigBody(
+  draft: ConfigDraft,
+  meta: { revision: number; publishedAt: string },
+): ConfigBody {
+  const slots = [...draft.slots]
+    .sort((a, b) => compareSlotCodes(a.code, b.code))
+    .map(
+      (s): ConfigSlot => ({
+        code: s.code,
+        motorAddr: s.motorAddr,
+        motorSlot: s.motorSlot,
+        titleId: s.titleId,
+        title: s.titleName,
+        name: s.displayName ?? s.titleName ?? `Fack ${s.code}`,
+        // Inget pris eller ingen titel = inte till salu.
+        priceOre: s.titleId === null && s.displayName === null ? 0 : (s.priceOre ?? 0),
+        capacity: s.capacity,
+        hidden: s.hidden,
+        stopped: s.stoppedAt !== null,
+        category: s.category,
+        isPopular: s.isPopular,
+        isNew: s.isNew,
+        imageUrl: null,
+      }),
+    );
+  return {
+    schema: CONFIG_SCHEMA,
+    revision: meta.revision,
+    publishedAt: meta.publishedAt,
+    machine: {
+      code: draft.machine.code,
+      name: draft.machine.name,
+      stopped: draft.controls?.stoppedAt != null,
+      stoppedReason: draft.controls?.stoppedAt != null ? (draft.controls.stoppedReason ?? null) : null,
+    },
+    slots,
+    commands: [...draft.commands].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
+    decisions: [...draft.decisions].sort((a, b) =>
+      a.orderRef < b.orderRef ? -1 : a.orderRef > b.orderRef ? 1 : 0,
+    ),
+    theme: draft.theme,
+  };
+}
+
+/** JSON med nycklarna i bokstavsordning på varje nivå (samma innehåll = samma text). */
+export function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) return `[${value.map((v) => canonicalJson(v)).join(",")}]`;
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj)
+    .filter((k) => obj[k] !== undefined)
+    .sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`).join(",")}}`;
+}
+
+/**
+ * Fingeravtrycket: sha256 av innehållet utan versionsnumret och tiden, så att samma utkast
+ * ger samma fingeravtryck (förhandsvisningen i steg 2 jämför det).
+ */
+export function configFingerprint(body: ConfigBody): string {
+  const content: Record<string, unknown> = { ...body };
+  delete content.revision;
+  delete content.publishedAt;
+  return createHash("sha256").update(canonicalJson(content)).digest("hex");
+}
+
+/** Det automaten får när den inte är bekräftad eller ingen version finns: tom planogram. */
+export function emptyConfigBody(machine: { code: string; name: string }, now: Date): ConfigBody {
+  return buildConfigBody(
+    { machine, controls: null, slots: [], commands: [], decisions: [], theme: null },
+    { revision: 0, publishedAt: now.toISOString() },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Kvittensen (POST /config/ack)
+// ---------------------------------------------------------------------------
+
+export const ackSchema = z.object({
+  revision: z.number().int().min(1, "Ogiltig version.").max(2_000_000_000),
+  fingerprint: z.string().regex(/^[0-9a-f]{64}$/, "Ogiltigt fingeravtryck."),
+  status: z.enum(["applied", "rejected"]),
+  reason: z.string().max(300).optional(),
+  commands: z
+    .array(
+      z.object({
+        id: z.string().uuid(),
+        status: z.enum(["applied", "conflict"]),
+        quantityAfter: z.number().int().min(0).max(999).nullable().optional(),
+      }),
+    )
+    .max(500)
+    .default([]),
+  decisions: z
+    .array(z.object({ orderRef: z.string().min(1).max(80), applied: z.literal(true) }))
+    .max(500)
+    .default([]),
+});
+
+export type AckInput = z.infer<typeof ackSchema>;

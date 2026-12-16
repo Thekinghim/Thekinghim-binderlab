@@ -1,0 +1,407 @@
+/**
+ * Enhetens API (/api/automat/v1/*): koppling, livstecken, händelser, inställningar och
+ * kvittens. Routerna i src/app/api/automat/v1 är tunna skal runt funktionerna här; testerna
+ * (test/db/automat-routes.test.ts) anropar routerna direkt med låtsasautomaten.
+ *
+ * Allt körs med systemrollen och avgränsas av organisationen och automaten ur enhetens rad
+ * (./auth.ts), aldrig ur anropet. Kontraktet: docs/automat-api.md.
+ */
+
+import "server-only";
+
+import { sql } from "drizzle-orm";
+import { z } from "zod";
+
+import { freshServiceDb, type Db, type Tx } from "@/db/client";
+import { clientIp } from "@/server/request-info";
+import { safeErrorForLog } from "@/server/errors";
+
+import {
+  authenticateDevice,
+  BAD_SIGNATURE_MESSAGE,
+  canonicalFor,
+  checkSkew,
+  consumeOrThrow,
+  defaultAuthDeps,
+  readSignedHeaders,
+  RATE_MESSAGE,
+  type AuthenticatedDevice,
+  type KioskAuthDeps,
+} from "./auth";
+import { ackSchema, configFingerprint, emptyConfigBody, type ConfigBody } from "./config-model";
+import { markKioskOnline } from "./connectivity";
+import { eventsBatchSchema, projectDeviceEvents, storeKioskEvents } from "./events";
+import { json, KioskHttpError, parseJson, readBody } from "./http";
+import { badSignatureLimit, ipLimit, MAX_BODY, MAX_PAIR_ATTEMPTS, pairLimit } from "./limits";
+import { configLock, publishKioskConfig } from "./publish";
+import {
+  fingerprint,
+  hashPairingCode,
+  keyCodeOf,
+  normalizePairingCode,
+  p256KeyOf,
+  verifySignature,
+} from "./signature";
+import { ensureKioskSource, ensureKioskSourceMachine } from "./source";
+
+type Row = Record<string, unknown>;
+
+async function q<T extends Row>(db: Db | Tx, query: ReturnType<typeof sql>): Promise<T[]> {
+  return Array.from(await db.execute(query)) as T[];
+}
+
+export interface DeviceApiDeps {
+  readonly db?: Db;
+  readonly auth?: KioskAuthDeps;
+  readonly now?: () => Date;
+}
+
+async function resolve(deps: DeviceApiDeps) {
+  const db = deps.db ?? (await freshServiceDb());
+  const auth = deps.auth ?? defaultAuthDeps(db);
+  const now = deps.now ?? (() => new Date(auth.now()));
+  return { db, auth, now };
+}
+
+export const CODE_MESSAGE = "Koden gäller inte längre. Skapa en ny i Binderlab.";
+export const LIVE_DEVICE_MESSAGE = "Automaten har redan en kopplad enhet. Spärra den först i Binderlab.";
+
+// ---------------------------------------------------------------------------
+// POST /pair
+// ---------------------------------------------------------------------------
+
+export const pairSchema = z.object({
+  code: z.string().min(1, "Koden saknas.").max(20),
+  publicKey: z.string().min(40, "Nyckeln saknas.").max(400),
+  appVersion: z.string().trim().min(1).max(40),
+  mode: z.enum(["SIMULATOR", "REAL"]),
+  deviceLabel: z.string().trim().max(80).nullable().optional(),
+  nextSeq: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).default(1),
+});
+
+export interface PairResponse {
+  readonly deviceId: string;
+  readonly keyCode: string;
+  readonly machine: { readonly code: string; readonly name: string };
+  readonly config: { readonly revision: number };
+}
+
+type PairOutcome =
+  | { kind: "ok"; body: PairResponse }
+  | { kind: "invalid" }
+  | { kind: "bad_signature" }
+  | { kind: "live_device" }
+  | { kind: "key_in_use" };
+
+export async function handlePair(req: Request, deps: DeviceApiDeps = {}): Promise<Response> {
+  const headers = readSignedHeaders(req, { pair: true });
+  const { db, auth, now } = await resolve(deps);
+  const ip = clientIp(req.headers);
+  await consumeOrThrow(auth.limiter, [ipLimit(ip), pairLimit(ip)]);
+  checkSkew(headers.ts, auth.now());
+  const raw = await readBody(req, MAX_BODY.pair);
+  const input = pairSchema.parse(parseJson(raw));
+  const code = normalizePairingCode(input.code);
+  if (!code) throw new KioskHttpError(400, CODE_MESSAGE);
+  const spki = Buffer.from(input.publicKey, "base64");
+  if (!p256KeyOf(spki)) {
+    throw new KioskHttpError(400, "Nyckeln ska vara EC P-256 (SPKI, base64).");
+  }
+  const text = canonicalFor(req, headers, raw);
+  const at = now();
+
+  const outcome = await db.transaction(async (tx): Promise<PairOutcome> => {
+    const [row] = await q<Row>(
+      tx,
+      sql`select c.id::text as id, c.organization_id::text as org_id, c.machine_id::text as machine_id,
+                 c.attempts, c.created_by::text as created_by,
+                 o.is_demo, o.archived_at is not null as org_archived,
+                 m.archived_at is not null as machine_archived, m.code as machine_code,
+                 m.name as machine_name
+          from private.kiosk_pairing_codes c
+          join public.organizations o on o.id = c.organization_id
+          join public.machines m on m.organization_id = c.organization_id and m.id = c.machine_id
+          where c.code_hash = ${hashPairingCode(code)} and c.used_at is null
+            and c.expires_at > ${at.toISOString()}::timestamptz
+          for update of c`,
+    );
+    if (!row || row.is_demo === true || row.org_archived === true || row.machine_archived === true) {
+      return { kind: "invalid" };
+    }
+    if (!verifySignature(spki, text, headers.signature)) {
+      // Rätt kod men fel signatur: räknas. Vid 5 bränns koden.
+      await tx.execute(
+        sql`update private.kiosk_pairing_codes
+            set attempts = attempts + 1,
+                expires_at = case when attempts + 1 >= ${MAX_PAIR_ATTEMPTS}
+                                  then ${at.toISOString()}::timestamptz else expires_at end
+            where id = ${String(row.id)}::uuid`,
+      );
+      return { kind: "bad_signature" };
+    }
+    const orgId = String(row.org_id);
+    const machineId = String(row.machine_id);
+    const [live] = await q<Row>(
+      tx,
+      sql`select 1 as x from public.kiosk_devices
+          where organization_id = ${orgId}::uuid and machine_id = ${machineId}::uuid
+            and revoked_at is null`,
+    );
+    if (live) return { kind: "live_device" };
+    const fp = fingerprint(spki);
+    const [used] = await q<Row>(
+      tx,
+      sql`select 1 as x from public.kiosk_devices where key_fingerprint = ${fp}`,
+    );
+    if (used) return { kind: "key_in_use" };
+
+    const dataSourceId = await ensureKioskSource(tx, orgId);
+    const sourceMachineId = await ensureKioskSourceMachine(tx, {
+      orgId,
+      dataSourceId,
+      machineId,
+      machineCode: String(row.machine_code),
+    });
+    const [device] = await q<{ id: string }>(
+      tx,
+      sql`insert into public.kiosk_devices (organization_id, data_source_id, source_machine_id,
+            machine_id, public_key, key_fingerprint, label, paired_at, paired_by, app_version, mode,
+            last_seq)
+          values (${orgId}::uuid, ${dataSourceId}::uuid, ${sourceMachineId}::uuid, ${machineId}::uuid,
+            ${spki}, ${fp}, ${input.deviceLabel?.trim() || null}, ${at.toISOString()}::timestamptz,
+            ${String(row.created_by)}::uuid, ${input.appVersion}, ${input.mode}, ${input.nextSeq - 1})
+          returning id::text as id`,
+    );
+    const deviceId = device!.id;
+    await tx.execute(
+      sql`update private.kiosk_pairing_codes
+          set used_at = ${at.toISOString()}::timestamptz, used_by_device = ${deviceId}::uuid
+          where id = ${String(row.id)}::uuid`,
+    );
+    await tx.execute(
+      sql`insert into public.kiosk_actions (organization_id, machine_id, actor_id, kind, request,
+            idempotency_key, status)
+          values (${orgId}::uuid, ${machineId}::uuid, ${String(row.created_by)}::uuid, 'pair',
+            ${JSON.stringify({ deviceId, appVersion: input.appVersion, mode: input.mode })}::jsonb,
+            ${`pair:${deviceId}`}, 'ok')`,
+    );
+    const { revision } = await publishKioskConfig(
+      tx,
+      { orgId, machineId, reason: "pairing", actorId: String(row.created_by), onlyIfNone: true },
+      at,
+    );
+    return {
+      kind: "ok",
+      body: {
+        deviceId,
+        keyCode: keyCodeOf(fp),
+        machine: { code: String(row.machine_code), name: String(row.machine_name) },
+        config: { revision },
+      },
+    };
+  });
+
+  switch (outcome.kind) {
+    case "ok":
+      return json(201, outcome.body);
+    case "invalid":
+      throw new KioskHttpError(400, CODE_MESSAGE);
+    case "bad_signature": {
+      const decision = await auth.limiter.consume([badSignatureLimit(ip)]);
+      if (!decision.allowed) throw new KioskHttpError(429, RATE_MESSAGE);
+      throw new KioskHttpError(401, BAD_SIGNATURE_MESSAGE);
+    }
+    case "live_device":
+      throw new KioskHttpError(409, LIVE_DEVICE_MESSAGE);
+    case "key_in_use":
+      throw new KioskHttpError(409, "Nyckeln används redan. Skapa en ny nyckel i appen och försök igen.");
+  }
+}
+
+// ---------------------------------------------------------------------------
+// POST /heartbeat
+// ---------------------------------------------------------------------------
+
+const reasonSv = z.string().trim().max(200).nullable().optional();
+
+export const heartbeatSchema = z.object({
+  appVersion: z.string().trim().min(1).max(40).optional(),
+  mode: z.enum(["SIMULATOR", "REAL"]).optional(),
+  latch: z.object({ vend: reasonSv, payment: reasonSv }).nullable().optional(),
+  lastFault: z.string().max(200).nullable().optional(),
+  outboxLen: z.number().int().min(0).max(10_000_000).optional(),
+  lastSeq: z.number().int().min(0).optional(),
+  appliedRevision: z.number().int().min(0).max(2_000_000_000).nullable().optional(),
+  uptimeS: z.number().int().min(0).optional(),
+});
+
+async function latestRevision(db: Db | Tx, orgId: string, machineId: string): Promise<number> {
+  const [row] = await q<{ revision: number | null }>(
+    db,
+    sql`select max(revision) as revision from public.kiosk_configs
+        where organization_id = ${orgId}::uuid and machine_id = ${machineId}::uuid`,
+  );
+  return row?.revision === null || row?.revision === undefined ? 0 : Number(row.revision);
+}
+
+export async function handleHeartbeat(req: Request, deps: DeviceApiDeps = {}): Promise<Response> {
+  const { db, auth, now } = await resolve(deps);
+  const raw = await readBody(req, MAX_BODY.heartbeat);
+  const a = await authenticateDevice(req, raw, { requireConfirmed: false }, auth);
+  const input = heartbeatSchema.parse(parseJson(raw));
+  const at = now();
+  const latch = input.latch
+    ? { vend: input.latch.vend ?? null, payment: input.latch.payment ?? null }
+    : null;
+  await db.execute(
+    sql`update public.kiosk_devices
+        set last_seen_at = ${at.toISOString()}::timestamptz,
+            app_version = coalesce(${input.appVersion ?? null}, app_version),
+            mode = coalesce(${input.mode ?? null}, mode),
+            latch = ${latch === null ? null : JSON.stringify(latch)}::jsonb,
+            last_fault = ${input.lastFault ?? null},
+            outbox_len = ${input.outboxLen ?? null},
+            applied_revision = coalesce(${input.appliedRevision ?? null}::int, applied_revision)
+        where organization_id = ${a.orgId}::uuid and id = ${a.device.id}::uuid`,
+  );
+  const confirmed = a.device.confirmedAt !== null;
+  if (confirmed) {
+    try {
+      await markKioskOnline(
+        db,
+        { orgId: a.orgId, dataSourceId: a.dataSourceId, machineId: a.machineId },
+        at,
+      );
+    } catch (error) {
+      // Anslutningen är bara ett läge; livstecknet är redan sparat.
+      console.error("[automat] anslutningen", safeErrorForLog(error));
+    }
+  }
+  return json(200, {
+    serverTime: at.getTime(),
+    configRevision: confirmed ? await latestRevision(db, a.orgId, a.machineId) : 0,
+    ackedSeq: a.device.lastSeq,
+    confirmed,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// POST /events
+// ---------------------------------------------------------------------------
+
+export async function handleEvents(req: Request, deps: DeviceApiDeps = {}): Promise<Response> {
+  const { db, auth, now } = await resolve(deps);
+  const raw = await readBody(req, MAX_BODY.events);
+  const a = await authenticateDevice(req, raw, { requireConfirmed: true }, auth);
+  const input = eventsBatchSchema.parse(parseJson(raw));
+  const scope = { orgId: a.orgId, deviceId: a.device.id, machineId: a.machineId };
+  const stored = await storeKioskEvents(db, scope, input, now());
+  // Projektionen efter kvittensen: ett fel här stoppar aldrig automatens kö (cron tar resten).
+  try {
+    await projectDeviceEvents(db, scope, { now });
+  } catch (error) {
+    console.error("[automat] projektionen", safeErrorForLog(error));
+  }
+  return json(200, { ackedSeq: stored.ackedSeq });
+}
+
+// ---------------------------------------------------------------------------
+// GET /config?have=<rev>
+// ---------------------------------------------------------------------------
+
+function withFingerprint(body: ConfigBody): Record<string, unknown> {
+  return { ...body, fingerprint: configFingerprint(body) };
+}
+
+export async function handleConfig(req: Request, deps: DeviceApiDeps = {}): Promise<Response> {
+  const { db, auth, now } = await resolve(deps);
+  const raw = await readBody(req, 0);
+  const a = await authenticateDevice(req, raw, { requireConfirmed: false }, auth);
+  const haveRaw = new URL(req.url).searchParams.get("have");
+  const have = haveRaw !== null && /^[0-9]{1,10}$/.test(haveRaw) ? Number(haveRaw) : 0;
+  const empty = emptyConfigBody({ code: a.device.machineCode, name: a.device.machineName }, now());
+  if (a.device.confirmedAt === null) return json(200, withFingerprint(empty));
+  const [row] = await q<{ revision: number; body: ConfigBody; fingerprint: string }>(
+    db,
+    sql`select revision, body, fingerprint from public.kiosk_configs
+        where organization_id = ${a.orgId}::uuid and machine_id = ${a.machineId}::uuid
+        order by revision desc
+        limit 1`,
+  );
+  if (!row) return json(200, withFingerprint(empty));
+  if (have >= Number(row.revision)) {
+    return json(200, { revision: Number(row.revision), unchanged: true });
+  }
+  return json(200, { ...row.body, revision: Number(row.revision), fingerprint: row.fingerprint });
+}
+
+// ---------------------------------------------------------------------------
+// POST /config/ack
+// ---------------------------------------------------------------------------
+
+export async function handleAck(req: Request, deps: DeviceApiDeps = {}): Promise<Response> {
+  const { db, auth, now } = await resolve(deps);
+  const raw = await readBody(req, MAX_BODY.ack);
+  const a = await authenticateDevice(req, raw, { requireConfirmed: true }, auth);
+  const input = ackSchema.parse(parseJson(raw));
+  const at = now();
+  const result = await db.transaction(async (tx) => {
+    await tx.execute(configLock(a.machineId));
+    const [config] = await q<{ id: string; fingerprint: string; acked_at: Date | null }>(
+      tx,
+      sql`select id::text as id, fingerprint, acked_at from public.kiosk_configs
+          where organization_id = ${a.orgId}::uuid and machine_id = ${a.machineId}::uuid
+            and revision = ${input.revision}`,
+    );
+    // Vilken version som helst som finns och har samma fingeravtryck godtas: en kvittens av en
+    // äldre version får inte tappa kommandon som automaten redan har utfört.
+    if (!config || config.fingerprint !== input.fingerprint) return null;
+    await tx.execute(
+      sql`update public.kiosk_configs
+          set acked_at = ${at.toISOString()}::timestamptz, ack_status = ${input.status},
+              ack_detail = ${JSON.stringify({
+                reason: input.reason ?? null,
+                commands: input.commands,
+                decisions: input.decisions,
+              })}::jsonb
+          where organization_id = ${a.orgId}::uuid and id = ${config.id}::uuid and acked_at is null`,
+    );
+    if (input.status === "applied") {
+      await tx.execute(
+        sql`update public.kiosk_devices
+            set applied_revision = greatest(coalesce(applied_revision, 0), ${input.revision}::int)
+            where organization_id = ${a.orgId}::uuid and id = ${a.device.id}::uuid`,
+      );
+    }
+    // Kommandona efter id, oberoende av version, och bara från 'pending' (en andra kvittens
+    // gör ingenting). Lagerhändelsen för ett utfört kommando skrivs från steg 2.
+    let settled = 0;
+    for (const c of input.commands) {
+      const updated = await q<{ slot_id: string }>(
+        tx,
+        sql`update public.kiosk_stock_commands
+            set status = ${c.status}, applied_at = ${at.toISOString()}::timestamptz,
+                device_quantity = ${c.quantityAfter ?? null}::int
+            where organization_id = ${a.orgId}::uuid and machine_id = ${a.machineId}::uuid
+              and id = ${c.id}::uuid and status = 'pending'
+            returning slot_id::text as slot_id`,
+      );
+      if (updated.length === 0) continue;
+      settled += 1;
+      if (c.quantityAfter !== null && c.quantityAfter !== undefined) {
+        await tx.execute(
+          sql`update public.kiosk_slots
+              set quantity = ${c.quantityAfter}::int, quantity_at = ${at.toISOString()}::timestamptz,
+                  count_status = coalesce(count_status, 'uppskattat')
+              where organization_id = ${a.orgId}::uuid and id = ${updated[0]!.slot_id}::uuid
+                and (quantity_at is null or quantity_at <= ${at.toISOString()}::timestamptz)`,
+        );
+      }
+    }
+    return { settled };
+  });
+  if (!result) throw new KioskHttpError(409, "Okänd version eller fel fingeravtryck. Hämta inställningarna igen.");
+  return json(200, { ok: true, revision: input.revision, commands: result.settled });
+}
+
+export type { AuthenticatedDevice };

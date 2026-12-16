@@ -591,6 +591,32 @@ export const ACTIONS: ActionSpec[] = [
     allowed: OP,
     args: (c) => [{ machineId: c.A.machineId }],
   },
+  // Datakällor → Egen app: kopplingskod, bekräftelse, spärr och kortets data (ägare, admin).
+  {
+    module: "@/app/(app)/datakallor/kiosk-actions",
+    name: "createPairingCode",
+    allowed: OP,
+    args: (c) => [{ machineId: c.A.machineId }],
+  },
+  {
+    module: "@/app/(app)/datakallor/kiosk-actions",
+    name: "confirmKioskDevice",
+    allowed: OP,
+    args: () => [{ deviceId: "00000000-0000-4000-8000-0000000000a1", keyCode: "ABC123" }],
+  },
+  {
+    module: "@/app/(app)/datakallor/kiosk-actions",
+    name: "revokeKioskDevice",
+    allowed: OP,
+    args: () => [{ deviceId: "00000000-0000-4000-8000-0000000000a1", typed: "X" }],
+  },
+  {
+    module: "@/app/(app)/datakallor/kiosk-actions",
+    name: "loadKioskPanelAction",
+    allowed: OP,
+    readOnly: true,
+    args: () => [],
+  },
   // Om Awish krånglar → "Testa reservvägen": läser facken via webbpanelen, sparar bara hälsan.
   {
     module: "@/app/(app)/datakallor/actions",
