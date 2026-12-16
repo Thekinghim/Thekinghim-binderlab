@@ -11,17 +11,32 @@
 
 import "server-only";
 
+import { randomUUID } from "node:crypto";
+
 import { sql } from "drizzle-orm";
+import { z } from "zod";
 
 import type { Db, Tx } from "@/db/client";
 import { expireAppData } from "@/server/data/core";
+import type { Viewer } from "@/server/data/core/loaders";
 
 import {
   buildConfigBody,
   configFingerprint,
+  type ConfigBody,
   type ConfigCommand,
   type ConfigDraft,
 } from "./config-model";
+import {
+  KIOSK_OPERATOR_ROLES,
+  keyOf,
+  kioskMachineFor,
+  liveDeviceOf,
+  requireKioskRole,
+  serviceDbOf,
+} from "./panel-common";
+import { kioskPriceWarning, loadKioskPriceGuard, syncKioskPriceAlerts } from "./price-guard";
+import { publishDiff } from "./publish-model";
 
 type Row = Record<string, unknown>;
 type Executor = Db | Tx;
@@ -39,6 +54,18 @@ export interface PublishInput {
   readonly actorId: string | null;
   /** Publicera bara om automaten inte har någon version än (kopplingen). */
   readonly onlyIfNone?: boolean;
+  /** Förhandsvisningens fingeravtryck: skiljer sig utkastet nu publiceras inget (KioskStaleError). */
+  readonly expectFingerprint?: string;
+  /** Förhandsvisningens nyckel: samma nyckel igen publicerar inget nytt (svarar samma version). */
+  readonly idempotencyKey?: string;
+}
+
+/** Utkastet har ändrats sedan förhandsvisningen. */
+export class KioskStaleError extends Error {
+  constructor() {
+    super("Något har ändrats sedan förhandsvisningen. Titta på förhandsvisningen igen.");
+    this.name = "KioskStaleError";
+  }
 }
 
 /** Låset per automat för versionsnumret (samma i ack och publicering). */
@@ -126,6 +153,17 @@ async function publishIn(
   now: Date,
 ): Promise<{ revision: number; created: boolean }> {
   await tx.execute(configLock(input.machineId));
+  const actionKey = input.idempotencyKey
+    ? `publish:${input.idempotencyKey}`
+    : null;
+  if (actionKey) {
+    const [done] = await q<{ config_revision: number | null }>(
+      tx,
+      sql`select config_revision from public.kiosk_actions
+          where organization_id = ${input.orgId}::uuid and idempotency_key = ${actionKey}`,
+    );
+    if (done) return { revision: Number(done.config_revision ?? 0), created: false };
+  }
   const [latest] = await q<{ revision: number | null }>(
     tx,
     sql`select max(revision) as revision from public.kiosk_configs
@@ -143,6 +181,9 @@ async function publishIn(
   const revision = current + 1;
   const body = buildConfigBody(draft, { revision, publishedAt: now.toISOString() });
   const fingerprint = configFingerprint(body);
+  if (input.expectFingerprint !== undefined && input.expectFingerprint !== fingerprint) {
+    throw new KioskStaleError();
+  }
   await tx.execute(
     sql`insert into public.kiosk_configs (organization_id, machine_id, revision, body, fingerprint,
           reason, published_at, published_by)
@@ -162,7 +203,7 @@ async function publishIn(
           idempotency_key, status, config_revision)
         values (${input.orgId}::uuid, ${input.machineId}::uuid, ${input.actorId}::uuid, 'publish',
           ${JSON.stringify({ reason: input.reason, slots: draft.slots.length, commands: draft.commands.length })}::jsonb,
-          ${`publish:${input.machineId}:${revision}`}, 'ok', ${revision})
+          ${actionKey ?? `publish:${input.machineId}:${revision}`}, 'ok', ${revision})
         on conflict (organization_id, idempotency_key) do nothing`,
   );
   return { revision, created: true };
@@ -180,4 +221,115 @@ export async function publishKioskConfig(
   const result = await db.transaction((tx) => publishIn(tx, input, now));
   if (result.created) expireAppData(input.orgId);
   return result;
+}
+
+// ---------------------------------------------------------------------------
+// Styrning: förhandsvisning och "Skicka till automaten" (ägare och admin)
+// ---------------------------------------------------------------------------
+
+/** Förhandsvisningen (samma form som ControlPreview i src/server/machine-control/common.ts). */
+export interface KioskPublishPreview {
+  readonly lines: string[];
+  readonly warnings: string[];
+  readonly blocking: string | null;
+  readonly confirm: string | null;
+  readonly typed: string | null;
+  readonly fingerprint: string;
+  readonly idempotencyKey: string;
+  /** Versionen som skickas. */
+  readonly revision: number;
+}
+
+async function latestConfig(
+  db: Executor,
+  orgId: string,
+  machineId: string,
+): Promise<{ revision: number; body: ConfigBody; fingerprint: string } | null> {
+  const [row] = await q<{ revision: number; body: ConfigBody; fingerprint: string }>(
+    db,
+    sql`select revision, body, fingerprint from public.kiosk_configs
+        where organization_id = ${orgId}::uuid and machine_id = ${machineId}::uuid
+        order by revision desc limit 1`,
+  );
+  return row ? { revision: Number(row.revision), body: row.body, fingerprint: row.fingerprint } : null;
+}
+
+/** Vad som skickas: skillnaden mot senaste versionen och prisvaktens varningar. */
+export async function previewPublishFor(
+  viewer: Viewer,
+  machineIdRaw: unknown,
+  deps: { serviceDb?: Db; now?: Date } = {},
+): Promise<KioskPublishPreview> {
+  await requireKioskRole(viewer, KIOSK_OPERATOR_ROLES);
+  const machineId = z.string().uuid("Automaten saknas.").parse(machineIdRaw);
+  const machine = await kioskMachineFor(viewer, machineId);
+  const db = serviceDbOf(deps);
+  const now = deps.now ?? new Date();
+  const orgId = viewer.organization.id;
+  const draft = await loadConfigDraft(db, orgId, machine.id, now);
+  const latest = await latestConfig(db, orgId, machine.id);
+  const revision = (latest?.revision ?? 0) + 1;
+  const body = buildConfigBody(draft, { revision, publishedAt: now.toISOString() });
+  const fingerprint = configFingerprint(body);
+  const lines = publishDiff(latest?.body ?? null, body, { showPrices: true });
+  const guard = await loadKioskPriceGuard(db, orgId, machine.id, now);
+  const warnings = guard.flags.map(kioskPriceWarning);
+  const device = await liveDeviceOf(db, orgId, machine.id);
+  if (!device?.confirmed) {
+    warnings.push("Automaten har ingen bekräftad Egen app ännu. Versionen hämtas när den är kopplad.");
+  }
+  const unchanged = latest !== null && latest.fingerprint === fingerprint;
+  return {
+    lines: lines.length > 0 ? lines : ["Inga ändringar i facken."],
+    warnings,
+    blocking: unchanged ? `Inget nytt att skicka: version ${latest.revision} är samma.` : null,
+    confirm: guard.flags.length > 0 ? "Jag har sett prisvarningarna och vill skicka ändå." : null,
+    typed: null,
+    fingerprint,
+    idempotencyKey: randomUUID(),
+    revision,
+  };
+}
+
+/** Skickar utkastet (samma fingeravtryck som förhandsvisningen), sedan prisvaktens larm. */
+export async function publishFor(
+  viewer: Viewer,
+  machineIdRaw: unknown,
+  confirm: unknown,
+  deps: { serviceDb?: Db; now?: Date } = {},
+): Promise<{ revision: number; replayed: boolean; message: string }> {
+  await requireKioskRole(viewer, KIOSK_OPERATOR_ROLES);
+  const machineId = z.string().uuid("Automaten saknas.").parse(machineIdRaw);
+  const c = z
+    .object({
+      fingerprint: z.string().regex(/^[0-9a-f]{64}$/, "Titta på förhandsvisningen först."),
+      idempotencyKey: z.string(),
+    })
+    .parse(confirm);
+  const key = keyOf(c.idempotencyKey);
+  const machine = await kioskMachineFor(viewer, machineId);
+  const db = serviceDbOf(deps);
+  const now = deps.now ?? new Date();
+  const result = await publishKioskConfig(
+    db,
+    {
+      orgId: viewer.organization.id,
+      machineId: machine.id,
+      reason: "planogram",
+      actorId: viewer.user.userId,
+      expectFingerprint: c.fingerprint,
+      idempotencyKey: key,
+    },
+    now,
+  );
+  if (result.created) {
+    await syncKioskPriceAlerts(db, { org: viewer.organization.id, machineId: machine.id, code: machine.code, now });
+  }
+  return {
+    revision: result.revision,
+    replayed: !result.created,
+    message: result.created
+      ? `Version ${result.revision} skickad. Automaten hämtar den inom en minut.`
+      : `Version ${result.revision} är redan skickad.`,
+  };
 }

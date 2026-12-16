@@ -30,6 +30,7 @@ import {
   recordAwishUndo,
 } from "@/server/varde/log";
 
+import { kioskMachineIdSet, pushSavedKioskMachines } from "@/server/kiosk/fill";
 import { pushSavedVndyMachines, vndyMachineIdSet } from "@/server/vndy/followup";
 import { markVndyMachinesPending, type VndyPushDeps } from "@/server/vndy/push";
 
@@ -52,8 +53,8 @@ export type FollowupDeps = Omit<RefillPushDeps, "withPending" | "actorId"> & {
 
 /**
  * Automaterna (av `machineIds`) som har lästs från Awish (stock_locations.awish_synced_at).
- * Vndy-automater (src/server/vndy/stock.ts sätter samma tid) räknas inte: de får aldrig
- * Awish-väntan eller Awish-ångring.
+ * Vndy-automater (src/server/vndy/stock.ts sätter samma tid) och automater med Egen app
+ * (src/server/kiosk/stock.ts) räknas inte: de får aldrig Awish-väntan eller Awish-ångring.
  */
 async function awishMachines(
   db: Db,
@@ -73,6 +74,10 @@ async function awishMachines(
             on ds.organization_id = sm.organization_id and ds.id = sm.data_source_id
           where sm.organization_id = l.organization_id and sm.machine_id = l.machine_id
             and ds.provider = 'vndy' and ds.archived_at is null)
+        and not exists (
+          select 1 from public.kiosk_devices d
+          where d.organization_id = l.organization_id and d.machine_id = l.machine_id
+            and d.revoked_at is null)
         and l.machine_id in (
           select jsonb_array_elements_text(${JSON.stringify([...new Set(machineIds)])}::jsonb)::uuid)`),
   ) as Array<{ machine_id: string }>;
@@ -120,8 +125,16 @@ export async function pushVndyAfterChange(
     if (ids.length === 0) return undefined;
     if (await isDemoFor(actor.user, actor.organizationId)) return undefined;
     const db = deps.serviceDb ?? getServiceDb();
-    const vndyIds = [...(await vndyMachineIdSet(db, actor.organizationId, ids))];
-    if (vndyIds.length === 0) return undefined;
+    // Egen app: svinnet blir ett kommando till automaten (src/server/kiosk/fill.ts).
+    const kioskIds = await kioskMachineIdSet(db, actor.organizationId, ids);
+    const kiosk =
+      kioskIds.size > 0
+        ? await pushSavedKioskMachines(db, actor.organizationId, [...kioskIds], actor.user.userId)
+        : undefined;
+    const vndyIds = [...(await vndyMachineIdSet(db, actor.organizationId, ids))].filter(
+      (id) => !kioskIds.has(id),
+    );
+    if (vndyIds.length === 0) return kiosk;
     await markVndyMachinesPending(db, actor.organizationId, vndyIds, deps.vndy?.env);
     return await pushSavedVndyMachines(actor.organizationId, vndyIds, {
       ...deps.vndy,
@@ -163,11 +176,17 @@ export async function pushSavedMachines(
     console.error("Kunde inte skicka påfyllningen till Awish.", error);
     return { ...PUSH_FAILED, failedMachineIds: ids };
   }
-  // Automater kopplade till Vndy får antalen via Vndy (src/server/vndy/followup.ts), alla
-  // andra som förut via Awish.
-  const vndyIds = await vndyMachineIdSet(db, orgId, ids);
-  const awishIds = ids.filter((id) => !vndyIds.has(id));
-  const [vndy, awish] = await Promise.all([
+  // Automater med Egen app får antalet som ett kommando (src/server/kiosk/fill.ts),
+  // automater kopplade till Vndy via Vndy (src/server/vndy/followup.ts), alla andra som förut
+  // via Awish.
+  const kioskIds = await kioskMachineIdSet(db, orgId, ids);
+  const vndyAll = await vndyMachineIdSet(db, orgId, ids);
+  const vndyIds = new Set([...vndyAll].filter((id) => !kioskIds.has(id)));
+  const awishIds = ids.filter((id) => !vndyIds.has(id) && !kioskIds.has(id));
+  const [kiosk, vndy, awish] = await Promise.all([
+    kioskIds.size > 0
+      ? pushSavedKioskMachines(db, orgId, [...kioskIds], actor.user.userId)
+      : Promise.resolve(undefined),
     vndyIds.size > 0
       ? pushSavedVndyMachines(orgId, [...vndyIds], {
           ...deps.vndy,
@@ -177,7 +196,7 @@ export async function pushSavedMachines(
       : Promise.resolve(undefined),
     awishIds.length > 0 ? pushSavedAwishMachines(orgId, awishIds, actor, db, deps) : undefined,
   ]);
-  return combineStatus(awish, vndy);
+  return combineStatus(combineStatus(awish, vndy), kiosk);
 }
 
 /** Awish-delen av pushSavedMachines (automater som inte är kopplade till Vndy). */

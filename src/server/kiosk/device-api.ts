@@ -28,6 +28,11 @@ import {
   type AuthenticatedDevice,
   type KioskAuthDeps,
 } from "./auth";
+import {
+  commandStockEffect,
+  type StockCommandKind,
+  type StockCommandOrigin,
+} from "./commands-model";
 import { ackSchema, configFingerprint, emptyConfigBody, type ConfigBody } from "./config-model";
 import { markKioskOnline } from "./connectivity";
 import { eventsBatchSchema, projectDeviceEvents, storeKioskEvents } from "./events";
@@ -43,6 +48,7 @@ import {
   verifySignature,
 } from "./signature";
 import { ensureKioskSource, ensureKioskSourceMachine } from "./source";
+import { writeKioskStock } from "./stock";
 
 type Row = Record<string, unknown>;
 
@@ -374,28 +380,76 @@ export async function handleAck(req: Request, deps: DeviceApiDeps = {}): Promise
       );
     }
     // Kommandona efter id, oberoende av version, och bara från 'pending' (en andra kvittens
-    // gör ingenting). Lagerhändelsen för ett utfört kommando skrivs från steg 2.
+    // gör ingenting). Ett utfört kommando blir lagerhändelser (./stock.ts), utom från Lager
+    // (där händelsen redan finns) och vid en konflikt.
     let settled = 0;
     for (const c of input.commands) {
-      const updated = await q<{ slot_id: string }>(
+      const updated = await q<{
+        slot_id: string;
+        kind: StockCommandKind;
+        quantity: number;
+        origin: StockCommandOrigin;
+        actor_id: string | null;
+        from_location_id: string | null;
+        note: string | null;
+      }>(
         tx,
         sql`update public.kiosk_stock_commands
             set status = ${c.status}, applied_at = ${at.toISOString()}::timestamptz,
                 device_quantity = ${c.quantityAfter ?? null}::int
             where organization_id = ${a.orgId}::uuid and machine_id = ${a.machineId}::uuid
               and id = ${c.id}::uuid and status = 'pending'
-            returning slot_id::text as slot_id`,
+            returning slot_id::text as slot_id, kind, quantity, origin, actor_id::text as actor_id,
+                      from_location_id::text as from_location_id, note`,
       );
-      if (updated.length === 0) continue;
+      const cmd = updated[0];
+      if (!cmd) continue;
       settled += 1;
       if (c.quantityAfter !== null && c.quantityAfter !== undefined) {
         await tx.execute(
           sql`update public.kiosk_slots
               set quantity = ${c.quantityAfter}::int, quantity_at = ${at.toISOString()}::timestamptz,
-                  count_status = coalesce(count_status, 'uppskattat')
-              where organization_id = ${a.orgId}::uuid and id = ${updated[0]!.slot_id}::uuid
+                  count_status = case when ${cmd.kind === "count" && c.status === "applied"}
+                                      then 'raknat' else coalesce(count_status, 'uppskattat') end,
+                  count_reason = case when ${cmd.kind === "count" && c.status === "applied"}
+                                      then 'inventering' else count_reason end
+              where organization_id = ${a.orgId}::uuid and id = ${cmd.slot_id}::uuid
                 and (quantity_at is null or quantity_at <= ${at.toISOString()}::timestamptz)`,
         );
+      }
+      const effect = commandStockEffect(
+        { kind: cmd.kind, quantity: Number(cmd.quantity), origin: cmd.origin },
+        c.status,
+      );
+      if (!effect) continue;
+      try {
+        // Egen sparpunkt: ett fel i lagret stoppar aldrig kvittensen (automaten har redan
+        // utfört kommandot); felet loggas och syns i kommandots rad (utan händelse).
+        const written = await tx.transaction((sp) =>
+          writeKioskStock(
+            sp,
+            {
+              orgId: a.orgId,
+              machineId: a.machineId,
+              slotId: cmd.slot_id,
+              kind: effect.kind,
+              n: effect.n,
+              at,
+              performedBy: cmd.actor_id,
+              fromLocationId: cmd.from_location_id,
+              reason: cmd.note,
+            },
+            at,
+          ),
+        );
+        if (written.eventId) {
+          await tx.execute(
+            sql`update public.kiosk_stock_commands set stock_event_id = ${written.eventId}::uuid
+                where organization_id = ${a.orgId}::uuid and id = ${c.id}::uuid`,
+          );
+        }
+      } catch (error) {
+        console.error("[automat] lagret för kommandot", safeErrorForLog(error));
       }
     }
     return { settled };

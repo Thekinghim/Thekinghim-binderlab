@@ -127,6 +127,18 @@ export const kioskSlotPrices = pgTable("kiosk_slot_prices", {
   ...stamps(),
 });
 
+/** Prisvakten: ett pris i ett fack som ägaren godkänt ("OK, avsiktligt"), per titel och pris. */
+export const kioskPriceAcks = pgTable("kiosk_price_acks", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").notNull(),
+  machineId: uuid("machine_id").notNull(),
+  slotCode: text("slot_code").notNull(),
+  titleId: uuid("title_id").notNull(),
+  priceOre: bigint("price_ore", { mode: "number" }).notNull(),
+  note: text("note"),
+  ...stamps(),
+});
+
 /** Automatens stopp (och tema från steg 4). */
 export const kioskMachineControls = pgTable("kiosk_machine_controls", {
   id: uuid("id").primaryKey().defaultRandom(),

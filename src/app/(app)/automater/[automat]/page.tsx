@@ -50,6 +50,7 @@ import { MachineHero, type HeroRefill } from "./hero";
 import { StaffAccessCard } from "./_components/staff-access-card";
 import { VndyLanesCard } from "./_components/vndy-lanes-card";
 import { StyrLink } from "./styr/_components/styr-link";
+import { KioskLink } from "./styrning/_components/kiosk-link";
 import { withUserDbFor } from "@/server/access";
 import { queryRefillSources } from "@/server/data/core/places";
 import { loadMachineReadinessSafe } from "@/server/onboarding/machine-ready-load";
@@ -247,6 +248,11 @@ export default async function MachinePage({
                     machineId={machine.id}
                     code={machine.code}
                   />
+                  <KioskLink
+                    orgId={ctx.organization.id}
+                    machineId={machine.id}
+                    code={machine.code}
+                  />
                 </Suspense>
               ) : null}
               <MachineActions
@@ -259,6 +265,14 @@ export default async function MachinePage({
                 openMove={openPlace}
                 openMoveStore={placeStore}
               />
+            </div>
+          ) : null}
+          {ctx.role === "viewer" ? (
+            // Läsaren ser Styrning (utan knappar) för en automat med Egen app.
+            <div className="acts">
+              <Suspense fallback={null}>
+                <KioskLink orgId={ctx.organization.id} machineId={machine.id} code={machine.code} />
+              </Suspense>
             </div>
           ) : null}
         </nav>

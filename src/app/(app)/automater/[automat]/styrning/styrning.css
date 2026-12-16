@@ -1,0 +1,32 @@
+/* Styrning (Egen app): fackens tabell och "Lägg till fack". */
+@layer components {
+  .kiosk-slots td {
+    vertical-align: top;
+  }
+  .kiosk-slots .v2-select {
+    min-width: 180px;
+    max-width: 280px;
+  }
+  .kiosk-add summary {
+    cursor: pointer;
+    color: var(--v2-mute);
+  }
+  .kiosk-parked {
+    display: flex;
+    flex-direction: column;
+    padding: 4px 18px 12px;
+    font-size: 13px;
+  }
+  .kiosk-parked li {
+    padding: 6px 0;
+    border-top: 1px solid var(--v2-line2);
+  }
+  .kiosk-parked li:first-child {
+    border-top: 0;
+  }
+  @media (max-width: 900px) {
+    .kiosk-parked {
+      padding: 4px 16px 12px;
+    }
+  }
+}

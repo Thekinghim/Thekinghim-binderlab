@@ -514,6 +514,7 @@ function Detail({
               <span className="lab">{[m.code, m.city].filter(Boolean).join(" · ")}</span>
               <span className="flex items-center gap-1.5">
                 <FleetStatusBadge status={m.status} daysLeft={m.daysLeft} />
+                {m.kiosk ? <Badge tone="info">Egen app</Badge> : null}
                 {empty > 0 && m.status !== "tom" ? (
                   <Badge tone="warning">
                     {formatInt(empty)} {empty === 1 ? "fack tomt" : "fack tomma"}

@@ -782,6 +782,79 @@ export const ACTIONS: ActionSpec[] = [
     allowed: OP,
     args: (c) => [crypto.randomUUID(), [c.A.machineId]],
   },
+  // Styrning (Egen app): fack, priser, version, stopp och prisvakt bara för ägare och admin;
+  // antal (påfyllning, inventering, svinn) också för påfyllaren.
+  {
+    module: "@/app/(app)/automater/[automat]/styrning/actions",
+    name: "saveKioskSlotsAction",
+    allowed: OP,
+    args: (c) => [
+      { machineId: c.A.machineId, rows: [{ slotId: "00000000-0000-4000-8000-0000000000b1", titleId: c.A.titleId, priceOre: 100, capacity: 10, hidden: false }] },
+    ],
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/styrning/actions",
+    name: "addKioskSlotAction",
+    allowed: OP,
+    args: (c) => [{ machineId: c.A.machineId, code: "Z9", motorAddr: 9, motorSlot: 9 }],
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/styrning/actions",
+    name: "archiveKioskSlotAction",
+    allowed: OP,
+    args: (c) => [{ machineId: c.A.machineId, slotId: "00000000-0000-4000-8000-0000000000b1" }],
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/styrning/actions",
+    name: "previewPublishAction",
+    allowed: OP,
+    readOnly: true,
+    args: (c) => [c.A.machineId],
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/styrning/actions",
+    name: "publishKioskAction",
+    allowed: OP,
+    args: (c) => [c.A.machineId, { fingerprint: "0".repeat(64), idempotencyKey: "rodteam-publish-1" }],
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/styrning/actions",
+    name: "stopMachineAction",
+    allowed: OP,
+    args: (c) => [{ machineId: c.A.machineId, typed: "X", reason: "Rödteam stopp", idempotencyKey: "rodteam-stop-1" }],
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/styrning/actions",
+    name: "startMachineAction",
+    allowed: OP,
+    args: (c) => [{ machineId: c.A.machineId, idempotencyKey: "rodteam-start-1" }],
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/styrning/actions",
+    name: "stopSlotAction",
+    allowed: OP,
+    args: (c) => [{ machineId: c.A.machineId, slotId: "00000000-0000-4000-8000-0000000000b1", idempotencyKey: "rodteam-stopslot-1" }],
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/styrning/actions",
+    name: "startSlotAction",
+    allowed: OP,
+    args: (c) => [{ machineId: c.A.machineId, slotId: "00000000-0000-4000-8000-0000000000b1", idempotencyKey: "rodteam-startslot-1" }],
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/styrning/actions",
+    name: "stockCommandAction",
+    allowed: FIELD,
+    args: (c) => [
+      { machineId: c.A.machineId, slotId: "00000000-0000-4000-8000-0000000000b1", kind: "count", quantity: 1, idempotencyKey: "rodteam-cmd-1" },
+    ],
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/styrning/actions",
+    name: "acceptKioskPriceAction",
+    allowed: OP,
+    args: (c) => [{ machineId: c.A.machineId, slotCode: "A1", titleId: c.A.titleId, priceOre: 100 }],
+  },
   // Vndy-fack: kapacitet och räknestatus (ägare, admin, påfyllare)
   {
     module: "@/app/(app)/automater/[automat]/fack-actions",

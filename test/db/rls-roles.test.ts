@@ -143,6 +143,8 @@ const VIEWER_OWN_ROWS_ONLY = [
   // Egen app: åtgärdsloggen och enhetens händelser (med belopp), bara ägare och admin.
   "kiosk_actions",
   "kiosk_events",
+  // Egen app: prisvaktens godkända priser, bara ägare och admin.
+  "kiosk_price_acks",
 ];
 
 let F: TenantFixture;

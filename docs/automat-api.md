@@ -144,12 +144,34 @@ Godtar varje version vars avtryck stämmer (en äldre version som appen just til
 också), annars 409. Kvittensen sparas en gång; kommandon avgörs bara från `pending`, så en
 upprepad kvittens ändrar ingenting.
 
+## Lagret (steg 2)
+
+Automaten är sanningen för antalet per fack. Lagret ändras bara av typade händelser och
+kvitterade kommandon, aldrig av att ett antal gick upp eller ner (`src/server/kiosk/stock.ts`):
+
+- `count` (händelse eller kommando): titelns antal i automaten är summan av titelns levande
+  fack. En `stock_events`-räkning (källa `kiosk`) skrivs när summan skiljer sig från saldot.
+  Ett fack med titeln men utan känt antal ger ingen räkning.
+- `refill` n: räkningen och n pack ur lagret (justering −n, källa `kiosk`, noteringen
+  `Automat-påfyllning <kod> <plats>`), från kommandots lager eller automatens "Fylls på från".
+  En påfyllning i appen (`register_refill`) inom två timmar kvittas åt båda hållen, så att
+  samma pack inte dras två gånger.
+- `waste` n: svinn −n (källa `kiosk`) och räkningen.
+- Ett kommando blir en lagerhändelse först när kvittensen säger `applied`. `conflict` (automatens
+  antal var inte `expectedQuantity`) skriver ingen; automatens antal sparas i facket.
+- Kommandon från Lager (`origin` `lager`) har redan sin händelse i appen; kvittensen skriver
+  ingen till. De skapas bara när titeln ligger i exakt ett fack i automaten.
+- En händelse i en stängd månad sparas nu, med noteringen `Sen uppladdning, hände <datum>`.
+- `stock_locations.awish_fill` skrivs per titel med `slot_codes` (aldrig `slot_nos`, som är
+  Vndys facknummer), så att Lager och Fyll på ser automatens fyllnad.
+
+Webben: Automater → automaten → Styrning (ägare och admin; läsaren ser sidan utan knappar).
+Påfyllaren skickar antal under Fyll på → Fack och ser inga kronor.
+
 ## Kvar att veta
 
-- Försäljning (`order`) räknas in i nästa steg (I2): order med Nayax transaktions-id när
+- Försäljning (`order`) räknas in i nästa steg (I3): order med Nayax transaktions-id när
   enheten skickar det; Nayax-köp i samma tidsfönster hoppas över.
-- `stock_events` för kommandon och manuella räkningar skrivs i I2; i I1 uppdateras bara
-  fackens antal.
 - Tema per automat och "kopiera från en annan automat" kommer i ett senare steg
   (`kiosk_machine_controls.theme_id` finns, utan koppling).
 - Kopplingskodens hash har ett domänprefix (`binderlab-automat-pair:`), så att en hash inte

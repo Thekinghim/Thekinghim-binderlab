@@ -14,10 +14,12 @@
  *    antalen). Cron försöker igen; efter 5 försök parkeras händelsen (syns i loggen) och de
  *    senare går vidare. En trasig händelse stoppar alltså aldrig kvittensen.
  *
- * Steg 1 (den här koden): räkning, påfyllning, svinn och stopp uppdaterar facken
- * (kiosk_slots), och automatens första planogram (boot) läses in om automaten inte har några
- * fack. Inga lagerhändelser (steg 2) och inga order (steg 3): köp markeras som projicerade med
- * "före försäljningsimport" och blir aldrig order i efterhand (Nayax gör orderna tills dess).
+ * Räkning, påfyllning, svinn och stopp uppdaterar facken (kiosk_slots), och automatens första
+ * planogram (boot) läses in om automaten inte har några fack. Räkning, påfyllning och svinn
+ * blir sedan lagerhändelser (./stock.ts, steg 2: inventering per titel, uttag ur vårt lager,
+ * svinn). Händelser som projicerades under steg 1 skrivs aldrig om i efterhand; automatens
+ * första räkning efter steg 2 sätter saldot. Inga order (steg 3): köp markeras som projicerade
+ * med "före försäljningsimport" och blir aldrig order i efterhand (Nayax gör orderna tills dess).
  */
 
 import "server-only";
@@ -29,6 +31,7 @@ import type { Db, Tx } from "@/db/client";
 import { safeErrorForLog } from "@/server/errors";
 
 import { EVENT_SKEW_SHIFT_MS, MAX_EVENTS_PER_BATCH, MAX_PROJECTION_ATTEMPTS } from "./limits";
+import { writeKioskStock } from "./stock";
 
 type Row = Record<string, unknown>;
 type Executor = Db | Tx;
@@ -216,6 +219,7 @@ const deltaPayload = z.object({
   slot: slotCode,
   n: units,
   quantityAfter: units.nullable().optional(),
+  reason: z.string().max(200).nullable().optional(),
 });
 const stopPayload = z.object({
   slot: slotCode.optional(),
@@ -334,14 +338,28 @@ async function importBootPlanogram(
   );
 }
 
-/** Steg 1: en händelse → facken. Kastar ProjectionError (eller ett databasfel). */
-export async function projectEvent(tx: Executor, scope: DeviceScope, e: StoredEvent): Promise<string | null> {
+/**
+ * En händelse → facken och (räkning, påfyllning, svinn) lagret. Svarar en notering för
+ * projection_error (t.ex. en sen uppladdning till en stängd månad), eller null. Kastar
+ * ProjectionError (eller ett databasfel).
+ */
+export async function projectEvent(
+  tx: Executor,
+  scope: DeviceScope,
+  e: StoredEvent,
+  now: Date = new Date(),
+): Promise<string | null> {
   switch (e.kind) {
     case "count": {
       const p = parsePayload(countPayload, e.payload);
       const slotId = await slotIdOf(tx, scope, p.slot);
       await setQuantity(tx, scope, slotId, sql`${p.quantity}::int`, e.occurredAt, sql`'raknat'`, sql`'manuell'`);
-      return null;
+      const r = await writeKioskStock(
+        tx,
+        { orgId: scope.orgId, machineId: scope.machineId, slotId, kind: "count", n: 0, at: e.occurredAt, performedBy: null },
+        now,
+      );
+      return r.note;
     }
     case "refill":
     case "waste": {
@@ -362,7 +380,22 @@ export async function projectEvent(tx: Executor, scope: DeviceScope, e: StoredEv
         sql`coalesce(count_status, 'uppskattat')`,
         sql`count_reason`,
       );
-      return null;
+      const r = await writeKioskStock(
+        tx,
+        {
+          orgId: scope.orgId,
+          machineId: scope.machineId,
+          slotId,
+          kind: e.kind,
+          n: p.n,
+          at: e.occurredAt,
+          performedBy: null,
+          reason: p.reason ?? null,
+          netAppRefills: e.kind === "refill",
+        },
+        now,
+      );
+      return r.note;
     }
     case "slot_stop":
     case "slot_start": {
@@ -457,7 +490,7 @@ export async function projectDeviceEvents(
         payload: (row.payload ?? {}) as Record<string, unknown>,
       };
       try {
-        const note = await tx.transaction((sp) => projectEvent(sp, scope, event));
+        const note = await tx.transaction((sp) => projectEvent(sp, scope, event, now()));
         await tx.execute(
           sql`update public.kiosk_events
               set projected_at = ${now().toISOString()}::timestamptz, projection_error = ${note}

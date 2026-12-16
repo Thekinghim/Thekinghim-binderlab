@@ -1,6 +1,6 @@
 /**
  * Egen app (20270110000100_automat_enheter.sql): en datakälla, en automat hos källan, en
- * enhet (en nyskapad P-256-nyckel), ett fack med titel och pris, styrningen, en version,
+ * enhet (en nyskapad P-256-nyckel), ett fack med titel och pris, ett godkänt pris, styrningen, en version,
  * ett kommando, en åtgärd och en händelse, så att varje kiosk-tabell har en rad per
  * organisation i isoleringstesterna. Bara låtsasdata.
  */
@@ -59,6 +59,11 @@ export async function seedKiosk(f: TenantFixture): Promise<KioskFixture> {
     await tx.execute(
       sql`insert into public.kiosk_slot_prices (organization_id, machine_id, slot_id, price_ore)
           values (${f.orgId}::uuid, ${f.machineId}::uuid, ${slot}::uuid, 6900)`,
+    );
+    await tx.execute(
+      sql`insert into public.kiosk_price_acks (organization_id, machine_id, slot_code, title_id,
+            price_ore)
+          values (${f.orgId}::uuid, ${f.machineId}::uuid, 'A1', ${f.titleId}::uuid, 6900)`,
     );
     await tx.execute(
       sql`insert into public.kiosk_machine_controls (organization_id, machine_id)

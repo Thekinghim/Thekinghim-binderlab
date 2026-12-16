@@ -46,6 +46,7 @@ export function ConfirmBody({
   typed,
   onTyped,
   typedVerb,
+  loadingText = "Läser från Awish…",
   children,
 }: {
   preview: PreviewView | null;
@@ -57,11 +58,13 @@ export function ConfirmBody({
   onTyped: (v: string) => void;
   /** "stänga av", "mata ut" … */
   typedVerb?: string;
+  /** Texten medan förhandsvisningen läses. */
+  loadingText?: string;
   children?: ReactNode;
 }) {
   return (
     <div className="flex flex-col gap-3">
-      {loading ? <p className="text-v2-sm text-v2-mute">Läser från Awish…</p> : null}
+      {loading ? <p className="text-v2-sm text-v2-mute">{loadingText}</p> : null}
       {preview ? (
         <ul className="flex flex-col gap-1 text-v2-sm text-v2-ink" aria-label="Det här skickas">
           {preview.lines.map((l) => (
@@ -128,6 +131,7 @@ export function ConfirmSheet({
   pending,
   typedVerb,
   extraValid,
+  loadingText,
   onConfirm,
   children,
 }: {
@@ -143,6 +147,7 @@ export function ConfirmSheet({
   pending: boolean;
   typedVerb?: string;
   extraValid?: boolean;
+  loadingText?: string;
   onConfirm: (a: { confirmed: boolean; typed: string }) => void;
   children?: ReactNode;
 }) {
@@ -192,6 +197,7 @@ export function ConfirmSheet({
         typed={typed}
         onTyped={setTyped}
         typedVerb={typedVerb}
+        loadingText={loadingText}
       >
         {children}
       </ConfirmBody>

@@ -2184,8 +2184,8 @@ function MachineScreen({
               Fyll alla
             </button>
           ) : null}
-          {/* Vndy: kapacitet och räknestatus per fack. */}
-          {m.rows.some((r) => (r.slotNos?.length ?? 0) > 0) ? (
+          {/* Vndy: kapacitet och räknestatus per fack. Egen app: antal per fack. */}
+          {m.kiosk || m.rows.some((r) => (r.slotNos?.length ?? 0) > 0) ? (
             <Link className="fillall" href={`/fyll-pa/${m.id}/fack`} prefetch={false}>
               {t.fill.editLanes}
             </Link>

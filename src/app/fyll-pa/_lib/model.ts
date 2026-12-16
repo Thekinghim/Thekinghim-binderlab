@@ -68,6 +68,8 @@ export interface FillMachineInput {
   readonly channels?: Readonly<Record<string, string>> | null;
   /** Vndy: räknestatus per facknummer (vndy_lane_settings). Utelämnat = ingen. */
   readonly laneStatus?: Readonly<Record<number, VndyCountStatus>>;
+  /** Automaten har Egen app (fack i Binderlab): Fyll på → Fack ändrar antal per fack. */
+  readonly kiosk?: boolean;
 }
 
 export interface FillInput {
@@ -168,6 +170,8 @@ export interface FillMachine {
    * Awish-läsningen). Saknas utan Awish-läsning; rutorna i Fyll på följer den.
    */
   readonly slots?: readonly string[];
+  /** Egen app: antalet ändras per fack under Fyll på → Fack. */
+  readonly kiosk?: boolean;
 }
 
 export const pairKey = (machineId: string, titleId: string): string =>
@@ -488,6 +492,7 @@ export function fillMachines(input: FillInput): FillMachine[] {
       ...totals(rows),
       rows,
       ...(slots.length > 0 ? { slots } : {}),
+      ...(m.kiosk ? { kiosk: true } : {}),
     };
   });
   return out.sort(machineOrder);
