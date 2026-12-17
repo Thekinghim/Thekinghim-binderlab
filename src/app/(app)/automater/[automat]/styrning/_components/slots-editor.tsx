@@ -294,7 +294,7 @@ export function SlotsEditor({
                       </td>
                       {canEdit || canCommand ? (
                         <td className="k-act">
-                          <div className="flex flex-wrap justify-end gap-1">
+                          <div className="flex flex-nowrap justify-end gap-1 max-[700px]:flex-wrap max-[700px]:justify-start">
                             {canEdit && !(savedEmpty && !s.stopped) ? (
                               <Button
                                 size="sm"

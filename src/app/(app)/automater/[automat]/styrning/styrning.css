@@ -49,13 +49,13 @@
     }
     .v2-table.kiosk-slots tr {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      grid-template-columns: repeat(6, minmax(0, 1fr));
       grid-template-areas:
-        "code state"
-        "title title"
-        "price cap"
-        "qty qty"
-        "act act";
+        "code state state state state state"
+        "title title title title title title"
+        "price price price cap cap cap"
+        "qty qty qty qty qty qty"
+        "act act act act act act";
       gap: 8px 12px;
       padding: 12px 0;
       border-top: 1px solid var(--v2-line2);
@@ -103,9 +103,6 @@
     }
     .v2-table.kiosk-slots .k-act {
       grid-area: act;
-    }
-    .v2-table.kiosk-slots .k-act > div {
-      justify-content: flex-start;
     }
     .v2-table.kiosk-slots .k-act .v2-btn {
       min-height: 44px;
