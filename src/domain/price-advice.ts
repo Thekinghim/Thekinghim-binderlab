@@ -106,7 +106,13 @@ export interface CurrentSalePrice {
 }
 
 /**
- * Priset i automaten per titel: det senaste betalda köpet (inte gratis-pack) per automat
+ * Köp för högst 1 kr är provköp (automatleverantören testar facken för 1 kr vid leverans och
+ * service), inte priset kunderna betalar. De får aldrig bli "Säljs för 1 kr" i prisrådet.
+ */
+export const TEST_VEND_MAX_ORE = 100;
+
+/**
+ * Priset i automaten per titel: det senaste betalda köpet (inte gratis-pack eller 1 kr-provköp) per automat
  * från `since`, och det lägsta av dem när automaterna har olika pris (det är där marginalen
  * är sämst). Titlar utan köp i fönstret saknas (priset är okänt). Med olika pris i
  * automaterna sägs vilken automat och vilken dag det låga priset kommer från: en automat
@@ -125,7 +131,7 @@ export function currentSalePriceDetails(
   };
   const latest = new Map<string, Latest>();
   for (const o of orders) {
-    if (o.amountOre <= 0 || o.businessDate < since) continue;
+    if (o.amountOre <= TEST_VEND_MAX_ORE || o.businessDate < since) continue;
     const key = `${o.titleId}\u0000${o.machineId ?? ""}`;
     const at = `${o.businessDate}|${o.orderedAt ?? ""}`;
     const prev = latest.get(key);
