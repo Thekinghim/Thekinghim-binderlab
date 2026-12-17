@@ -18,6 +18,8 @@ const EXTRA_HREF: Record<string, string> = {
   "vndy-products": "/datakallor#vndy-varor",
   // Titlar utan packbild: raden står på Att göra.
   "title-images": "/att-gora",
+  // Köp i automater med Egen app att granska: listan står på Att göra.
+  "kiosk-review": "/att-gora#att-granska",
 };
 
 /** Raderna utanför reglerna som Hem visar dem, med samma texter som Att göra. */
@@ -35,6 +37,8 @@ export function homeExtraTodos(input: {
   titlesWithoutImage?: readonly string[];
   /** Vndy-fack som behöver räknas, per automat. */
   vndyToCount?: readonly { machineId: string; code: string; slotNos: readonly number[] }[];
+  /** Köp i automater med Egen app att granska (ägare och admin). */
+  kioskReview?: number;
 }): HomeExtraTodo[] {
   return extraTodos({
     bokforingMonth: input.bokforingMonth ? monthText(input.bokforingMonth) : null,
@@ -45,6 +49,7 @@ export function homeExtraTodos(input: {
     vndyUnmatched: input.vndyUnmatched ?? 0,
     titlesWithoutImage: input.titlesWithoutImage ?? [],
     vndyToCount: input.vndyToCount ?? [],
+    kioskReview: input.kioskReview ?? 0,
   }).map((e) => ({
     ...e,
     href:

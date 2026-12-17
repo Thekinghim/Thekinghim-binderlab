@@ -13,6 +13,7 @@ import { loadStyrningPage, type KioskLogRow } from "@/server/kiosk/load";
 
 import { currentViewer } from "../../_lib/session";
 import { MachineStopCard } from "./_components/machine-stop-card";
+import { SalesCard } from "./_components/sales-card";
 import { SlotsEditor } from "./_components/slots-editor";
 import { StatusCard } from "./_components/status-card";
 
@@ -109,6 +110,19 @@ export default async function StyrningPage({ params }: { params: Params }) {
           timeZone={tz}
           now={nowDate}
         />
+        {data.device ? (
+          <SalesCard
+            machineId={machine.id}
+            code={machine.code}
+            ordersFrom={
+              data.device.ordersFrom
+                ? formatDateTime(wallClockIn(new Date(data.device.ordersFrom), tz), { now })
+                : null
+            }
+            confirmed={data.device.confirmed}
+            canEdit={data.canEdit}
+          />
+        ) : null}
         {data.canEdit ? (
           <MachineStopCard machineId={machine.id} code={machine.code} stopped={data.stopped !== null} />
         ) : null}

@@ -86,6 +86,8 @@ export interface KioskDeviceView {
   readonly online: boolean;
   readonly confirmed: boolean;
   readonly appliedRevision: number | null;
+  /** Försäljningen läses från automaten sedan (steg 3), eller null (Nayax gör orderna). */
+  readonly ordersFrom: string | null;
 }
 
 export interface KioskConfigView {
@@ -139,6 +141,7 @@ const ACTION_TEXT: Record<string, string> = {
   review_decision: "Granskning",
   theme: "Tema",
   event_conflict: "Händelse med samma nummer",
+  orders_from: "Försäljningen läses från automaten",
 };
 
 const REASON_TEXT: Record<string, string> = {
@@ -165,6 +168,11 @@ function describeAction(kind: string, request: Record<string, unknown>, revision
   }
   if ((kind === "stop_machine" || kind === "stop_slot") && typeof request.reason === "string" && request.reason) {
     parts.push(request.reason);
+  }
+  if (kind === "review_decision" && typeof request.reference === "string") {
+    parts.push(`köp ${request.reference}`);
+    if (request.decision === "REFUND_APPROVED") parts.push("återbetalning godkänd");
+    if (request.decision === "NO_REFUND") parts.push("ingen återbetalning");
   }
   if (revision !== null) parts.push(`version ${revision}`);
   return parts.length > 0 ? `${base} · ${parts.join(" · ")}` : base;
@@ -232,7 +240,7 @@ export async function loadStyrningPage(
       const [d] = await rows<Row>(
         tx,
         sql`select app_version, mode, latch, last_fault, outbox_len, last_seen_at, applied_revision,
-                   (confirmed_at is not null) as confirmed
+                   (confirmed_at is not null) as confirmed, orders_from
             from public.kiosk_devices
             where organization_id = ${orgId}::uuid and machine_id = ${machine.id}::uuid
               and revoked_at is null
@@ -257,6 +265,7 @@ export async function loadStyrningPage(
         confirmed: d.confirmed === true,
         appliedRevision:
           d.applied_revision === null || d.applied_revision === undefined ? null : Number(d.applied_revision),
+        ordersFrom: iso(d.orders_from),
       };
     }),
     keep("Stoppet", null as { at: string; reason: string | null } | null, async (tx) => {

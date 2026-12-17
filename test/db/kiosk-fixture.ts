@@ -1,7 +1,7 @@
 /**
  * Egen app (20270110000100_automat_enheter.sql): en datakälla, en automat hos källan, en
  * enhet (en nyskapad P-256-nyckel), ett fack med titel och pris, ett godkänt pris, styrningen, en version,
- * ett kommando, en åtgärd och en händelse, så att varje kiosk-tabell har en rad per
+ * ett kommando, en åtgärd, en händelse, ett köp och ett köps fack, så att varje kiosk-tabell har en rad per
  * organisation i isoleringstesterna. Bara låtsasdata.
  */
 import { generateKeyPairSync, createHash } from "node:crypto";
@@ -94,6 +94,33 @@ export async function seedKiosk(f: TenantFixture): Promise<KioskFixture> {
           values (${f.orgId}::uuid, ${device}::uuid, ${f.machineId}::uuid, 1, gen_random_uuid(),
             'count', now(), '{"slot":"A1","quantity":4}'::jsonb, now())`,
     );
+    // Steg 3 (20270110000300_automat_forsaljning.sql): ett köp och vilket fack en order kom
+    // från (fixturens befintliga order; bara låtsasdata).
+    const { id: incident } = await one<{ id: string }>(
+      tx,
+      sql`insert into public.incidents (organization_id, machine_id, kind, started_at, description)
+          values (${f.orgId}::uuid, ${f.machineId}::uuid, 'refund', now(), 'Fixturåterbetalning')
+          returning id::text as id`,
+    );
+    const { id: attempt } = await one<{ id: string }>(
+      tx,
+      sql`insert into public.kiosk_vend_attempts (organization_id, machine_id, device_id, order_ref,
+            reference, started_at, finished_at, result, mode, paid_ore, items, import_id,
+            decision, decided_at, decision_origin, decision_refund_ore, incident_id, decision_acked_at)
+          values (${f.orgId}::uuid, ${f.machineId}::uuid, ${device}::uuid, ${`fixtur-${device}`},
+            'FIXTUR', now() - interval '1 minute', now(), 'NEEDS_REVIEW', 'REAL', 6900,
+            '[{"code":"A1","name":"Fixturpack","priceOre":6900,"result":"UNCERTAIN"}]'::jsonb,
+            ${f.importId}::uuid, 'REFUND_APPROVED', now(), 'web', 6900, ${incident}::uuid, now())
+          returning id::text as id`,
+    );
+    if (f.orderIds[0]) {
+      await tx.execute(
+        sql`insert into public.kiosk_order_slots (organization_id, order_id, vend_attempt_id,
+              slot_code, item_index)
+            values (${f.orgId}::uuid, ${f.orderIds[0]}::uuid, ${attempt}::uuid, 'A1', 0)
+            on conflict do nothing`,
+      );
+    }
     return { dataSourceId: source, sourceMachineId: sm, deviceId: device, slotId: slot };
   });
 }

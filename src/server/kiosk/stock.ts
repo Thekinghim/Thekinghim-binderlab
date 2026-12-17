@@ -85,7 +85,7 @@ const isoDay = (d: Date | string): string =>
   (d instanceof Date ? d.toISOString() : String(d)).slice(0, 10);
 
 /** Tiden att spara: nu om dagen ligger i en stängd månad (och noteringen om det). */
-async function clampedAt(
+export async function clampedAt(
   tx: Executor,
   orgId: string,
   at: Date,

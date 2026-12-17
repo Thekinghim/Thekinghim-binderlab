@@ -113,8 +113,8 @@ cron-jobbet `/api/cron/awish`, och offlinelarmet gäller som för andra automate
 - Typer i I1: `count` (`slot`, `quantity`), `refill` och `waste` (`slot`, `n`,
   `quantityAfter`), `slot_stop`/`slot_start` (`slot`, `reason`), `machine_stop`/`machine_start`,
   `boot` (`planogram`: facken som appen har; importeras bara om automaten saknar fack i
-  Binderlab), `fault`, `review_local`, `command_result`. `order` sparas men räknas in först
-  med försäljningsimporten (nästa steg). Redan nu läses köpets `quantityAfter`
+  Binderlab), `fault`, `review_local`, `command_result`, `order` (se Försäljning nedan).
+  Köpets `quantityAfter`
   (`{ "A1": 6, "A2": 3 }`: fackens antal efter köpet) in i facken; utan det blir fackens antal
   gamla efter ett köp och lagret ändras då med fackets ändring i stället för titelns summa.
   `refill`/`waste` utan `quantityAfter` på ett fack med okänt antal lämnar antalet okänt.
@@ -130,8 +130,15 @@ cron-jobbet `/api/cron/awish`, och offlinelarmet gäller som för andra automate
                "title": "…", "name": "…", "priceOre": 6900, "capacity": 10, "hidden": false,
                "stopped": false, "category": "booster", "isPopular": false, "isNew": false,
                "imageUrl": null } ],
-  "commands": [ … ], "decisions": [ … ], "theme": null }
+  "commands": [ … ],
+  "decisions": [ { "orderRef": "<köp-id>", "decision": "REFUND_APPROVED",
+                   "decidedAt": "…" } ],
+  "theme": null }
 ```
+
+- `decisions`: beslut som ägaren fattat under Att göra → Att granska och som enheten ännu
+  inte kvitterat (`REFUND_APPROVED` eller `NO_REFUND`). De följer med i varje ny version tills
+  kvittensen säger att de är tillämpade.
 
 - Från kopplingen äger Binderlab priserna. `priceOre` 0 betyder "säljs inte" (facket saknar
   titel och namn, eller pris).
@@ -144,8 +151,12 @@ cron-jobbet `/api/cron/awish`, och offlinelarmet gäller som för andra automate
 
 ```json
 { "revision": 4, "fingerprint": "<samma som i config>", "status": "applied",
-  "commands": [ { "id": "<uuid>", "status": "applied", "quantityAfter": 9 } ] }
+  "commands": [ { "id": "<uuid>", "status": "applied", "quantityAfter": 9 } ],
+  "decisions": [ { "orderRef": "<köp-id>", "applied": true } ] }
 ```
+
+Ett beslut kvitteras en gång (`decision_acked_at`); svaret räknar de nya kvittenserna i
+`decisions`.
 
 Godtar varje version vars avtryck stämmer (en äldre version som appen just tillämpat
 också), annars 409. Kvittensen sparas en gång; kommandon avgörs bara från `pending` (eller
@@ -184,10 +195,38 @@ kvitterade kommandon, aldrig av att ett antal gick upp eller ner (`src/server/ki
 Webben: Automater → automaten → Styrning (ägare och admin; läsaren ser sidan utan knappar).
 Påfyllaren skickar antal under Fyll på → Fack och ser inga kronor.
 
+## Försäljning (steg 3)
+
+`order`-händelsens payload är appens OrderEntry (`src/server/kiosk/orders-model.ts`):
+
+```json
+{ "id": "<köp-id>", "startedMs": 0, "timestampMs": 0, "slotCode": "A1", "name": "…",
+  "priceOre": 6900, "result": "OK", "fault": null, "mode": "REAL",
+  "items": [ { "code": "A1", "name": "…", "priceOre": 6900, "result": "DELIVERED" } ],
+  "paidOre": 6900, "deliveredOre": 6900, "refundOre": 0, "decidedMs": null,
+  "nayaxTransactionId": "…", "quantityAfter": { "A1": 6 } }
+```
+
+- **Från när:** ägaren slår på "Börja läsa försäljning från automaten" under Styrning
+  (skriver automatens kod; går bara en gång, `kiosk_devices.orders_from`). Köp före det har
+  Nayax redan räknat och blir aldrig order ("före försäljningsimport").
+- **Nayax räknas inte dubbelt:** Nayax-köp på automaten från `orders_from` tills enheten
+  spärras får status `kiosk` och blir ingen order. Har köpet `nayaxTransactionId` kopplas
+  Nayax-raden till köpets order. Preliminärt saldo räknar inte heller Nayax i fönstret.
+- **Testköp** (`mode` `SIMULATOR`, `TEST_OK`, `TEST_FAILED`) sparas men blir aldrig order.
+- **Order:** en per sålt pack (`DELIVERED` och `UNCERTAIN`; ett osäkert pack räknas som sålt),
+  ordernummer `<köp-id>:<plats>`, idempotent. `paidOre` fördelas på packen efter pris.
+  Ordern drar lagret (som alla order). Ett köp i en stängd månad flyttas till nu med
+  noteringen `Sen uppladdning, hände <datum>`. `FAILED`, `CANCELLED`, `VOIDED` blir inga order.
+- **Att granska:** ett köp med `NEEDS_REVIEW` visas för ägare och admin under Att göra. De
+  godkänner en återbetalning (valda pack; blir ett kundärende, återbetalas i Nayax) eller
+  avslår. Beslutet går tillbaka till enheten i `decisions` och kan inte ändras.
+- **Beslut i automaten:** ett köp med `REFUND_APPROVED`/`NO_REFUND`, eller en händelse
+  `review_local` (`{ "orderRef", "decision", "decidedAt"?, "note"? }`), sparas som automatens
+  beslut om Binderlab inte redan har ett. En godkänd återbetalning blir ett kundärende.
+
 ## Kvar att veta
 
-- Försäljning (`order`) räknas in i nästa steg (I3): order med Nayax transaktions-id när
-  enheten skickar det; Nayax-köp i samma tidsfönster hoppas över.
 - Tema per automat och "kopiera från en annan automat" kommer i ett senare steg
   (`kiosk_machine_controls.theme_id` finns, utan koppling).
 - Kopplingskodens hash har ett domänprefix (`binderlab-automat-pair:`), så att en hash inte

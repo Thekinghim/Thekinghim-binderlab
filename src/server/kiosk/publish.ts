@@ -1,7 +1,7 @@
 /**
  * Publicera en ny version av automatens inställningar (kiosk_configs) ur utkastet: facken,
- * priserna, stoppen, väntande antalskommandon (de som gått ut avbryts först), besluten
- * (steg 3) och temat (steg 4). En rad per version, versionsnumret räknas upp under ett lås
+ * priserna, stoppen, väntande antalskommandon (de som gått ut avbryts först), granskningens
+ * beslut som automaten inte kvitterat (steg 3) och temat (steg 4). En rad per version, versionsnumret räknas upp under ett lås
  * per automat.
  *
  * Kör med systemrollen (servern) för just organisationen och automaten som anroparen redan
@@ -113,6 +113,18 @@ export async function loadConfigDraft(
           -- Ett arkiverat facks kod kan ha fått ett nytt fack: kommandot skickas aldrig.
           and s.archived_at is null`,
   );
+  // Beslut från webben som automaten inte har kvitterat än (bara den kopplade enhetens köp:
+  // en ny enhet har inte den gamla enhetens köp).
+  const decisions = await q<{ order_ref: string; decision: string; decided_at: Date | string }>(
+    db,
+    sql`select a.order_ref, a.decision, a.decided_at
+        from public.kiosk_vend_attempts a
+        join public.kiosk_devices d on d.organization_id = a.organization_id and d.id = a.device_id
+        where a.organization_id = ${orgId}::uuid and a.machine_id = ${machineId}::uuid
+          and d.revoked_at is null and a.decision_origin = 'web' and a.decision_acked_at is null
+        order by a.decided_at, a.order_ref
+        limit 200`,
+  );
   return {
     machine: { code: machine.code, name: machine.name },
     controls: controls
@@ -142,8 +154,11 @@ export async function loadConfigDraft(
         expectedQuantity: c.expected_quantity === null ? null : Number(c.expected_quantity),
       }),
     ),
-    // Steg 3 (kiosk_vend_attempts): beslut som inte nått automaten än.
-    decisions: [],
+    decisions: decisions.map((d) => ({
+      orderRef: d.order_ref,
+      decision: d.decision as "REFUND_APPROVED" | "NO_REFUND",
+      decidedAt: (d.decided_at instanceof Date ? d.decided_at : new Date(d.decided_at)).toISOString(),
+    })),
     // Steg 4 (kiosk_themes).
     theme: null,
   };
@@ -206,6 +221,16 @@ async function publishIn(
       sql`update public.kiosk_stock_commands set config_revision = ${revision}
           where organization_id = ${input.orgId}::uuid
             and id in (select jsonb_array_elements_text(${JSON.stringify(draft.commands.map((c) => c.id))}::jsonb)::uuid)`,
+    );
+  }
+  if (draft.decisions.length > 0) {
+    await tx.execute(
+      sql`update public.kiosk_vend_attempts a set decision_revision = ${revision}
+          from public.kiosk_devices d
+          where a.organization_id = ${input.orgId}::uuid and a.machine_id = ${input.machineId}::uuid
+            and d.organization_id = a.organization_id and d.id = a.device_id and d.revoked_at is null
+            and a.decision_revision is null and a.decision_origin = 'web'
+            and a.order_ref in (select jsonb_array_elements_text(${JSON.stringify(draft.decisions.map((d) => d.orderRef))}::jsonb))`,
     );
   }
   await tx.execute(

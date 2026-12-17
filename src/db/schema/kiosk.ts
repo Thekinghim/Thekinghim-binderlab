@@ -13,8 +13,10 @@ import {
   pgTable,
   text,
   timestamp,
+  unique,
   uuid,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
 
@@ -48,7 +50,8 @@ export type KioskActionKind =
   | "stock_command"
   | "review_decision"
   | "theme"
-  | "event_conflict";
+  | "event_conflict"
+  | "orders_from";
 export type KioskEventKind =
   | "order"
   | "refill"
@@ -227,3 +230,69 @@ export const kioskEvents = pgTable("kiosk_events", {
   appRefillNetted: integer("app_refill_netted").notNull().default(0),
   ...stamps(),
 });
+
+export type KioskVendResult =
+  | "OK"
+  | "FAILED"
+  | "CANCELLED"
+  | "TEST_OK"
+  | "TEST_FAILED"
+  | "VOIDED"
+  | "NEEDS_REVIEW"
+  | "REFUND_APPROVED"
+  | "NO_REFUND";
+export type KioskDecision = "REFUND_APPROVED" | "NO_REFUND";
+
+/** Köpen från automaten (steg 3, 20270110000300_automat_forsaljning.sql). Skrivs av servern. */
+export const kioskVendAttempts = pgTable("kiosk_vend_attempts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").notNull(),
+  machineId: uuid("machine_id").notNull(),
+  deviceId: uuid("device_id").notNull(),
+  orderRef: text("order_ref").notNull(),
+  reference: text("reference").notNull(),
+  startedAt: ts("started_at").notNull(),
+  finishedAt: ts("finished_at").notNull(),
+  result: text("result").$type<KioskVendResult>().notNull(),
+  mode: text("mode").$type<KioskMode>().notNull(),
+  isTest: boolean("is_test").generatedAlwaysAs(sql`mode = 'SIMULATOR' or result in ('TEST_OK', 'TEST_FAILED')`),
+  paidOre: bigint("paid_ore", { mode: "number" }),
+  deliveredOre: bigint("delivered_ore", { mode: "number" }),
+  refundOre: bigint("refund_ore", { mode: "number" }),
+  items: jsonb("items")
+    .$type<{ code: string; name: string; priceOre: number; result: string }[]>()
+    .notNull()
+    .default([]),
+  fault: text("fault"),
+  nayaxTransactionId: text("nayax_transaction_id"),
+  decision: text("decision").$type<KioskDecision>(),
+  decidedAt: ts("decided_at"),
+  decidedBy: uuid("decided_by"),
+  decisionNote: text("decision_note"),
+  decisionOrigin: text("decision_origin").$type<"web" | "device">(),
+  decisionRefundOre: bigint("decision_refund_ore", { mode: "number" }),
+  incidentId: uuid("incident_id"),
+  decisionRevision: integer("decision_revision"),
+  decisionAckedAt: ts("decision_acked_at"),
+  eventId: uuid("event_id"),
+  importId: uuid("import_id"),
+  orders: integer("orders").notNull().default(0),
+  ...stamps(),
+});
+
+/** Vilket fack och vilken vara i köpet varje order kom från. */
+export const kioskOrderSlots = pgTable(
+  "kiosk_order_slots",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id").notNull(),
+    orderId: uuid("order_id").notNull(),
+    vendAttemptId: uuid("vend_attempt_id").notNull(),
+    slotCode: text("slot_code").notNull(),
+    itemIndex: integer("item_index").notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    createdBy: uuid("created_by"),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [unique().on(t.organizationId, t.orderId)],
+);

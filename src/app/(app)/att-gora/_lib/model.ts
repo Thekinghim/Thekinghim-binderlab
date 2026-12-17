@@ -207,6 +207,9 @@ export function vndyCountHref(key: string): string | null {
   return `/fyll-pa/${key.slice(VNDY_COUNT_KEY.length)}`;
 }
 
+/** Raden "Att granska: N köp" (automater med Egen app). */
+export const KIOSK_REVIEW_KEY = "kiosk-review";
+
 /**
  * En punkt som inte kommer ur reglerna men står på sidan (bokföringen att ladda ner, en ny
  * automat att koppla). Den räknas i rubriken, så att rubriken aldrig säger "Inget att göra"
@@ -255,8 +258,20 @@ export function extraTodos(input: {
     readonly code: string;
     readonly slotNos: readonly number[];
   }[];
+  /**
+   * Köp i automater med Egen app som bara delvis eller osäkert lämnades ut (src/server/kiosk/
+   * review.ts): ägaren godkänner en återbetalning eller säger nej. Bara ägare och admin.
+   */
+  readonly kioskReview?: number;
 }): ExtraTodo[] {
   const out: ExtraTodo[] = [];
+  if (input.kioskReview && input.kioskReview > 0) {
+    out.push({
+      key: KIOSK_REVIEW_KEY,
+      title: `Att granska: ${plural(input.kioskReview, "köp", "köp")}`,
+      level: "now",
+    });
+  }
   for (const c of input.vndyToCount ?? []) {
     if (c.slotNos.length === 0) continue;
     out.push({

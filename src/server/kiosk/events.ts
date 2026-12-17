@@ -19,9 +19,10 @@
  * planogram (boot) läses in om automaten inte har några fack. Räkning, påfyllning och svinn
  * blir sedan lagerhändelser (./stock.ts, steg 2: inventering per titel, uttag ur vårt lager,
  * svinn). Händelser som projicerades under steg 1 skrivs aldrig om i efterhand; automatens
- * första räkning efter steg 2 sätter saldot. Inga order (steg 3): köp markeras som projicerade
- * med "före försäljningsimport" och blir aldrig order i efterhand (Nayax gör orderna tills dess);
- * köpets quantityAfter (fackens antal efter köpet) sparas i facken. En spärrad enhets väntande
+ * första räkning efter steg 2 sätter saldot. Köp (steg 3, ./orders.ts) blir order från enhetens
+ * orders_from; tidigare köp markeras "före försäljningsimport" och blir aldrig order i efterhand
+ * (Nayax gjorde orderna). Köpets quantityAfter (fackens antal efter köpet) sparas alltid i
+ * facken. review_local speglar ett beslut från automaten. En spärrad enhets väntande
  * händelser parkeras utan att räknas in.
  */
 
@@ -34,6 +35,8 @@ import type { Db, Tx } from "@/db/client";
 import { safeErrorForLog } from "@/server/errors";
 
 import { EVENT_SKEW_SHIFT_MS, MAX_EVENTS_PER_BATCH, MAX_PROJECTION_ATTEMPTS } from "./limits";
+import { projectOrderEvent, projectReviewLocal } from "./orders";
+import { ProjectionError } from "./projection-error";
 import { refreshKioskFill, writeKioskStock } from "./stock";
 
 type Row = Record<string, unknown>;
@@ -225,13 +228,7 @@ export async function storeKioskEvents(
 // Projektionen
 // ---------------------------------------------------------------------------
 
-/** Ett fel i en händelses innehåll (sparas i projection_error, visas i loggen). */
-export class ProjectionError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "ProjectionError";
-  }
-}
+export { ProjectionError };
 
 const slotCode = z.string().regex(/^[A-Z][0-9]{1,2}$/, "Ogiltigt fack.");
 const units = z.number().int().min(0).max(999);
@@ -260,7 +257,7 @@ const bootSlot = z.object({
   isNew: z.boolean().optional(),
 });
 const bootPayload = z.object({ planogram: z.array(bootSlot).max(200).optional() });
-/** Köp: bara fackens antal efter köpet läses här (orderna kommer i steg 3). */
+/** Köp: fackens antal efter köpet (orderna: ./orders.ts). */
 const orderPayload = z.object({
   quantityAfter: z.record(z.string(), units).optional(),
 });
@@ -276,6 +273,8 @@ interface StoredEvent {
   readonly seq: number;
   readonly kind: EventKind;
   readonly occurredAt: Date;
+  /** Hur mycket occurredAt flyttades (automatens klocka). */
+  readonly clockShiftMs: number;
   readonly payload: Record<string, unknown>;
 }
 
@@ -497,9 +496,9 @@ export async function projectEvent(
       return null;
     }
     case "order": {
-      // Steg 3 gör order av köpen från orders_from; tidigare köp har Nayax redan räknat. Fackens
-      // antal efter köpet (quantityAfter) sparas redan nu, så att kommandonas jämförelse och
-      // titelns summa utgår från automatens antal och inte från antalet före köpen.
+      // Fackens antal efter köpet (quantityAfter) sparas alltid, så att kommandonas jämförelse
+      // och titelns summa utgår från automatens antal och inte från antalet före köpen. Köpet
+      // blir order från orders_from (./orders.ts); tidigare köp har Nayax redan räknat.
       const p = orderPayload.safeParse(e.payload);
       const after = p.success ? (p.data.quantityAfter ?? {}) : {};
       let changed = 0;
@@ -523,11 +522,14 @@ export async function projectEvent(
         );
         changed += 1;
       }
+      const r = await projectOrderEvent(tx, scope, e, now);
       if (changed > 0) await refreshKioskFill(tx, scope.orgId, scope.machineId, now);
-      return "före försäljningsimport";
+      return r.note;
     }
+    case "review_local":
+      return projectReviewLocal(tx, scope, e, now);
     default:
-      // fault, review_local, command_result: sparade som rådata.
+      // fault, command_result: sparade som rådata.
       return null;
   }
 }
@@ -603,7 +605,7 @@ export async function projectDeviceEvents(
       }
       const [row] = await q<Row>(
         tx,
-        sql`select e.id::text as id, e.seq, e.kind, e.occurred_at, e.payload
+        sql`select e.id::text as id, e.seq, e.kind, e.occurred_at, e.payload, e.clock_shift_ms
             from public.kiosk_events e
             join public.kiosk_devices d on d.organization_id = e.organization_id and d.id = e.device_id
             where e.organization_id = ${scope.orgId}::uuid and e.device_id = ${scope.deviceId}::uuid
@@ -618,6 +620,7 @@ export async function projectDeviceEvents(
         seq: Number(row.seq),
         kind: row.kind as EventKind,
         occurredAt: row.occurred_at instanceof Date ? row.occurred_at : new Date(String(row.occurred_at)),
+        clockShiftMs: Number(row.clock_shift_ms ?? 0),
         payload: (row.payload ?? {}) as Record<string, unknown>,
       };
       try {

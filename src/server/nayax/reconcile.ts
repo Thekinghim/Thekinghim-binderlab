@@ -76,6 +76,11 @@ export interface NayaxImportSummary {
   refundedCounted: number;
   /** Preliminära order från saldot i underlagets tidsspann som Nayax inte har. */
   gapsWithoutNayax: number;
+  /**
+   * Köp i en automat med Egen app medan försäljningen lästes från automaten (orders_from …
+   * revoked_at): ingen order från Nayax, automatens order räknas (status 'kiosk').
+   */
+  kiosk: number;
 }
 
 export function emptySummary(): NayaxImportSummary {
@@ -93,6 +98,7 @@ export function emptySummary(): NayaxImportSummary {
     refunded: 0,
     refundedCounted: 0,
     gapsWithoutNayax: 0,
+    kiosk: 0,
   };
 }
 
@@ -287,7 +293,20 @@ export interface ReconcileCounts {
   createdOre: number;
   untitled: number;
   unmapped: number;
+  /** Köp i automatens försäljningsfönster (Egen app): ingen order från Nayax. */
+  kiosk: number;
 }
+
+/**
+ * Nayax-köp i en automat medan försäljningen lästes från automaten (Egen app): från enhetens
+ * orders_from till spärren. Ett tidsfönster, inte "har en enhet nu": köp före orders_from eller
+ * efter en spärr blir order som vanligt, annars skulle de försvinna. `n` är nayax_transactions.
+ */
+export const KIOSK_SELLS = sql`exists (
+  select 1 from public.kiosk_devices kd
+  where kd.organization_id = n.organization_id and kd.machine_id = n.machine_id
+    and kd.orders_from is not null and n.paid_at >= kd.orders_from
+    and n.paid_at < coalesce(kd.revoked_at, 'infinity'::timestamptz))`;
 
 /**
  * Stämmer av alla köp i datakällan som väntar (pending, unmapped). Köp i en automat som inte
@@ -306,6 +325,7 @@ export async function reconcilePending(
     createdOre: 0,
     untitled: 0,
     unmapped: 0,
+    kiosk: 0,
   };
   await tx.execute(
     sql`update public.nayax_transactions n
@@ -325,6 +345,26 @@ export async function reconcilePending(
           and status = 'unmapped'`,
   );
   counts.unmapped = Number(unmapped?.n ?? 0);
+  // Egen app: automaten skickar köpen själv. Ordern från automaten länkas om automaten
+  // skickade Nayax transaktions-id. Nayax-köpet sparas ändå (utbetalningen stäms av mot det).
+  const skipped = await query<{ id: string }>(
+    tx,
+    sql`update public.nayax_transactions n
+        set status = 'kiosk',
+            order_id = (
+              select k.order_id from public.kiosk_vend_attempts a
+              join public.kiosk_order_slots k
+                on k.organization_id = a.organization_id and k.vend_attempt_id = a.id
+              where a.organization_id = n.organization_id and a.machine_id = n.machine_id
+                and a.nayax_transaction_id = n.transaction_id
+              order by k.item_index
+              limit 1)
+        where n.organization_id = ${org}::uuid and n.data_source_id = ${sourceId}::uuid
+          and n.status = 'pending' and n.machine_id is not null
+          and ${KIOSK_SELLS}
+        returning n.id::text as id`,
+  );
+  counts.kiosk = skipped.length;
   const pending = await query<PendingRow>(
     tx,
     sql`select id::text as id, transaction_id, machine_id::text as machine_id,
@@ -674,6 +714,7 @@ export async function importNayaxSales(
     summary.createdOre = counts.createdOre;
     summary.untitled = counts.untitled;
     summary.unmapped = counts.unmapped;
+    summary.kiosk = counts.kiosk;
     if (counts.unmapped > 0) {
       const names = await query<{ name: string }>(
         tx,

@@ -13,7 +13,7 @@ import { ZodError } from "zod";
 
 import { AuthorizationError } from "@/server/access";
 import { requireContextRole, requireViewer, revalidateAppData } from "@/server/data/core";
-import { safeErrorForLog } from "@/server/errors";
+import { dbErrorMessage, safeErrorForLog } from "@/server/errors";
 import { createStockCommandFor } from "@/server/kiosk/commands";
 import { setSlotStoppedFor, startMachineFor, stopMachineFor } from "@/server/kiosk/controls";
 import {
@@ -29,6 +29,7 @@ import {
   publishFor,
   type KioskPublishPreview,
 } from "@/server/kiosk/publish";
+import { startKioskOrdersFor } from "@/server/kiosk/review";
 import { addKioskSlotFor, archiveKioskSlotFor, saveKioskSlotsFor } from "@/server/kiosk/slots";
 
 export type KioskActionResult<T = undefined> = { ok: true; data: T } | { ok: false; error: string };
@@ -48,7 +49,7 @@ function failure(error: unknown): { ok: false; error: string } {
     return { ok: false, error: error.message };
   }
   console.error("[styrning]", safeErrorForLog(error));
-  return { ok: false, error: "Det gick inte just nu. Försök igen om en stund." };
+  return { ok: false, error: dbErrorMessage(error, "Det gick inte just nu. Försök igen om en stund.") };
 }
 
 async function operator() {
@@ -161,6 +162,19 @@ export async function acceptKioskPriceAction(raw: unknown): Promise<KioskActionR
   try {
     await acceptKioskPriceFor(await operator(), raw);
     return await refreshed(undefined);
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/**
+ * "Börja läsa försäljning från automaten": från nu blir automatens köp order och Nayax-köp i
+ * automaten blir det inte (samma tid, en gång per enhet). Ägare och admin.
+ */
+export async function startKioskOrdersAction(raw: unknown): Promise<KioskActionResult<{ message: string }>> {
+  try {
+    const r = await startKioskOrdersFor(await operator(), raw);
+    return await refreshed({ message: r.message });
   } catch (error) {
     return failure(error);
   }

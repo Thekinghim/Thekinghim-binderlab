@@ -34,6 +34,7 @@ import { StartklarRow } from "@/app/(app)/_nya-automater/startklar-row";
 import { AwishExpiry } from "@/app/(app)/_awish/awish-expiry";
 import { loadAwishExpirySafe } from "@/server/awish/expiry-notice";
 import { loadMissingSalesTodaySafe } from "@/server/awish/stock-gap-notice";
+import { loadKioskReviewCountSafe, loadKioskReviewRowsSafe } from "@/server/kiosk/review";
 import { loadVndyToCountSafe } from "@/server/vndy/lane-settings";
 import { loadVndyUnmatchedSafe } from "@/server/vndy/unmatched-notice";
 import { loadTitlesWithoutImageSafe } from "@/server/titles/missing-image";
@@ -42,6 +43,7 @@ import { loadAdvisorStateFor } from "@/server/assistant/advisor/service";
 
 import "../drift/_components/ops.css";
 import { TodoBoard } from "./_components/todo-board";
+import { KioskReviewRows } from "./_components/kiosk-review-rows";
 import { TitleImagesRow } from "./_components/title-images-row";
 import { VndyCountRows } from "./_components/vndy-count-rows";
 import { VndyProductsRow } from "./_components/vndy-products-row";
@@ -117,6 +119,8 @@ export default async function TodoPage({
     vndyUnmatched,
     titlesWithoutImage,
     vndyToCount,
+    kioskReview,
+    kioskReviewRows,
   ] = viewer
     ? await Promise.all([
         loadAdvisorStateFor(viewer, now),
@@ -136,8 +140,11 @@ export default async function TodoPage({
         loadTitlesWithoutImageSafe(viewer),
         // Vndy-fack som behöver räknas (samma rader som räknaren och Hem).
         loadVndyToCountSafe(viewer),
+        // Köp att granska i automater med Egen app (ägare och admin; samma rad som räknaren).
+        loadKioskReviewCountSafe(viewer),
+        loadKioskReviewRowsSafe(viewer),
       ])
-    : [null, null, null, null, null, 0, 0, [], []];
+    : [null, null, null, null, null, 0, 0, [], [], 0, []];
 
   // Påfyllningsrutan räknar som Fyll på: fackens kapacitet och lagret automaten fylls på
   // från. Läses bara när det finns något att fylla på; fel ger rutan utan förslag.
@@ -164,6 +171,7 @@ export default async function TodoPage({
     vndyUnmatched,
     titlesWithoutImage,
     vndyToCount,
+    kioskReview,
   });
 
   const view = buildPage({
@@ -229,6 +237,21 @@ export default async function TodoPage({
           <AwishExpiry notice={awishExpiry} className="mb-0 max-md:mb-0" />
           {viewer ? <NewMachinesFound viewer={viewer} preloaded={newMachines} /> : null}
           <VndyProductsRow title={extras.find((e) => e.key === "vndy-products")?.title ?? null} />
+          <KioskReviewRows
+            total={Math.max(kioskReview, kioskReviewRows.length)}
+            rows={kioskReviewRows.map((r) => ({
+              id: r.id,
+              machineCode: r.machineCode,
+              machineName: r.machineName,
+              reference: r.reference,
+              when: formatRelative(wall(new Date(r.finishedAt)), wall(now)),
+              paidOre: r.paidOre,
+              deliveredOre: r.deliveredOre,
+              refundOre: r.refundOre,
+              items: r.items,
+              fault: r.fault,
+            }))}
+          />
           <VndyCountRows rows={extras.filter((e) => vndyCountHref(e.key) !== null)} />
           <StartklarRow todo={startklar} />
           <TitleImagesRow title={extras.find((e) => e.key === "title-images")?.title ?? null} />

@@ -126,6 +126,19 @@ export const ACTIONS: ActionSpec[] = [
     allowed: OP,
     args: (c) => [sink(c)],
   },
+  // Att granska (Egen app): godkänn återbetalning eller ingen, bara ägare och admin.
+  {
+    module: "@/app/(app)/att-gora/actions",
+    name: "decideKioskReview",
+    allowed: OP,
+    args: (c) => [
+      {
+        attemptId: c.idsA.kiosk_vend_attempts ?? "00000000-0000-4000-8000-0000000000c1",
+        decision: "NO_REFUND",
+        idempotencyKey: "rodteam-review-1",
+      },
+    ],
+  },
   // Vem gör vad (managerpaket): ansvarig per automat och tilldelning i Att göra
   {
     module: "@/app/(app)/_team/actions",
@@ -854,6 +867,12 @@ export const ACTIONS: ActionSpec[] = [
     name: "acceptKioskPriceAction",
     allowed: OP,
     args: (c) => [{ machineId: c.A.machineId, slotCode: "A1", titleId: c.A.titleId, priceOre: 100 }],
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/styrning/actions",
+    name: "startKioskOrdersAction",
+    allowed: OP,
+    args: (c) => [{ machineId: c.A.machineId, typed: "X" }],
   },
   // Vndy-fack: kapacitet och räknestatus (ägare, admin, påfyllare)
   {

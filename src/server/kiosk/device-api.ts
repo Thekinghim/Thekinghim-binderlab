@@ -465,10 +465,30 @@ export async function handleAck(req: Request, deps: DeviceApiDeps = {}): Promise
         console.error("[automat] lagret för kommandot", safeErrorForLog(error));
       }
     }
-    return { settled };
+    // Besluten (granskningen) efter köpets id, en gång: en upprepad kvittens ändrar inget.
+    let decisions = 0;
+    const refs = [...new Set(input.decisions.map((d) => d.orderRef))];
+    if (refs.length > 0) {
+      const acked = await q<{ id: string }>(
+        tx,
+        sql`update public.kiosk_vend_attempts
+            set decision_acked_at = ${at.toISOString()}::timestamptz
+            where organization_id = ${a.orgId}::uuid and device_id = ${a.device.id}::uuid
+              and decision is not null and decision_acked_at is null
+              and order_ref in (select jsonb_array_elements_text(${JSON.stringify(refs)}::jsonb))
+            returning id::text as id`,
+      );
+      decisions = acked.length;
+    }
+    return { settled, decisions };
   });
   if (!result) throw new KioskHttpError(409, "Okänd version eller fel fingeravtryck. Hämta inställningarna igen.");
-  return json(200, { ok: true, revision: input.revision, commands: result.settled });
+  return json(200, {
+    ok: true,
+    revision: input.revision,
+    commands: result.settled,
+    decisions: result.decisions,
+  });
 }
 
 export type { AuthenticatedDevice };

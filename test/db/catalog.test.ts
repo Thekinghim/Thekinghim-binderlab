@@ -89,6 +89,9 @@ const RPCS = [
   "kiosk_confirm_device",
   "kiosk_create_pairing_code",
   "kiosk_revoke_device",
+  // Egen app, steg 3 (20270110000300_automat_forsaljning.sql): börja läsa försäljningen från
+  // automaten (ägare, admin, aldrig i en demo).
+  "kiosk_start_orders",
   // Lager (fas 5): visningsnamn för dem som registrerat lagerhändelser, alla roller.
   "lager_performers",
   // Lager (fas 7): sortimentets perioder per automat och titel, alla roller.
@@ -263,11 +266,15 @@ describe("tabeller", () => {
         "kiosk_devices",
         "kiosk_events",
         "kiosk_machine_controls",
+        // Egen app, steg 3: vilket fack varje order kom från (20270110000300_automat_forsaljning.sql).
+        "kiosk_order_slots",
         // Prisvakten för Egen app: godkända priser per fack (20270110000210_automat_lager.sql).
         "kiosk_price_acks",
         "kiosk_slot_prices",
         "kiosk_slots",
         "kiosk_stock_commands",
+        // Egen app, steg 3: köpen från automaten och granskningen.
+        "kiosk_vend_attempts",
         "ledger_accounts",
         "machine_investments",
         "machine_placements",
@@ -754,6 +761,7 @@ describe("anon", () => {
       kiosk_confirm_device: sql`gen_random_uuid(), gen_random_uuid(), 'x'`,
       kiosk_create_pairing_code: sql`gen_random_uuid(), gen_random_uuid(), 'x'`,
       kiosk_revoke_device: sql`gen_random_uuid(), gen_random_uuid()`,
+      kiosk_start_orders: sql`gen_random_uuid(), gen_random_uuid()`,
       lager_performers: sql`gen_random_uuid()`,
       lager_slot_periods: sql`gen_random_uuid()`,
       list_customer_demos: sql`gen_random_uuid()`,
