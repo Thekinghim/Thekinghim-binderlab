@@ -29,4 +29,94 @@
       padding: 4px 16px 12px;
     }
   }
+  /*
+   * Telefon: varje fack är ett kort (fack och läge överst, titeln, pris och kapacitet bredvid
+   * varandra, antal och knapparna), så att tabellen aldrig rullar i sidled och facket och
+   * "Dölj på skärmen" syns när ett fält har fokus.
+   */
+  @media (max-width: 700px) {
+    .v2-table.kiosk-slots,
+    .v2-table.kiosk-slots tbody {
+      display: block;
+    }
+    .v2-table.kiosk-slots thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    .v2-table.kiosk-slots tr {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      grid-template-areas:
+        "code state"
+        "title title"
+        "price cap"
+        "qty qty"
+        "act act";
+      gap: 8px 12px;
+      padding: 12px 0;
+      border-top: 1px solid var(--v2-line2);
+    }
+    .v2-table.kiosk-slots tbody tr:first-child {
+      border-top: 0;
+    }
+    .v2-table.kiosk-slots td,
+    .v2-table.kiosk-slots :is(th, td):first-child,
+    .v2-table.kiosk-slots :is(th, td):last-child {
+      display: block;
+      padding: 0;
+      border: 0;
+      text-align: left;
+      min-width: 0;
+    }
+    .v2-table.kiosk-slots td[data-label]::before {
+      content: attr(data-label);
+      display: block;
+      margin-bottom: 4px;
+      font-size: var(--v2-t-xs);
+      color: var(--v2-mute);
+    }
+    .v2-table.kiosk-slots .k-code {
+      grid-area: code;
+      font-size: var(--v2-t-md);
+      align-self: center;
+    }
+    .v2-table.kiosk-slots .k-state {
+      grid-area: state;
+      justify-self: end;
+      text-align: right;
+    }
+    .v2-table.kiosk-slots .k-title {
+      grid-area: title;
+    }
+    .v2-table.kiosk-slots .k-price {
+      grid-area: price;
+    }
+    .v2-table.kiosk-slots .k-cap {
+      grid-area: cap;
+    }
+    .v2-table.kiosk-slots .k-qty {
+      grid-area: qty;
+    }
+    .v2-table.kiosk-slots .k-act {
+      grid-area: act;
+    }
+    .v2-table.kiosk-slots .k-act > div {
+      justify-content: flex-start;
+    }
+    .v2-table.kiosk-slots .k-act .v2-btn {
+      min-height: 44px;
+    }
+    .v2-table.kiosk-slots .v2-select {
+      min-width: 0;
+      max-width: none;
+      width: 100%;
+    }
+    .v2-table.kiosk-slots .k-price .v2-input-wrap {
+      width: 100%;
+    }
+  }
 }

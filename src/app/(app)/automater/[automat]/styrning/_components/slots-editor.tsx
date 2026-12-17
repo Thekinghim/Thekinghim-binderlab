@@ -37,6 +37,8 @@ import {
   COUNT_TEXT,
   draftProblem,
   initialDraft,
+  isEmptySlot,
+  pendingText,
   SLOT_STATE_TEXT,
   slotState,
   type SlotDraft,
@@ -169,7 +171,8 @@ export function SlotsEditor({
             Inga fack än. Automaten skickar sina fack när den startar, eller lägg till dem nedan.
           </p>
         ) : (
-          <div className="overflow-x-auto">
+          // relative: rubrikernas sr-only-text (position: absolute) stannar inne i rutan.
+          <div className="relative overflow-x-auto">
             <table className="v2-table kiosk-slots w-full text-v2-sm">
               <thead>
                 <tr>
@@ -193,16 +196,22 @@ export function SlotsEditor({
                   const d = drafts[s.id] ?? initialDraft(s);
                   const state = slotState(s);
                   const problem = draftProblem(d, showPrices && canEdit);
+                  // Tomt fack (ingen titel, inget pris): inget pris att skriva och inget att stoppa.
+                  const empty = isEmptySlot(s, d);
+                  const savedEmpty = isEmptySlot(s, initialDraft(s));
+                  const waiting = pendingText(s.pendingChanges);
+                  const stopPending = s.pendingChanges.includes("stopp") || s.pendingChanges.includes("start");
                   return (
                     <tr key={s.id} id={`fack-${s.code}`}>
-                      <td className="tnum font-[650]">{s.code}</td>
-                      <td>
+                      <td className="k-code tnum font-[650]">{s.code}</td>
+                      <td className="k-title">
                         {canEdit ? (
                           <div className="flex flex-col gap-1">
                             <Select
                               aria-label={`Titel i ${s.code}`}
                               value={d.titleId}
-                              onChange={(e) => set(s.id, { titleId: e.target.value })}
+                              // En vald titel ersätter automatens eget namn för facket.
+                              onChange={(e) => set(s.id, { titleId: e.target.value, ...(e.target.value ? { displayName: "" } : {}) })}
                             >
                               <option value="">Ingen titel</option>
                               {titles.map((t) => (
@@ -225,11 +234,13 @@ export function SlotsEditor({
                         )}
                       </td>
                       {showPrices ? (
-                        <td className="tnum text-right">
-                          {canEdit ? (
+                        <td className="k-price tnum text-right max-[700px]:text-left" data-label="Pris">
+                          {empty ? (
+                            <span className="text-v2-mute">–</span>
+                          ) : canEdit ? (
                             <Input
                               aria-label={`Pris i ${s.code} (kr)`}
-                              className="tnum w-24 text-right"
+                              className="tnum w-24 text-right max-[700px]:w-full"
                               inputMode="decimal"
                               suffix="kr"
                               value={d.price}
@@ -243,11 +254,11 @@ export function SlotsEditor({
                           )}
                         </td>
                       ) : null}
-                      <td>
+                      <td className="k-cap" data-label="Kapacitet">
                         {canEdit ? (
                           <Input
                             aria-label={`Kapacitet i ${s.code}`}
-                            className="tnum w-20"
+                            className="tnum w-20 max-[700px]:w-full"
                             inputMode="numeric"
                             value={d.capacity}
                             placeholder="okänd"
@@ -258,7 +269,7 @@ export function SlotsEditor({
                         )}
                         {problem ? <span className="block text-v2-xs text-v2-crit-text">{problem}</span> : null}
                       </td>
-                      <td className="tnum text-right">
+                      <td className="k-qty tnum text-right max-[700px]:text-left" data-label="Antal">
                         {s.quantity === null ? "–" : formatInt(s.quantity)}
                         {s.countStatus ? (
                           <span className="mt-1 block">
@@ -266,16 +277,25 @@ export function SlotsEditor({
                           </span>
                         ) : null}
                         {s.pendingCommands > 0 ? (
-                          <span className="block text-v2-xs text-v2-mute">Väntar på automaten</span>
+                          <span className="block text-v2-xs text-v2-mute">Antal väntar på automaten</span>
                         ) : null}
                       </td>
-                      <td>
-                        <Badge tone={STATE_TONE[state]}>{SLOT_STATE_TEXT[state]}</Badge>
+                      <td className="k-state">
+                        {stopPending ? (
+                          <Badge tone="warning">{s.stopped ? "Stoppas…" : "Startas…"}</Badge>
+                        ) : (
+                          <Badge tone={STATE_TONE[state]}>{SLOT_STATE_TEXT[state]}</Badge>
+                        )}
+                        {waiting ? (
+                          <span className="mt-1 block text-v2-xs text-v2-mute" data-testid={`vantar-${s.code}`}>
+                            {waiting}
+                          </span>
+                        ) : null}
                       </td>
                       {canEdit || canCommand ? (
-                        <td>
+                        <td className="k-act">
                           <div className="flex flex-wrap justify-end gap-1">
-                            {canEdit ? (
+                            {canEdit && !(savedEmpty && !s.stopped) ? (
                               <Button
                                 size="sm"
                                 variant="quiet"

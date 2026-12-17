@@ -81,7 +81,7 @@ export default async function TemaPage({ params }: { params: Params }) {
   }
 
   return (
-    <V2Page title="Tema" date={`${machine.code} · ${machine.name}`}>
+    <V2Page title="Tema" date={`${machine.code} · ${machine.name}`} contact={{ at: data.deviceSeenAt }}>
       <div className="v2-stack">
         {crumb}
         {data.errors.map((e) => (

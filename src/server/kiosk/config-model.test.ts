@@ -8,6 +8,8 @@ import {
   compareSlotCodes,
   configFingerprint,
   emptyConfigBody,
+  pendingSlotChanges,
+  slotsOfBody,
   type ConfigDraft,
 } from "./config-model";
 
@@ -152,5 +154,43 @@ describe("carryOverBody", () => {
     const body = carryOverBody(null, buildConfigBody(draft([slot("A1")]), meta(1)));
     expect(body.slots).toEqual([]);
     expect(body.theme).toBeNull();
+  });
+});
+
+describe("titeln före automatens namn", () => {
+  it("använder Binderlabs titel även när automaten skickat ett eget namn", () => {
+    const body = buildConfigBody(draft([slot("A1", { titleName: "Surging Sparks", displayName: "Testpack Blå" })]), {
+      revision: 1,
+      publishedAt: "2026-12-01T00:00:00.000Z",
+    });
+    expect(body.slots[0]?.name).toBe("Surging Sparks");
+  });
+});
+
+describe("pendingSlotChanges", () => {
+  const meta = { revision: 1, publishedAt: "2026-12-01T00:00:00.000Z" };
+  const applied = buildConfigBody(draft([slot("A1"), slot("A2"), slot("A3")]), meta).slots;
+
+  it("ger pris och stopp per fack tills automaten kvitterat", () => {
+    const latest = buildConfigBody(
+      draft([slot("A1"), slot("A2", { priceOre: 10900 }), slot("A3", { stoppedAt: new Date() }), slot("B1")]),
+      { ...meta, revision: 2 },
+    ).slots;
+    const p = pendingSlotChanges(latest, applied);
+    expect(p.get("A1")).toBeUndefined();
+    expect(p.get("A2")).toEqual(["pris"]);
+    expect(p.get("A3")).toEqual(["stopp"]);
+    expect(p.get("B1")).toEqual(["nytt"]);
+  });
+
+  it("allt är nytt när ingen version tillämpats, inget när versionen är densamma", () => {
+    expect([...pendingSlotChanges(applied, null).keys()]).toEqual(["A1", "A2", "A3"]);
+    expect(pendingSlotChanges(applied, applied).size).toBe(0);
+  });
+
+  it("slotsOfBody tål en trasig kropp", () => {
+    expect(slotsOfBody(null)).toEqual([]);
+    expect(slotsOfBody({ slots: "x" })).toEqual([]);
+    expect(slotsOfBody({ slots: [{ code: "A1" }, null, 3] })).toHaveLength(1);
   });
 });

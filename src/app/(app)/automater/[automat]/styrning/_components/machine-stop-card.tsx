@@ -53,7 +53,7 @@ export function MachineStopCard({
             </div>
           </>
         ) : (
-          <div className="styr-danger-zone">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <p className="text-v2-sm">
               <b>Stoppa automaten.</b> Pågående köp avslutas först. Lagret ändras inte.
             </p>

@@ -111,7 +111,8 @@ export function buildConfigBody(
         motorSlot: s.motorSlot,
         titleId: s.titleId,
         title: s.titleName,
-        name: s.displayName ?? s.titleName ?? `Fack ${s.code}`,
+        // Binderlabs titel går före automatens eget namn (det som kom med automatens planogram).
+        name: s.titleName ?? s.displayName ?? `Fack ${s.code}`,
         // Inget pris eller ingen titel = inte till salu.
         priceOre: s.titleId === null && s.displayName === null ? 0 : (s.priceOre ?? 0),
         capacity: s.capacity,
@@ -164,6 +165,46 @@ export function carryOverBody(prev: ConfigBody | null, next: ConfigBody): Config
     decisions: next.decisions,
     theme: prev?.theme ?? null,
   };
+}
+
+/** Det som ändrats i ett fack i en version som automaten inte kvitterat än. */
+export type PendingSlotChange = "nytt" | "titel" | "pris" | "kapacitet" | "dold" | "visas" | "stopp" | "start";
+
+/** Facken i en sparad versions kropp (tål en ofullständig eller gammal kropp). */
+export function slotsOfBody(body: unknown): ConfigSlot[] {
+  const slots = (body as { slots?: unknown } | null)?.slots;
+  if (!Array.isArray(slots)) return [];
+  return slots.filter(
+    (s): s is ConfigSlot => s !== null && typeof s === "object" && typeof (s as { code?: unknown }).code === "string",
+  );
+}
+
+/**
+ * Per fack: vad som skiljer den senast skickade versionen från den som automaten senast
+ * tillämpat (applied null = ingen version tillämpad än). Fack utan skillnad saknas i svaret.
+ * En tom fackslista i den senaste versionen ändrar aldrig automatens planogram (se ovan) och
+ * ger därför inget.
+ */
+export function pendingSlotChanges(
+  latest: readonly ConfigSlot[],
+  applied: readonly ConfigSlot[] | null,
+): Map<string, PendingSlotChange[]> {
+  const out = new Map<string, PendingSlotChange[]>();
+  const before = new Map((applied ?? []).map((s) => [s.code, s]));
+  for (const s of latest) {
+    const a = before.get(s.code);
+    const changes: PendingSlotChange[] = [];
+    if (!a) changes.push("nytt");
+    else {
+      if (a.titleId !== s.titleId || a.name !== s.name) changes.push("titel");
+      if (a.priceOre !== s.priceOre) changes.push("pris");
+      if (a.capacity !== s.capacity) changes.push("kapacitet");
+      if (a.hidden !== s.hidden) changes.push(s.hidden ? "dold" : "visas");
+      if (a.stopped !== s.stopped) changes.push(s.stopped ? "stopp" : "start");
+    }
+    if (changes.length > 0) out.set(s.code, changes);
+  }
+  return out;
 }
 
 /** JSON med nycklarna i bokstavsordning på varje nivå (samma innehåll = samma text). */

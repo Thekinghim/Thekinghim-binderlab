@@ -251,6 +251,11 @@ export function ThemeEditor({
     [titles],
   );
   const titleName = useMemo(() => new Map(titles.map((t) => [t.titleId, t.name])), [titles]);
+  // Titlarna i automatens fack: bara de kan stå i en banner (automaten visar bara pack den har).
+  const inMachine = useMemo(
+    () => new Set(slots.flatMap((s) => (s.titleId ? [s.titleId] : []))),
+    [slots],
+  );
 
   function edit(fn: (t: ScreenTheme) => void) {
     setTheme((prev) => {
@@ -670,7 +675,11 @@ export function ThemeEditor({
                           )}
                           <span className="min-w-0 flex-1 truncate text-v2-sm">
                             {titleName.get(titleId) ?? "Okänt pack"}
-                            {t && !t.imageSrc ? <span className="text-v2-mute"> · ingen bild</span> : null}
+                            {!inMachine.has(titleId) ? (
+                              <span className="text-v2-warn-text"> · finns inte i automaten, visas inte</span>
+                            ) : t && !t.imageSrc ? (
+                              <span className="text-v2-mute"> · ingen bild</span>
+                            ) : null}
                           </span>
                           {canEdit ? (
                             <>
@@ -712,7 +721,7 @@ export function ThemeEditor({
                     >
                       <option value="">Lägg till pack…</option>
                       {titles
-                        .filter((t) => !b.packs.includes(t.titleId))
+                        .filter((t) => inMachine.has(t.titleId) && !b.packs.includes(t.titleId))
                         .map((t) => (
                           <option key={t.titleId} value={t.titleId}>
                             {t.name}

@@ -22,6 +22,12 @@ export function syncStamp(at: Date | string, now: Date, timeZone: string): strin
   return formatDateTime(a, { now: n });
 }
 
+/** Som syncStamp men med "i dag" för i dag: "i dag 09:39", "i går 23:10", "3 dec. 23:10". */
+export function dayStamp(at: Date | string, now: Date, timeZone: string): string | null {
+  const stamp = syncStamp(at, now, timeZone);
+  return stamp && /^\d{1,2}:\d{2}$/.test(stamp) ? `i dag ${stamp}` : stamp;
+}
+
 export type SyncTone = "ok" | "warning" | "critical" | "neutral";
 
 export interface SyncLabel {

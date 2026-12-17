@@ -34,7 +34,8 @@ export function KioskSlotCounts({
           Antalet kan inte skickas härifrån. Fyll på som vanligt; automaten räknar facken själv.
         </Notice>
       ) : null}
-      <div className="overflow-x-auto">
+      {/* relative: rubrikens sr-only-text (position: absolute) stannar inne i rutan. */}
+      <div className="relative overflow-x-auto">
         <table className="v2-table w-full text-v2-sm">
           <thead>
             <tr>

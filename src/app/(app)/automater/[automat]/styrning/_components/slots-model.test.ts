@@ -6,8 +6,10 @@ import {
   changedRows,
   draftProblem,
   initialDraft,
+  isEmptySlot,
   oreToKrText,
   parseKr,
+  pendingText,
   slotState,
 } from "./slots-model";
 import { configStatusText } from "./status-card";
@@ -30,6 +32,7 @@ const view = (over: Partial<KioskSlotView> = {}): KioskSlotView => ({
   quantityAt: null,
   countStatus: "raknat",
   pendingCommands: 0,
+  pendingChanges: [],
   ...over,
 });
 
@@ -128,5 +131,21 @@ describe("configStatusText", () => {
   it("en senare kvittens täcker äldre versioner", () => {
     const device = { appliedRevision: 8 } as Parameters<typeof configStatusText>[1];
     expect(configStatusText(cfg, device, fmt).waiting).toBe(false);
+  });
+});
+
+describe("tomt fack och väntande ändringar", () => {
+  it("ett fack utan titel och pris är tomt och visar inget 0-pris", () => {
+    const s = view({ titleId: null, titleName: null, displayName: "Tomt fack", priceOre: 0 });
+    expect(initialDraft(s).price).toBe("");
+    expect(isEmptySlot(s, initialDraft(s))).toBe(true);
+    expect(isEmptySlot(s, { ...initialDraft(s), titleId: "t1" })).toBe(false);
+    expect(isEmptySlot(view(), initialDraft(view()))).toBe(false);
+    expect(isEmptySlot(view({ titleId: null, displayName: "Eget", priceOre: 1200 }), { titleId: "", price: "12" })).toBe(false);
+  });
+
+  it("säger vad som väntar på automaten", () => {
+    expect(pendingText([])).toBeNull();
+    expect(pendingText(["pris", "stopp"])).toBe("Väntar på automaten: nytt pris, stopp");
   });
 });

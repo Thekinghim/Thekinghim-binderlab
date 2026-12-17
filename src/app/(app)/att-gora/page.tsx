@@ -34,7 +34,11 @@ import { StartklarRow } from "@/app/(app)/_nya-automater/startklar-row";
 import { AwishExpiry } from "@/app/(app)/_awish/awish-expiry";
 import { loadAwishExpirySafe } from "@/server/awish/expiry-notice";
 import { loadMissingSalesTodaySafe } from "@/server/awish/stock-gap-notice";
-import { loadKioskReviewCountSafe, loadKioskReviewRowsSafe } from "@/server/kiosk/review";
+import {
+  loadKioskLastContactSafe,
+  loadKioskReviewCountSafe,
+  loadKioskReviewRowsSafe,
+} from "@/server/kiosk/review";
 import { loadVndyToCountSafe } from "@/server/vndy/lane-settings";
 import { loadVndyUnmatchedSafe } from "@/server/vndy/unmatched-notice";
 import { loadTitlesWithoutImageSafe } from "@/server/titles/missing-image";
@@ -121,6 +125,7 @@ export default async function TodoPage({
     vndyToCount,
     kioskReview,
     kioskReviewRows,
+    kioskContact,
   ] = viewer
     ? await Promise.all([
         loadAdvisorStateFor(viewer, now),
@@ -143,8 +148,10 @@ export default async function TodoPage({
         // Köp att granska i automater med Egen app (ägare och admin; samma rad som räknaren).
         loadKioskReviewCountSafe(viewer),
         loadKioskReviewRowsSafe(viewer),
+        // Automater med Egen app: deras senaste kontakt står efter Awish-stämpeln i sidhuvudet.
+        loadKioskLastContactSafe(viewer),
       ])
-    : [null, null, null, null, null, 0, 0, [], [], 0, []];
+    : [null, null, null, null, null, 0, 0, [], [], 0, [], null];
 
   // Påfyllningsrutan räknar som Fyll på: fackens kapacitet och lagret automaten fylls på
   // från. Läses bara när det finns något att fylla på; fel ger rutan utan förslag.
@@ -210,6 +217,7 @@ export default async function TodoPage({
     <V2Page
       title="Att göra"
       date={headerDate(now, ctx.timeZone)}
+      {...(kioskContact ? { contact: { at: kioskContact, also: true } } : {})}
       sub={
         <>
           <b id="att-gora-rubrik">{view.header.title}</b>

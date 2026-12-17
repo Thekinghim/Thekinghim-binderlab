@@ -52,7 +52,10 @@ export const KIOSK_REVIEW_DONE = "Köpet är redan granskat.";
 
 export interface KioskReviewItem {
   readonly code: string;
+  /** Namnet som automaten skrev i köpet. */
   readonly name: string;
+  /** Binderlabs titel i facket (visas före automatens namn), eller null. */
+  readonly title: string | null;
   readonly priceOre: number;
   /** DELIVERED, UNCERTAIN, NOT_DELIVERED, NOT_ATTEMPTED … */
   readonly result: string;
@@ -109,6 +112,28 @@ export async function loadKioskReviewCountSafe(viewer: Viewer): Promise<number> 
   }
 }
 
+/**
+ * Senaste kontakten från någon kopplad Egen app i organisationen (Att göras "Uppdaterad"),
+ * eller null (ingen app, eller en roll som inte läser enheterna). Ett fel ger null.
+ */
+export async function loadKioskLastContactSafe(viewer: Viewer): Promise<string | null> {
+  try {
+    const [row] = await withUserDbFor(viewer.user, (tx) =>
+      rowsOf<{ at: unknown }>(
+        tx,
+        sql`select max(last_seen_at) as at from public.kiosk_devices
+            where organization_id = ${viewer.organization.id}::uuid and revoked_at is null`,
+      ),
+    );
+    if (!row?.at) return null;
+    const d = row.at instanceof Date ? row.at : new Date(String(row.at));
+    return Number.isFinite(d.getTime()) ? d.toISOString() : null;
+  } catch (error) {
+    console.error("[automat] senaste kontakten kunde inte läsas:", error);
+    return null;
+  }
+}
+
 /** Köpen att granska, äldst först (ägare och admin; tomt för andra roller). */
 export async function loadKioskReviewRowsFor(viewer: Viewer, limit = 50): Promise<KioskReviewRow[]> {
   if (!(await isOperator(viewer))) return [];
@@ -126,11 +151,28 @@ export async function loadKioskReviewRowsFor(viewer: Viewer, limit = 50): Promis
           limit ${Math.max(1, Math.min(200, limit))}`,
     ),
   );
+  // Binderlabs titel per automat och fack (automatens namn i köpet är bara en reserv).
+  const titles = new Map<string, string>();
+  const machineIds = [...new Set(rows.map((r) => String(r.machine_id)))];
+  if (machineIds.length > 0) {
+    const list = await withUserDbFor(viewer.user, (tx) =>
+      rowsOf<{ machine_id: string; slot_code: string; name: string }>(
+        tx,
+        sql`select s.machine_id::text as machine_id, s.slot_code, t.name
+            from public.kiosk_slots s
+            join public.titles t on t.organization_id = s.organization_id and t.id = s.title_id
+            where s.organization_id = ${viewer.organization.id}::uuid
+              and s.machine_id = any(${`{${machineIds.join(",")}}`}::uuid[])`,
+      ),
+    );
+    for (const t of list) titles.set(`${t.machine_id}:${t.slot_code}`, t.name);
+  }
   return rows.map((r) => {
     const items: KioskReviewItem[] = Array.isArray(r.items)
       ? (r.items as Row[]).map((i) => ({
           code: String(i.code ?? ""),
           name: String(i.name ?? ""),
+          title: titles.get(`${String(r.machine_id)}:${String(i.code ?? "")}`) ?? null,
           priceOre: Number(i.priceOre ?? 0),
           result: String(i.result ?? ""),
         }))

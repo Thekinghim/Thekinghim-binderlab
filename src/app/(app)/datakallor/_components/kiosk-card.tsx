@@ -10,6 +10,7 @@ import { Button } from "@/components/v2/button";
 import { Card, CardBody } from "@/components/v2/card";
 import { Field, Select } from "@/components/v2/field";
 import { Notice } from "@/components/v2/notice";
+import { dayStamp } from "@/components/shell/sync-stamp";
 import { Sheet, SheetClose } from "@/components/v2/sheet";
 import type { KioskDevicePanel, KioskPanelData, PairingCodeView } from "@/server/kiosk/manage";
 
@@ -36,12 +37,14 @@ function DeviceRow({
   d,
   when,
   nowMs,
+  timeZone,
   demo,
   onConfirm,
   onRevoke,
   pending,
 }: {
   d: KioskDevicePanel;
+  timeZone: string;
   when: (iso: string | null) => string;
   nowMs: number;
   demo: boolean;
@@ -56,7 +59,12 @@ function DeviceRow({
   const parts: string[] = [];
   if (d.appVersion) parts.push(`app ${d.appVersion}`);
   if (d.mode === "SIMULATOR") parts.push("simulator");
-  parts.push(d.lastSeenAt ? `senast hörd ${when(d.lastSeenAt)}` : "inte hörd än");
+  // "i dag 09:39" (inte hela datumet för i dag), "i går 23:10", annars datum och tid.
+  parts.push(
+    d.lastSeenAt
+      ? `senast hörd ${dayStamp(d.lastSeenAt, new Date(nowMs), timeZone) ?? when(d.lastSeenAt)}`
+      : "inte hörd än",
+  );
   if (confirmed && d.latestRevision !== null) {
     parts.push(
       d.appliedRevision === d.latestRevision
@@ -266,6 +274,7 @@ export function KioskCard({
                 key={d.id}
                 d={d}
                 when={when}
+                timeZone={timeZone}
                 nowMs={nowMs}
                 demo={demo}
                 onConfirm={confirm}

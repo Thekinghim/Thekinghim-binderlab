@@ -101,6 +101,8 @@ export type ThemePageData =
       slots: ThemeSlotPreview[];
       titles: ThemePackOption[];
       copyFrom: ThemeCopySource[];
+      /** Automatens senaste kontakt (sidhuvudets "Uppdaterad"), eller null. */
+      deviceSeenAt: string | null;
       errors: string[];
     };
 
@@ -140,7 +142,7 @@ export async function loadThemePage(viewer: Viewer, code: string): Promise<Theme
     }
   }
 
-  const [saved, sent, media, slots, titles, copyFrom] = await Promise.all([
+  const [saved, sent, media, slots, titles, copyFrom, deviceSeenAt] = await Promise.all([
     keep("Temat", null as { id: string; updatedAt: string; theme: ScreenTheme } | null, async (tx) => {
       const [t] = await rows<Row>(
         tx,
@@ -220,6 +222,16 @@ export async function loadThemePage(viewer: Viewer, code: string): Promise<Theme
       }
       return out;
     }),
+    keep("Automatens kontakt", null as string | null, async (tx) => {
+      const [d] = await rows<Row>(
+        tx,
+        sql`select last_seen_at from public.kiosk_devices
+            where organization_id = ${orgId}::uuid and machine_id = ${machine.id}::uuid
+              and revoked_at is null
+            limit 1`,
+      );
+      return iso(d?.last_seen_at);
+    }),
   ]);
 
   return {
@@ -235,7 +247,8 @@ export async function loadThemePage(viewer: Viewer, code: string): Promise<Theme
         (s): ThemeSlotPreview => ({
           code: String(s.slot_code),
           titleId: s.title_id ? String(s.title_id) : null,
-          name: (s.display_name as string | null) ?? (s.title_name as string | null) ?? `Fack ${String(s.slot_code)}`,
+          // Binderlabs titel före automatens eget namn (samma regel som versionen till automaten).
+          name: (s.title_name as string | null) ?? (s.display_name as string | null) ?? `Fack ${String(s.slot_code)}`,
           priceOre: s.price_ore === null || s.price_ore === undefined ? null : Number(s.price_ore),
           quantity: s.quantity === null || s.quantity === undefined ? null : Number(s.quantity),
           isPopular: s.is_popular === true,
@@ -246,6 +259,7 @@ export async function loadThemePage(viewer: Viewer, code: string): Promise<Theme
       .sort((a, b) => compareSlotCodes(a.code, b.code)),
     titles: titles.map((t) => ({ titleId: t.id, name: t.name, imageSrc: media.get(t.id) ?? null })),
     copyFrom,
+    deviceSeenAt,
     errors,
   };
 }

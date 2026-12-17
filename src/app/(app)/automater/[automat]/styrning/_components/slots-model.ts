@@ -3,6 +3,7 @@
  * ändrats och fackets läge.
  */
 
+import type { PendingSlotChange } from "@/server/kiosk/config-model";
 import type { KioskCountStatus, KioskSlotView } from "@/server/kiosk/load";
 
 export const COUNT_TEXT: Record<KioskCountStatus, string> = {
@@ -41,7 +42,8 @@ export function initialDraft(s: KioskSlotView): SlotDraft {
   return {
     titleId: s.titleId ?? "",
     displayName: s.displayName ?? "",
-    price: oreToKrText(s.priceOre),
+    // 0 kr = inte till salu: fältet visas tomt ("–"), inte "0".
+    price: s.priceOre === 0 ? "" : oreToKrText(s.priceOre),
     capacity: s.capacity === null ? "" : String(s.capacity),
     hidden: s.hidden,
   };
@@ -119,4 +121,34 @@ export function slotState(s: Pick<KioskSlotView, "stopped" | "hidden" | "quantit
   if (s.priceOre === 0) return "ej_till_salu";
   if (s.quantity === 0) return "tom";
   return "i_forsaljning";
+}
+
+/**
+ * Ett tomt fack: ingen titel (i utkastet) och inget pris. Det har inget pris att skriva och
+ * inget att stoppa. Ett fack med automatens eget namn och ett pris räknas inte som tomt.
+ */
+export function isEmptySlot(
+  s: Pick<KioskSlotView, "titleId" | "priceOre">,
+  d: Pick<SlotDraft, "titleId" | "price">,
+): boolean {
+  if (d.titleId) return false;
+  const draftPrice = parseKr(d.price);
+  return (s.priceOre ?? 0) === 0 && (draftPrice === null || draftPrice === 0);
+}
+
+const PENDING_TEXT: Record<PendingSlotChange, string> = {
+  nytt: "facket",
+  titel: "ny titel",
+  pris: "nytt pris",
+  kapacitet: "ny kapacitet",
+  dold: "döljs",
+  visas: "visas",
+  stopp: "stopp",
+  start: "start",
+};
+
+/** "Väntar på automaten: nytt pris, stopp", eller null när inget väntar. */
+export function pendingText(changes: readonly PendingSlotChange[]): string | null {
+  if (changes.length === 0) return null;
+  return `Väntar på automaten: ${changes.map((c) => PENDING_TEXT[c]).join(", ")}`;
 }

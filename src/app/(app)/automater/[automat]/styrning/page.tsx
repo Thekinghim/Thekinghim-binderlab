@@ -90,14 +90,13 @@ export default async function StyrningPage({ params }: { params: Params }) {
 
   const nowDate = new Date();
   const now = wallClockIn(nowDate, tz);
-  const statusText = !data.device
-    ? "Ingen app kopplad"
-    : data.device.online
-      ? "Online"
-      : "Offline";
-
+  // Anslutningen står i Läge (en gång); sidhuvudets "Uppdaterad" är automatens senaste kontakt.
   return (
-    <V2Page title="Styrning" date={`${machine.code} · ${machine.name}`} sub={<b>{statusText}</b>}>
+    <V2Page
+      title="Styrning"
+      date={`${machine.code} · ${machine.name}`}
+      contact={{ at: data.device?.lastSeenAt ?? null }}
+    >
       <div className="v2-stack">
         {crumb}
         {data.errors.map((e) => (

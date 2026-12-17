@@ -142,6 +142,9 @@ cron-jobbet `/api/cron/awish`, och offlinelarmet gäller som för andra automate
 
 - Från kopplingen äger Binderlab priserna. `priceOre` 0 betyder "säljs inte" (facket saknar
   titel och namn, eller pris).
+- `name` är Binderlabs titel när facket har en (`title`), annars namnet som enheten själv skickade
+  i sin fackplan vid `boot`, annars "Fack A1". Enhetens eget namn används alltså bara tills en
+  titel valts i Styrning.
 - **En tom `slots` rensar aldrig enhetens egen fackplan.** Den betyder "Binderlab har inga
   fack än" (t.ex. före första `boot`).
 - `fingerprint` är sha256 av den kanoniska JSON-kroppen (sorterade nycklar) **utan**

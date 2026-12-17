@@ -4,8 +4,9 @@
  * Förhandsvisningen av kundskärmen (9:16) för Tema: samma tillståndsobjekt som redigeraren,
  * ritat som en skalad DOM-kopia av appens skärm: rubrikraden med undertiteln, bannrarna
  * (bläddrar själva med temats tider), två rader med automatens fack (titel, pris, "Få kvar" i
- * gult, "Slut") och vilobilden. Bara våra egna uppladdade bilder visas (via
- * /automater/tema/bild/{id}); ett pack utan bild får en ruta med titelns initialer.
+ * gult, "Slut") och vilobilden. Facken visar Binderlabs titel med vår uppladdade bild (via
+ * /automater/tema/bild/{id}), annars titelns packbild (public/packs); bara ett fack utan någon
+ * bild får en ruta med initialerna. Bannrarnas pack är bara uppladdade bilder (det som skickas).
  *
  * Måtten är appens dp på en stående skärm på 360 × 640 dp; allt skalas till rutans bredd.
  */
@@ -13,6 +14,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 
 import { formatSek } from "@/lib/format";
+import { packKey } from "@/lib/pack-image";
 import { cssColor, type HeroBanner, type ScreenTheme } from "@/server/kiosk/theme-model";
 
 export const SCREEN_W = 360;
@@ -81,6 +83,14 @@ function initials(name: string): string {
     .slice(0, 2)
     .map((w) => w[0]!.toUpperCase())
     .join("");
+}
+
+/** Fackets bild: vår uppladdade bild, annars titelns packbild, annars ingen. */
+export function slotImage(slot: Pick<PreviewSlot, "imageSrc" | "titleId" | "name">): string | null {
+  if (slot.imageSrc) return slot.imageSrc;
+  if (!slot.titleId) return null;
+  const key = packKey(slot.name);
+  return key ? `/packs/${key}.webp` : null;
 }
 
 function PackImage({ src, name, theme, style }: { src: string | null; name: string; theme: ScreenTheme; style?: CSSProperties }) {
@@ -162,7 +172,7 @@ function Tile({ slot, theme, lang }: { slot: PreviewSlot; theme: ScreenTheme; la
       }}
     >
       <div className="tp-tile-img" style={{ background: `radial-gradient(circle at 50% 55%, ${glow}, transparent 65%)` }}>
-        <PackImage src={slot.imageSrc} name={slot.name} theme={theme} />
+        <PackImage src={slotImage(slot)} name={slot.name} theme={theme} />
         {slot.isPopular && !soldOut ? (
           <span
             className="tp-badge"

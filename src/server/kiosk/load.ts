@@ -20,7 +20,7 @@ import { isDemoFor } from "@/server/demo/guard";
 import { safeErrorForLog } from "@/server/errors";
 
 import { COMMAND_KIND_LABEL, commandLine, type StockCommandKind } from "./commands-model";
-import { compareSlotCodes } from "./config-model";
+import { compareSlotCodes, pendingSlotChanges, slotsOfBody, type PendingSlotChange } from "./config-model";
 import { KIOSK_OFFLINE_AFTER_MS } from "./connectivity";
 import { MAX_PROJECTION_ATTEMPTS } from "./limits";
 import { kioskPriceWarning, loadKioskPriceGuard } from "./price-guard";
@@ -59,6 +59,8 @@ export interface KioskSlotView {
   readonly countStatus: KioskCountStatus | null;
   /** Kommandon som väntar på automaten. */
   readonly pendingCommands: number;
+  /** Ändringar i den senast skickade versionen som automaten inte kvitterat än. */
+  readonly pendingChanges: readonly PendingSlotChange[];
 }
 
 export interface KioskCommandView {
@@ -74,6 +76,8 @@ export interface KioskLogRow {
   readonly at: string;
   readonly what: string;
   readonly status: "ok" | "failed" | "pending" | "blocked" | "unknown";
+  /** Versionen som raden skickade (null = ingen). */
+  readonly revision?: number | null;
 }
 
 export interface KioskDeviceView {
@@ -214,6 +218,11 @@ export async function hasKioskFor(viewer: Viewer, machineId: string): Promise<bo
 
 const VIEW_ROLES: readonly MemberRole[] = ["owner", "admin", "viewer"];
 
+interface VersionPair {
+  latest: { revision: number; body: unknown; rejected: boolean };
+  applied: { revision: number; body: unknown } | null;
+}
+
 export async function loadStyrningPage(
   viewer: Viewer,
   code: string,
@@ -239,7 +248,7 @@ export async function loadStyrningPage(
     }
   }
 
-  const [device, stopped, config, slots, titles, commands, log, parked, guard] = await Promise.all([
+  const [device, stopped, config, slots, titles, commands, log, parked, guard, versions] = await Promise.all([
     keep("Automatens läge", null as KioskDeviceView | null, async (tx) => {
       const [d] = await rows<Row>(
         tx,
@@ -338,6 +347,7 @@ export async function loadStyrningPage(
             quantityAt: iso(s.quantity_at),
             countStatus: (s.count_status as KioskCountStatus | null) ?? null,
             pendingCommands: Number(s.pending ?? 0),
+            pendingChanges: [],
           }),
         )
         .sort((a, b) => compareSlotCodes(a.code, b.code));
@@ -400,6 +410,8 @@ export async function loadStyrningPage(
           status: (a.status === "ok" || a.status === "failed" || a.status === "blocked"
             ? a.status
             : "unknown") as KioskLogRow["status"],
+          revision:
+            a.config_revision === null || a.config_revision === undefined ? null : Number(a.config_revision),
         })),
         ...acks.map((c) => ({
           id: `ack-${String(c.id)}`,
@@ -409,6 +421,7 @@ export async function loadStyrningPage(
               ? `Automaten bekräftade version ${Number(c.revision)}`
               : `Automaten avvisade version ${Number(c.revision)}`,
           status: (c.ack_status === "applied" ? "ok" : "failed") as KioskLogRow["status"],
+          revision: Number(c.revision),
         })),
       ];
       return out.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).slice(0, 40);
@@ -433,7 +446,49 @@ export async function loadStyrningPage(
           loadKioskPriceGuard(tx, orgId, machine.id, now),
         )
       : Promise.resolve(null),
+    // Den senast skickade versionen och den senast tillämpade (för "väntar på automaten").
+    keep("Versionerna", null as VersionPair | null, async (tx) => {
+      const list = await rows<Row>(
+        tx,
+        sql`(select revision, body, ack_status from public.kiosk_configs
+             where organization_id = ${orgId}::uuid and machine_id = ${machine.id}::uuid
+             order by revision desc limit 1)
+            union all
+            (select revision, body, ack_status from public.kiosk_configs
+             where organization_id = ${orgId}::uuid and machine_id = ${machine.id}::uuid
+               and ack_status = 'applied'
+             order by revision desc limit 1)`,
+      );
+      const [latest, applied] = list;
+      if (!latest) return null;
+      return {
+        latest: { revision: Number(latest.revision), body: latest.body, rejected: latest.ack_status === "rejected" },
+        applied: applied ? { revision: Number(applied.revision), body: applied.body } : null,
+      };
+    }),
   ]);
+
+  // Senaste versionen som automaten tillämpat (kvittensen eller pulsens appliedRevision).
+  const appliedRevision = Math.max(versions?.applied?.revision ?? 0, device?.appliedRevision ?? 0);
+  const rejected = new Set<number>();
+  for (const r of log) {
+    const m = /^ack-/.test(r.id) && r.status === "failed" ? r.revision : null;
+    if (m) rejected.add(m);
+  }
+  const pendingBySlot =
+    versions && versions.latest.revision > appliedRevision && !versions.latest.rejected
+      ? pendingSlotChanges(
+          slotsOfBody(versions.latest.body),
+          versions.applied ? slotsOfBody(versions.applied.body) : null,
+        )
+      : new Map<string, PendingSlotChange[]>();
+  const slotsWithPending = slots.map((s) => ({ ...s, pendingChanges: pendingBySlot.get(s.code) ?? [] }));
+  // En rad som skickade en version är klar först när automaten tillämpat den.
+  const logWithAcks = log.map((r) =>
+    r.status === "ok" && !r.id.startsWith("ack-") && r.revision != null && r.revision > appliedRevision && !rejected.has(r.revision)
+      ? { ...r, status: "pending" as const }
+      : r,
+  );
 
   const showPrices = role === "owner" || role === "admin" || role === "viewer";
   return {
@@ -446,15 +501,15 @@ export async function loadStyrningPage(
     stopped,
     config,
     slots: showPrices
-      ? slots
-      : slots.map((s) => {
+      ? slotsWithPending
+      : slotsWithPending.map((s) => {
           const rest = { ...s };
           delete rest.priceOre;
           return rest;
         }),
     titles,
     commands,
-    log,
+    log: logWithAcks,
     parked,
     priceWarnings: (guard?.flags ?? []).map((f) => ({
       slot: f.slotKey,

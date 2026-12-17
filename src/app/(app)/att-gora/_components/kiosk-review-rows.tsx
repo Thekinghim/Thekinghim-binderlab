@@ -13,6 +13,7 @@ import { useState, useTransition } from "react";
 import { Button } from "@/components/v2/button";
 import { Textarea } from "@/components/v2/field";
 import { Notice } from "@/components/v2/notice";
+import { PackImage } from "@/components/v2/pack-image";
 import { Sheet, SheetClose } from "@/components/v2/sheet";
 import { toastV2 } from "@/components/v2/toast";
 import { formatKronor } from "@/lib/format";
@@ -29,7 +30,8 @@ export interface KioskReviewRowView {
   readonly paidOre: number | null;
   readonly deliveredOre: number | null;
   readonly refundOre: number;
-  readonly items: readonly { code: string; name: string; priceOre: number; result: string }[];
+  /** title: Binderlabs titel i facket (före automatens namn), eller null. */
+  readonly items: readonly { code: string; name: string; title?: string | null; priceOre: number; result: string }[];
   readonly fault: string | null;
 }
 
@@ -86,15 +88,21 @@ export function KioskReviewRows({ rows, total }: { rows: readonly KioskReviewRow
               <p className="truncate text-fg">
                 <b>{r.machineCode}</b> · köp {r.reference} · {r.when}
               </p>
+              {/* Beloppet att återbetala kortas aldrig av; detaljerna får göra det. */}
+              <p className="tnum text-fg">
+                {deliveredLine(r.items)} · att återbetala <b className="whitespace-nowrap">{kr(r.refundOre)}</b>
+              </p>
               <p className="tnum truncate text-muted">
-                {deliveredLine(r.items)}
-                {r.paidOre !== null ? ` · betalt ${kr(r.paidOre)}` : ""}
-                {r.deliveredOre !== null ? ` · levererat ${kr(r.deliveredOre)}` : ""}
-                {` · att återbetala ${kr(r.refundOre)}`}
-                {r.fault ? ` · ${r.fault}` : ""}
+                {[
+                  r.paidOre !== null ? `betalt ${kr(r.paidOre)}` : null,
+                  r.deliveredOre !== null ? `levererat ${kr(r.deliveredOre)}` : null,
+                  r.fault,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
               </p>
             </div>
-            <Button touch size="sm" onClick={() => setOpen(r)}>
+            <Button touch size="sm" className="shrink-0" onClick={() => setOpen(r)}>
               Granska
             </Button>
           </li>
@@ -164,7 +172,9 @@ function ReviewSheet({ row, onClose }: { row: KioskReviewRowView; onClose: () =>
             </Button>
           </>
         ) : (
-          <>
+          // Tre knappar får inte plats på en rad på telefonen: Avbryt och nej överst, godkänn
+          // i full bredd under (samma ordning för skärmläsaren som på skärmen).
+          <div className="grid w-full grid-cols-2 gap-2.5">
             <SheetClose asChild>
               <Button touch disabled={pending}>
                 Avbryt
@@ -176,12 +186,13 @@ function ReviewSheet({ row, onClose }: { row: KioskReviewRowView; onClose: () =>
             <Button
               touch
               variant="act"
+              className="col-span-2"
               disabled={pending || amount <= 0}
               onClick={() => setConfirming(true)}
             >
               Godkänn återbetalning…
             </Button>
-          </>
+          </div>
         )
       }
     >
@@ -219,8 +230,9 @@ function ReviewSheet({ row, onClose }: { row: KioskReviewRowView; onClose: () =>
                     )
                   }
                 />
+                <PackImage title={item.title ?? item.name} size="xs" />
                 <span className="min-w-0 flex-1 truncate">
-                  {item.code} {item.name}
+                  {item.code} {item.title ?? item.name}
                 </span>
                 <span className="tnum text-v2-mute">
                   {ITEM_TEXT[item.result] ?? item.result} · {kr(item.priceOre)}
