@@ -11,7 +11,7 @@
 
 import "server-only";
 
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql, type SQL } from "drizzle-orm";
 
 import type { Tx } from "@/db/client";
 import * as s from "@/db/schema";
@@ -95,6 +95,16 @@ export interface MachineOrderSummary {
   readonly recent: RecentOrder[];
 }
 
+/**
+ * Ordern visas på automatens sida: den räknas, eller automaten är en testmaskin (där varje
+ * köp blir ett testköp men ska synas, så att ägaren ser att testet fungerar).
+ */
+function shownOnMachinePage(): SQL {
+  return sql`(${countedOrder()} or exists (
+    select 1 from public.machines tm
+    where tm.organization_id = o.organization_id and tm.id = o.machine_id and tm.is_test))`;
+}
+
 /** Första och sista orderdag samt de senaste orderna för en automat. */
 export async function loadMachineOrdersFor(
   viewer: Viewer,
@@ -110,7 +120,7 @@ export async function loadMachineOrdersFor(
       sql`select min(o.business_date)::text as first, max(o.business_date)::text as last
           from public.orders o
           where o.organization_id = ${orgId}::uuid and o.machine_id = ${machineId}::uuid
-            and ${countedOrder()}`,
+            and ${shownOnMachinePage()}`,
     );
     const recent = await query<{
       id: string;
@@ -127,7 +137,7 @@ export async function loadMachineOrdersFor(
           from public.orders o
           left join public.titles t on t.organization_id = o.organization_id and t.id = o.title_id
           where o.organization_id = ${orgId}::uuid and o.machine_id = ${machineId}::uuid
-            and ${countedOrder()}
+            and ${shownOnMachinePage()}
           order by o.ordered_at desc, o.id desc
           limit ${Math.max(1, Math.min(100, limit))}`,
     );
@@ -329,6 +339,10 @@ export async function updateMachineFor(viewer: Viewer, raw: unknown): Promise<Ac
     withUserDbFor(viewer.user, async (tx) => {
       const m = await lockMachine(tx, orgId, input.machineId);
       if (!m) throw new UserError("Automaten finns inte.");
+      const testChanged = input.isTest !== undefined && input.isTest !== m.isTest;
+      if (testChanged && m.archived) {
+        throw new UserError(`${m.code} är arkiverad och kan inte ändras.`);
+      }
       if (m.activeTo !== null && input.activeFrom > m.activeTo) {
         throw new UserError(
           sentences(
@@ -366,6 +380,7 @@ export async function updateMachineFor(viewer: Viewer, raw: unknown): Promise<Ac
           activeFrom: input.activeFrom,
           ...(input.appearance ? { appearance: input.appearance } : {}),
           ...(input.paymentProvider ? { paymentProvider: input.paymentProvider } : {}),
+          ...(testChanged ? { isTest: input.isTest } : {}),
         })
         .where(and(eq(s.machines.organizationId, orgId), eq(s.machines.id, m.id)));
       return { ok: true as const };
@@ -473,7 +488,8 @@ export async function decommissionMachineFor(viewer: Viewer, raw: unknown): Prom
 
 /**
  * Gör automaten till testmaskin eller tar bort det (machines.is_test). En testmaskin larmar
- * inte och räknas inte i drift, vinstlistan eller påfyllning; försäljningen sparas som vanligt.
+ * inte och räknas inte i drift, vinstlistan eller påfyllning; köpen på den blir testköp
+ * (räknas inte i försäljningen). Öppna larm för den stängs tyst av larmjobbet.
  * Ägare och admin (guard + RLS machines_update). Ändringen loggas i audit_log (t90_audit).
  * Ett oförändrat värde skriver ingenting.
  */

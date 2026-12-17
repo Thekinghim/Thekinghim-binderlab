@@ -158,7 +158,7 @@ export async function collectCandidates(
   orgId: string,
   timeZone: string,
   now: Date,
-): Promise<{ candidates: AlertCandidate[]; machines: number }> {
+): Promise<{ candidates: AlertCandidate[]; machines: number; testMachineIds: string[] }> {
   const today = businessDateAt(now, timeZone);
   const data = await loadHealthData(tx, orgId, today, now);
   // Tystnaden räknas bara fram till dit försäljningen är importerad (healthInputOf).
@@ -221,7 +221,37 @@ export async function collectCandidates(
       : []),
     ...discoveredMachineAlerts(discovered),
   ];
-  return { candidates, machines: data.machines.length - testIds.size };
+  return {
+    candidates,
+    machines: data.machines.length - testIds.size,
+    testMachineIds: [...testIds],
+  };
+}
+
+/**
+ * Öppna incidenter för en testmaskin stängs tyst: automaten slogs om till testmaskin medan
+ * larmet var öppet. Utan detta skulle reconcileAlerts stänga dem som lösta ("online igen")
+ * och avisera dem som vill ha "löst". resolvedNotifiedAt sätts till senaste aviseringen, så
+ * att inget "löst" heller skickas om incidenten öppnas igen senare. Ren funktion.
+ */
+export function silenceTestMachineIncidents(
+  incidents: readonly AlertIncident[],
+  testMachineIds: readonly string[],
+  now: Date,
+): AlertIncident[] {
+  if (testMachineIds.length === 0) return [...incidents];
+  const test = new Set(testMachineIds);
+  const at = now.toISOString();
+  return incidents.map((i) =>
+    i.status === "open" && i.machineId !== null && test.has(i.machineId)
+      ? {
+          ...i,
+          status: "closed",
+          closedAt: at,
+          resolvedNotifiedAt: i.lastNotifiedAt ?? i.resolvedNotifiedAt,
+        }
+      : i,
+  );
 }
 
 /** Sparar incidenterna: uppdaterar ändrade rader (stängningar först), skapar nya. Ger id-bytet. */
@@ -375,9 +405,15 @@ export async function evaluateOrganization(
         .where(and(eq(s.organizations.id, orgId), isNull(s.organizations.archivedAt)));
       if (!org) throw new Error("Organisationen finns inte eller är arkiverad.");
 
-      const { candidates, machines } = await collectCandidates(tx, orgId, org.timezone, now);
+      const { candidates, machines, testMachineIds } = await collectCandidates(
+        tx,
+        orgId,
+        org.timezone,
+        now,
+      );
       const previous = await loadIncidents(tx, orgId, now);
-      const result = reconcileAlerts(candidates, previous, now, {
+      const quiet = silenceTestMachineIncidents(previous, testMachineIds, now);
+      const result = reconcileAlerts(candidates, quiet, now, {
         timeZone: org.timezone,
         ...(options.reminders === false
           ? { renotifyAfterHours: { critical: null, warning: null, info: null } }

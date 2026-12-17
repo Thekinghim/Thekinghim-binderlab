@@ -20,7 +20,6 @@ import {
   decommissionMachine,
   moveMachine,
   reactivateMachine,
-  setTestMachine,
   updateMachine,
 } from "../actions";
 import { placementAgreementWarning, placementContractWarning } from "../_lib/placement-warning";
@@ -411,15 +410,10 @@ export function MachineActions({
             activeFrom: text(data, "activeFrom"),
             appearance: text(data, "appearance") || undefined,
             paymentProvider: text(data, "paymentProvider") || undefined,
+            // Sparas i samma transaktion som de andra fälten (allt eller inget).
+            isTest: data.get("isTest") === "on",
           });
-          if (!r.ok) return r;
-          // Testmaskin sparas bara när rutan ändrats (egen åtgärd, loggas som de andra).
-          const isTest = data.get("isTest") === "on";
-          if (isTest !== machine.isTest) {
-            const t = await setTestMachine({ machineId: machine.id, isTest });
-            if (!t.ok) return t;
-          }
-          return done("Ändringen är sparad");
+          return r.ok ? done("Ändringen är sparad") : r;
         }}
       >
         {dialog === "edit" ? (
@@ -486,7 +480,7 @@ export function MachineActions({
               <span className="flex flex-col gap-0.5">
                 <span>Testmaskin</span>
                 <span id={`${machine.id}-test-hint`} className="text-xs text-subtle">
-                  Larmar inte och räknas inte i försäljning eller påfyllning.
+                  Larmar inte och räknas inte i drift eller påfyllning. Köpen blir testköp.
                 </span>
               </span>
             </label>

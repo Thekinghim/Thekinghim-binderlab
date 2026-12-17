@@ -240,7 +240,7 @@ export function buildFleetState(input: FleetInput): FleetState {
         daysLeft,
         lastRefillAt: input.lastRefill.get(m.id) ?? null,
         sales30: days30.map((d) => series?.get(d) ?? 0),
-        powerOffNow,
+        powerOffNow: test ? false : powerOffNow,
         offlineSince: offline && !test ? (health?.since ?? null) : null,
         emptyTitleIds,
         economy,

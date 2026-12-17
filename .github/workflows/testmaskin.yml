@@ -1,9 +1,10 @@
 # Gör en automat till testmaskin eller tar bort det (machines.is_test).
-# Startas för hand: Actions → "Testmaskin" → Run workflow → välj miljö, skriv automatens kod
-# och välj på eller av.
+# Startas för hand: Actions → "Testmaskin" → Run workflow → välj miljö, skriv organisationens
+# id eller slug och automatens kod, och välj på eller av.
 #
-# En testmaskin larmar inte och räknas inte i drift, vinstlistan eller påfyllning.
-# Försäljningen sparas som vanligt. Koden måste träffa exakt en automat, annars ändras inget.
+# En testmaskin larmar inte och räknas inte i drift eller påfyllning. Köpen på den blir
+# testköp (räknas inte i försäljningen). Organisationen och koden måste träffa exakt en
+# automat, annars ändras inget.
 #
 # DATABASE_URL är en hemlighet i GitHub Environment med samma namn som miljön
 # (development/production), som i migrate.yml. Production bara från grenen main.
@@ -20,6 +21,10 @@ on:
         options:
           - development
           - production
+      org:
+        description: Organisationens id eller slug
+        type: string
+        required: true
       code:
         description: Automatens kod
         type: string
@@ -61,11 +66,13 @@ jobs:
       - name: Sätt testmaskin
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          ENV_NAME: ${{ inputs.environment }}
+          ORG: ${{ inputs.org }}
           MACHINE_CODE: ${{ inputs.code }}
           TEST_VALUE: ${{ inputs.value }}
         run: |
           if [ -z "${DATABASE_URL}" ]; then
-            echo "::error::Hemligheten DATABASE_URL saknas i GitHub Environment '${{ inputs.environment }}'."
+            echo "::error::Hemligheten DATABASE_URL saknas i GitHub Environment '${ENV_NAME}'."
             exit 1
           fi
-          npx tsx scripts/db/set-test-machine.ts --code "${MACHINE_CODE}" --value "${TEST_VALUE}"
+          npx tsx scripts/db/set-test-machine.ts --org "${ORG}" --code "${MACHINE_CODE}" --value "${TEST_VALUE}"

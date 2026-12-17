@@ -553,9 +553,11 @@ export async function importVndyTransactions(
           );
           if (simulated) {
             // Testköp i Vndy: räknas inte i intäkten; försäljningshändelsen (lagret) står kvar.
+            // En order på en testmaskin är redan ett testköp (t12_test_machine).
             await tx.execute(
               sql`update public.orders set test_purchase_at = clock_timestamp()
-                  where organization_id = ${org}::uuid and id = ${order.id}::uuid`,
+                  where organization_id = ${org}::uuid and id = ${order.id}::uuid
+                    and test_purchase_at is null`,
             );
             summary.testOrders += 1;
           }

@@ -28,7 +28,7 @@ export async function loadMissingSalesTodayFor(
               and o.stock_gap_from is not null
               and o.replaced_by_order_id is null
               and o.test_purchase_at is null
-              -- Testmaskiner larmar inte (köpen sparas ändå och syns på automatens sida).
+              -- Testmaskiner larmar inte (köpen sparas som testköp och syns på automatens sida).
               and not exists (
                 select 1 from public.machines m
                 where m.organization_id = o.organization_id and m.id = o.machine_id and m.is_test)

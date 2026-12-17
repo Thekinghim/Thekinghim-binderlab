@@ -154,7 +154,8 @@ export interface MachineRecord extends MachineRef {
   readonly paymentProvider?: CardProvider;
   /**
    * Testmaskin (machines.is_test): larmar inte och räknas inte i drift, vinstlistan eller
-   * påfyllning (isMachineActive). Försäljningen sparas och syns på automatens sida. Saknas = nej.
+   * påfyllning (isMachineActive). Köpen på den blir testköp (t12_test_machine) och syns på
+   * automatens sida. Saknas = nej.
    */
   readonly isTest?: boolean;
 }

@@ -378,7 +378,7 @@ export function statusOf(args: {
       label: "Testmaskin",
       flagged: false,
       health: null,
-      reason: "Larmar inte och räknas inte i försäljning eller påfyllning.",
+      reason: "Larmar inte och räknas inte i drift eller påfyllning. Köpen blir testköp.",
     };
   }
   if (lifecycle === "decommissioned") {

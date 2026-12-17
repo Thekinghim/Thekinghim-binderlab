@@ -68,6 +68,8 @@ export const updateMachineSchema = z.object({
   appearance: z.enum(MACHINE_LOOKS, { message: "Välj ett utseende." }).optional(),
   /** Kortsystem (Nayax eller Loomis Pay). Utelämnat = oförändrat. */
   paymentProvider: z.enum(CARD_PROVIDERS, { message: "Välj ett kortsystem." }).optional(),
+  /** Testmaskin (machines.is_test). Utelämnat = oförändrat. */
+  isTest: z.boolean({ message: "Välj om automaten är en testmaskin." }).optional(),
 });
 export type UpdateMachineInput = z.infer<typeof updateMachineSchema>;
 

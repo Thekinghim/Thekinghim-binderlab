@@ -1,11 +1,12 @@
 /**
- * Testmaskin på eller av för en automat (machines.is_test), vald med koden.
+ * Testmaskin på eller av för en automat (machines.is_test), vald med organisationen och koden.
  *
- *   npx tsx scripts/db/set-test-machine.ts --code <kod> --value on    # DATABASE_URL
- *   npx tsx scripts/db/set-test-machine.ts --code <kod> --value off
+ *   npx tsx scripts/db/set-test-machine.ts --org <id eller slug> --code <kod> --value on
+ *   npx tsx scripts/db/set-test-machine.ts --org <id eller slug> --code <kod> --value off
  *
- * En testmaskin larmar inte och räknas inte i drift, vinstlistan eller påfyllning.
- * Försäljningen sparas som vanligt. Koden måste träffa exakt en automat. Körs från GitHub
+ * Använder DATABASE_URL. En testmaskin larmar inte och räknas inte i drift eller påfyllning;
+ * köpen på den blir testköp (räknas inte i försäljningen). Organisationen och koden måste
+ * träffa exakt en automat. Körs från GitHub
  * med .github/workflows/testmaskin.yml. Skriver aldrig ut adressen eller lösenordet.
  */
 
@@ -29,7 +30,9 @@ async function main(): Promise<void> {
       return;
     }
     const state = r.row.isTest ? "Testmaskin: på" : "Testmaskin: av";
-    console.log(`${r.changed ? "Ändrad" : "Oförändrad"}: ${r.row.code} (${r.row.name}) · ${state}`);
+    console.log(
+      `${r.changed ? "Ändrad" : "Oförändrad"}: ${r.row.code} (${r.row.name}) i ${r.row.organizationName} · ${state}`,
+    );
     console.log(`id ${r.row.id}`);
   } finally {
     await sql.end({ timeout: 5 });

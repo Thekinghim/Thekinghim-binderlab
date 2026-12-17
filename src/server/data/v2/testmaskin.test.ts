@@ -128,6 +128,22 @@ describe("Testmaskin: flottans läge", () => {
   });
 });
 
+describe("Testmaskin: Ström av nu", () => {
+  it("räknas inte under Ström av nu, även när butikens ström är av", () => {
+    // 11:00 i Stockholm: strömmen är av 10:30–12:00 för båda automaterna.
+    const off = { off: "10:30", on: "12:00", timeZone: "Europe/Stockholm" };
+    const s = buildFleetState({
+      ...input,
+      power: new Map([
+        ["m1", off],
+        ["t1", off],
+      ]),
+    });
+    expect(s.machines.find((m) => m.id === "m1")?.powerOffNow).toBe(true);
+    expect(s.testMachines?.find((m) => m.id === "t1")?.powerOffNow).toBe(false);
+  });
+});
+
 describe("Testmaskin: larm", () => {
   it("en tyst testmaskin larmar inte (hälsan säger Inte i drift)", () => {
     const orders = [

@@ -50,6 +50,15 @@ export const NAYAX_PARSER_VERSION = "nayax-1";
 
 const AWISH_PROVIDERS = sql`('awish_grpc', 'awish_web', 'awish_csv', 'awish_extension')`;
 
+/**
+ * Ordern `o` gäller lagret och avstämningen: den är inte ett testköp, eller den är ett köp på
+ * en testmaskin (där varje köp blir testköp, t12_test_machine, men packet lämnar automaten
+ * som vanligt).
+ */
+const STOCK_ORDER = sql`(o.test_purchase_at is null or exists (
+  select 1 from public.machines tm
+  where tm.organization_id = o.organization_id and tm.id = o.machine_id and tm.is_test))`;
+
 export interface NayaxImportSummary {
   importId: string | null;
   /** Rader i underlaget (köp och återbetalningar). */
@@ -449,7 +458,7 @@ export async function reconcilePending(
         from public.orders o
         where o.organization_id = ${org}::uuid
           and o.stock_gap_from is not null and o.replaced_by_order_id is null
-          and o.test_purchase_at is null
+          and ${STOCK_ORDER}
           and o.machine_id in (${machineList})
           and o.ordered_at >= ${minAt}::timestamptz - interval '10 minutes'
           and o.stock_gap_from <= ${maxAt}::timestamptz + interval '10 minutes'
@@ -869,7 +878,7 @@ export async function claimUntitledNayaxOrders(
         join public.data_sources ds on ds.organization_id = o.organization_id and ds.id = o.data_source_id
         where o.organization_id = ${input.org}::uuid and ds.provider = 'nayax'
           and o.machine_id = ${input.machineId}::uuid and o.title_id is null
-          and o.replaced_by_order_id is null and o.test_purchase_at is null
+          and o.replaced_by_order_id is null and ${STOCK_ORDER}
           and o.amount_ore = ${input.priceOre}
           and o.ordered_at between ${input.from.toISOString()}::timestamptz - interval '10 minutes'
                                and ${input.at.toISOString()}::timestamptz
@@ -984,7 +993,7 @@ export async function salesUnseenByAwish(
         join public.orders o on o.organization_id = e.organization_id and o.id = e.order_id
         join public.data_sources ds on ds.organization_id = o.organization_id and ds.id = o.data_source_id
         where e.organization_id = ${input.org}::uuid and e.location_id = ${input.locationId}::uuid
-          and e.kind = 'sale' and o.test_purchase_at is null and o.replaced_by_order_id is null
+          and e.kind = 'sale' and ${STOCK_ORDER} and o.replaced_by_order_id is null
           and e.occurred_at > ${input.at.toISOString()}::timestamptz
                               - ${`${AWISH_CATCH_UP_DAYS} days`}::interval
           and not exists (
@@ -1017,7 +1026,7 @@ export async function overwrittenSalesUnseenByAwish(
         left join public.stock_events e
           on e.organization_id = o.organization_id and e.order_id = o.id and e.kind = 'sale'
         where o.organization_id = ${input.org}::uuid and o.machine_id = ${input.machineId}::uuid
-          and o.title_id is not null and o.test_purchase_at is null
+          and o.title_id is not null and ${STOCK_ORDER}
           and o.replaced_by_order_id is null
           and o.ordered_at <= ${input.at.toISOString()}::timestamptz
           and o.ordered_at > ${input.at.toISOString()}::timestamptz

@@ -782,15 +782,25 @@ En testmaskin:
   menyns räknare) och inte i vinstlistan, omdömet, "tappar ca X kr vinst/dag" eller prognoserna,
 - syns i listan på Automater med den grå etiketten "Testmaskin" i stället för status och omdöme.
 
-Köp som ändå görs på den sparas som vanligt och syns på automatens egen sida. De räknas i
-försäljningen och avräkningarna precis som köpen på en avvecklad automat (inget tas bort ur
-datan); bara uppskattningar, larm och påfyllning hoppar över testmaskinen.
+Köp som görs medan automaten är testmaskin blir **testköp** (`orders.test_purchase_at`, samma
+regel som "Markera som testköp" i Order), satt av databasen när ordern sparas (triggern
+`t12_test_machine`). De syns i Order med etiketten "Testköp" och på automatens egen sida, men
+räknas inte i intäkt, vinst, butikens andel, avräkning, utbetalning, bokföring, rapporter eller
+Hem, och ger ingen notis "Sålt: …". Lagret dras som vanligt (packet har lämnat automaten). Köp
+från tiden innan automaten blev testmaskin ändras inte, och ett köp som blivit testköp blir
+inte vanligt igen när testmaskinen slås av: ägaren kan ångra enskilda testköp i Order.
+
+Larm som är öppna när automaten blir testmaskin stängs tyst av nästa körning av larmjobbet
+(ingen "löst"-avisering). Vndy-varor utan titel i en testmaskin står inte i Att göra.
 
 Utan att logga in i appen: GitHub → Actions → **Testmaskin** → Run workflow. Välj miljö
-(development eller production), skriv automatens kod och välj `on` eller `off`. Flödet kör
-`scripts/db/set-test-machine.ts` med miljöns `DATABASE_URL` (samma hemlighet som
-`migrate.yml`). Koden måste träffa exakt en automat, annars ändras inget. Production bara från
-grenen `main`. Lokalt: `npx tsx scripts/db/set-test-machine.ts --code <kod> --value on`.
+(development eller production), skriv organisationens id eller slug och automatens kod, och
+välj `on` eller `off`. Flödet kör `scripts/db/set-test-machine.ts` med miljöns `DATABASE_URL`
+(samma hemlighet som `migrate.yml`). Organisationen och koden måste träffa exakt en automat,
+annars ändras inget. Production bara från grenen `main`. Lokalt:
+`npx tsx scripts/db/set-test-machine.ts --org <id eller slug> --code <kod> --value on`.
+Ändringen loggas i `audit_log` utan aktör (skriptet kör utan inloggad användare); se
+GitHub-körningen för vem som startade den.
 
 ## Påfyllare i butiken (QR-kod och PIN-kod)
 
