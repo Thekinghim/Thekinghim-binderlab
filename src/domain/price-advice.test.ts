@@ -155,6 +155,23 @@ describe("currentSalePriceDetails", () => {
     );
   });
 
+  it("1 kr-provköp är inte priset: det riktiga senaste köpet gäller", () => {
+    // Leverantören provade facket för 1 kr i dag; kunden betalade 179 kr i går.
+    const d = currentSalePriceDetails(
+      [o("m1", "2026-10-30", 17_900), o("m1", "2026-10-31", 100), o("m2", "2026-10-31", 100)],
+      "2026-10-04",
+    );
+    expect(d.get("a")).toEqual({
+      ore: 17_900,
+      machineId: "m1",
+      soldOn: "2026-10-30",
+      differs: false,
+    });
+    expect(currentSalePriceDetails([o("m1", "2026-10-31", 100)], "2026-10-04").has("a")).toBe(
+      false,
+    );
+  });
+
   it("rådet bär med sig var det låga priset finns", () => {
     const orders = [o("m1", "2026-10-31", 28_500), o("m2", "2026-10-05", 24_900)];
     const details = currentSalePriceDetails(orders, "2026-10-04");
