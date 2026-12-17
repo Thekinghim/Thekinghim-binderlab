@@ -39,7 +39,11 @@ function origin(url: string | undefined): string | null {
 }
 
 /** Content-Security-Policy för appens sidor. */
-export function contentSecurityPolicy({ dev, sentryDsn, storageUrl }: SecurityHeaderOptions): string {
+export function contentSecurityPolicy({
+  dev,
+  sentryDsn,
+  storageUrl,
+}: SecurityHeaderOptions): string {
   const sentry = origin(sentryDsn);
   const storage = origin(storageUrl);
   const directives: Array<[string, string[]]> = [
@@ -50,7 +54,12 @@ export function contentSecurityPolicy({ dev, sentryDsn, storageUrl }: SecurityHe
     ["font-src", ["'self'", "data:"]],
     [
       "connect-src",
-      ["'self'", ...(sentry ? [sentry] : []), ...(storage ? [storage] : []), ...(dev ? ["ws:"] : [])],
+      [
+        "'self'",
+        ...(sentry ? [sentry] : []),
+        ...(storage ? [storage] : []),
+        ...(dev ? ["ws:"] : []),
+      ],
     ],
     ["worker-src", ["'self'", "blob:"]],
     ["manifest-src", ["'self'"]],

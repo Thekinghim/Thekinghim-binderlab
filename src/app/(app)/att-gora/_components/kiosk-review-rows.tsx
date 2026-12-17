@@ -31,7 +31,13 @@ export interface KioskReviewRowView {
   readonly deliveredOre: number | null;
   readonly refundOre: number;
   /** title: Binderlabs titel i facket (före automatens namn), eller null. */
-  readonly items: readonly { code: string; name: string; title?: string | null; priceOre: number; result: string }[];
+  readonly items: readonly {
+    code: string;
+    name: string;
+    title?: string | null;
+    priceOre: number;
+    result: string;
+  }[];
   readonly fault: string | null;
 }
 
@@ -68,7 +74,13 @@ function newKey(): string {
     : `k${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
 }
 
-export function KioskReviewRows({ rows, total }: { rows: readonly KioskReviewRowView[]; total: number }) {
+export function KioskReviewRows({
+  rows,
+  total,
+}: {
+  rows: readonly KioskReviewRowView[];
+  total: number;
+}) {
   const [open, setOpen] = useState<KioskReviewRowView | null>(null);
   if (rows.length === 0) return null;
   return (
@@ -90,7 +102,8 @@ export function KioskReviewRows({ rows, total }: { rows: readonly KioskReviewRow
               </p>
               {/* Beloppet att återbetala kortas aldrig av; detaljerna får göra det. */}
               <p className="tnum text-fg">
-                {deliveredLine(r.items)} · att återbetala <b className="whitespace-nowrap">{kr(r.refundOre)}</b>
+                {deliveredLine(r.items)} · att återbetala{" "}
+                <b className="whitespace-nowrap">{kr(r.refundOre)}</b>
               </p>
               <p className="tnum truncate text-muted">
                 {[
@@ -133,7 +146,9 @@ function ReviewSheet({ row, onClose }: { row: KioskReviewRowView; onClose: () =>
         const res = await decideKioskReview({
           attemptId: row.id,
           decision,
-          ...(decision === "REFUND_APPROVED" && row.items.length > 0 ? { refundItems: chosen } : {}),
+          ...(decision === "REFUND_APPROVED" && row.items.length > 0
+            ? { refundItems: chosen }
+            : {}),
           ...(note.trim() ? { note: note.trim() } : {}),
           idempotencyKey: `${key}-${decision === "REFUND_APPROVED" ? "ja" : "nej"}`,
         });
@@ -218,7 +233,10 @@ function ReviewSheet({ row, onClose }: { row: KioskReviewRowView; onClose: () =>
           <fieldset className="flex flex-col gap-1">
             <legend className="mb-1 text-v2-sm text-v2-mute">Återbetala för</legend>
             {row.items.map((item, index) => (
-              <label key={`${item.code}-${index}`} className="flex min-h-11 items-center gap-2 text-v2-sm">
+              <label
+                key={`${item.code}-${index}`}
+                className="flex min-h-11 items-center gap-2 text-v2-sm"
+              >
                 <input
                   type="checkbox"
                   className="size-4"

@@ -19,7 +19,10 @@ import { DEMO_MESSAGES, isDemoFor } from "@/server/demo/guard";
 
 type Row = Record<string, unknown>;
 
-export async function rowsOf<T extends Row>(db: Db | Tx, query: ReturnType<typeof sql>): Promise<T[]> {
+export async function rowsOf<T extends Row>(
+  db: Db | Tx,
+  query: ReturnType<typeof sql>,
+): Promise<T[]> {
   return Array.from(await db.execute(query)) as T[];
 }
 
@@ -33,10 +36,15 @@ export class KioskPanelError extends Error {
 
 export const KIOSK_FORBIDDEN = "Bara ägare och admin kan styra automaten.";
 export const KIOSK_COMMAND_FORBIDDEN = "Bara ägare, admin och påfyllare kan ändra antalet.";
-export const KIOSK_NOT_PAIRED = "Automaten har ingen bekräftad Egen app. Koppla den under Datakällor.";
+export const KIOSK_NOT_PAIRED =
+  "Automaten har ingen bekräftad Egen app. Koppla den under Datakällor.";
 
 export const KIOSK_OPERATOR_ROLES = ["owner", "admin"] as const satisfies readonly MemberRole[];
-export const KIOSK_COMMAND_ROLES = ["owner", "admin", "refiller"] as const satisfies readonly MemberRole[];
+export const KIOSK_COMMAND_ROLES = [
+  "owner",
+  "admin",
+  "refiller",
+] as const satisfies readonly MemberRole[];
 
 /** Rollen (ur databasen) och ingen demo; annars ett fel med vår text. */
 export async function requireKioskRole(

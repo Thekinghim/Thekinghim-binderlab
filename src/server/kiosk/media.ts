@@ -44,7 +44,11 @@ export function kioskMediaStoreKind(env: Env = process.env): KioskMediaStoreKind
   return (env.APP_ENV ?? "development") === "development" ? "local" : "supabase";
 }
 
-export function kioskMediaPath(organizationId: string, sha256: string, type: CampaignImageType): string {
+export function kioskMediaPath(
+  organizationId: string,
+  sha256: string,
+  type: CampaignImageType,
+): string {
   const p = `${organizationId}/${sha256}.${CAMPAIGN_IMAGE_TYPES[type]}`;
   if (!isValidStoragePath(p) || !/^[0-9a-f]{64}$/.test(sha256)) {
     throw new RangeError(`Ogiltig sökväg för automatens bild: ${p}`);
@@ -77,7 +81,11 @@ export function kioskMediaPreviewPath(mediaId: string): string {
 }
 
 /** Adressen som automaten får i temat. */
-export function kioskMediaPublicUrl(storagePath: string, mediaId: string, env: Env = process.env): string {
+export function kioskMediaPublicUrl(
+  storagePath: string,
+  mediaId: string,
+  env: Env = process.env,
+): string {
   if (kioskMediaStoreKind(env) === "supabase") {
     const base = (env.SUPABASE_URL ?? "").replace(/\/+$/, "");
     return `${base}/storage/v1/object/public/${KIOSK_MEDIA_BUCKET}/${storagePath}`;

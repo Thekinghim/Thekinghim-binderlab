@@ -64,8 +64,12 @@ describe("verifySignature (ECDSA P-256, SHA256withECDSA, DER)", () => {
   });
 
   it("avvisar ändrad sökväg, kropp, tid och enhet", () => {
-    expect(verifySignature(spki, canonical({ ...parts, pathAndQuery: "/api/automat/v1/pair" }), sig)).toBe(false);
-    expect(verifySignature(spki, canonical({ ...parts, bodySha256: sha256Hex("{}") }), sig)).toBe(false);
+    expect(
+      verifySignature(spki, canonical({ ...parts, pathAndQuery: "/api/automat/v1/pair" }), sig),
+    ).toBe(false);
+    expect(verifySignature(spki, canonical({ ...parts, bodySha256: sha256Hex("{}") }), sig)).toBe(
+      false,
+    );
     expect(verifySignature(spki, canonical({ ...parts, ts: parts.ts + 1 }), sig)).toBe(false);
     expect(verifySignature(spki, canonical({ ...parts, deviceId: "pair" }), sig)).toBe(false);
   });
@@ -90,7 +94,13 @@ describe("verifySignature (ECDSA P-256, SHA256withECDSA, DER)", () => {
     const ed = generateKeyPairSync("ed25519");
     const edSpki = ed.publicKey.export({ format: "der", type: "spki" });
     expect(p256KeyOf(edSpki)).toBeNull();
-    expect(verifySignature(edSpki, text, sign(null, Buffer.from(text), ed.privateKey).toString("base64"))).toBe(false);
+    expect(
+      verifySignature(
+        edSpki,
+        text,
+        sign(null, Buffer.from(text), ed.privateKey).toString("base64"),
+      ),
+    ).toBe(false);
 
     const rsa = generateKeyPairSync("rsa", { modulusLength: 1024 });
     expect(p256KeyOf(rsa.publicKey.export({ format: "der", type: "spki" }))).toBeNull();

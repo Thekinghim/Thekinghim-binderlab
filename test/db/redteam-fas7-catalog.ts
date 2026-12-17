@@ -802,7 +802,18 @@ export const ACTIONS: ActionSpec[] = [
     name: "saveKioskSlotsAction",
     allowed: OP,
     args: (c) => [
-      { machineId: c.A.machineId, rows: [{ slotId: "00000000-0000-4000-8000-0000000000b1", titleId: c.A.titleId, priceOre: 100, capacity: 10, hidden: false }] },
+      {
+        machineId: c.A.machineId,
+        rows: [
+          {
+            slotId: "00000000-0000-4000-8000-0000000000b1",
+            titleId: c.A.titleId,
+            priceOre: 100,
+            capacity: 10,
+            hidden: false,
+          },
+        ],
+      },
     ],
   },
   {
@@ -828,13 +839,23 @@ export const ACTIONS: ActionSpec[] = [
     module: "@/app/(app)/automater/[automat]/styrning/actions",
     name: "publishKioskAction",
     allowed: OP,
-    args: (c) => [c.A.machineId, { fingerprint: "0".repeat(64), idempotencyKey: "rodteam-publish-1" }],
+    args: (c) => [
+      c.A.machineId,
+      { fingerprint: "0".repeat(64), idempotencyKey: "rodteam-publish-1" },
+    ],
   },
   {
     module: "@/app/(app)/automater/[automat]/styrning/actions",
     name: "stopMachineAction",
     allowed: OP,
-    args: (c) => [{ machineId: c.A.machineId, typed: "X", reason: "Rödteam stopp", idempotencyKey: "rodteam-stop-1" }],
+    args: (c) => [
+      {
+        machineId: c.A.machineId,
+        typed: "X",
+        reason: "Rödteam stopp",
+        idempotencyKey: "rodteam-stop-1",
+      },
+    ],
   },
   {
     module: "@/app/(app)/automater/[automat]/styrning/actions",
@@ -846,27 +867,47 @@ export const ACTIONS: ActionSpec[] = [
     module: "@/app/(app)/automater/[automat]/styrning/actions",
     name: "stopSlotAction",
     allowed: OP,
-    args: (c) => [{ machineId: c.A.machineId, slotId: "00000000-0000-4000-8000-0000000000b1", idempotencyKey: "rodteam-stopslot-1" }],
+    args: (c) => [
+      {
+        machineId: c.A.machineId,
+        slotId: "00000000-0000-4000-8000-0000000000b1",
+        idempotencyKey: "rodteam-stopslot-1",
+      },
+    ],
   },
   {
     module: "@/app/(app)/automater/[automat]/styrning/actions",
     name: "startSlotAction",
     allowed: OP,
-    args: (c) => [{ machineId: c.A.machineId, slotId: "00000000-0000-4000-8000-0000000000b1", idempotencyKey: "rodteam-startslot-1" }],
+    args: (c) => [
+      {
+        machineId: c.A.machineId,
+        slotId: "00000000-0000-4000-8000-0000000000b1",
+        idempotencyKey: "rodteam-startslot-1",
+      },
+    ],
   },
   {
     module: "@/app/(app)/automater/[automat]/styrning/actions",
     name: "stockCommandAction",
     allowed: FIELD,
     args: (c) => [
-      { machineId: c.A.machineId, slotId: "00000000-0000-4000-8000-0000000000b1", kind: "count", quantity: 1, idempotencyKey: "rodteam-cmd-1" },
+      {
+        machineId: c.A.machineId,
+        slotId: "00000000-0000-4000-8000-0000000000b1",
+        kind: "count",
+        quantity: 1,
+        idempotencyKey: "rodteam-cmd-1",
+      },
     ],
   },
   {
     module: "@/app/(app)/automater/[automat]/styrning/actions",
     name: "acceptKioskPriceAction",
     allowed: OP,
-    args: (c) => [{ machineId: c.A.machineId, slotCode: "A1", titleId: c.A.titleId, priceOre: 100 }],
+    args: (c) => [
+      { machineId: c.A.machineId, slotCode: "A1", titleId: c.A.titleId, priceOre: 100 },
+    ],
   },
   {
     module: "@/app/(app)/automater/[automat]/styrning/actions",
@@ -885,13 +926,24 @@ export const ACTIONS: ActionSpec[] = [
     module: "@/app/(app)/automater/[automat]/styrning/actions",
     name: "deviceCommandAction",
     allowed: OP,
-    args: (c) => [{ machineId: c.A.machineId, command: { kind: "sync_now" }, idempotencyKey: "rodteam-fjarr-1" }],
+    args: (c) => [
+      {
+        machineId: c.A.machineId,
+        command: { kind: "sync_now" },
+        idempotencyKey: "rodteam-fjarr-1",
+      },
+    ],
   },
   {
     module: "@/app/(app)/automater/[automat]/styrning/actions",
     name: "cancelDeviceCommandAction",
     allowed: OP,
-    args: (c) => [{ machineId: c.A.machineId, commandId: c.idsA.kiosk_device_commands ?? "00000000-0000-4000-8000-0000000000c1" }],
+    args: (c) => [
+      {
+        machineId: c.A.machineId,
+        commandId: c.idsA.kiosk_device_commands ?? "00000000-0000-4000-8000-0000000000c1",
+      },
+    ],
   },
   // Appversioner (Egen app, OTA): ladda upp, spara, godkänn, avbryt och återuppta bara för ägare och admin.
   {
@@ -923,13 +975,17 @@ export const ACTIONS: ActionSpec[] = [
     module: "@/app/(app)/automater/appversioner/actions",
     name: "cancelRolloutAction",
     allowed: OP,
-    args: (c) => [{ rolloutId: c.idsA.kiosk_app_rollouts ?? "00000000-0000-4000-8000-0000000000d3" }],
+    args: (c) => [
+      { rolloutId: c.idsA.kiosk_app_rollouts ?? "00000000-0000-4000-8000-0000000000d3" },
+    ],
   },
   {
     module: "@/app/(app)/automater/appversioner/actions",
     name: "resumeReleaseAction",
     allowed: OP,
-    args: (c) => [{ releaseId: c.idsA.kiosk_app_releases ?? "00000000-0000-4000-8000-0000000000d2" }],
+    args: (c) => [
+      { releaseId: c.idsA.kiosk_app_releases ?? "00000000-0000-4000-8000-0000000000d2" },
+    ],
   },
   // Tema (Egen app): spara, packbild och skicka bara för ägare och admin.
   {
@@ -945,7 +1001,14 @@ export const ACTIONS: ActionSpec[] = [
     args: (c) => {
       const form = new FormData();
       form.set("titleId", c.A.titleId);
-      form.set("image", new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1])], "pack.png", { type: "image/png" }));
+      form.set(
+        "image",
+        new File(
+          [new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1])],
+          "pack.png",
+          { type: "image/png" },
+        ),
+      );
       return [form];
     },
   },
@@ -960,7 +1023,10 @@ export const ACTIONS: ActionSpec[] = [
     module: "@/app/(app)/automater/[automat]/tema/actions",
     name: "publishThemeAction",
     allowed: OP,
-    args: (c) => [c.A.machineId, { fingerprint: "0".repeat(64), idempotencyKey: "rodteam-tema-publish-1" }],
+    args: (c) => [
+      c.A.machineId,
+      { fingerprint: "0".repeat(64), idempotencyKey: "rodteam-tema-publish-1" },
+    ],
   },
   // Vndy-fack: kapacitet och räknestatus (ägare, admin, påfyllare)
   {

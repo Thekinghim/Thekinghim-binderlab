@@ -101,8 +101,12 @@ describe("publishDiff", () => {
     });
     const later = { ...theme, themeUpdatedAt: "2026-12-02T10:00:00.000Z" };
     expect(publishDiff(body(), body({ theme }))).toEqual(["Skärmens tema skickas."]);
-    expect(publishDiff(body({ theme }), body({ theme: later }))).toEqual(["Skärmens tema uppdateras."]);
-    expect(publishDiff(body({ theme }), body({ theme: JSON.parse(JSON.stringify(theme)) }))).toEqual([]);
+    expect(publishDiff(body({ theme }), body({ theme: later }))).toEqual([
+      "Skärmens tema uppdateras.",
+    ]);
+    expect(
+      publishDiff(body({ theme }), body({ theme: JSON.parse(JSON.stringify(theme)) })),
+    ).toEqual([]);
     expect(publishDiff(body({ theme }), body())).toEqual([
       "Skärmens tema tas bort (automaten använder sitt eget).",
     ]);

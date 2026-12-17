@@ -51,7 +51,10 @@ function failure(error: unknown): { ok: false; error: string } {
     return { ok: false, error: error.message };
   }
   console.error("[styrning]", safeErrorForLog(error));
-  return { ok: false, error: dbErrorMessage(error, "Det gick inte just nu. Försök igen om en stund.") };
+  return {
+    ok: false,
+    error: dbErrorMessage(error, "Det gick inte just nu. Försök igen om en stund."),
+  };
 }
 
 async function operator() {
@@ -66,7 +69,9 @@ async function refreshed<T>(data: T): Promise<{ ok: true; data: T }> {
   return { ok: true, data };
 }
 
-export async function saveKioskSlotsAction(raw: unknown): Promise<KioskActionResult<{ saved: number }>> {
+export async function saveKioskSlotsAction(
+  raw: unknown,
+): Promise<KioskActionResult<{ saved: number }>> {
   try {
     return await refreshed(await saveKioskSlotsFor(await operator(), raw));
   } catch (error) {
@@ -74,7 +79,9 @@ export async function saveKioskSlotsAction(raw: unknown): Promise<KioskActionRes
   }
 }
 
-export async function addKioskSlotAction(raw: unknown): Promise<KioskActionResult<{ slotId: string }>> {
+export async function addKioskSlotAction(
+  raw: unknown,
+): Promise<KioskActionResult<{ slotId: string }>> {
   try {
     return await refreshed(await addKioskSlotFor(await operator(), raw));
   } catch (error) {
@@ -113,7 +120,9 @@ export async function publishKioskAction(
   }
 }
 
-export async function stopMachineAction(raw: unknown): Promise<KioskActionResult<{ message: string }>> {
+export async function stopMachineAction(
+  raw: unknown,
+): Promise<KioskActionResult<{ message: string }>> {
   try {
     const r = await stopMachineFor(await operator(), raw);
     return await refreshed({ message: r.message });
@@ -122,7 +131,9 @@ export async function stopMachineAction(raw: unknown): Promise<KioskActionResult
   }
 }
 
-export async function startMachineAction(raw: unknown): Promise<KioskActionResult<{ message: string }>> {
+export async function startMachineAction(
+  raw: unknown,
+): Promise<KioskActionResult<{ message: string }>> {
   try {
     const r = await startMachineFor(await operator(), raw);
     return await refreshed({ message: r.message });
@@ -131,7 +142,9 @@ export async function startMachineAction(raw: unknown): Promise<KioskActionResul
   }
 }
 
-export async function stopSlotAction(raw: unknown): Promise<KioskActionResult<{ message: string }>> {
+export async function stopSlotAction(
+  raw: unknown,
+): Promise<KioskActionResult<{ message: string }>> {
   try {
     const r = await setSlotStoppedFor(await operator(), raw, true);
     return await refreshed({ message: r.message });
@@ -140,7 +153,9 @@ export async function stopSlotAction(raw: unknown): Promise<KioskActionResult<{ 
   }
 }
 
-export async function startSlotAction(raw: unknown): Promise<KioskActionResult<{ message: string }>> {
+export async function startSlotAction(
+  raw: unknown,
+): Promise<KioskActionResult<{ message: string }>> {
   try {
     const r = await setSlotStoppedFor(await operator(), raw, false);
     return await refreshed({ message: r.message });
@@ -150,7 +165,9 @@ export async function startSlotAction(raw: unknown): Promise<KioskActionResult<{
 }
 
 /** Påfyllning, inventering eller svinn i ett fack (ägare, admin, påfyllare). Inga kronor. */
-export async function stockCommandAction(raw: unknown): Promise<KioskActionResult<{ message: string }>> {
+export async function stockCommandAction(
+  raw: unknown,
+): Promise<KioskActionResult<{ message: string }>> {
   try {
     await requireContextRole(KIOSK_COMMAND_ROLES);
     const r = await createStockCommandFor(await requireViewer(), raw);
@@ -173,7 +190,9 @@ export async function acceptKioskPriceAction(raw: unknown): Promise<KioskActionR
  * "Börja läsa försäljning från automaten": från nu blir automatens köp order och Nayax-köp i
  * automaten blir det inte (samma tid, en gång per enhet). Ägare och admin.
  */
-export async function startKioskOrdersAction(raw: unknown): Promise<KioskActionResult<{ message: string }>> {
+export async function startKioskOrdersAction(
+  raw: unknown,
+): Promise<KioskActionResult<{ message: string }>> {
   try {
     const r = await startKioskOrdersFor(await operator(), raw);
     return await refreshed({ message: r.message });
@@ -183,7 +202,9 @@ export async function startKioskOrdersAction(raw: unknown): Promise<KioskActionR
 }
 
 /** Parkerade händelser från den kopplade enheten räknas in igen (ägare och admin). */
-export async function retryParkedEventsAction(raw: unknown): Promise<KioskActionResult<{ message: string }>> {
+export async function retryParkedEventsAction(
+  raw: unknown,
+): Promise<KioskActionResult<{ message: string }>> {
   try {
     const r = await retryParkedKioskEventsFor(await operator(), raw);
     return await refreshed({ message: r.message });
@@ -208,7 +229,9 @@ export async function deviceCommandAction(
 }
 
 /** Avbryt ett fjärrkommando som automaten inte har börjat på (ägare och admin). */
-export async function cancelDeviceCommandAction(raw: unknown): Promise<KioskActionResult<{ message: string }>> {
+export async function cancelDeviceCommandAction(
+  raw: unknown,
+): Promise<KioskActionResult<{ message: string }>> {
   try {
     const r = await cancelDeviceCommandFor(await operator(), raw);
     return await refreshed({ message: r.message });

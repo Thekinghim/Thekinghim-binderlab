@@ -11,7 +11,14 @@
  * Måtten är appens dp på en stående skärm på 360 × 640 dp; allt skalas till rutans bredd.
  */
 
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type RefObject,
+} from "react";
 
 import { formatSek } from "@/lib/format";
 import { packKey } from "@/lib/pack-image";
@@ -36,8 +43,20 @@ export interface PreviewSlot {
 }
 
 const TEXT = {
-  sv: { popular: "Populär", soldOut: "Slut", few: (n: number) => `Bara ${n} kvar`, cart: "Varukorg", sim: "SIMULATOR" },
-  en: { popular: "Popular", soldOut: "Sold out", few: (n: number) => `Only ${n} left`, cart: "Cart", sim: "SIMULATOR" },
+  sv: {
+    popular: "Populär",
+    soldOut: "Slut",
+    few: (n: number) => `Bara ${n} kvar`,
+    cart: "Varukorg",
+    sim: "SIMULATOR",
+  },
+  en: {
+    popular: "Popular",
+    soldOut: "Sold out",
+    few: (n: number) => `Only ${n} left`,
+    cart: "Cart",
+    sim: "SIMULATOR",
+  },
 } as const;
 
 /** Bannerns pack som i appen (HeroSettings.forStock): bara pack i lager, annars de första i lager. */
@@ -52,7 +71,9 @@ export function bannerPacks(
     const src = images.get(s.titleId) ?? s.imageSrc;
     if (src && !stocked.includes(src)) stocked.push(src);
   }
-  const kept = banner.packs.map((t) => images.get(t)).filter((s): s is string => !!s && stocked.includes(s));
+  const kept = banner.packs
+    .map((t) => images.get(t))
+    .filter((s): s is string => !!s && stocked.includes(s));
   return kept.length > 0 ? kept.slice(0, 3) : stocked.slice(0, 3);
 }
 
@@ -93,7 +114,17 @@ export function slotImage(slot: Pick<PreviewSlot, "imageSrc" | "titleId" | "name
   return key ? `/packs/${key}.webp` : null;
 }
 
-function PackImage({ src, name, theme, style }: { src: string | null; name: string; theme: ScreenTheme; style?: CSSProperties }) {
+function PackImage({
+  src,
+  name,
+  theme,
+  style,
+}: {
+  src: string | null;
+  name: string;
+  theme: ScreenTheme;
+  style?: CSSProperties;
+}) {
   const c = theme.colors;
   if (src) {
     // eslint-disable-next-line @next/next/no-img-element -- egen bildväg, samma ursprung, ingen optimering
@@ -102,7 +133,12 @@ function PackImage({ src, name, theme, style }: { src: string | null; name: stri
   return (
     <span
       className="tp-pack tp-pack-empty"
-      style={{ ...style, background: cssColor(c.surfaceRaised), color: cssColor(c.textFaint), borderColor: cssColor(c.border) }}
+      style={{
+        ...style,
+        background: cssColor(c.surfaceRaised),
+        color: cssColor(c.textFaint),
+        borderColor: cssColor(c.border),
+      }}
       aria-hidden="true"
     >
       {initials(name)}
@@ -133,13 +169,21 @@ function Banner({
         {banner.label[lang] ? (
           <span
             className="tp-pill"
-            style={{ background: cssColor(c.accent), color: cssColor(c.onAccent), borderRadius: theme.radii.badge }}
+            style={{
+              background: cssColor(c.accent),
+              color: cssColor(c.onAccent),
+              borderRadius: theme.radii.badge,
+            }}
           >
             {banner.label[lang]}
           </span>
         ) : null}
         <p className="tp-headline" style={{ color: cssColor(c.text) }}>
-          <Accented text={banner.headline[lang]} word={banner.accentWord[lang]} color={cssColor(c.accentText)} />
+          <Accented
+            text={banner.headline[lang]}
+            word={banner.accentWord[lang]}
+            color={cssColor(c.accentText)}
+          />
         </p>
         <p className="tp-subline" style={{ color: cssColor(c.textMuted) }}>
           {banner.subline[lang]}
@@ -171,12 +215,19 @@ function Tile({ slot, theme, lang }: { slot: PreviewSlot; theme: ScreenTheme; la
         opacity: soldOut ? 0.6 : 1,
       }}
     >
-      <div className="tp-tile-img" style={{ background: `radial-gradient(circle at 50% 55%, ${glow}, transparent 65%)` }}>
+      <div
+        className="tp-tile-img"
+        style={{ background: `radial-gradient(circle at 50% 55%, ${glow}, transparent 65%)` }}
+      >
         <PackImage src={slotImage(slot)} name={slot.name} theme={theme} />
         {slot.isPopular && !soldOut ? (
           <span
             className="tp-badge"
-            style={{ background: cssColor(c.popularBackground), color: cssColor(c.onPopular), borderRadius: theme.radii.badge }}
+            style={{
+              background: cssColor(c.popularBackground),
+              color: cssColor(c.onPopular),
+              borderRadius: theme.radii.badge,
+            }}
           >
             {t.popular}
           </span>
@@ -196,7 +247,11 @@ function Tile({ slot, theme, lang }: { slot: PreviewSlot; theme: ScreenTheme; la
         ) : q <= LOW ? (
           <span
             className="tp-stock tp-few"
-            style={{ background: cssColor(c.warning), color: cssColor(c.onWarning), borderRadius: theme.radii.badge }}
+            style={{
+              background: cssColor(c.warning),
+              color: cssColor(c.onWarning),
+              borderRadius: theme.radii.badge,
+            }}
           >
             {t.few(q)}
           </span>
@@ -206,14 +261,28 @@ function Tile({ slot, theme, lang }: { slot: PreviewSlot; theme: ScreenTheme; la
   );
 }
 
-function Attract({ theme, lang, packs }: { theme: ScreenTheme; lang: PreviewLang; packs: string[] }) {
+function Attract({
+  theme,
+  lang,
+  packs,
+}: {
+  theme: ScreenTheme;
+  lang: PreviewLang;
+  packs: string[];
+}) {
   const c = theme.colors;
   const a = theme.attract;
   return (
-    <div className="tp-attract" style={{ background: cssColor(c.background) }} data-testid="tp-attract">
+    <div
+      className="tp-attract"
+      style={{ background: cssColor(c.background) }}
+      data-testid="tp-attract"
+    >
       <div
         className="tp-attract-glow"
-        style={{ background: `radial-gradient(circle at 50% 40%, ${cssColor(c.spotlight, c.spotlightAlpha)}, transparent 60%)` }}
+        style={{
+          background: `radial-gradient(circle at 50% 40%, ${cssColor(c.spotlight, c.spotlightAlpha)}, transparent 60%)`,
+        }}
       />
       <div className="tp-fan tp-attract-fan" aria-hidden="true">
         {packs.map((src, i) => (
@@ -222,7 +291,11 @@ function Attract({ theme, lang, packs }: { theme: ScreenTheme; lang: PreviewLang
         ))}
       </div>
       <p className="tp-attract-headline" style={{ color: cssColor(c.text) }}>
-        <Accented text={a.headline[lang]} word={a.accentWord[lang]} color={cssColor(c.accentText)} />
+        <Accented
+          text={a.headline[lang]}
+          word={a.accentWord[lang]}
+          color={cssColor(c.accentText)}
+        />
       </p>
       <p className="tp-subline" style={{ color: cssColor(c.textMuted) }}>
         {a.subline[lang]}
@@ -315,7 +388,13 @@ export function ThemePreview({
         ) : (
           <>
             {simulator ? (
-              <div className="tp-sim" style={{ background: cssColor(c.simulatorBackground), color: cssColor(c.simulatorText) }}>
+              <div
+                className="tp-sim"
+                style={{
+                  background: cssColor(c.simulatorBackground),
+                  color: cssColor(c.simulatorText),
+                }}
+              >
                 {TEXT[lang].sim}
               </div>
             ) : null}
@@ -329,14 +408,21 @@ export function ThemePreview({
               </span>
               <span
                 className="tp-lang"
-                style={{ background: cssColor(c.surfaceRaised), color: cssColor(c.text), borderRadius: theme.radii.button }}
+                style={{
+                  background: cssColor(c.surfaceRaised),
+                  color: cssColor(c.text),
+                  borderRadius: theme.radii.button,
+                }}
               >
                 {lang.toUpperCase()}
               </span>
             </header>
 
             {banners.length > 0 ? (
-              <div className="tp-hero" style={{ height: heroHeight, borderRadius: theme.radii.hero }}>
+              <div
+                className="tp-hero"
+                style={{ height: heroHeight, borderRadius: theme.radii.hero }}
+              >
                 <div
                   className="tp-hero-track"
                   style={{
@@ -345,7 +431,13 @@ export function ThemePreview({
                   }}
                 >
                   {banners.map((b) => (
-                    <Banner key={b.id} banner={b} theme={theme} lang={lang} packs={bannerPacks(b, slots, images)} />
+                    <Banner
+                      key={b.id}
+                      banner={b}
+                      theme={theme}
+                      lang={lang}
+                      packs={bannerPacks(b, slots, images)}
+                    />
                   ))}
                 </div>
                 {banners.length > 1 ? (
@@ -353,7 +445,10 @@ export function ThemePreview({
                     {banners.map((b, i) => (
                       <span
                         key={b.id}
-                        style={{ background: cssColor(i === index ? c.text : c.textFaint), width: i === index ? 14 : 5 }}
+                        style={{
+                          background: cssColor(i === index ? c.text : c.textFaint),
+                          width: i === index ? 14 : 5,
+                        }}
                       />
                     ))}
                   </div>

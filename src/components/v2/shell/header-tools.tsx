@@ -96,7 +96,13 @@ const ICON = {
 };
 
 /** Sök (öppnar kommandomenyn), Assistenten och periodvalet, till höger i sidhuvudet. */
-export function HeaderTools({ period = false, contact }: { period?: boolean; contact?: DeviceContact }) {
+export function HeaderTools({
+  period = false,
+  contact,
+}: {
+  period?: boolean;
+  contact?: DeviceContact;
+}) {
   const shell = useV2Shell();
   const assistant = useAssistantPanel();
   const hasAssistant = shell ? routesForRole(shell.role).some((r) => r.id === "assistent") : false;

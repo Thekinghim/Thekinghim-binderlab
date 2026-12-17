@@ -45,7 +45,9 @@ describe("standardtemat", () => {
   it("har 24 färger plus glödens styrka och 7 hörn", () => {
     expect(COLOR_KEYS).toHaveLength(24);
     expect(Object.keys(DEFAULT_THEME.colors)).toHaveLength(25);
-    expect(Object.keys(kotlinDefault.colors).sort()).toEqual([...COLOR_KEYS, "spotlightAlpha"].sort());
+    expect(Object.keys(kotlinDefault.colors).sort()).toEqual(
+      [...COLOR_KEYS, "spotlightAlpha"].sort(),
+    );
     expect(Object.keys(DEFAULT_THEME.radii).sort()).toEqual([...RADIUS_KEYS].sort());
   });
 
@@ -95,23 +97,40 @@ describe("kontrollen", () => {
     expect(() =>
       parseTheme(
         theme((x) => {
-          while (x.hero.banners.length <= MAX_BANNERS) x.hero.banners.push(newBanner(x.hero.banners));
+          while (x.hero.banners.length <= MAX_BANNERS)
+            x.hero.banners.push(newBanner(x.hero.banners));
         }),
       ),
     ).toThrow(/Högst 6/);
-    expect(() => parseTheme(theme((x) => (x.hero.banners[0]!.gradient = ["#FF000000"])))).toThrow(/Minst 2/);
+    expect(() => parseTheme(theme((x) => (x.hero.banners[0]!.gradient = ["#FF000000"])))).toThrow(
+      /Minst 2/,
+    );
     expect(() =>
-      parseTheme(theme((x) => (x.hero.banners[0]!.gradient = Array(5).fill("#FF000000") as string[]))),
+      parseTheme(
+        theme((x) => (x.hero.banners[0]!.gradient = Array(5).fill("#FF000000") as string[])),
+      ),
     ).toThrow(/Högst 4/);
-    expect(() => parseTheme(theme((x) => (x.hero.banners[0]!.packs = [T1, T2, T1, T2])))).toThrow(/Högst 3/);
-    expect(() => parseTheme(theme((x) => (x.hero.banners[0]!.packs = ["packs/x.webp"])))).toThrow(/Okänt pack/);
-    expect(() => parseTheme(theme((x) => (x.hero.banners[1]!.id = x.hero.banners[0]!.id)))).toThrow(/samma id/);
-    expect(() => parseTheme(theme((x) => (x.hero.banners[0]!.headline.sv = "x".repeat(81))))).toThrow(/80/);
-    expect(() => parseTheme(theme((x) => (x.hero.banners[0]!.decor = "STARS" as "CARD")))).toThrow();
+    expect(() => parseTheme(theme((x) => (x.hero.banners[0]!.packs = [T1, T2, T1, T2])))).toThrow(
+      /Högst 3/,
+    );
+    expect(() => parseTheme(theme((x) => (x.hero.banners[0]!.packs = ["packs/x.webp"])))).toThrow(
+      /Okänt pack/,
+    );
+    expect(() => parseTheme(theme((x) => (x.hero.banners[1]!.id = x.hero.banners[0]!.id)))).toThrow(
+      /samma id/,
+    );
+    expect(() =>
+      parseTheme(theme((x) => (x.hero.banners[0]!.headline.sv = "x".repeat(81)))),
+    ).toThrow(/80/);
+    expect(() =>
+      parseTheme(theme((x) => (x.hero.banners[0]!.decor = "STARS" as "CARD"))),
+    ).toThrow();
   });
 
   it("nekar en annan leverantörs namn i alla texter, oavsett skiftläge", () => {
-    expect(() => parseTheme(theme((x) => (x.tagline.sv = "Köp via VnDy")))).toThrow(/inte är tillåtet/);
+    expect(() => parseTheme(theme((x) => (x.tagline.sv = "Köp via VnDy")))).toThrow(
+      /inte är tillåtet/,
+    );
     expect(() => parseTheme(theme((x) => (x.hero.banners[2]!.subline.en = "vndy")))).toThrow();
     expect(() => parseTheme(theme((x) => (x.attract.button.sv = "Vndy-kort")))).toThrow();
     expect(hasBannedWord(DEFAULT_THEME)).toBe(false);

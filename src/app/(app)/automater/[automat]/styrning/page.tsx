@@ -138,7 +138,11 @@ export default async function StyrningPage({ params }: { params: Params }) {
           />
         ) : null}
         {data.canEdit ? (
-          <MachineStopCard machineId={machine.id} code={machine.code} stopped={data.stopped !== null} />
+          <MachineStopCard
+            machineId={machine.id}
+            code={machine.code}
+            stopped={data.stopped !== null}
+          />
         ) : null}
         {data.device?.confirmed ? (
           <RemoteCard
@@ -203,8 +207,16 @@ export default async function StyrningPage({ params }: { params: Params }) {
                       ? ` · automaten har ${c.deviceQuantity}`
                       : ""}
                   </span>
-                  <span className={`styr-st ${c.status === "applied" ? "ok" : c.status === "conflict" ? "failed" : "pending"}`}>
-                    {c.status === "applied" ? "Klart" : c.status === "conflict" ? "Ej utfört" : c.status === "cancelled" ? "Avbrutet" : "Väntar"}
+                  <span
+                    className={`styr-st ${c.status === "applied" ? "ok" : c.status === "conflict" ? "failed" : "pending"}`}
+                  >
+                    {c.status === "applied"
+                      ? "Klart"
+                      : c.status === "conflict"
+                        ? "Ej utfört"
+                        : c.status === "cancelled"
+                          ? "Avbrutet"
+                          : "Väntar"}
                   </span>
                 </li>
               ))}

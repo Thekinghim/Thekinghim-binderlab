@@ -83,7 +83,8 @@ async function resolve(deps: DeviceApiDeps) {
 }
 
 export const CODE_MESSAGE = "Koden gäller inte längre. Skapa en ny i Binderlab.";
-export const LIVE_DEVICE_MESSAGE = "Automaten har redan en kopplad enhet. Spärra den först i Binderlab.";
+export const LIVE_DEVICE_MESSAGE =
+  "Automaten har redan en kopplad enhet. Spärra den först i Binderlab.";
 
 // ---------------------------------------------------------------------------
 // POST /pair
@@ -144,7 +145,12 @@ export async function handlePair(req: Request, deps: DeviceApiDeps = {}): Promis
             and c.expires_at > ${at.toISOString()}::timestamptz
           for update of c`,
     );
-    if (!row || row.is_demo === true || row.org_archived === true || row.machine_archived === true) {
+    if (
+      !row ||
+      row.is_demo === true ||
+      row.org_archived === true ||
+      row.machine_archived === true
+    ) {
       return { kind: "invalid" };
     }
     if (!verifySignature(spki, text, headers.signature)) {
@@ -233,9 +239,13 @@ export async function handlePair(req: Request, deps: DeviceApiDeps = {}): Promis
     case "live_device":
       throw new KioskHttpError(409, LIVE_DEVICE_MESSAGE, { code: "live_device" });
     case "key_in_use":
-      throw new KioskHttpError(409, "Nyckeln används redan. Skapa en ny nyckel i appen och försök igen.", {
-        code: "key_in_use",
-      });
+      throw new KioskHttpError(
+        409,
+        "Nyckeln används redan. Skapa en ny nyckel i appen och försök igen.",
+        {
+          code: "key_in_use",
+        },
+      );
   }
 }
 
@@ -391,7 +401,12 @@ export async function handleConfig(req: Request, deps: DeviceApiDeps = {}): Prom
     return json(200, { revision: Number(row.revision), unchanged: true, serverTime });
   }
   // serverTime ligger utanför fingeravtrycket (automaten tar bort det innan den räknar).
-  return json(200, { ...row.body, revision: Number(row.revision), fingerprint: row.fingerprint, serverTime });
+  return json(200, {
+    ...row.body,
+    revision: Number(row.revision),
+    fingerprint: row.fingerprint,
+    serverTime,
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -445,7 +460,8 @@ export async function handleAck(req: Request, deps: DeviceApiDeps = {}): Promise
             where c.organization_id = ${a.orgId}::uuid and c.machine_id = ${a.machineId}::uuid
               and c.id = ${c.id}::uuid`,
       );
-      const slotBefore = prev?.quantity === null || prev?.quantity === undefined ? null : Number(prev.quantity);
+      const slotBefore =
+        prev?.quantity === null || prev?.quantity === undefined ? null : Number(prev.quantity);
       const updated = await q<{
         slot_id: string;
         kind: StockCommandKind;
@@ -533,9 +549,14 @@ export async function handleAck(req: Request, deps: DeviceApiDeps = {}): Promise
     }
     return { settled, decisions };
   });
-  if (!result) throw new KioskHttpError(409, "Okänd version eller fel fingeravtryck. Hämta inställningarna igen.", {
-      code: "conflict",
-    });
+  if (!result)
+    throw new KioskHttpError(
+      409,
+      "Okänd version eller fel fingeravtryck. Hämta inställningarna igen.",
+      {
+        code: "conflict",
+      },
+    );
   return json(200, {
     ok: true,
     revision: input.revision,
@@ -558,7 +579,10 @@ export async function handleCommandsGet(req: Request, deps: DeviceApiDeps = {}):
   return json(200, { serverTime: at.getTime(), commands });
 }
 
-export async function handleCommandsPost(req: Request, deps: DeviceApiDeps = {}): Promise<Response> {
+export async function handleCommandsPost(
+  req: Request,
+  deps: DeviceApiDeps = {},
+): Promise<Response> {
   const { db, auth, now } = await resolve(deps);
   const raw = await readBody(req, MAX_BODY.commands);
   const a = await authenticateDevice(req, raw, { requireConfirmed: true }, auth);

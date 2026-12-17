@@ -140,11 +140,7 @@ export function generatePairingCode(random: (n: number) => Uint8Array = randomBy
  */
 export function normalizePairingCode(input: unknown): string | null {
   if (typeof input !== "string") return null;
-  const code = input
-    .toUpperCase()
-    .replace(/[\s-]/g, "")
-    .replace(/O/g, "0")
-    .replace(/[IL]/g, "1");
+  const code = input.toUpperCase().replace(/[\s-]/g, "").replace(/O/g, "0").replace(/[IL]/g, "1");
   if (code.length !== PAIRING_CODE_LENGTH) return null;
   for (const c of code) if (!CROCKFORD.includes(c)) return null;
   return code;

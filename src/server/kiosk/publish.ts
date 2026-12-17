@@ -167,19 +167,20 @@ export async function loadConfigDraft(
           ? { url: kioskMediaPublicUrl(s.media_path, String(s.media_id)), sha256: s.media_sha256 }
           : null,
     })),
-    commands: commands.map(
-      (c): ConfigCommand => ({
-        id: String(c.id),
-        slot: String(c.slot_code),
-        kind: c.kind as ConfigCommand["kind"],
-        quantity: Number(c.quantity),
-        expectedQuantity: c.expected_quantity === null ? null : Number(c.expected_quantity),
-      }),
-    ),
+    commands: commands.map((c): ConfigCommand => ({
+      id: String(c.id),
+      slot: String(c.slot_code),
+      kind: c.kind as ConfigCommand["kind"],
+      quantity: Number(c.quantity),
+      expectedQuantity: c.expected_quantity === null ? null : Number(c.expected_quantity),
+    })),
     decisions: decisions.map((d) => ({
       orderRef: d.order_ref,
       decision: d.decision as "REFUND_APPROVED" | "NO_REFUND",
-      decidedAt: (d.decided_at instanceof Date ? d.decided_at : new Date(d.decided_at)).toISOString(),
+      decidedAt: (d.decided_at instanceof Date
+        ? d.decided_at
+        : new Date(d.decided_at)
+      ).toISOString(),
     })),
     theme: await loadConfigTheme(db, orgId, machineId, { saved: opts.savedTheme === true }),
   };
@@ -188,7 +189,11 @@ export async function loadConfigDraft(
 /** Versioner som bara byter sin egen del av den senast publicerade (se filens början). */
 const CARRY_OVER: ReadonlySet<PublishReason> = new Set(["stop", "command", "decision"]);
 
-async function latestBody(tx: Executor, orgId: string, machineId: string): Promise<ConfigBody | null> {
+async function latestBody(
+  tx: Executor,
+  orgId: string,
+  machineId: string,
+): Promise<ConfigBody | null> {
   const [row] = await q<{ body: ConfigBody }>(
     tx,
     sql`select body from public.kiosk_configs
@@ -204,9 +209,7 @@ async function publishIn(
   now: Date,
 ): Promise<{ revision: number; created: boolean }> {
   await tx.execute(configLock(input.machineId));
-  const actionKey = input.idempotencyKey
-    ? `publish:${input.idempotencyKey}`
-    : null;
+  const actionKey = input.idempotencyKey ? `publish:${input.idempotencyKey}` : null;
   if (actionKey) {
     const [done] = await q<{ config_revision: number | null }>(
       tx,
@@ -220,7 +223,8 @@ async function publishIn(
     sql`select max(revision) as revision from public.kiosk_configs
         where organization_id = ${input.orgId}::uuid and machine_id = ${input.machineId}::uuid`,
   );
-  const current = latest?.revision === null || latest?.revision === undefined ? 0 : Number(latest.revision);
+  const current =
+    latest?.revision === null || latest?.revision === undefined ? 0 : Number(latest.revision);
   if (input.onlyIfNone && current > 0) return { revision: current, created: false };
   // Väntande kommandon som gått ut används aldrig sent.
   await tx.execute(
@@ -325,7 +329,9 @@ async function latestConfig(
         where organization_id = ${orgId}::uuid and machine_id = ${machineId}::uuid
         order by revision desc limit 1`,
   );
-  return row ? { revision: Number(row.revision), body: row.body, fingerprint: row.fingerprint } : null;
+  return row
+    ? { revision: Number(row.revision), body: row.body, fingerprint: row.fingerprint }
+    : null;
 }
 
 /** Vad som skickas: skillnaden mot senaste versionen och prisvaktens varningar. */
@@ -352,7 +358,9 @@ export async function previewPublishFor(
   const warnings = guard.flags.map(kioskPriceWarning);
   const device = await liveDeviceOf(db, orgId, machine.id);
   if (!device?.confirmed) {
-    warnings.push("Automaten har ingen bekräftad Egen app ännu. Versionen hämtas när den är kopplad.");
+    warnings.push(
+      "Automaten har ingen bekräftad Egen app ännu. Versionen hämtas när den är kopplad.",
+    );
   }
   const unchanged = latest !== null && latest.fingerprint === fingerprint;
   const noTheme = opts.savedTheme === true && body.theme === null;
@@ -410,7 +418,12 @@ export async function publishFor(
     now,
   );
   if (result.created) {
-    await syncKioskPriceAlerts(db, { org: viewer.organization.id, machineId: machine.id, code: machine.code, now });
+    await syncKioskPriceAlerts(db, {
+      org: viewer.organization.id,
+      machineId: machine.id,
+      code: machine.code,
+      now,
+    });
   }
   return {
     revision: result.revision,

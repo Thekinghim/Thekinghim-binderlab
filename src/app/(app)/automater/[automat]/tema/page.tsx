@@ -23,7 +23,8 @@ type Params = Promise<{ automat: string }>;
 function statusText(data: Extract<ThemePageData, { kind: "ready" }>, tz: string): string {
   const now = wallClockIn(new Date(), tz);
   const when = (at: string) => formatDateTime(wallClockIn(new Date(at), tz), { now });
-  if (!data.saved) return "Automaten använder sitt eget standardtema. Spara ett tema här för att ändra det.";
+  if (!data.saved)
+    return "Automaten använder sitt eget standardtema. Spara ett tema här för att ändra det.";
   const savedAt = `Sparat ${when(data.saved.updatedAt)}.`;
   if (data.upToDate && data.sent) {
     return data.sent.ackedAt
@@ -66,7 +67,11 @@ export default async function TemaPage({ params }: { params: Params }) {
           {crumb}
           <Notice
             tone="info"
-            title={data.kind === "demo" ? DEMO_MESSAGES.integrations : `${machine.code} har ingen Egen app.`}
+            title={
+              data.kind === "demo"
+                ? DEMO_MESSAGES.integrations
+                : `${machine.code} har ingen Egen app.`
+            }
             action={
               data.kind === "not_paired" && data.canEdit ? (
                 <ButtonLink href="/datakallor" size="sm" touch>
@@ -81,7 +86,11 @@ export default async function TemaPage({ params }: { params: Params }) {
   }
 
   return (
-    <V2Page title="Tema" date={`${machine.code} · ${machine.name}`} contact={{ at: data.deviceSeenAt }}>
+    <V2Page
+      title="Tema"
+      date={`${machine.code} · ${machine.name}`}
+      contact={{ at: data.deviceSeenAt }}
+    >
       <div className="v2-stack">
         {crumb}
         {data.errors.map((e) => (

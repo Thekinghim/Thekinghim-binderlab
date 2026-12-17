@@ -15,7 +15,11 @@ import { AuthorizationError } from "@/server/access";
 import { CAMPAIGN_IMAGE_MAX_BYTES } from "@/server/campaigns/model";
 import { requireContextRole, requireViewer, revalidateAppData } from "@/server/data/core";
 import { dbErrorMessage, safeErrorForLog } from "@/server/errors";
-import { KIOSK_FORBIDDEN, KIOSK_OPERATOR_ROLES, KioskPanelError } from "@/server/kiosk/panel-common";
+import {
+  KIOSK_FORBIDDEN,
+  KIOSK_OPERATOR_ROLES,
+  KioskPanelError,
+} from "@/server/kiosk/panel-common";
 import { KioskStaleError, type KioskPublishPreview } from "@/server/kiosk/publish";
 import {
   previewThemePublishFor,
@@ -41,7 +45,10 @@ function failure(error: unknown): { ok: false; error: string } {
     return { ok: false, error: error.message };
   }
   console.error("[automat-tema]", safeErrorForLog(error));
-  return { ok: false, error: dbErrorMessage(error, "Det gick inte just nu. Försök igen om en stund.") };
+  return {
+    ok: false,
+    error: dbErrorMessage(error, "Det gick inte just nu. Försök igen om en stund."),
+  };
 }
 
 async function operator() {
@@ -77,7 +84,8 @@ export async function uploadKioskPackImageAction(
     const titleId = form.get("titleId");
     const file = form.get("image");
     if (!(file instanceof File) || file.size === 0) return { ok: false, error: "Välj en bild." };
-    if (file.size > CAMPAIGN_IMAGE_MAX_BYTES) return { ok: false, error: "Bilden är för stor (högst 3 MB)." };
+    if (file.size > CAMPAIGN_IMAGE_MAX_BYTES)
+      return { ok: false, error: "Bilden är för stor (högst 3 MB)." };
     const bytes = new Uint8Array(await file.arrayBuffer());
     const r = await uploadKioskPackImageFor(viewer, { titleId }, bytes);
     return await refreshed({ titleId: String(titleId), imageSrc: r.imageSrc });

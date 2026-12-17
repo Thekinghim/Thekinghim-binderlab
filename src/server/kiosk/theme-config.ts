@@ -23,7 +23,10 @@ import {
 
 type Executor = Db | Tx;
 
-async function q<T extends Record<string, unknown>>(db: Executor, query: ReturnType<typeof sql>): Promise<T[]> {
+async function q<T extends Record<string, unknown>>(
+  db: Executor,
+  query: ReturnType<typeof sql>,
+): Promise<T[]> {
   return Array.from(await db.execute(query)) as T[];
 }
 
@@ -72,7 +75,13 @@ export async function loadConfigTheme(
   const titleIds = packTitleIds(parsed.data);
   const images = new Map<string, ThemeImage>();
   if (titleIds.length > 0) {
-    const media = await q<{ id: string; title_id: string; storage_path: string; sha256: string; content_type: string }>(
+    const media = await q<{
+      id: string;
+      title_id: string;
+      storage_path: string;
+      sha256: string;
+      content_type: string;
+    }>(
       db,
       sql`select id::text as id, title_id::text as title_id, storage_path, sha256, content_type
           from public.kiosk_media
@@ -87,5 +96,9 @@ export async function loadConfigTheme(
       });
     }
   }
-  return resolveConfigTheme(parsed.data, { themeId: row.id, updatedAt: iso(row.updated_at), images });
+  return resolveConfigTheme(parsed.data, {
+    themeId: row.id,
+    updatedAt: iso(row.updated_at),
+    images,
+  });
 }

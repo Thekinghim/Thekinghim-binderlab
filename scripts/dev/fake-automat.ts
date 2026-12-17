@@ -24,12 +24,60 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Påhittat planogram: sex fack med testvaror. */
 const PLANOGRAM = [
-  { code: "A1", motorAddr: 1, motorSlot: 1, name: "Testpack Röd", priceOre: 6900, capacity: 8, category: "booster" },
-  { code: "A2", motorAddr: 1, motorSlot: 2, name: "Testpack Blå", priceOre: 6900, capacity: 8, category: "booster" },
-  { code: "A3", motorAddr: 1, motorSlot: 3, name: "Testpack Grön", priceOre: 7900, capacity: 8, category: "booster" },
-  { code: "B1", motorAddr: 2, motorSlot: 1, name: "Testlåda", priceOre: 49900, capacity: 4, category: "box" },
-  { code: "B2", motorAddr: 2, motorSlot: 2, name: "Testkort graderat", priceOre: 99900, capacity: 2, category: "graded" },
-  { code: "B3", motorAddr: 2, motorSlot: 3, name: "Tomt fack", priceOre: 0, capacity: 4, category: "booster" },
+  {
+    code: "A1",
+    motorAddr: 1,
+    motorSlot: 1,
+    name: "Testpack Röd",
+    priceOre: 6900,
+    capacity: 8,
+    category: "booster",
+  },
+  {
+    code: "A2",
+    motorAddr: 1,
+    motorSlot: 2,
+    name: "Testpack Blå",
+    priceOre: 6900,
+    capacity: 8,
+    category: "booster",
+  },
+  {
+    code: "A3",
+    motorAddr: 1,
+    motorSlot: 3,
+    name: "Testpack Grön",
+    priceOre: 7900,
+    capacity: 8,
+    category: "booster",
+  },
+  {
+    code: "B1",
+    motorAddr: 2,
+    motorSlot: 1,
+    name: "Testlåda",
+    priceOre: 49900,
+    capacity: 4,
+    category: "box",
+  },
+  {
+    code: "B2",
+    motorAddr: 2,
+    motorSlot: 2,
+    name: "Testkort graderat",
+    priceOre: 99900,
+    capacity: 2,
+    category: "graded",
+  },
+  {
+    code: "B3",
+    motorAddr: 2,
+    motorSlot: 3,
+    name: "Tomt fack",
+    priceOre: 0,
+    capacity: 4,
+    category: "booster",
+  },
 ] as const;
 
 async function main(): Promise<void> {

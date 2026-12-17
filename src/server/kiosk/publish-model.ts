@@ -24,11 +24,14 @@ export function publishDiff(
 ): string[] {
   const lines: string[] = [];
   if (!prev || prev.slots.length === 0) {
-    if (next.slots.length > 0) lines.push(`Facken skickas till automaten (${next.slots.length} st).`);
+    if (next.slots.length > 0)
+      lines.push(`Facken skickas till automaten (${next.slots.length} st).`);
   }
   const wasStopped = prev?.machine.stopped ?? false;
   if (next.machine.stopped && !wasStopped) {
-    lines.push(`Automaten stoppas${next.machine.stoppedReason ? `: ${next.machine.stoppedReason}` : "."}`);
+    lines.push(
+      `Automaten stoppas${next.machine.stoppedReason ? `: ${next.machine.stoppedReason}` : "."}`,
+    );
   } else if (!next.machine.stopped && wasStopped) {
     lines.push("Automaten startas igen.");
   }
@@ -57,7 +60,8 @@ export function publishDiff(
       if (a.capacity !== b.capacity) {
         lines.push(`${code}: kapacitet ${a.capacity ?? "okänd"} → ${b.capacity ?? "okänd"}.`);
       }
-      if (a.stopped !== b.stopped) lines.push(b.stopped ? `${code} stoppas.` : `${code} startas igen.`);
+      if (a.stopped !== b.stopped)
+        lines.push(b.stopped ? `${code} stoppas.` : `${code} startas igen.`);
       if (a.hidden !== b.hidden) lines.push(b.hidden ? `${code} döljs.` : `${code} visas igen.`);
       if (a.motorAddr !== b.motorAddr || a.motorSlot !== b.motorSlot) {
         lines.push(`${code}: motor ${a.motorAddr}/${a.motorSlot} → ${b.motorAddr}/${b.motorSlot}.`);
@@ -79,7 +83,11 @@ export function publishDiff(
   for (const c of next.commands) {
     if (sent.has(c.id)) continue;
     const amount =
-      c.kind === "count" ? `${c.quantity}` : c.kind === "refill" ? `+${c.quantity}` : `−${c.quantity}`;
+      c.kind === "count"
+        ? `${c.quantity}`
+        : c.kind === "refill"
+          ? `+${c.quantity}`
+          : `−${c.quantity}`;
     lines.push(`${COMMAND_KIND_LABEL[c.kind]} ${amount} i ${c.slot}.`);
   }
   return lines;

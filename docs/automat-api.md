@@ -50,14 +50,21 @@ Koden: `src/server/kiosk/` (signatur, auth, händelser, publicering), vägarna i
 2. Appen skickar `POST /pair` (signerad med den nya nyckeln, enhets-id `pair`):
 
    ```json
-   { "code": "K7Q2-M9XA", "publicKey": "<SPKI base64>", "appVersion": "1.4.0",
-     "mode": "REAL", "deviceLabel": "Lenovo M10", "nextSeq": 1 }
+   {
+     "code": "K7Q2-M9XA",
+     "publicKey": "<SPKI base64>",
+     "appVersion": "1.4.0",
+     "mode": "REAL",
+     "deviceLabel": "Lenovo M10",
+     "nextSeq": 1
+   }
    ```
 
    `nextSeq` är nästa seq appen kommer att skicka (för en app som sålt innan kopplingen).
    Svar 201: `{ deviceId, keyCode, machine: { code, name }, config: { revision } }`.
    Fel: 400 koden gäller inte, 401 fel signatur (fem fel bränner koden), 409 automaten har
    redan en enhet eller nyckeln används redan.
+
 3. Appen visar **nyckelkoden** (`keyCode`, 6 tecken: de första 30 bitarna av
    sha256(SPKI) i Crockford base32). Binderlab visar "Automaten visar koden ABC123 – stämmer
    den?". **Ja, koppla** bekräftar enheten; **Nej, spärra** spärrar den. En obekräftad enhet
@@ -68,17 +75,17 @@ ny kod **och en ny nyckel**: fingeravtrycket är unikt över alla enheter, ocks�
 
 ## Vägarna
 
-| Väg | Metod | Kropp (max) | Svar |
-| --- | --- | --- | --- |
-| `/pair` | POST | 4 KB | se ovan |
-| `/heartbeat` | POST | 8 KB | `{ serverTime, configRevision, ackedSeq, confirmed, features, pendingCommands, pendingRelease, updateWindow }` |
-| `/events` | POST | 256 KB | `{ ackedSeq, serverTime }` |
-| `/config?have=N` | GET | – | inställningarna, eller `{ revision, unchanged: true }` (båda med `serverTime`) |
-| `/config/ack` | POST | 64 KB | `{ ok, revision, commands, decisions, serverTime }` |
-| `/commands` | GET | – | `{ serverTime, commands }` (bekräftad enhet) |
-| `/commands` | POST | 2 MB | `{ serverTime, results, unknown }` (bekräftad enhet) |
-| `/release` | GET | – | `{ serverTime, release }` (bekräftad enhet) |
-| `/ping` | GET | – | 204, rubriken `x-automat-server-time` (osignerad) |
+| Väg              | Metod | Kropp (max) | Svar                                                                                                           |
+| ---------------- | ----- | ----------- | -------------------------------------------------------------------------------------------------------------- |
+| `/pair`          | POST  | 4 KB        | se ovan                                                                                                        |
+| `/heartbeat`     | POST  | 8 KB        | `{ serverTime, configRevision, ackedSeq, confirmed, features, pendingCommands, pendingRelease, updateWindow }` |
+| `/events`        | POST  | 256 KB      | `{ ackedSeq, serverTime }`                                                                                     |
+| `/config?have=N` | GET   | –           | inställningarna, eller `{ revision, unchanged: true }` (båda med `serverTime`)                                 |
+| `/config/ack`    | POST  | 64 KB       | `{ ok, revision, commands, decisions, serverTime }`                                                            |
+| `/commands`      | GET   | –           | `{ serverTime, commands }` (bekräftad enhet)                                                                   |
+| `/commands`      | POST  | 2 MB        | `{ serverTime, results, unknown }` (bekräftad enhet)                                                           |
+| `/release`       | GET   | –           | `{ serverTime, release }` (bekräftad enhet)                                                                    |
+| `/ping`          | GET   | –           | 204, rubriken `x-automat-server-time` (osignerad)                                                              |
 
 Varje felsvar har `error` (svensk text) och `code`: `disabled` (503), `too_large` (413),
 `invalid` (400), `clock` (401, med `serverTime`), `unknown_device` (401), `bad_signature`
@@ -89,8 +96,16 @@ och `server_error` (500).
 ### Hjärtslag
 
 ```json
-{ "appVersion": "1.4.0", "mode": "REAL", "latch": { "vend": null, "payment": null },
-  "lastFault": null, "outboxLen": 0, "lastSeq": 41, "appliedRevision": 3, "uptimeS": 3600 }
+{
+  "appVersion": "1.4.0",
+  "mode": "REAL",
+  "latch": { "vend": null, "payment": null },
+  "lastFault": null,
+  "outboxLen": 0,
+  "lastSeq": 41,
+  "appliedRevision": 3,
+  "uptimeS": 3600
+}
 ```
 
 Synk del B lägger till (alla valfria): `versionCode`, `versionName`, `androidVersion`,
@@ -105,12 +120,24 @@ gallras efter 30 dagar).
 Svaret:
 
 ```json
-{ "serverTime": 1765900000000, "configRevision": 4, "ackedSeq": 41, "confirmed": true,
-  "features": ["commands.v1", "release.v1", "events.price_changed", "events.ota",
-               "media.sha256", "errors.code", "ping.v1"],
+{
+  "serverTime": 1765900000000,
+  "configRevision": 4,
+  "ackedSeq": 41,
+  "confirmed": true,
+  "features": [
+    "commands.v1",
+    "release.v1",
+    "events.price_changed",
+    "events.ota",
+    "media.sha256",
+    "errors.code",
+    "ping.v1"
+  ],
   "pendingCommands": 1,
   "pendingRelease": { "releaseId": "<uuid>", "versionCode": 12 },
-  "updateWindow": { "from": "03:00", "to": "05:00", "tz": "Europe/Stockholm" } }
+  "updateWindow": { "from": "03:00", "to": "05:00", "tz": "Europe/Stockholm" }
+}
 ```
 
 - `features`: vad servern kan. Enheten använder en ny väg eller händelsetyp bara när den
@@ -135,9 +162,18 @@ cron-jobbet `/api/cron/awish`, och offlinelarmet gäller som för andra automate
 ### Händelser
 
 ```json
-{ "sentAtMs": 1765900000000,
-  "events": [ { "seq": 42, "eventId": "<uuid>", "kind": "count", "occurredAt": 1765899990000,
-                "payload": { "slot": "A1", "quantity": 7 } } ] }
+{
+  "sentAtMs": 1765900000000,
+  "events": [
+    {
+      "seq": 42,
+      "eventId": "<uuid>",
+      "kind": "count",
+      "occurredAt": 1765899990000,
+      "payload": { "slot": "A1", "quantity": 7 }
+    }
+  ]
+}
 ```
 
 - Högst 200 per anrop. `seq` är strikt ökande per enhet från 1 (eller `nextSeq`).
@@ -164,7 +200,7 @@ cron-jobbet `/api/cron/awish`, och offlinelarmet gäller som för andra automate
 - Synk del B: `price_changed`, `product_changed` (se Ändrat på automaten nedan) och
   `ota_downloaded`, `ota_installing`, `ota_installed`, `ota_rolled_back`, `ota_failed` (se
   Appversioner). `fault` kan vara strukturerad: `{ code, severity, active, slot, latch,
-  message, details }`; Styrning visar de senaste felen, nyast först, och ett fel är aktivt
+message, details }`; Styrning visar de senaste felen, nyast först, och ett fel är aktivt
   tills en senare `fault` med samma kod och fack säger `active: false`.
 
 ### Inställningar
@@ -210,9 +246,13 @@ cron-jobbet `/api/cron/awish`, och offlinelarmet gäller som för andra automate
 ### Kvittens
 
 ```json
-{ "revision": 4, "fingerprint": "<samma som i config>", "status": "applied",
-  "commands": [ { "id": "<uuid>", "status": "applied", "quantityAfter": 9 } ],
-  "decisions": [ { "orderRef": "<köp-id>", "applied": true } ] }
+{
+  "revision": 4,
+  "fingerprint": "<samma som i config>",
+  "status": "applied",
+  "commands": [{ "id": "<uuid>", "status": "applied", "quantityAfter": 9 }],
+  "decisions": [{ "orderRef": "<köp-id>", "applied": true }]
+}
 ```
 
 Ett beslut kvitteras en gång (`decision_acked_at`); svaret räknar de nya kvittenserna i
@@ -238,9 +278,19 @@ appomstart 6 per timme, test 1 per fack per 10 minuter, skärmbild 10 och loggar
 högst 20. Första gången ett kommando hämtas blir det `delivered`.
 
 ```json
-{ "serverTime": 1765900000000,
-  "commands": [ { "id": "<uuid>", "kind": "test_vend", "args": { "slot": "A1" },
-                  "status": "delivered", "createdAt": 1765899000000, "expiresAt": 1765906200000 } ] }
+{
+  "serverTime": 1765900000000,
+  "commands": [
+    {
+      "id": "<uuid>",
+      "kind": "test_vend",
+      "args": { "slot": "A1" },
+      "status": "delivered",
+      "createdAt": 1765899000000,
+      "expiresAt": 1765906200000
+    }
+  ]
+}
 ```
 
 `upload_logs` och `screenshot` har `args.upload = { url, method: "PUT", headers, maxBytes,
@@ -305,11 +355,20 @@ igen); ladda upp en ny version. En `ota_*` med ett `releaseId` som inte är en k
 Livstecknet visar då `pendingRelease` och enheten hämtar:
 
 ```json
-{ "serverTime": 1765900000000,
-  "release": { "releaseId": "<uuid>", "versionCode": 12, "versionName": "0.3.0",
-               "apkUrl": "https://…signerad…", "apkUrlExpiresAt": 1765900900000,
-               "sha256": "<64 hex>", "sizeBytes": 12345678, "signerSha256": "<64 hex>",
-               "approvedAt": 1765890000000 } }
+{
+  "serverTime": 1765900000000,
+  "release": {
+    "releaseId": "<uuid>",
+    "versionCode": 12,
+    "versionName": "0.3.0",
+    "apkUrl": "https://…signerad…",
+    "apkUrlExpiresAt": 1765900900000,
+    "sha256": "<64 hex>",
+    "sizeBytes": 12345678,
+    "signerSha256": "<64 hex>",
+    "approvedAt": 1765890000000
+  }
+}
 ```
 
 `apkUrl` gäller 15 minuter; enheten frågar igen för en ny. `release` är null när inget
@@ -358,11 +417,24 @@ Påfyllaren skickar antal under Fyll på → Fack och ser inga kronor.
 `order`-händelsens payload är appens OrderEntry (`src/server/kiosk/orders-model.ts`):
 
 ```json
-{ "id": "<köp-id>", "startedMs": 0, "timestampMs": 0, "slotCode": "A1", "name": "…",
-  "priceOre": 6900, "result": "OK", "fault": null, "mode": "REAL",
-  "items": [ { "code": "A1", "name": "…", "priceOre": 6900, "result": "DELIVERED" } ],
-  "paidOre": 6900, "deliveredOre": 6900, "refundOre": 0, "decidedMs": null,
-  "nayaxTransactionId": "…", "quantityAfter": { "A1": 6 } }
+{
+  "id": "<köp-id>",
+  "startedMs": 0,
+  "timestampMs": 0,
+  "slotCode": "A1",
+  "name": "…",
+  "priceOre": 6900,
+  "result": "OK",
+  "fault": null,
+  "mode": "REAL",
+  "items": [{ "code": "A1", "name": "…", "priceOre": 6900, "result": "DELIVERED" }],
+  "paidOre": 6900,
+  "deliveredOre": 6900,
+  "refundOre": 0,
+  "decidedMs": null,
+  "nayaxTransactionId": "…",
+  "quantityAfter": { "A1": 6 }
+}
 ```
 
 - **Från när:** ägaren slår på "Börja läsa försäljning från automaten" under Styrning

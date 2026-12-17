@@ -51,9 +51,12 @@ export async function acceptKioskPriceFor(
             and s.slot_code = ${a.slotCode} and s.archived_at is null`,
     );
     if (!slot) throw new KioskPanelError(`Fack ${a.slotCode} finns inte i automaten.`);
-    const price = slot.price_ore === null || slot.price_ore === undefined ? null : Number(slot.price_ore);
+    const price =
+      slot.price_ore === null || slot.price_ore === undefined ? null : Number(slot.price_ore);
     if (slot.title_id !== a.titleId || price !== a.priceOre) {
-      throw new KioskPanelError("Titeln eller priset i facket har ändrats. Ladda om och försök igen.");
+      throw new KioskPanelError(
+        "Titeln eller priset i facket har ändrats. Ladda om och försök igen.",
+      );
     }
     await tx.execute(
       sql`insert into public.kiosk_price_acks (organization_id, machine_id, slot_code, title_id, price_ore, note)

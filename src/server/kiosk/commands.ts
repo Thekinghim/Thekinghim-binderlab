@@ -18,7 +18,10 @@ import "server-only";
 import { sql } from "drizzle-orm";
 
 import type { Db } from "@/db/client";
-import { AWISH_REFILL_NOTE_PREFIX, KIOSK_REFILL_NOTE_PREFIX } from "@/server/awish/refill-deduction";
+import {
+  AWISH_REFILL_NOTE_PREFIX,
+  KIOSK_REFILL_NOTE_PREFIX,
+} from "@/server/awish/refill-deduction";
 import { withUserDbFor } from "@/server/access";
 import type { Viewer } from "@/server/data/core/loaders";
 import { safeErrorForLog } from "@/server/errors";
@@ -69,7 +72,12 @@ export async function createStockCommandFor(
 
   // Facket läses som användaren (påfyllaren får läsa facken, inga kronor).
   const slot = await withUserDbFor(viewer.user, async (tx) => {
-    const [row] = await rowsOf<{ id: string; code: string; title_id: string | null; quantity: number | null }>(
+    const [row] = await rowsOf<{
+      id: string;
+      code: string;
+      title_id: string | null;
+      quantity: number | null;
+    }>(
       tx,
       sql`select id::text as id, slot_code as code, title_id::text as title_id, quantity
           from public.kiosk_slots
@@ -178,7 +186,13 @@ async function refillOffsets(
   const kprefix = `${KIOSK_REFILL_NOTE_PREFIX}${machine.code}`;
   const aprefix = `${AWISH_REFILL_NOTE_PREFIX}${machine.code}`;
   for (const titleId of titles) {
-    const rows = await rowsOf<{ id: string; seq: string | number; at: Date | string; qty: number; app: boolean }>(
+    const rows = await rowsOf<{
+      id: string;
+      seq: string | number;
+      at: Date | string;
+      qty: number;
+      app: boolean;
+    }>(
       db,
       sql`select e.id::text as id, e.seq, e.occurred_at as at, -e.quantity as qty, false as app
           from public.stock_events e
@@ -243,7 +257,13 @@ export async function createLagerCommands(
             where organization_id = ${input.orgId}::uuid and machine_id = ${machineId}::uuid
               and archived_at is null`,
       );
-      const events = await rowsOf<{ id: string; title_id: string; kind: string; quantity: number; performed_by: string | null }>(
+      const events = await rowsOf<{
+        id: string;
+        title_id: string;
+        kind: string;
+        quantity: number;
+        performed_by: string | null;
+      }>(
         db,
         sql`select e.id::text as id, e.title_id::text as title_id, e.kind::text as kind, e.quantity,
                    e.performed_by::text as performed_by
@@ -270,7 +290,11 @@ export async function createLagerCommands(
       const expected = new Map(slots.map((s) => [s.id, s.quantity]));
       for (const e of events) {
         const slot = lagerCommandSlot(
-          slots.map((s) => ({ id: s.id, titleId: s.title_id, quantity: expected.get(s.id) ?? null })),
+          slots.map((s) => ({
+            id: s.id,
+            titleId: s.title_id,
+            quantity: expected.get(s.id) ?? null,
+          })),
           e.title_id,
         );
         if (!slot) {

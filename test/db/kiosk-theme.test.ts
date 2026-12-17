@@ -37,7 +37,11 @@ import { confirmKioskDeviceFor, createPairingCodeFor } from "../../src/server/ki
 import { setSlotStoppedFor } from "../../src/server/kiosk/controls";
 import { publishKioskConfig } from "../../src/server/kiosk/publish";
 import { saveKioskSlotsFor } from "../../src/server/kiosk/slots";
-import { createFakeDevice, routeDispatcher, type FakeDevice } from "../../src/server/kiosk/testing/fake-device";
+import {
+  createFakeDevice,
+  routeDispatcher,
+  type FakeDevice,
+} from "../../src/server/kiosk/testing/fake-device";
 import {
   loadThemePage,
   previewThemePublishFor,
@@ -116,7 +120,8 @@ function memoryStore(): FileStore & { files: Map<string, Uint8Array> } {
   };
 }
 
-const png = (n: number) => new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, n, 2, 3, 4]);
+const png = (n: number) =>
+  new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, n, 2, 3, 4]);
 
 let keyN = 0;
 const key = () => `tema-${Date.now()}-${(keyN += 1)}`;
@@ -131,7 +136,10 @@ interface Setup {
   code: string;
 }
 
-async function setup(code: string, opts: { pair?: boolean } = {}): Promise<Setup & { fake: FakeDevice | null }> {
+async function setup(
+  code: string,
+  opts: { pair?: boolean } = {},
+): Promise<Setup & { fake: FakeDevice | null }> {
   const owner = await createUser();
   const orgId = await createOrg(owner);
   const viewer = await viewerFor(owner, orgId);
@@ -149,14 +157,21 @@ async function setup(code: string, opts: { pair?: boolean } = {}): Promise<Setup
   return { owner, orgId, viewer, titleId: title!.id, machineId: machine!.id, code, fake };
 }
 
-async function pairMachine(viewer: Viewer, orgId: string, machineId: string, titleId: string): Promise<FakeDevice> {
+async function pairMachine(
+  viewer: Viewer,
+  orgId: string,
+  machineId: string,
+  titleId: string,
+): Promise<FakeDevice> {
   const fake = createFakeDevice({ handler: dispatcher, ip: `198.51.100.${(ipN += 1)}` });
   const view = await createPairingCodeFor(viewer, { machineId }, "http://localhost:3000");
   expect((await fake.pair(view.code)).status).toBe(201);
   await confirmKioskDeviceFor(viewer, { deviceId: fake.deviceId!, keyCode: fake.keyCode! });
   const boot = await fake.send([
     fake.event("boot", {
-      planogram: [{ code: "A1", motorAddr: 1, motorSlot: 1, name: "Testpack", priceOre: 6900, capacity: 10 }],
+      planogram: [
+        { code: "A1", motorAddr: 1, motorSlot: 1, name: "Testpack", priceOre: 6900, capacity: 10 },
+      ],
     }),
   ]);
   expect(boot.status).toBe(200);
@@ -207,14 +222,22 @@ describe("tema: spara, roller och kontroll", () => {
     const t = defaultTheme();
     t.colors.accent = "#ff112233";
     t.tagline.sv = "Kort ur automaten";
-    const r = await saveKioskThemeFor(st.viewer, { machineId: st.machineId, theme: t, idempotencyKey: key() });
+    const r = await saveKioskThemeFor(st.viewer, {
+      machineId: st.machineId,
+      theme: t,
+      idempotencyKey: key(),
+    });
     expect(r.warnings).toEqual([]);
     const row = await themeRow(st.orgId, st.machineId);
     expect((row.theme.colors as Record<string, string>).accent).toBe("#FF112233");
 
     // Sparar igen: samma rad (ett tema per automat).
     t.tagline.sv = "Andra";
-    const r2 = await saveKioskThemeFor(st.viewer, { machineId: st.machineId, theme: t, idempotencyKey: key() });
+    const r2 = await saveKioskThemeFor(st.viewer, {
+      machineId: st.machineId,
+      theme: t,
+      idempotencyKey: key(),
+    });
     expect(r2.themeId).toBe(row.id);
 
     const viewerUser = await createMember(st.orgId, "viewer");
@@ -226,14 +249,19 @@ describe("tema: spara, roller och kontroll", () => {
       saveKioskThemeFor(v, { machineId: st.machineId, theme: t, idempotencyKey: key() }),
     ).rejects.toThrow();
     const viewerWrite = await asUser(viewerUser, (tx) =>
-      attempt(tx, (sp) => sp.execute(sql`update public.kiosk_themes set name = 'x'
-                                          where organization_id = ${st.orgId}::uuid`)),
+      attempt(tx, (sp) =>
+        sp.execute(sql`update public.kiosk_themes set name = 'x'
+                                          where organization_id = ${st.orgId}::uuid`),
+      ),
     );
     // RLS: läsarens uppdatering träffar inga rader.
     expect(viewerWrite.ok).toBe(true);
     expect((await themeRow(st.orgId, st.machineId)).id).toBe(row.id);
     const [named] = await asPostgres((tx) =>
-      rows<{ name: string }>(tx, sql`select name from public.kiosk_themes where id = ${row.id}::uuid`),
+      rows<{ name: string }>(
+        tx,
+        sql`select name from public.kiosk_themes where id = ${row.id}::uuid`,
+      ),
     );
     expect(named!.name).not.toBe("x");
 
@@ -255,16 +283,28 @@ describe("tema: spara, roller och kontroll", () => {
     const banned = defaultTheme();
     banned.tagline.en = "Powered by vNdY";
     await expect(
-      saveKioskThemeFor(st.viewer, { machineId: st.machineId, theme: banned, idempotencyKey: key() }),
+      saveKioskThemeFor(st.viewer, {
+        machineId: st.machineId,
+        theme: banned,
+        idempotencyKey: key(),
+      }),
     ).rejects.toThrow(/inte är tillåtet/);
     const badColor = defaultTheme();
     badColor.colors.text = "red";
     await expect(
-      saveKioskThemeFor(st.viewer, { machineId: st.machineId, theme: badColor, idempotencyKey: key() }),
+      saveKioskThemeFor(st.viewer, {
+        machineId: st.machineId,
+        theme: badColor,
+        idempotencyKey: key(),
+      }),
     ).rejects.toThrow(/#AARRGGBB/);
     const low = defaultTheme();
     low.colors.text = "#FF101010";
-    const r = await saveKioskThemeFor(st.viewer, { machineId: st.machineId, theme: low, idempotencyKey: key() });
+    const r = await saveKioskThemeFor(st.viewer, {
+      machineId: st.machineId,
+      theme: low,
+      idempotencyKey: key(),
+    });
     expect(r.warnings.join(" ")).toMatch(/svår att läsa/);
   });
 
@@ -286,11 +326,17 @@ describe("tema: spara, roller och kontroll", () => {
       ),
     );
     expect(huge.ok ? null : huge.code).toBe("BL148");
-    await saveKioskThemeFor(st.viewer, { machineId: st.machineId, theme: defaultTheme(), idempotencyKey: key() });
+    await saveKioskThemeFor(st.viewer, {
+      machineId: st.machineId,
+      theme: defaultTheme(),
+      idempotencyKey: key(),
+    });
     const row = await themeRow(st.orgId, st.machineId);
     const moved = await asUser(st.owner, (tx) =>
       attempt(tx, (sp) =>
-        sp.execute(sql`update public.kiosk_themes set machine_id = ${other}::uuid where id = ${row.id}::uuid`),
+        sp.execute(
+          sql`update public.kiosk_themes set machine_id = ${other}::uuid where id = ${row.id}::uuid`,
+        ),
       ),
     );
     expect(moved.ok).toBe(false);
@@ -299,7 +345,11 @@ describe("tema: spara, roller och kontroll", () => {
   it("främmande nycklar: annan organisations automat och tema, och en annan automats tema", async () => {
     const a = await setup("TM4", { pair: false });
     const b = await setup("TM5", { pair: false });
-    await saveKioskThemeFor(a.viewer, { machineId: a.machineId, theme: defaultTheme(), idempotencyKey: key() });
+    await saveKioskThemeFor(a.viewer, {
+      machineId: a.machineId,
+      theme: defaultTheme(),
+      idempotencyKey: key(),
+    });
     const themeA = await themeRow(a.orgId, a.machineId);
 
     // Ett tema i organisation B för A:s automat.
@@ -343,13 +393,24 @@ describe("tema: packbilder", () => {
     const st = await setup("TM6", { pair: false });
     const store = memoryStore();
     await expect(
-      uploadKioskPackImageFor(st.viewer, { titleId: st.titleId }, new TextEncoder().encode("<svg/>"), { store }),
+      uploadKioskPackImageFor(
+        st.viewer,
+        { titleId: st.titleId },
+        new TextEncoder().encode("<svg/>"),
+        { store },
+      ),
     ).rejects.toThrow(/PNG, JPG eller WebP/);
-    const first = await uploadKioskPackImageFor(st.viewer, { titleId: st.titleId }, png(1), { store });
-    const again = await uploadKioskPackImageFor(st.viewer, { titleId: st.titleId }, png(1), { store });
+    const first = await uploadKioskPackImageFor(st.viewer, { titleId: st.titleId }, png(1), {
+      store,
+    });
+    const again = await uploadKioskPackImageFor(st.viewer, { titleId: st.titleId }, png(1), {
+      store,
+    });
     expect(again.mediaId).toBe(first.mediaId);
     expect(first.imageSrc).toBe(`/automater/tema/bild/${first.mediaId}`);
-    const second = await uploadKioskPackImageFor(st.viewer, { titleId: st.titleId }, png(2), { store });
+    const second = await uploadKioskPackImageFor(st.viewer, { titleId: st.titleId }, png(2), {
+      store,
+    });
     expect(second.mediaId).not.toBe(first.mediaId);
     const live = await asPostgres((tx) =>
       rows<{ id: string }>(
@@ -397,7 +458,11 @@ describe("tema: skicka till automaten och kopiera", () => {
     const t = defaultTheme();
     t.colors.accent = "#FF0055AA";
     t.hero.banners[0]!.packs = [st.titleId];
-    await saveKioskThemeFor(st.viewer, { machineId: st.machineId, theme: t, idempotencyKey: key() });
+    await saveKioskThemeFor(st.viewer, {
+      machineId: st.machineId,
+      theme: t,
+      idempotencyKey: key(),
+    });
 
     const preview = await previewThemePublishFor(st.viewer, st.machineId);
     expect(preview.blocking).toBeNull();
@@ -429,7 +494,9 @@ describe("tema: skicka till automaten och kopiera", () => {
     // appens egen bildväg för bilden, aldrig public/packs.
     expect(url).toMatch(new RegExp(`/automater/tema/bild/${up.mediaId}$`));
     expect(url).not.toContain("/packs/");
-    expect(theme.images).toEqual([{ url, sha256: expect.stringMatching(/^[0-9a-f]{64}$/), contentType: "image/png" }]);
+    expect(theme.images).toEqual([
+      { url, sha256: expect.stringMatching(/^[0-9a-f]{64}$/), contentType: "image/png" },
+    ]);
     // Bannrar utan egna pack skickas tomma (automaten tar sina pack i lager).
     expect(theme.hero.banners[1]!.packs).toEqual([]);
 
@@ -446,7 +513,11 @@ describe("tema: skicka till automaten och kopiera", () => {
 
     // Ett nytt sparat tema: sidan säger att det inte är skickat.
     t.tagline.sv = "Nytt";
-    await saveKioskThemeFor(st.viewer, { machineId: st.machineId, theme: t, idempotencyKey: key() });
+    await saveKioskThemeFor(st.viewer, {
+      machineId: st.machineId,
+      theme: t,
+      idempotencyKey: key(),
+    });
     const page2 = await loadThemePage(st.viewer, "TM8");
     expect(page2?.kind === "ready" && page2.upToDate).toBe(false);
     const next = await previewThemePublishFor(st.viewer, st.machineId);
@@ -458,16 +529,27 @@ describe("tema: skicka till automaten och kopiera", () => {
     const fake = st.fake!;
     const t1 = defaultTheme();
     t1.colors.accent = "#FF112233";
-    await saveKioskThemeFor(st.viewer, { machineId: st.machineId, theme: t1, idempotencyKey: key() });
+    await saveKioskThemeFor(st.viewer, {
+      machineId: st.machineId,
+      theme: t1,
+      idempotencyKey: key(),
+    });
     const p1 = await previewThemePublishFor(st.viewer, st.machineId);
-    await publishThemeFor(st.viewer, st.machineId, { fingerprint: p1.fingerprint, idempotencyKey: p1.idempotencyKey });
+    await publishThemeFor(st.viewer, st.machineId, {
+      fingerprint: p1.fingerprint,
+      idempotencyKey: p1.idempotencyKey,
+    });
     const sent = await fake.pullConfig();
     expect((sent.body.theme as unknown as ConfigTheme).colors.accent).toBe("#FF112233");
 
     // Utkast: ett nytt tema sparas och priset ändras, inget skickas.
     const t2 = defaultTheme();
     t2.colors.accent = "#FF445566";
-    await saveKioskThemeFor(st.viewer, { machineId: st.machineId, theme: t2, idempotencyKey: key() });
+    await saveKioskThemeFor(st.viewer, {
+      machineId: st.machineId,
+      theme: t2,
+      idempotencyKey: key(),
+    });
     const [slot] = await asPostgres((tx) =>
       rows<{ id: string }>(
         tx,
@@ -477,14 +559,29 @@ describe("tema: skicka till automaten och kopiera", () => {
     );
     await saveKioskSlotsFor(st.viewer, {
       machineId: st.machineId,
-      rows: [{ slotId: slot!.id, titleId: st.titleId, priceOre: 7900, capacity: 10, hidden: false }],
+      rows: [
+        { slotId: slot!.id, titleId: st.titleId, priceOre: 7900, capacity: 10, hidden: false },
+      ],
     });
 
     // Ett stopp och ett beslut: temat och priset är de skickade, stoppet följer med.
-    await setSlotStoppedFor(st.viewer, { machineId: st.machineId, slotId: slot!.id, idempotencyKey: key() }, true);
-    await publishKioskConfig(db(), { orgId: st.orgId, machineId: st.machineId, reason: "decision", actorId: null });
+    await setSlotStoppedFor(
+      st.viewer,
+      { machineId: st.machineId, slotId: slot!.id, idempotencyKey: key() },
+      true,
+    );
+    await publishKioskConfig(db(), {
+      orgId: st.orgId,
+      machineId: st.machineId,
+      reason: "decision",
+      actorId: null,
+    });
     const after = await fake.pullConfig(Number(sent.body.revision));
-    const slots = after.body.slots as unknown as { code: string; priceOre: number; stopped: boolean }[];
+    const slots = after.body.slots as unknown as {
+      code: string;
+      priceOre: number;
+      stopped: boolean;
+    }[];
     expect(Number(after.body.revision)).toBeGreaterThan(Number(sent.body.revision));
     expect((after.body.theme as unknown as ConfigTheme).colors.accent).toBe("#FF112233");
     expect(after.body.theme).toEqual(sent.body.theme);
@@ -493,14 +590,22 @@ describe("tema: skicka till automaten och kopiera", () => {
     expect(page?.kind === "ready" && page.upToDate).toBe(false);
 
     // Styrning → Skicka: priset följer med, temat är fortfarande det skickade.
-    await publishKioskConfig(db(), { orgId: st.orgId, machineId: st.machineId, reason: "planogram", actorId: null });
+    await publishKioskConfig(db(), {
+      orgId: st.orgId,
+      machineId: st.machineId,
+      reason: "planogram",
+      actorId: null,
+    });
     const planogram = await fake.pullConfig(Number(after.body.revision));
     expect((planogram.body.slots as unknown as { priceOre: number }[])[0]!.priceOre).toBe(7900);
     expect((planogram.body.theme as unknown as ConfigTheme).colors.accent).toBe("#FF112233");
 
     // Tema → Skicka: först nu byts temat.
     const p2 = await previewThemePublishFor(st.viewer, st.machineId);
-    await publishThemeFor(st.viewer, st.machineId, { fingerprint: p2.fingerprint, idempotencyKey: p2.idempotencyKey });
+    await publishThemeFor(st.viewer, st.machineId, {
+      fingerprint: p2.fingerprint,
+      idempotencyKey: p2.idempotencyKey,
+    });
     const themed = await fake.pullConfig(Number(planogram.body.revision));
     expect((themed.body.theme as unknown as ConfigTheme).colors.accent).toBe("#FF445566");
   });
@@ -526,7 +631,9 @@ describe("tema: skicka till automaten och kopiera", () => {
       copiedFrom: src.machineId,
       idempotencyKey: key(),
     });
-    expect(((await themeRow(st.orgId, st.machineId)).theme.tagline as Record<string, string>).sv).toBe("Från B");
+    expect(
+      ((await themeRow(st.orgId, st.machineId)).theme.tagline as Record<string, string>).sv,
+    ).toBe("Från B");
     const [log] = await asPostgres((tx) =>
       rows<{ request: Record<string, unknown> }>(
         tx,

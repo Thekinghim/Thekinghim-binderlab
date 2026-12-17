@@ -66,10 +66,7 @@ const argb = z
   .refine((v) => ARGB.test(v), "Färgen ska vara #AARRGGBB.");
 
 const text = (label: string) =>
-  z
-    .string()
-    .trim()
-    .max(MAX_TEXT, `${label}: högst ${MAX_TEXT} tecken.`);
+  z.string().trim().max(MAX_TEXT, `${label}: högst ${MAX_TEXT} tecken.`);
 
 const localized = (label: string) => z.object({ sv: text(label), en: text(label) });
 
@@ -86,7 +83,10 @@ const numIn = (label: string, min: number, max: number) =>
     .min(min, `${label}: minst ${min}.`)
     .max(max, `${label}: högst ${max}.`);
 
-const colorsShape = Object.fromEntries(COLOR_KEYS.map((k) => [k, argb])) as Record<ColorKey, typeof argb>;
+const colorsShape = Object.fromEntries(COLOR_KEYS.map((k) => [k, argb])) as Record<
+  ColorKey,
+  typeof argb
+>;
 
 export const bannerSchema = z.object({
   id: z
@@ -97,7 +97,10 @@ export const bannerSchema = z.object({
   headline: localized("Rubriken"),
   accentWord: localized("Ordet i blått"),
   subline: localized("Undertexten"),
-  gradient: z.array(argb).min(2, "Minst 2 färger i bakgrunden.").max(4, "Högst 4 färger i bakgrunden."),
+  gradient: z
+    .array(argb)
+    .min(2, "Minst 2 färger i bakgrunden.")
+    .max(4, "Högst 4 färger i bakgrunden."),
   packs: z.array(z.string().uuid("Okänt pack.")).max(3, "Högst 3 pack per banner."),
   decor: z.enum(DECORS),
 });
@@ -136,7 +139,11 @@ export const themeSchema = z
   .superRefine((theme, ctx) => {
     const ids = theme.hero.banners.map((b) => b.id);
     if (new Set(ids).size !== ids.length) {
-      ctx.addIssue({ code: "custom", message: "Två banners har samma id.", path: ["hero", "banners"] });
+      ctx.addIssue({
+        code: "custom",
+        message: "Två banners har samma id.",
+        path: ["hero", "banners"],
+      });
     }
     if (hasBannedWord(theme)) {
       ctx.addIssue({ code: "custom", message: "Temat innehåller ett ord som inte är tillåtet." });
@@ -206,7 +213,10 @@ export const DEFAULT_THEME: ScreenTheme = {
         label: L("Julklappstips", "Gift idea"),
         headline: L("Julklappen till samlaren", "The gift for every collector"),
         accentWord: L("samlaren", "collector"),
-        subline: L("Färdig julklapp – direkt ur automaten.", "A ready-made gift, straight from the machine."),
+        subline: L(
+          "Färdig julklapp – direkt ur automaten.",
+          "A ready-made gift, straight from the machine.",
+        ),
         gradient: ["#FF0B1426", "#FF101C45", "#FF15306E"],
         packs: [],
         decor: "WINTER",
@@ -265,7 +275,8 @@ const BANNED = /vndy/i;
 function strings(value: unknown, out: string[] = []): string[] {
   if (typeof value === "string") out.push(value);
   else if (Array.isArray(value)) for (const v of value) strings(v, out);
-  else if (value && typeof value === "object") for (const v of Object.values(value)) strings(v, out);
+  else if (value && typeof value === "object")
+    for (const v of Object.values(value)) strings(v, out);
   return out;
 }
 
@@ -278,7 +289,9 @@ export function hasBannedWord(theme: unknown): boolean {
 export function parseTheme(raw: unknown): ScreenTheme {
   const theme = themeSchema.parse(raw);
   if (new TextEncoder().encode(JSON.stringify(theme)).byteLength > MAX_THEME_BYTES) {
-    throw new z.ZodError([{ code: "custom", message: "Temat är för stort.", path: [], input: raw }]);
+    throw new z.ZodError([
+      { code: "custom", message: "Temat är för stort.", path: [], input: raw },
+    ]);
   }
   return theme;
 }
@@ -327,7 +340,9 @@ export function themeWarnings(theme: ScreenTheme): string[] {
   for (const [label, fg, bg] of pairs) {
     const ratio = contrastRatio(fg, bg);
     if (ratio < MIN_CONTRAST) {
-      out.push(`${label} är svår att läsa (kontrast ${ratio.toFixed(1).replace(".", ",")}:1, bör vara minst 4,5:1).`);
+      out.push(
+        `${label} är svår att läsa (kontrast ${ratio.toFixed(1).replace(".", ",")}:1, bör vara minst 4,5:1).`,
+      );
     }
   }
   theme.hero.banners.forEach((b, i) => {
@@ -339,7 +354,9 @@ export function themeWarnings(theme: ScreenTheme): string[] {
   });
   for (const lang of ["sv", "en"] as const) {
     if (accentMissing(theme.attract.headline[lang], theme.attract.accentWord[lang])) {
-      out.push(`Vilobilden: ordet "${theme.attract.accentWord[lang]}" står inte i rubriken (${lang}).`);
+      out.push(
+        `Vilobilden: ordet "${theme.attract.accentWord[lang]}" står inte i rubriken (${lang}).`,
+      );
     }
   }
   return out;
@@ -373,7 +390,9 @@ export function alphaOf(color: string): number {
 
 /** "#rrggbb" och alfa 0–255 → "#AARRGGBB". */
 export function toArgb(rgb: string, alpha = 255): string {
-  const a = Math.max(0, Math.min(255, Math.round(alpha))).toString(16).padStart(2, "0");
+  const a = Math.max(0, Math.min(255, Math.round(alpha)))
+    .toString(16)
+    .padStart(2, "0");
   return `#${a}${rgb.replace("#", "").slice(0, 6)}`.toUpperCase();
 }
 
@@ -403,7 +422,9 @@ export interface ConfigTheme {
   readonly radii: ScreenTheme["radii"];
   readonly tagline: Localized;
   readonly hero: Omit<ScreenTheme["hero"], "banners"> & {
-    readonly banners: ReadonlyArray<Omit<HeroBanner, "packs"> & { readonly packs: readonly string[] }>;
+    readonly banners: ReadonlyArray<
+      Omit<HeroBanner, "packs"> & { readonly packs: readonly string[] }
+    >;
   };
   readonly attract: ScreenTheme["attract"];
   /** Bilderna i bannrarna med sha256, så att automaten kan spara dem och se om de ändrats. */

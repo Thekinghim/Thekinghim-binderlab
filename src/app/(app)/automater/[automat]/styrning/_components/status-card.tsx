@@ -7,7 +7,11 @@ import { formatDateTime, formatInt, formatTime } from "@/lib/format";
 import { REASON_TEXT } from "@/server/kiosk/device-commands-model";
 import { SCREEN_TEXT, type DeviceHealth } from "@/server/kiosk/heartbeat-model";
 import type { KioskConfigView, KioskDeviceView } from "@/server/kiosk/load";
-import { OTA_REASON_TEXT, rolloutStatusText, type RolloutView } from "@/server/kiosk/releases-model";
+import {
+  OTA_REASON_TEXT,
+  rolloutStatusText,
+  type RolloutView,
+} from "@/server/kiosk/releases-model";
 
 /** Efter så lång tid utan kvittens är "väntar på automaten" en varning. */
 export const ACK_WARN_MS = 30 * 60_000;
@@ -26,7 +30,11 @@ export function configStatusText(
     return { text: `${sent} · automaten avvisade den`, waiting: false };
   }
   // En senare kvittens täcker de äldre versionerna (automaten har tillämpat minst den).
-  if (device?.appliedRevision !== null && device?.appliedRevision !== undefined && device.appliedRevision >= config.revision) {
+  if (
+    device?.appliedRevision !== null &&
+    device?.appliedRevision !== undefined &&
+    device.appliedRevision >= config.revision
+  ) {
     return { text: `${sent} · bekräftad`, waiting: false };
   }
   return { text: `${sent} · väntar på automaten`, waiting: true };
@@ -37,23 +45,40 @@ export function healthItems(h: DeviceHealth | null): { label: string; value: str
   if (!h) return [];
   const out: { label: string; value: string }[] = [];
   if (h.screen) {
-    const busy = h.idle === false && h.busyReason ? ` · upptagen: ${REASON_TEXT[h.busyReason] ?? h.busyReason}` : "";
-    out.push({ label: "Skärmen", value: `${SCREEN_TEXT[h.screen] ?? h.screen}${h.idle === true ? " · ledig" : busy}` });
+    const busy =
+      h.idle === false && h.busyReason
+        ? ` · upptagen: ${REASON_TEXT[h.busyReason] ?? h.busyReason}`
+        : "";
+    out.push({
+      label: "Skärmen",
+      value: `${SCREEN_TEXT[h.screen] ?? h.screen}${h.idle === true ? " · ledig" : busy}`,
+    });
   }
-  if (h.safeMode) out.push({ label: "Felsäkert läge", value: "På (appen kraschade upprepade gånger)" });
+  if (h.safeMode)
+    out.push({ label: "Felsäkert läge", value: "På (appen kraschade upprepade gånger)" });
   if (h.temperatureC !== null && h.temperatureC !== undefined) {
     out.push({ label: "Temperatur", value: `${h.temperatureC.toFixed(1).replace(".", ",")} °C` });
   }
   if (h.wifiRssi !== null && h.wifiRssi !== undefined) {
     const q = h.wifiRssi >= -60 ? "bra" : h.wifiRssi >= -72 ? "godkänd" : "svag";
-    out.push({ label: "Wi-Fi", value: `${q} (${h.wifiRssi} dBm${h.wifiLinkMbps ? `, ${h.wifiLinkMbps} Mbit/s` : ""})` });
+    out.push({
+      label: "Wi-Fi",
+      value: `${q} (${h.wifiRssi} dBm${h.wifiLinkMbps ? `, ${h.wifiLinkMbps} Mbit/s` : ""})`,
+    });
   }
   if (h.freeStorageMb !== null && h.freeStorageMb !== undefined) {
     out.push({ label: "Ledigt minne", value: `${formatInt(h.freeStorageMb)} MB` });
   }
   if (h.clockTrusted === false) out.push({ label: "Klockan", value: "Inte ställd än" });
-  else if (h.clockOffsetMs !== null && h.clockOffsetMs !== undefined && Math.abs(h.clockOffsetMs) > 5 * 60_000) {
-    out.push({ label: "Klockan", value: `Går fel med ${Math.round(Math.abs(h.clockOffsetMs) / 60_000)} min` });
+  else if (
+    h.clockOffsetMs !== null &&
+    h.clockOffsetMs !== undefined &&
+    Math.abs(h.clockOffsetMs) > 5 * 60_000
+  ) {
+    out.push({
+      label: "Klockan",
+      value: `Går fel med ${Math.round(Math.abs(h.clockOffsetMs) / 60_000)} min`,
+    });
   }
   if (h.readerState) out.push({ label: "Kortläsaren", value: h.readerState });
   return out;
@@ -78,11 +103,15 @@ export function StatusCard({
   const nowLocal = wallClockIn(now, timeZone);
   const fmt = (iso: string) => {
     const d = local(iso);
-    return now.getTime() - Date.parse(iso) < 20 * 3_600_000 ? formatTime(d) : formatDateTime(d, { now: nowLocal });
+    return now.getTime() - Date.parse(iso) < 20 * 3_600_000
+      ? formatTime(d)
+      : formatDateTime(d, { now: nowLocal });
   };
   const cfg = config ? configStatusText(config, device, fmt) : null;
   const waitingLong =
-    cfg?.waiting === true && config !== null && now.getTime() - Date.parse(config.publishedAt) > ACK_WARN_MS;
+    cfg?.waiting === true &&
+    config !== null &&
+    now.getTime() - Date.parse(config.publishedAt) > ACK_WARN_MS;
   const latch = device?.latch?.vend ?? device?.latch?.payment ?? null;
 
   return (
@@ -142,7 +171,9 @@ export function StatusCard({
                     {
                       label: "Appbyte",
                       value: `${rolloutStatusText(rollout)}${
-                        rollout.reason ? ` (${OTA_REASON_TEXT[rollout.reason] ?? rollout.reason})` : ""
+                        rollout.reason
+                          ? ` (${OTA_REASON_TEXT[rollout.reason] ?? rollout.reason})`
+                          : ""
                       }`,
                     },
                   ]

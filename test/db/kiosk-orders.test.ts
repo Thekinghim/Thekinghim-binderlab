@@ -143,7 +143,11 @@ async function setup(code: string): Promise<Setup> {
       .returning(),
   );
   const fake = createFakeDevice({ handler: dispatcher, ip: `198.51.100.${(ipN += 1)}` });
-  const view = await createPairingCodeFor(viewer, { machineId: machine!.id }, "http://localhost:3000");
+  const view = await createPairingCodeFor(
+    viewer,
+    { machineId: machine!.id },
+    "http://localhost:3000",
+  );
   expect((await fake.pair(view.code)).status).toBe(201);
   await confirmKioskDeviceFor(viewer, { deviceId: fake.deviceId!, keyCode: fake.keyCode! });
   const boot = await fake.send([
@@ -214,7 +218,13 @@ function entry(over: Record<string, unknown> = {}, at = Date.now()): Record<stri
 
 async function kioskOrders(orgId: string) {
   return asPostgres((tx) =>
-    rows<{ id: string; external_id: string; amount_ore: number; ordered_at: Date; title_id: string | null }>(
+    rows<{
+      id: string;
+      external_id: string;
+      amount_ore: number;
+      ordered_at: Date;
+      title_id: string | null;
+    }>(
       tx,
       sql`select o.id::text as id, o.external_id, o.amount_ore::int as amount_ore, o.ordered_at,
                  o.title_id::text as title_id
@@ -304,7 +314,11 @@ describe("Egen app: försäljningen från automaten", () => {
     expect((await st.fake.send([ev])).status).toBe(200);
     const orders = await kioskOrders(st.orgId);
     expect(orders).toEqual([
-      expect.objectContaining({ external_id: `${String(e.id)}:0`, amount_ore: 6900, title_id: st.titleId }),
+      expect.objectContaining({
+        external_id: `${String(e.id)}:0`,
+        amount_ore: 6900,
+        title_id: st.titleId,
+      }),
     ]);
     const sale = await asPostgres((tx) =>
       rows<{ quantity: number }>(
@@ -397,7 +411,14 @@ describe("Egen app: försäljningen från automaten", () => {
     expect(await loadKioskReviewCountFor(st.viewer)).toBe(0);
 
     const incidents = await asPostgres((tx) =>
-      rows<{ kind: string; refunded_ore: number; status: string; order_id: string | null; title_id: string | null; today: boolean }>(
+      rows<{
+        kind: string;
+        refunded_ore: number;
+        status: string;
+        order_id: string | null;
+        title_id: string | null;
+        today: boolean;
+      }>(
         tx,
         sql`select i.kind, i.refunded_ore::int as refunded_ore, i.status, i.order_id::text as order_id,
                    i.title_id::text as title_id,
@@ -407,9 +428,17 @@ describe("Egen app: försäljningen från automaten", () => {
       ),
     );
     expect(incidents).toEqual([
-      expect.objectContaining({ kind: "refund", refunded_ore: 6900, status: "resolved", title_id: st.titleId, today: true }),
+      expect.objectContaining({
+        kind: "refund",
+        refunded_ore: 6900,
+        status: "resolved",
+        title_id: st.titleId,
+        today: true,
+      }),
     ]);
-    expect(incidents[0]!.order_id).toBe(after.find((o) => o.external_id === `${String(cart.id)}:2`)!.id);
+    expect(incidents[0]!.order_id).toBe(
+      after.find((o) => o.external_id === `${String(cart.id)}:2`)!.id,
+    );
     // Orderna ändras aldrig (ingen test_purchase_at).
     expect(JSON.stringify(await kioskOrders(st.orgId))).toBe(ordersSnapshot);
     const marked = await asPostgres((tx) =>
@@ -428,7 +457,9 @@ describe("Egen app: försäljningen från automaten", () => {
             order by slot_code`,
       ),
     );
-    expect(slots.every((x) => x.count_status === "behover_raknas" && x.count_reason === "granskning")).toBe(true);
+    expect(
+      slots.every((x) => x.count_status === "behover_raknas" && x.count_reason === "granskning"),
+    ).toBe(true);
 
     // Andra gången: redan granskat.
     await expect(
@@ -486,23 +517,42 @@ describe("Egen app: försäljningen från automaten", () => {
     });
     await st.fake.send([st.fake.event("order", cart)]);
     const incidentsBefore = await asPostgres((tx) =>
-      one<{ n: number }>(tx, sql`select count(*)::int as n from public.incidents where organization_id = ${st.orgId}::uuid`),
+      one<{ n: number }>(
+        tx,
+        sql`select count(*)::int as n from public.incidents where organization_id = ${st.orgId}::uuid`,
+      ),
     );
     await st.fake.send([
-      st.fake.event("review_local", { orderRef: cart.id, decision: "REFUND_APPROVED", decidedAt: Date.now() }),
+      st.fake.event("review_local", {
+        orderRef: cart.id,
+        decision: "REFUND_APPROVED",
+        decidedAt: Date.now(),
+      }),
     ]);
     const a = await asPostgres((tx) =>
-      one<{ decision: string; decision_origin: string; decision_refund_ore: number; decision_acked_at: Date | null }>(
+      one<{
+        decision: string;
+        decision_origin: string;
+        decision_refund_ore: number;
+        decision_acked_at: Date | null;
+      }>(
         tx,
         sql`select decision, decision_origin, decision_refund_ore::int as decision_refund_ore, decision_acked_at
             from public.kiosk_vend_attempts
             where organization_id = ${st.orgId}::uuid and order_ref = ${String(cart.id)}`,
       ),
     );
-    expect(a).toMatchObject({ decision: "REFUND_APPROVED", decision_origin: "device", decision_refund_ore: 6900 });
+    expect(a).toMatchObject({
+      decision: "REFUND_APPROVED",
+      decision_origin: "device",
+      decision_refund_ore: 6900,
+    });
     expect(a.decision_acked_at).not.toBeNull();
     const incidentsAfter = await asPostgres((tx) =>
-      one<{ n: number }>(tx, sql`select count(*)::int as n from public.incidents where organization_id = ${st.orgId}::uuid`),
+      one<{ n: number }>(
+        tx,
+        sql`select count(*)::int as n from public.incidents where organization_id = ${st.orgId}::uuid`,
+      ),
     );
     expect(Number(incidentsAfter.n)).toBe(Number(incidentsBefore.n) + 1);
     expect(await loadKioskReviewCountFor(st.viewer)).toBe(0);
@@ -561,7 +611,9 @@ describe("Egen app: stängd månad", () => {
             where organization_id = ${st.orgId}::uuid and id = ${st.fake.deviceId!}::uuid`,
       ),
     );
-    await asUser(st.owner, (tx) => tx.execute(sql`select public.close_period(${st.orgId}, ${month}::date)`));
+    await asUser(st.owner, (tx) =>
+      tx.execute(sql`select public.close_period(${st.orgId}, ${month}::date)`),
+    );
     const cart = entry(
       {
         result: "NEEDS_REVIEW",
@@ -578,7 +630,8 @@ describe("Egen app: stängd månad", () => {
     expect(ev.projection_error).toMatch(/^Sen uppladdning, hände /);
     const orders = await kioskOrders(st.orgId);
     expect(orders).toHaveLength(2);
-    for (const o of orders) expect(Date.now() - new Date(o.ordered_at).getTime()).toBeLessThan(10 * 60_000);
+    for (const o of orders)
+      expect(Date.now() - new Date(o.ordered_at).getTime()).toBeLessThan(10 * 60_000);
     const [row] = await loadKioskReviewRowsFor(st.viewer);
     await decideKioskReviewFor(
       st.viewer,
@@ -714,7 +767,10 @@ async function nayaxStatus(orgId: string) {
 
 async function incidentCount(orgId: string): Promise<number> {
   const r = await asPostgres((tx) =>
-    one<{ n: number }>(tx, sql`select count(*)::int as n from public.incidents where organization_id = ${orgId}::uuid`),
+    one<{ n: number }>(
+      tx,
+      sql`select count(*)::int as n from public.incidents where organization_id = ${orgId}::uuid`,
+    ),
   );
   return Number(r.n);
 }
@@ -762,7 +818,9 @@ describe("Egen app: köpets egen tid och de valda packen", () => {
     );
     await saveKioskSlotsFor(st.viewer, {
       machineId: st.machineId,
-      rows: [{ slotId: st.slot.A1!, titleId: other!.id, priceOre: 4500, capacity: 10, hidden: false }],
+      rows: [
+        { slotId: st.slot.A1!, titleId: other!.id, priceOre: 4500, capacity: 10, hidden: false },
+      ],
     });
     const cart = entry({
       result: "NEEDS_REVIEW",
@@ -840,7 +898,11 @@ describe("Egen app: parkerade köp", () => {
     );
     await st.fake.send([e1]);
     expect(await kioskOrders(st.orgId)).toHaveLength(1);
-    const r = await retryParkedKioskEventsFor(st.viewer, { machineId: st.machineId }, { serviceDb: db() });
+    const r = await retryParkedKioskEventsFor(
+      st.viewer,
+      { machineId: st.machineId },
+      { serviceDb: db() },
+    );
     expect(r).toMatchObject({ projected: 1, parked: 1 });
     expect(await kioskOrders(st.orgId)).toHaveLength(2);
     expect(Number(qty.quantity)).toBe(4);
@@ -856,7 +918,10 @@ describe("Egen app och Nayax: spärren och preliminärt saldo", () => {
     const t1 = Date.now();
     // Automaten hann skicka köpet t1, men inte köpet t1 + 60 s (offline), sedan spärras den.
     await st.fake.send([st.fake.event("order", entry({ nayaxTransactionId: "TX-1" }, t1), t1)]);
-    const s1 = await nx.importSales([nx.sale("TX-1", new Date(t1 - 5)), nx.sale("TX-2", new Date(t1 + 60_000))]);
+    const s1 = await nx.importSales([
+      nx.sale("TX-1", new Date(t1 - 5)),
+      nx.sale("TX-2", new Date(t1 + 60_000)),
+    ]);
     expect(s1.kiosk).toBe(2);
     await revokeKioskDeviceFor(st.viewer, { deviceId: st.fake.deviceId!, typed: st.code });
     const dev = await asPostgres((tx) =>

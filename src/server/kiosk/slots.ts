@@ -35,7 +35,12 @@ const slotDraft = z.object({
     .min(0, "Priset kan inte vara negativt.")
     .max(MAX_PRICE_ORE, "Priset får vara högst 99 999 kr.")
     .optional(),
-  capacity: z.number().int().min(1, "Kapaciteten är minst 1.").max(999, "Högst 999 pack.").nullable(),
+  capacity: z
+    .number()
+    .int()
+    .min(1, "Kapaciteten är minst 1.")
+    .max(999, "Högst 999 pack.")
+    .nullable(),
   hidden: z.boolean(),
 });
 
@@ -84,7 +89,8 @@ export async function saveKioskSlotsFor(viewer: Viewer, raw: unknown): Promise<{
             where organization_id = ${orgId}::uuid and archived_at is null and merged_into_id is null
               and id in (select jsonb_array_elements_text(${JSON.stringify(titleIds)}::jsonb)::uuid)`,
       );
-      if (found.length !== titleIds.length) throw new KioskPanelError("En titel finns inte längre.");
+      if (found.length !== titleIds.length)
+        throw new KioskPanelError("En titel finns inte längre.");
     }
     let saved = 0;
     for (const r of input.rows) {
@@ -92,13 +98,14 @@ export async function saveKioskSlotsFor(viewer: Viewer, raw: unknown): Promise<{
         tx,
         sql`update public.kiosk_slots
             set title_id = ${r.titleId}::uuid,
-                display_name = ${r.displayName === undefined ? sql`display_name` : (r.displayName?.trim() || null)},
+                display_name = ${r.displayName === undefined ? sql`display_name` : r.displayName?.trim() || null},
                 capacity = ${r.capacity}::int, hidden = ${r.hidden}
             where organization_id = ${orgId}::uuid and machine_id = ${machine.id}::uuid
               and id = ${r.slotId}::uuid and archived_at is null
             returning id::text as id`,
       );
-      if (updated.length === 0) throw new KioskPanelError("Ett fack finns inte längre. Ladda om sidan.");
+      if (updated.length === 0)
+        throw new KioskPanelError("Ett fack finns inte längre. Ladda om sidan.");
       if (r.priceOre !== undefined) {
         await tx.execute(
           sql`insert into public.kiosk_slot_prices (organization_id, machine_id, slot_id, price_ore)
@@ -132,7 +139,9 @@ export async function addKioskSlotFor(viewer: Viewer, raw: unknown): Promise<{ s
     });
   } catch (error) {
     if (isUniqueViolation(error)) {
-      throw new KioskPanelError(`Fack ${input.code} eller motorn ${input.motorAddr}/${input.motorSlot} finns redan.`);
+      throw new KioskPanelError(
+        `Fack ${input.code} eller motorn ${input.motorAddr}/${input.motorSlot} finns redan.`,
+      );
     }
     throw error;
   }

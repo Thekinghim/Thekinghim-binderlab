@@ -39,8 +39,8 @@ export function SalesCard({
         ) : (
           <>
             <p className="ops-p">
-              Försäljningen läses från Nayax. När automatens app säljer på riktigt kan du läsa
-              köpen direkt från automaten i stället: varje pack blir en order med fack och titel.
+              Försäljningen läses från Nayax. När automatens app säljer på riktigt kan du läsa köpen
+              direkt från automaten i stället: varje pack blir en order med fack och titel.
             </p>
             {canEdit ? (
               <div>
@@ -64,7 +64,9 @@ export function SalesCard({
                   Börja läsa försäljning från automaten…
                 </Button>
                 {!confirmed ? (
-                  <p className="mt-2 text-v2-sm text-v2-mute">Bekräfta kopplingen under Datakällor först.</p>
+                  <p className="mt-2 text-v2-sm text-v2-mute">
+                    Bekräfta kopplingen under Datakällor först.
+                  </p>
                 ) : null}
               </div>
             ) : null}

@@ -109,28 +109,26 @@ export function buildConfigBody(
 ): ConfigBody {
   const slots = [...draft.slots]
     .sort((a, b) => compareSlotCodes(a.code, b.code))
-    .map(
-      (s): ConfigSlot => ({
-        code: s.code,
-        motorAddr: s.motorAddr,
-        motorSlot: s.motorSlot,
-        titleId: s.titleId,
-        title: s.titleName,
-        // Binderlabs titel går före automatens eget namn (det som kom med automatens planogram).
-        name: s.titleName ?? s.displayName ?? `Fack ${s.code}`,
-        // Inget pris eller ingen titel = inte till salu.
-        priceOre: s.titleId === null && s.displayName === null ? 0 : (s.priceOre ?? 0),
-        capacity: s.capacity,
-        hidden: s.hidden,
-        stopped: s.stoppedAt !== null,
-        category: s.category,
-        isPopular: s.isPopular,
-        isNew: s.isNew,
-        imageUrl: s.image?.url ?? null,
-        // Bara med en bild, så att fingeravtrycket för fack utan bild inte ändras.
-        ...(s.image ? { imageSha256: s.image.sha256 } : {}),
-      }),
-    );
+    .map((s): ConfigSlot => ({
+      code: s.code,
+      motorAddr: s.motorAddr,
+      motorSlot: s.motorSlot,
+      titleId: s.titleId,
+      title: s.titleName,
+      // Binderlabs titel går före automatens eget namn (det som kom med automatens planogram).
+      name: s.titleName ?? s.displayName ?? `Fack ${s.code}`,
+      // Inget pris eller ingen titel = inte till salu.
+      priceOre: s.titleId === null && s.displayName === null ? 0 : (s.priceOre ?? 0),
+      capacity: s.capacity,
+      hidden: s.hidden,
+      stopped: s.stoppedAt !== null,
+      category: s.category,
+      isPopular: s.isPopular,
+      isNew: s.isNew,
+      imageUrl: s.image?.url ?? null,
+      // Bara med en bild, så att fingeravtrycket för fack utan bild inte ändras.
+      ...(s.image ? { imageSha256: s.image.sha256 } : {}),
+    }));
   return {
     schema: CONFIG_SCHEMA,
     revision: meta.revision,
@@ -139,7 +137,8 @@ export function buildConfigBody(
       code: draft.machine.code,
       name: draft.machine.name,
       stopped: draft.controls?.stoppedAt != null,
-      stoppedReason: draft.controls?.stoppedAt != null ? (draft.controls.stoppedReason ?? null) : null,
+      stoppedReason:
+        draft.controls?.stoppedAt != null ? (draft.controls.stoppedReason ?? null) : null,
     },
     slots,
     commands: [...draft.commands].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
@@ -175,14 +174,16 @@ export function carryOverBody(prev: ConfigBody | null, next: ConfigBody): Config
 }
 
 /** Det som ändrats i ett fack i en version som automaten inte kvitterat än. */
-export type PendingSlotChange = "nytt" | "titel" | "pris" | "kapacitet" | "dold" | "visas" | "stopp" | "start";
+export type PendingSlotChange =
+  "nytt" | "titel" | "pris" | "kapacitet" | "dold" | "visas" | "stopp" | "start";
 
 /** Facken i en sparad versions kropp (tål en ofullständig eller gammal kropp). */
 export function slotsOfBody(body: unknown): ConfigSlot[] {
   const slots = (body as { slots?: unknown } | null)?.slots;
   if (!Array.isArray(slots)) return [];
   return slots.filter(
-    (s): s is ConfigSlot => s !== null && typeof s === "object" && typeof (s as { code?: unknown }).code === "string",
+    (s): s is ConfigSlot =>
+      s !== null && typeof s === "object" && typeof (s as { code?: unknown }).code === "string",
   );
 }
 

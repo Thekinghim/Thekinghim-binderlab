@@ -77,7 +77,10 @@ export type OrderEntry = z.infer<typeof orderEntrySchema>;
 
 /** Referensen som kunden ser (samma som appens OrderEntry.referenceOf). */
 export function referenceOf(id: string): string {
-  const r = id.replace(/[^\p{L}\p{N}]/gu, "").slice(0, 6).toUpperCase();
+  const r = id
+    .replace(/[^\p{L}\p{N}]/gu, "")
+    .slice(0, 6)
+    .toUpperCase();
   return r || "?";
 }
 
@@ -133,7 +136,9 @@ export function unitsToOrder(e: OrderEntry): OrderUnit[] {
         name: e.name,
         priceOre: e.priceOre,
         amountOre:
-          e.paidOre !== null && e.paidOre !== undefined && e.result === "OK" ? e.paidOre : e.priceOre,
+          e.paidOre !== null && e.paidOre !== undefined && e.result === "OK"
+            ? e.paidOre
+            : e.priceOre,
         uncertain: e.result !== "OK",
       },
     ];
@@ -176,7 +181,5 @@ export function suggestedRefundOre(e: {
 }): number {
   if (e.refundOre !== null) return e.refundOre;
   if (e.paidOre !== null && e.deliveredOre !== null) return Math.max(0, e.paidOre - e.deliveredOre);
-  return e.items
-    .filter((i) => i.result !== "DELIVERED")
-    .reduce((sum, i) => sum + i.priceOre, 0);
+  return e.items.filter((i) => i.result !== "DELIVERED").reduce((sum, i) => sum + i.priceOre, 0);
 }

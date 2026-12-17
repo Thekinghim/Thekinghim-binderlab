@@ -20,7 +20,12 @@ import { isDemoFor } from "@/server/demo/guard";
 import { safeErrorForLog } from "@/server/errors";
 
 import { COMMAND_KIND_LABEL, commandLine, type StockCommandKind } from "./commands-model";
-import { compareSlotCodes, pendingSlotChanges, slotsOfBody, type PendingSlotChange } from "./config-model";
+import {
+  compareSlotCodes,
+  pendingSlotChanges,
+  slotsOfBody,
+  type PendingSlotChange,
+} from "./config-model";
 import { KIOSK_OFFLINE_AFTER_MS } from "./connectivity";
 import { loadDeviceCommands, type DeviceCommandView } from "./device-commands";
 import { faultPayload } from "./device-edits";
@@ -156,7 +161,13 @@ export type StyrningPageData =
       /** Händelser som inte gick att räkna in (parkerade). */
       parked: { seq: number; kind: string; error: string; at: string }[];
       /** Prisvaktens varningar (ägare och admin). */
-      priceWarnings: { slot: string; titleId: string; priceOre: number; text: string; severity: "critical" | "warning" }[];
+      priceWarnings: {
+        slot: string;
+        titleId: string;
+        priceOre: number;
+        text: string;
+        severity: "critical" | "warning";
+      }[];
       /** Fjärrkommandon (nyast först). */
       remote: DeviceCommandView[];
       /** Automatens fel (fault, B.6), nyast först. */
@@ -196,7 +207,11 @@ const REASON_TEXT: Record<string, string> = {
   pairing: "kopplingen",
 };
 
-function describeAction(kind: string, request: Record<string, unknown>, revision: number | null): string {
+function describeAction(
+  kind: string,
+  request: Record<string, unknown>,
+  revision: number | null,
+): string {
   const base = ACTION_TEXT[kind] ?? kind;
   const parts: string[] = [];
   if (kind === "publish" && typeof request.reason === "string") {
@@ -205,11 +220,20 @@ function describeAction(kind: string, request: Record<string, unknown>, revision
   if ((kind === "stop_slot" || kind === "start_slot") && typeof request.slot === "string") {
     parts.push(request.slot);
   }
-  if (kind === "stock_command" && typeof request.kind === "string" && typeof request.slot === "string") {
+  if (
+    kind === "stock_command" &&
+    typeof request.kind === "string" &&
+    typeof request.slot === "string"
+  ) {
     const k = request.kind as StockCommandKind;
-    if (k in COMMAND_KIND_LABEL) parts.push(commandLine(k, Number(request.quantity ?? 0), request.slot));
+    if (k in COMMAND_KIND_LABEL)
+      parts.push(commandLine(k, Number(request.quantity ?? 0), request.slot));
   }
-  if ((kind === "stop_machine" || kind === "stop_slot") && typeof request.reason === "string" && request.reason) {
+  if (
+    (kind === "stop_machine" || kind === "stop_slot") &&
+    typeof request.reason === "string" &&
+    request.reason
+  ) {
     parts.push(request.reason);
   }
   if (kind === "review_decision" && typeof request.reference === "string") {
@@ -287,7 +311,21 @@ export async function loadStyrningPage(
     }
   }
 
-  const [device, stopped, config, slots, titles, commands, log, parked, guard, versions, remote, faults, rollout] = await Promise.all([
+  const [
+    device,
+    stopped,
+    config,
+    slots,
+    titles,
+    commands,
+    log,
+    parked,
+    guard,
+    versions,
+    remote,
+    faults,
+    rollout,
+  ] = await Promise.all([
     keep("Automatens läge", null as KioskDeviceView | null, async (tx) => {
       const [d] = await rows<Row>(
         tx,
@@ -301,7 +339,8 @@ export async function loadStyrningPage(
       );
       if (!d) return null;
       const seen = iso(d.last_seen_at);
-      const latch = d.latch && typeof d.latch === "object" ? (d.latch as Record<string, unknown>) : null;
+      const latch =
+        d.latch && typeof d.latch === "object" ? (d.latch as Record<string, unknown>) : null;
       return {
         appVersion: (d.app_version as string | null) ?? null,
         mode: (d.mode as "SIMULATOR" | "REAL" | null) ?? null,
@@ -312,14 +351,18 @@ export async function loadStyrningPage(
             }
           : null,
         lastFault: (d.last_fault as string | null) ?? null,
-        outboxLen: d.outbox_len === null || d.outbox_len === undefined ? null : Number(d.outbox_len),
+        outboxLen:
+          d.outbox_len === null || d.outbox_len === undefined ? null : Number(d.outbox_len),
         lastSeenAt: seen,
         online: seen !== null && now.getTime() - Date.parse(seen) < KIOSK_OFFLINE_AFTER_MS,
         confirmed: d.confirmed === true,
         appliedRevision:
-          d.applied_revision === null || d.applied_revision === undefined ? null : Number(d.applied_revision),
+          d.applied_revision === null || d.applied_revision === undefined
+            ? null
+            : Number(d.applied_revision),
         ordersFrom: iso(d.orders_from),
-        versionCode: d.version_code === null || d.version_code === undefined ? null : Number(d.version_code),
+        versionCode:
+          d.version_code === null || d.version_code === undefined ? null : Number(d.version_code),
         versionName: (d.version_name as string | null) ?? null,
         health: d.health && typeof d.health === "object" ? (d.health as DeviceHealth) : null,
         healthAt: iso(d.health_at),
@@ -391,30 +434,28 @@ export async function loadStyrningPage(
         }
       }
       return list
-        .map(
-          (s): KioskSlotView => ({
-            id: String(s.id),
-            code: String(s.slot_code),
-            motorAddr: Number(s.motor_addr),
-            motorSlot: Number(s.motor_slot),
-            titleId: (s.title_id as string | null) ?? null,
-            titleName: (s.title_name as string | null) ?? null,
-            displayName: (s.display_name as string | null) ?? null,
-            priceOre: prices.get(String(s.id)) ?? null,
-            priceFromDeviceAt: fromDevice.get(String(s.id)) ?? null,
-            olderDevicePrice: olderDevice.get(String(s.id)) ?? null,
-            productFromDeviceAt: iso(s.product_device_at),
-            capacity: s.capacity === null || s.capacity === undefined ? null : Number(s.capacity),
-            hidden: s.hidden === true,
-            stopped: s.stopped_at !== null && s.stopped_at !== undefined,
-            stoppedReason: (s.stopped_reason as string | null) ?? null,
-            quantity: s.quantity === null || s.quantity === undefined ? null : Number(s.quantity),
-            quantityAt: iso(s.quantity_at),
-            countStatus: (s.count_status as KioskCountStatus | null) ?? null,
-            pendingCommands: Number(s.pending ?? 0),
-            pendingChanges: [],
-          }),
-        )
+        .map((s): KioskSlotView => ({
+          id: String(s.id),
+          code: String(s.slot_code),
+          motorAddr: Number(s.motor_addr),
+          motorSlot: Number(s.motor_slot),
+          titleId: (s.title_id as string | null) ?? null,
+          titleName: (s.title_name as string | null) ?? null,
+          displayName: (s.display_name as string | null) ?? null,
+          priceOre: prices.get(String(s.id)) ?? null,
+          priceFromDeviceAt: fromDevice.get(String(s.id)) ?? null,
+          olderDevicePrice: olderDevice.get(String(s.id)) ?? null,
+          productFromDeviceAt: iso(s.product_device_at),
+          capacity: s.capacity === null || s.capacity === undefined ? null : Number(s.capacity),
+          hidden: s.hidden === true,
+          stopped: s.stopped_at !== null && s.stopped_at !== undefined,
+          stoppedReason: (s.stopped_reason as string | null) ?? null,
+          quantity: s.quantity === null || s.quantity === undefined ? null : Number(s.quantity),
+          quantityAt: iso(s.quantity_at),
+          countStatus: (s.count_status as KioskCountStatus | null) ?? null,
+          pendingCommands: Number(s.pending ?? 0),
+          pendingChanges: [],
+        }))
         .sort((a, b) => compareSlotCodes(a.code, b.code));
     }),
     keep("Titlarna", [] as { id: string; name: string }[], (tx) =>
@@ -444,7 +485,9 @@ export async function loadStyrningPage(
           text: commandLine(c.kind as StockCommandKind, Number(c.quantity), String(c.slot_code)),
           status: expired ? "cancelled" : (c.status as KioskCommandView["status"]),
           deviceQuantity:
-            c.device_quantity === null || c.device_quantity === undefined ? null : Number(c.device_quantity),
+            c.device_quantity === null || c.device_quantity === undefined
+              ? null
+              : Number(c.device_quantity),
         };
       });
     }),
@@ -470,13 +513,17 @@ export async function loadStyrningPage(
           what: describeAction(
             String(a.kind),
             (a.request ?? {}) as Record<string, unknown>,
-            a.config_revision === null || a.config_revision === undefined ? null : Number(a.config_revision),
+            a.config_revision === null || a.config_revision === undefined
+              ? null
+              : Number(a.config_revision),
           ),
           status: (a.status === "ok" || a.status === "failed" || a.status === "blocked"
             ? a.status
             : "unknown") as KioskLogRow["status"],
           revision:
-            a.config_revision === null || a.config_revision === undefined ? null : Number(a.config_revision),
+            a.config_revision === null || a.config_revision === undefined
+              ? null
+              : Number(a.config_revision),
         })),
         ...acks.map((c) => ({
           id: `ack-${String(c.id)}`,
@@ -491,21 +538,25 @@ export async function loadStyrningPage(
       ];
       return out.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).slice(0, 40);
     }),
-    keep("Händelserna", [] as { seq: number; kind: string; error: string; at: string }[], async (tx) => {
-      const list = await rows<Row>(
-        tx,
-        sql`select seq, kind, projection_error, occurred_at from public.kiosk_events
+    keep(
+      "Händelserna",
+      [] as { seq: number; kind: string; error: string; at: string }[],
+      async (tx) => {
+        const list = await rows<Row>(
+          tx,
+          sql`select seq, kind, projection_error, occurred_at from public.kiosk_events
             where organization_id = ${orgId}::uuid and machine_id = ${machine.id}::uuid
               and projected_at is null and projection_attempts >= ${MAX_PROJECTION_ATTEMPTS}
             order by seq desc limit 20`,
-      );
-      return list.map((e) => ({
-        seq: Number(e.seq),
-        kind: String(e.kind),
-        error: String(e.projection_error ?? "Okänt fel"),
-        at: iso(e.occurred_at) ?? now.toISOString(),
-      }));
-    }),
+        );
+        return list.map((e) => ({
+          seq: Number(e.seq),
+          kind: String(e.kind),
+          error: String(e.projection_error ?? "Okänt fel"),
+          at: iso(e.occurred_at) ?? now.toISOString(),
+        }));
+      },
+    ),
     canEdit
       ? keep("Prisvakten", null as Awaited<ReturnType<typeof loadKioskPriceGuard>> | null, (tx) =>
           loadKioskPriceGuard(tx, orgId, machine.id, now),
@@ -527,11 +578,17 @@ export async function loadStyrningPage(
       const [latest, applied] = list;
       if (!latest) return null;
       return {
-        latest: { revision: Number(latest.revision), body: latest.body, rejected: latest.ack_status === "rejected" },
+        latest: {
+          revision: Number(latest.revision),
+          body: latest.body,
+          rejected: latest.ack_status === "rejected",
+        },
         applied: applied ? { revision: Number(applied.revision), body: applied.body } : null,
       };
     }),
-    keep("Fjärrkommandona", [] as DeviceCommandView[], (tx) => loadDeviceCommands(tx, orgId, machine.id, now)),
+    keep("Fjärrkommandona", [] as DeviceCommandView[], (tx) =>
+      loadDeviceCommands(tx, orgId, machine.id, now),
+    ),
     keep("Felen", [] as KioskFaultView[], async (tx) => {
       const list = await rows<Row>(
         tx,
@@ -581,10 +638,17 @@ export async function loadStyrningPage(
           versions.applied ? slotsOfBody(versions.applied.body) : null,
         )
       : new Map<string, PendingSlotChange[]>();
-  const slotsWithPending = slots.map((s) => ({ ...s, pendingChanges: pendingBySlot.get(s.code) ?? [] }));
+  const slotsWithPending = slots.map((s) => ({
+    ...s,
+    pendingChanges: pendingBySlot.get(s.code) ?? [],
+  }));
   // En rad som skickade en version är klar först när automaten tillämpat den.
   const logWithAcks = log.map((r) =>
-    r.status === "ok" && !r.id.startsWith("ack-") && r.revision != null && r.revision > appliedRevision && !rejected.has(r.revision)
+    r.status === "ok" &&
+    !r.id.startsWith("ack-") &&
+    r.revision != null &&
+    r.revision > appliedRevision &&
+    !rejected.has(r.revision)
       ? { ...r, status: "pending" as const }
       : r,
   );
@@ -691,19 +755,17 @@ export async function loadKioskSlotCountsFor(
             and s.archived_at is null`,
     );
     return list
-      .map(
-        (s): KioskSlotCountView => ({
-          id: String(s.id),
-          code: String(s.slot_code),
-          title: (s.title as string | null) ?? null,
-          quantity: s.quantity === null || s.quantity === undefined ? null : Number(s.quantity),
-          capacity: s.capacity === null || s.capacity === undefined ? null : Number(s.capacity),
-          stopped: s.stopped === true,
-          hidden: s.hidden === true,
-          countStatus: (s.count_status as KioskCountStatus | null) ?? null,
-          pendingCommands: Number(s.pending ?? 0),
-        }),
-      )
+      .map((s): KioskSlotCountView => ({
+        id: String(s.id),
+        code: String(s.slot_code),
+        title: (s.title as string | null) ?? null,
+        quantity: s.quantity === null || s.quantity === undefined ? null : Number(s.quantity),
+        capacity: s.capacity === null || s.capacity === undefined ? null : Number(s.capacity),
+        stopped: s.stopped === true,
+        hidden: s.hidden === true,
+        countStatus: (s.count_status as KioskCountStatus | null) ?? null,
+        pendingCommands: Number(s.pending ?? 0),
+      }))
       .sort((a, b) => compareSlotCodes(a.code, b.code));
   });
   if (slots.length === 0) return null;

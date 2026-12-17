@@ -296,7 +296,9 @@ export const kioskVendAttempts = pgTable("kiosk_vend_attempts", {
   finishedAt: ts("finished_at").notNull(),
   result: text("result").$type<KioskVendResult>().notNull(),
   mode: text("mode").$type<KioskMode>().notNull(),
-  isTest: boolean("is_test").generatedAlwaysAs(sql`mode = 'SIMULATOR' or result in ('TEST_OK', 'TEST_FAILED')`),
+  isTest: boolean("is_test").generatedAlwaysAs(
+    sql`mode = 'SIMULATOR' or result in ('TEST_OK', 'TEST_FAILED')`,
+  ),
   paidOre: bigint("paid_ore", { mode: "number" }),
   deliveredOre: bigint("delivered_ore", { mode: "number" }),
   refundOre: bigint("refund_ore", { mode: "number" }),
@@ -430,13 +432,7 @@ export const kioskAppReleases = pgTable("kiosk_app_releases", {
 });
 
 export type KioskRolloutStatus =
-  | "approved"
-  | "downloaded"
-  | "installing"
-  | "installed"
-  | "rolled_back"
-  | "failed"
-  | "cancelled";
+  "approved" | "downloaded" | "installing" | "installed" | "rolled_back" | "failed" | "cancelled";
 
 /** En godkänd appversion per automat och läget (ota_*-händelser). Bara servern skriver. */
 export const kioskAppRollouts = pgTable("kiosk_app_rollouts", {

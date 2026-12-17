@@ -41,9 +41,7 @@ export const stockCommandSchema = z
     fromLocationId: z.string().uuid().nullable().optional(),
     note: z.string().trim().max(200, "Högst 200 tecken.").nullable().optional(),
     origin: z.enum(["panel", "fyll_pa"]).default("panel"),
-    idempotencyKey: z
-      .string()
-      .regex(/^[A-Za-z0-9_-]{8,128}$/, "Ladda om sidan och försök igen."),
+    idempotencyKey: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/, "Ladda om sidan och försök igen."),
   })
   .superRefine((v, ctx) => {
     if (v.kind !== "count" && v.quantity < 1) {
@@ -68,18 +66,27 @@ export const stockCommandSchema = z
 export type StockCommandInput = z.infer<typeof stockCommandSchema>;
 
 /** Kan kommandot skickas? Samma regler som schemat ovan, för formuläret (stock-sheet.tsx). */
-export function stockCommandProblem(kind: StockCommandKind, n: number, current: number | null): string | null {
+export function stockCommandProblem(
+  kind: StockCommandKind,
+  n: number,
+  current: number | null,
+): string | null {
   if (!Number.isInteger(n) || n < 0 || n > 999) return "Ange ett antal mellan 0 och 999.";
   if (kind !== "count" && n < 1) return "Ange minst 1 pack.";
   if (kind !== "count" && current === null) {
     return "Automaten har inte rapporterat antalet i facket. Gör en inventering först.";
   }
-  if (kind === "waste" && current !== null && n > current) return "Svinnet kan inte vara större än antalet i facket.";
+  if (kind === "waste" && current !== null && n > current)
+    return "Svinnet kan inte vara större än antalet i facket.";
   return null;
 }
 
 /** Antalet i facket efter kommandot, räknat från antalet webben såg. */
-export function quantityAfter(kind: StockCommandKind, quantity: number, current: number | null): number {
+export function quantityAfter(
+  kind: StockCommandKind,
+  quantity: number,
+  current: number | null,
+): number {
   if (kind === "count") return quantity;
   const base = current ?? 0;
   return Math.min(999, Math.max(0, kind === "refill" ? base + quantity : base - quantity));
@@ -87,7 +94,8 @@ export function quantityAfter(kind: StockCommandKind, quantity: number, current:
 
 /** "Påfyllning +3 i A1", "Inventering 6 i A1", "Svinn −1 i A1". */
 export function commandLine(kind: StockCommandKind, quantity: number, slotCode: string): string {
-  const amount = kind === "count" ? `${quantity}` : kind === "refill" ? `+${quantity}` : `−${quantity}`;
+  const amount =
+    kind === "count" ? `${quantity}` : kind === "refill" ? `+${quantity}` : `−${quantity}`;
   return `${COMMAND_KIND_LABEL[kind]} ${amount} i ${slotCode}`;
 }
 
@@ -109,10 +117,9 @@ export function commandStockEffect(
  * Lager registrerar per titel, ett kommando gäller ett fack: kommandot skapas bara när titeln
  * ligger i exakt ett levande fack i automaten och facket har ett känt antal.
  */
-export function lagerCommandSlot<S extends { id: string; titleId: string | null; quantity: number | null }>(
-  slots: readonly S[],
-  titleId: string,
-): S | null {
+export function lagerCommandSlot<
+  S extends { id: string; titleId: string | null; quantity: number | null },
+>(slots: readonly S[], titleId: string): S | null {
   const holding = slots.filter((s) => s.titleId === titleId);
   if (holding.length !== 1) return null;
   const only = holding[0]!;

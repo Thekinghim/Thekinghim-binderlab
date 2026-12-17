@@ -120,7 +120,11 @@ async function titleUnits(
   return Number(row.units);
 }
 
-async function performer(tx: Executor, orgId: string, userId: string | null): Promise<string | null> {
+async function performer(
+  tx: Executor,
+  orgId: string,
+  userId: string | null,
+): Promise<string | null> {
   if (!userId) return null;
   const [m] = await q<{ ok: number }>(
     tx,
@@ -194,10 +198,7 @@ async function unclaimedAppRefills(
                       and k.occurred_at between ${at.toISOString()}::timestamptz - interval '2 hours 30 minutes'
                                             and ${at.toISOString()}::timestamptz + interval '30 minutes'), 0)::int as netted`,
   );
-  return Math.max(
-    0,
-    Number(row?.app ?? 0) - Number(row?.claimed ?? 0) - Number(row?.netted ?? 0),
-  );
+  return Math.max(0, Number(row?.app ?? 0) - Number(row?.claimed ?? 0) - Number(row?.netted ?? 0));
 }
 
 /**
@@ -266,7 +267,14 @@ export async function writeKioskStock(
   const units = await titleUnits(tx, input.orgId, input.machineId, titleId);
   const stale =
     units !== null &&
-    (await soldSinceOtherSlots(tx, input.orgId, input.machineId, titleId, input.slotId, locationId));
+    (await soldSinceOtherSlots(
+      tx,
+      input.orgId,
+      input.machineId,
+      titleId,
+      input.slotId,
+      locationId,
+    ));
   const [level] = await q<{ quantity: number; counted: boolean }>(
     tx,
     sql`select quantity, (last_counted_at is not null) as counted from public.stock_levels
@@ -301,7 +309,10 @@ export async function writeKioskStock(
       relative = true;
     }
   }
-  if (target !== null && (relative || !level || !level.counted || Number(level.quantity) !== target)) {
+  if (
+    target !== null &&
+    (relative || !level || !level.counted || Number(level.quantity) !== target)
+  ) {
     remember(
       await q<{ id: string }>(
         tx,
@@ -329,7 +340,15 @@ export async function writeKioskStock(
     netted = input.netAppRefills
       ? Math.min(
           input.n,
-          await unclaimedAppRefills(tx, input.orgId, input.machineId, locationId, titleId, slot.code, at),
+          await unclaimedAppRefills(
+            tx,
+            input.orgId,
+            input.machineId,
+            locationId,
+            titleId,
+            slot.code,
+            at,
+          ),
         )
       : 0;
     const take = input.n - netted;
@@ -422,7 +441,9 @@ export async function undoNettedAppRefill(
 ): Promise<void> {
   if (input.netted <= 0) return;
   const locationId = await machineLocation(tx as Tx, input.orgId, input.machineId);
-  await tx.execute(sql`select private.lock_own_stock(${input.orgId}::uuid, ${input.titleId}::uuid)`);
+  await tx.execute(
+    sql`select private.lock_own_stock(${input.orgId}::uuid, ${input.titleId}::uuid)`,
+  );
   const [level] = await q<{ quantity: number }>(
     tx,
     sql`select quantity from public.stock_levels

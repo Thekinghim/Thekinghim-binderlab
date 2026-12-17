@@ -59,7 +59,9 @@ export function KioskSlotCounts({
                 <td>{s.title ?? <span className="text-v2-mute">Ingen titel</span>}</td>
                 <td className="tnum text-right">
                   {s.quantity === null ? "–" : formatInt(s.quantity)}
-                  {s.capacity ? <span className="text-v2-mute"> / {formatInt(s.capacity)}</span> : null}
+                  {s.capacity ? (
+                    <span className="text-v2-mute"> / {formatInt(s.capacity)}</span>
+                  ) : null}
                   {s.pendingCommands > 0 ? (
                     <span className="block text-v2-xs text-v2-mute">Väntar på automaten</span>
                   ) : null}
@@ -69,7 +71,15 @@ export function KioskSlotCounts({
                     {s.stopped ? <Badge tone="critical">Stoppad</Badge> : null}
                     {s.hidden ? <Badge tone="neutral">Dold</Badge> : null}
                     {s.countStatus ? (
-                      <Badge tone={s.countStatus === "raknat" ? "success" : s.countStatus === "uppskattat" ? "info" : "warning"}>
+                      <Badge
+                        tone={
+                          s.countStatus === "raknat"
+                            ? "success"
+                            : s.countStatus === "uppskattat"
+                              ? "info"
+                              : "warning"
+                        }
+                      >
                         {COUNT_TEXT[s.countStatus]}
                       </Badge>
                     ) : null}
@@ -81,7 +91,13 @@ export function KioskSlotCounts({
                       size="sm"
                       touch
                       onClick={() =>
-                        setOpen({ id: s.id, code: s.code, title: s.title, quantity: s.quantity, capacity: s.capacity })
+                        setOpen({
+                          id: s.id,
+                          code: s.code,
+                          title: s.title,
+                          quantity: s.quantity,
+                          capacity: s.capacity,
+                        })
                       }
                     >
                       Ändra antal…

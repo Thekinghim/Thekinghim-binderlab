@@ -182,16 +182,16 @@ export async function loadTodoExtrasFor(viewer: Viewer): Promise<{
     vndyToCount,
     kioskReview,
   ] = await Promise.all([
-      readyPackageFor(viewer).catch(degradedNull),
-      loadNewMachinesFor(viewer).catch(degradedNull),
-      loadAwishExpiryFor(viewer).catch(degradedNull),
-      loadStartklarFor(viewer),
-      loadMissingSalesTodayFor(viewer).catch(degradedNull),
-      loadVndyUnmatchedFor(viewer).catch(degradedNull),
-      loadTitlesWithoutImageFor(viewer).catch(degradedNull),
-      loadVndyToCountFor(viewer).catch(degradedNull),
-      loadKioskReviewCountFor(viewer).catch(degradedNull),
-    ]);
+    readyPackageFor(viewer).catch(degradedNull),
+    loadNewMachinesFor(viewer).catch(degradedNull),
+    loadAwishExpiryFor(viewer).catch(degradedNull),
+    loadStartklarFor(viewer),
+    loadMissingSalesTodayFor(viewer).catch(degradedNull),
+    loadVndyUnmatchedFor(viewer).catch(degradedNull),
+    loadTitlesWithoutImageFor(viewer).catch(degradedNull),
+    loadVndyToCountFor(viewer).catch(degradedNull),
+    loadKioskReviewCountFor(viewer).catch(degradedNull),
+  ]);
   return {
     bokforingMonth: ready?.month ?? null,
     newMachines: found?.machines.length ?? 0,

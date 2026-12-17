@@ -23,7 +23,10 @@ export interface SlotDraft {
 
 /** "69" → 6900, "69,5" → 6950, "" → null, ogiltigt → NaN. */
 export function parseKr(text: string): number | null {
-  const t = text.trim().replace(/\s|\u00a0/g, "").replace(",", ".");
+  const t = text
+    .trim()
+    .replace(/\s|\u00a0/g, "")
+    .replace(",", ".");
   if (t === "") return null;
   if (!/^\d{1,5}(\.\d{1,2})?$/.test(t)) return Number.NaN;
   const [whole, frac = ""] = t.split(".");
@@ -62,7 +65,8 @@ export type SlotRowPayload = {
 export function draftProblem(d: SlotDraft, showPrices: boolean): string | null {
   if (showPrices) {
     const p = parseKr(d.price);
-    if (p !== null && (!Number.isFinite(p) || p > 9_999_900)) return "Priset skrivs i kronor, t.ex. 69 eller 69,50.";
+    if (p !== null && (!Number.isFinite(p) || p > 9_999_900))
+      return "Priset skrivs i kronor, t.ex. 69 eller 69,50.";
   }
   const c = d.capacity.trim();
   if (c !== "" && !/^\d{1,3}$/.test(c)) return "Kapaciteten är ett antal pack (1–999).";
@@ -114,7 +118,12 @@ export const SLOT_STATE_TEXT: Record<SlotState, string> = {
 };
 
 /** Fackets läge som det står i tabellen (stopp före dold före tom). */
-export function slotState(s: Pick<KioskSlotView, "stopped" | "hidden" | "quantity" | "titleId" | "displayName" | "priceOre">): SlotState {
+export function slotState(
+  s: Pick<
+    KioskSlotView,
+    "stopped" | "hidden" | "quantity" | "titleId" | "displayName" | "priceOre"
+  >,
+): SlotState {
   if (s.stopped) return "stoppad";
   if (s.hidden) return "dold";
   if (s.titleId === null && s.displayName === null) return "ej_till_salu";

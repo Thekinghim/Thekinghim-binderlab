@@ -65,11 +65,7 @@
           "sv": "Boosters direkt ur automaten.",
           "en": "Boosters straight from the machine."
         },
-        "gradient": [
-          "#FF0B1426",
-          "#FF0C2148",
-          "#FF0B3A78"
-        ],
+        "gradient": ["#FF0B1426", "#FF0C2148", "#FF0B3A78"],
         "packs": [
           "packs/prismatic-evolutions.webp",
           "packs/surging-sparks.webp",
@@ -95,11 +91,7 @@
           "sv": "Färdig julklapp – direkt ur automaten.",
           "en": "A ready-made gift, straight from the machine."
         },
-        "gradient": [
-          "#FF0B1426",
-          "#FF101C45",
-          "#FF15306E"
-        ],
+        "gradient": ["#FF0B1426", "#FF101C45", "#FF15306E"],
         "packs": [
           "packs/prismatic-evolutions-bundle.webp",
           "packs/destined-rivals.webp",
@@ -125,11 +117,7 @@
           "sv": "Kort eller mobil – klart på sekunder.",
           "en": "Card or phone – done in seconds."
         },
-        "gradient": [
-          "#FF0B1426",
-          "#FF08264A",
-          "#FF064A86"
-        ],
+        "gradient": ["#FF0B1426", "#FF08264A", "#FF064A86"],
         "packs": [
           "packs/journey-together.webp",
           "packs/black-bolt.webp",

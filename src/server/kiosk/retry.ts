@@ -44,7 +44,9 @@ export async function retryParkedKioskEventsFor(
   const orgId = viewer.organization.id;
   const device = await liveDeviceOf(db, orgId, machine.id);
   if (!device || !device.confirmed) {
-    throw new KioskPanelError("Automaten har ingen kopplad Egen app. En spärrad enhets händelser räknas aldrig in.");
+    throw new KioskPanelError(
+      "Automaten har ingen kopplad Egen app. En spärrad enhets händelser räknas aldrig in.",
+    );
   }
   const reset = await db.transaction(async (tx) => {
     await tx.execute(deviceLock(device.id));
@@ -59,7 +61,11 @@ export async function retryParkedKioskEventsFor(
     );
   });
   if (reset.length === 0) {
-    return { message: "Inga parkerade händelser från den kopplade enheten.", projected: 0, parked: 0 };
+    return {
+      message: "Inga parkerade händelser från den kopplade enheten.",
+      projected: 0,
+      parked: 0,
+    };
   }
   const r = await projectDeviceEvents(
     db,

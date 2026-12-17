@@ -372,7 +372,15 @@ export async function attemptForDecision(
   tx: Executor,
   orgId: string,
   attemptId: string,
-): Promise<(AttemptForDecision & { decision: string | null; result: string; isTest: boolean; deviceId: string }) | null> {
+): Promise<
+  | (AttemptForDecision & {
+      decision: string | null;
+      result: string;
+      isTest: boolean;
+      deviceId: string;
+    })
+  | null
+> {
   const [r] = await q<Row>(
     tx,
     sql`select id::text as id, machine_id::text as machine_id, device_id::text as device_id,
@@ -426,7 +434,12 @@ export async function createRefundIncident(
     items?: readonly number[];
   },
 ): Promise<string> {
-  const orders = await q<{ order_id: string; item_index: number; slot_code: string; title_id: string | null }>(
+  const orders = await q<{
+    order_id: string;
+    item_index: number;
+    slot_code: string;
+    title_id: string | null;
+  }>(
     tx,
     sql`select k.order_id::text as order_id, k.item_index, k.slot_code, o.title_id::text as title_id
         from public.kiosk_order_slots k
@@ -440,7 +453,9 @@ export async function createRefundIncident(
     .filter((i) => (chosen ? chosen.has(i.index) : i.result !== "DELIVERED"));
   const refundedIdx = new Set(refunded.map((i) => i.index));
   const firstOrder =
-    orders.find((o) => refundedIdx.has(Number(o.item_index)))?.order_id ?? orders[0]?.order_id ?? null;
+    orders.find((o) => refundedIdx.has(Number(o.item_index)))?.order_id ??
+    orders[0]?.order_id ??
+    null;
   const codes = new Set(refunded.map((i) => i.code));
   if (codes.size === 0 && a.items.length === 0 && orders[0]) codes.add(orders[0].slot_code);
   const titleIds = new Set<string>();
@@ -567,7 +582,8 @@ export async function projectReviewLocal(
   );
   if (!row) return "Köpet finns inte i Binderlab (före försäljningsimport).";
   if (row.decision !== null) return "Köpet var redan granskat i Binderlab.";
-  const decidedMs = typeof p.decidedAt === "number" && Number.isFinite(p.decidedAt) ? p.decidedAt : null;
+  const decidedMs =
+    typeof p.decidedAt === "number" && Number.isFinite(p.decidedAt) ? p.decidedAt : null;
   const decidedAt = decidedMs !== null ? new Date(decidedMs + ev.clockShiftMs) : ev.occurredAt;
   const note = typeof p.note === "string" && p.note.trim() ? p.note.trim().slice(0, 300) : null;
   await mirrorDeviceDecision(

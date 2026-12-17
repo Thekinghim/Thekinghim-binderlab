@@ -160,14 +160,25 @@ export function StockSheet({
           </span>
         </div>
         {kind === "refill" && slot?.capacity && after > slot.capacity ? (
-          <Notice tone="warning">Mer än kapaciteten ({formatInt(slot.capacity)}). Stämmer antalet?</Notice>
+          <Notice tone="warning">
+            Mer än kapaciteten ({formatInt(slot.capacity)}). Stämmer antalet?
+          </Notice>
         ) : null}
         <div className="v2-field">
-          <label htmlFor="kiosk-stock-note">{kind === "waste" ? "Orsak" : "Notering (valfri)"}</label>
-          <Input id="kiosk-stock-note" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />
+          <label htmlFor="kiosk-stock-note">
+            {kind === "waste" ? "Orsak" : "Notering (valfri)"}
+          </label>
+          <Input
+            id="kiosk-stock-note"
+            maxLength={200}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+          />
         </div>
         {slot && !problem ? (
-          <p className="text-v2-sm">{commandLine(kind, n, slot.code)}. Lagret ändras när automaten har bekräftat.</p>
+          <p className="text-v2-sm">
+            {commandLine(kind, n, slot.code)}. Lagret ändras när automaten har bekräftat.
+          </p>
         ) : null}
         {problem && slot ? <p className="text-v2-sm text-v2-mute">{problem}</p> : null}
         {error ? <Notice tone="critical" title={error} live /> : null}

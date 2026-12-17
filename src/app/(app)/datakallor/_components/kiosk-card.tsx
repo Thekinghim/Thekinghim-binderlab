@@ -4,7 +4,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 
-import { ConfirmSheet, type PreviewView } from "@/app/(app)/automater/[automat]/styr/_components/confirm";
+import {
+  ConfirmSheet,
+  type PreviewView,
+} from "@/app/(app)/automater/[automat]/styr/_components/confirm";
 import { QrCode } from "@/components/ui/qr-code";
 import { Badge } from "@/components/v2/badge";
 import { Button } from "@/components/v2/button";
@@ -114,8 +117,7 @@ function DeviceRow({
             )
           }
         >
-          Jämför med koden på automatens skärm. Stämmer den inte är det en annan enhet: spärra
-          den.
+          Jämför med koden på automatens skärm. Stämmer den inte är det en annan enhet: spärra den.
         </Notice>
       ) : null}
       {confirmed && !demo ? (
@@ -296,7 +298,9 @@ export function KioskCard({
             <Link className="ops-link" href="/automater/appversioner">
               Appversioner
             </Link>{" "}
-            <span className="text-v2-mute">– ladda upp en ny version och skicka den till automaterna.</span>
+            <span className="text-v2-mute">
+              – ladda upp en ny version och skicka den till automaterna.
+            </span>
           </p>
         ) : null}
 
@@ -327,7 +331,9 @@ export function KioskCard({
           if (!o) setCode(null);
         }}
         title="Koppla automaten"
-        description={shownCode ? `${shownCode.machine.code} · ${shownCode.machine.name}` : undefined}
+        description={
+          shownCode ? `${shownCode.machine.code} · ${shownCode.machine.name}` : undefined
+        }
         footer={
           <SheetClose asChild>
             <Button touch>Stäng</Button>

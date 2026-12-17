@@ -141,7 +141,12 @@ describe("tomt fack och väntande ändringar", () => {
     expect(isEmptySlot(s, initialDraft(s))).toBe(true);
     expect(isEmptySlot(s, { ...initialDraft(s), titleId: "t1" })).toBe(false);
     expect(isEmptySlot(view(), initialDraft(view()))).toBe(false);
-    expect(isEmptySlot(view({ titleId: null, displayName: "Eget", priceOre: 1200 }), { titleId: "", price: "12" })).toBe(false);
+    expect(
+      isEmptySlot(view({ titleId: null, displayName: "Eget", priceOre: 1200 }), {
+        titleId: "",
+        price: "12",
+      }),
+    ).toBe(false);
   });
 
   it("säger vad som väntar på automaten", () => {

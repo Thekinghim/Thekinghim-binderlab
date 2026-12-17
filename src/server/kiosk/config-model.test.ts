@@ -116,14 +116,19 @@ describe("emptyConfigBody", () => {
 
 describe("ackSchema", () => {
   it("kräver version och fingeravtryck", () => {
-    expect(ackSchema.safeParse({ revision: 1, fingerprint: "x", status: "applied" }).success).toBe(false);
+    expect(ackSchema.safeParse({ revision: 1, fingerprint: "x", status: "applied" }).success).toBe(
+      false,
+    );
     const ok = ackSchema.parse({ revision: 1, fingerprint: "a".repeat(64), status: "applied" });
     expect(ok.commands).toEqual([]);
   });
 });
 
 describe("carryOverBody", () => {
-  const meta = (revision: number) => ({ revision, publishedAt: `2026-12-1${revision}T10:00:00.000Z` });
+  const meta = (revision: number) => ({
+    revision,
+    publishedAt: `2026-12-1${revision}T10:00:00.000Z`,
+  });
   it("behåller den publicerade versionens fack, priser och tema; byter stopp, kommandon och beslut", () => {
     const prev = {
       ...buildConfigBody(draft([slot("A1"), slot("A2")]), meta(1)),
@@ -134,7 +139,9 @@ describe("carryOverBody", () => {
         ...draft([slot("A1", { priceOre: 7900, stoppedAt: new Date() }), slot("A3")]),
         controls: { stoppedAt: new Date(), stoppedReason: "Service" },
         commands: [{ id: "c1", slot: "A1", kind: "count", quantity: 3, expectedQuantity: null }],
-        decisions: [{ orderRef: "o1", decision: "NO_REFUND", decidedAt: "2026-12-12T10:00:00.000Z" }],
+        decisions: [
+          { orderRef: "o1", decision: "NO_REFUND", decidedAt: "2026-12-12T10:00:00.000Z" },
+        ],
       },
       meta(2),
     );
@@ -159,10 +166,13 @@ describe("carryOverBody", () => {
 
 describe("titeln före automatens namn", () => {
   it("använder Binderlabs titel även när automaten skickat ett eget namn", () => {
-    const body = buildConfigBody(draft([slot("A1", { titleName: "Surging Sparks", displayName: "Testpack Blå" })]), {
-      revision: 1,
-      publishedAt: "2026-12-01T00:00:00.000Z",
-    });
+    const body = buildConfigBody(
+      draft([slot("A1", { titleName: "Surging Sparks", displayName: "Testpack Blå" })]),
+      {
+        revision: 1,
+        publishedAt: "2026-12-01T00:00:00.000Z",
+      },
+    );
     expect(body.slots[0]?.name).toBe("Surging Sparks");
   });
 });
@@ -173,7 +183,12 @@ describe("pendingSlotChanges", () => {
 
   it("ger pris och stopp per fack tills automaten kvitterat", () => {
     const latest = buildConfigBody(
-      draft([slot("A1"), slot("A2", { priceOre: 10900 }), slot("A3", { stoppedAt: new Date() }), slot("B1")]),
+      draft([
+        slot("A1"),
+        slot("A2", { priceOre: 10900 }),
+        slot("A3", { stoppedAt: new Date() }),
+        slot("B1"),
+      ]),
       { ...meta, revision: 2 },
     ).slots;
     const p = pendingSlotChanges(latest, applied);

@@ -302,7 +302,11 @@ async function slotIdOf(tx: Executor, scope: DeviceScope, code: string): Promise
 }
 
 /** Fackets sparade antal (null: okänt). */
-async function slotQuantity(tx: Executor, scope: DeviceScope, slotId: string): Promise<number | null> {
+async function slotQuantity(
+  tx: Executor,
+  scope: DeviceScope,
+  slotId: string,
+): Promise<number | null> {
   const [row] = await q<{ quantity: number | null }>(
     tx,
     sql`select quantity from public.kiosk_slots
@@ -406,7 +410,15 @@ export async function projectEvent(
       const p = parsePayload(countPayload, e.payload);
       const slotId = await slotIdOf(tx, scope, p.slot);
       const before = await slotQuantity(tx, scope, slotId);
-      await setQuantity(tx, scope, slotId, sql`${p.quantity}::int`, e.occurredAt, sql`'raknat'`, sql`'manuell'`);
+      await setQuantity(
+        tx,
+        scope,
+        slotId,
+        sql`${p.quantity}::int`,
+        e.occurredAt,
+        sql`'raknat'`,
+        sql`'manuell'`,
+      );
       const r = await writeKioskStock(
         tx,
         {
@@ -652,7 +664,8 @@ export async function projectDeviceEvents(
         id: String(row.id),
         seq: Number(row.seq),
         kind: row.kind as EventKind,
-        occurredAt: row.occurred_at instanceof Date ? row.occurred_at : new Date(String(row.occurred_at)),
+        occurredAt:
+          row.occurred_at instanceof Date ? row.occurred_at : new Date(String(row.occurred_at)),
         clockShiftMs: Number(row.clock_shift_ms ?? 0),
         receivedAt:
           row.received_at instanceof Date
@@ -691,7 +704,13 @@ export async function projectDeviceEvents(
                   }
               where organization_id = ${scope.orgId}::uuid and id = ${event.id}::uuid`,
         );
-        return { done: false as const, ok: false as const, poisoned, seq: event.seq, error: message };
+        return {
+          done: false as const,
+          ok: false as const,
+          poisoned,
+          seq: event.seq,
+          error: message,
+        };
       }
     });
     if (outcome.done) break;

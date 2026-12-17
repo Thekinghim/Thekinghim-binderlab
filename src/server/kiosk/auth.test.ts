@@ -58,11 +58,16 @@ function setup(rowOver: Partial<KioskDeviceRow> | null = {}, clock = () => NOW) 
     try {
       const body = new Uint8Array(await req.arrayBuffer());
       const requireConfirmed = new URL(req.url).pathname.endsWith("/events");
-      const a = await authenticateDevice(req, body, { requireConfirmed }, {
-        store,
-        limiter,
-        now: () => NOW,
-      });
+      const a = await authenticateDevice(
+        req,
+        body,
+        { requireConfirmed },
+        {
+          store,
+          limiter,
+          now: () => NOW,
+        },
+      );
       return Response.json({ device: a.device.id });
     } catch (error) {
       if (error instanceof KioskHttpError) {
@@ -89,25 +94,49 @@ describe("authenticateDevice", () => {
 
   it("avvisar en ändrad kropp eller sökväg", async () => {
     const { fake } = setup();
-    const body = await fake.request("POST", "/api/automat/v1/heartbeat", { a: 1 }, {
-      tamper: (r) => {
-        r.body = JSON.stringify({ a: 2 });
+    const body = await fake.request(
+      "POST",
+      "/api/automat/v1/heartbeat",
+      { a: 1 },
+      {
+        tamper: (r) => {
+          r.body = JSON.stringify({ a: 2 });
+        },
       },
-    });
+    );
     expect(body.status).toBe(401);
     expect(body.body.error).toBe(BAD_SIGNATURE_MESSAGE);
-    const path = await fake.request("POST", "/api/automat/v1/heartbeat", {}, {
-      tamper: (r) => {
-        r.url = r.url.replace("heartbeat", "events");
+    const path = await fake.request(
+      "POST",
+      "/api/automat/v1/heartbeat",
+      {},
+      {
+        tamper: (r) => {
+          r.url = r.url.replace("heartbeat", "events");
+        },
       },
-    });
+    );
     expect(path.status).toBe(401);
   });
 
   it("avvisar en uppspelad nonce", async () => {
     const { fake } = setup();
-    expect((await fake.request("POST", "/api/automat/v1/heartbeat", {}, { nonce: "samma-nonce-1234567" })).status).toBe(200);
-    const again = await fake.request("POST", "/api/automat/v1/heartbeat", {}, { nonce: "samma-nonce-1234567" });
+    expect(
+      (
+        await fake.request(
+          "POST",
+          "/api/automat/v1/heartbeat",
+          {},
+          { nonce: "samma-nonce-1234567" },
+        )
+      ).status,
+    ).toBe(200);
+    const again = await fake.request(
+      "POST",
+      "/api/automat/v1/heartbeat",
+      {},
+      { nonce: "samma-nonce-1234567" },
+    );
     expect(again.status).toBe(401);
     expect(again.body.error).toBe(REPLAY_MESSAGE);
   });
@@ -146,11 +175,16 @@ describe("authenticateDevice", () => {
 
   it("kräver rubrikerna", async () => {
     const { fake } = setup();
-    const r = await fake.request("POST", "/api/automat/v1/heartbeat", {}, {
-      tamper: (x) => {
-        delete x.headers["x-automat-signature"];
+    const r = await fake.request(
+      "POST",
+      "/api/automat/v1/heartbeat",
+      {},
+      {
+        tamper: (x) => {
+          delete x.headers["x-automat-signature"];
+        },
       },
-    });
+    );
     expect(r.status).toBe(400);
   });
 });

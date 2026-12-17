@@ -32,7 +32,8 @@ describe("ThemePreview", () => {
     const html = renderToStaticMarkup(
       <ThemePreview theme={defaultTheme()} lang="sv" slots={[slot({})]} images={images} />,
     );
-    for (const id of ["next-hit", "christmas", "tap-to-pay"]) expect(html).toContain(`data-banner="${id}"`);
+    for (const id of ["next-hit", "christmas", "tap-to-pay"])
+      expect(html).toContain(`data-banner="${id}"`);
     expect(html).toContain("Julklappstips");
     // Det blå ordet i accentText (#4DB2FF).
     expect(html).toMatch(/<span style="color:rgba\(77, 178, 255, 1\)">hit<\/span>/);
@@ -43,7 +44,9 @@ describe("ThemePreview", () => {
     const t = defaultTheme();
     t.colors.background = "#FF112233";
     t.hero.banners[0]!.headline.en = "Brand new headline";
-    let html = renderToStaticMarkup(<ThemePreview theme={t} lang="en" slots={[]} images={images} />);
+    let html = renderToStaticMarkup(
+      <ThemePreview theme={t} lang="en" slots={[]} images={images} />,
+    );
     expect(html).toContain("Brand new headline");
     expect(html).toContain("rgba(17, 34, 51, 1)");
     expect(html).toContain("Inga fack ännu.");
@@ -80,7 +83,12 @@ describe("ThemePreview", () => {
 
   it("visar bara uppladdade bilder (inga bilder ur public/packs)", () => {
     const html = renderToStaticMarkup(
-      <ThemePreview theme={defaultTheme()} lang="sv" slots={[slot({ imageSrc: "/automater/tema/bild/a" })]} images={images} />,
+      <ThemePreview
+        theme={defaultTheme()}
+        lang="sv"
+        slots={[slot({ imageSrc: "/automater/tema/bild/a" })]}
+        images={images}
+      />,
     );
     expect(html).not.toContain("/packs/");
     expect(html).toContain("/automater/tema/bild/a");
@@ -94,10 +102,16 @@ describe("bannerPacks (som HeroSettings.forStock i appen)", () => {
     slot({ code: "A3", titleId: T3, quantity: 0 }),
   ];
   it("behåller pack i lager, i bannerns ordning", () => {
-    expect(bannerPacks({ packs: [T2, T1] }, slots, images)).toEqual(["/automater/tema/bild/b", "/automater/tema/bild/a"]);
+    expect(bannerPacks({ packs: [T2, T1] }, slots, images)).toEqual([
+      "/automater/tema/bild/b",
+      "/automater/tema/bild/a",
+    ]);
   });
   it("pack som inte finns i lager tas bort; utan kvar blir det de första i lager", () => {
-    expect(bannerPacks({ packs: [T3] }, slots, images)).toEqual(["/automater/tema/bild/a", "/automater/tema/bild/b"]);
+    expect(bannerPacks({ packs: [T3] }, slots, images)).toEqual([
+      "/automater/tema/bild/a",
+      "/automater/tema/bild/b",
+    ]);
     expect(bannerPacks({ packs: [] }, [], images)).toEqual([]);
   });
 });

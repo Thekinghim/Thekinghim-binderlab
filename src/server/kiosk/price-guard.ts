@@ -45,7 +45,12 @@ export async function loadKioskPriceGuard(
   machineId: string,
   at: Date,
 ): Promise<KioskPriceGuard> {
-  const rows = await q<{ code: string; title_id: string | null; price_ore: unknown; hidden: boolean }>(
+  const rows = await q<{
+    code: string;
+    title_id: string | null;
+    price_ore: unknown;
+    hidden: boolean;
+  }>(
     db,
     sql`select s.slot_code as code, s.title_id::text as title_id, p.price_ore, s.hidden
         from public.kiosk_slots s

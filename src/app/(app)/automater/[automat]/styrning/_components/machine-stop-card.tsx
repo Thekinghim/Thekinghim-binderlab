@@ -32,7 +32,9 @@ export function MachineStopCard({
       <div className="flex flex-col gap-3 px-[18px] pt-3 pb-4 max-[900px]:px-4">
         {stopped ? (
           <>
-            <p className="ops-p">Automaten är stoppad. Kunderna kan inte köpa förrän den startas igen.</p>
+            <p className="ops-p">
+              Automaten är stoppad. Kunderna kan inte köpa förrän den startas igen.
+            </p>
             <div>
               <Button
                 touch

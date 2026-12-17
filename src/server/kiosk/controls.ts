@@ -158,7 +158,11 @@ export async function startMachineFor(
     request: {},
     key,
   });
-  return { message: `${machine.code} startas igen (version ${revision}).`, revision, replayed: false };
+  return {
+    message: `${machine.code} startas igen (version ${revision}).`,
+    revision,
+    replayed: false,
+  };
 }
 
 /** Stoppar eller startar ett fack. */

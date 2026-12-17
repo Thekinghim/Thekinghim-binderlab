@@ -166,7 +166,13 @@ function TextField({
   return (
     <div className="v2-field">
       <label htmlFor={id}>{label}</label>
-      <Input id={id} value={value} maxLength={80} disabled={disabled} onChange={(e) => onChange(e.target.value)} />
+      <Input
+        id={id}
+        value={value}
+        maxLength={80}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value)}
+      />
     </div>
   );
 }
@@ -235,7 +241,10 @@ export function ThemeEditor({
   const [copiedFrom, setCopiedFrom] = useState<string | null>(null);
   const [copyPick, setCopyPick] = useState(copyFrom[0]?.machineId ?? "");
   const [titles, setTitles] = useState(initialTitles);
-  const [message, setMessage] = useState<{ tone: "success" | "critical" | "info"; text: string } | null>(null);
+  const [message, setMessage] = useState<{
+    tone: "success" | "critical" | "info";
+    text: string;
+  } | null>(null);
   const [pending, startTransition] = useTransition();
   const [uploading, setUploading] = useState<string | null>(null);
   const publish = useKioskFlow<KioskPublishPreview>();
@@ -316,9 +325,14 @@ export function ThemeEditor({
       const res = await uploadKioskPackImageAction(form);
       if (res.ok) {
         setTitles((list) =>
-          list.map((t) => (t.titleId === titleId ? { ...t, imageSrc: `${res.data.imageSrc}?v=${Date.now()}` } : t)),
+          list.map((t) =>
+            t.titleId === titleId ? { ...t, imageSrc: `${res.data.imageSrc}?v=${Date.now()}` } : t,
+          ),
         );
-        setMessage({ tone: "success", text: "Bilden är uppladdad. Skicka temat igen för att automaten ska få den." });
+        setMessage({
+          tone: "success",
+          text: "Bilden är uppladdad. Skicka temat igen för att automaten ska få den.",
+        });
       } else {
         setMessage({ tone: "critical", text: res.error });
       }
@@ -341,7 +355,12 @@ export function ThemeEditor({
             <div className="tema-body">
               <p className="text-v2-sm text-v2-mute">{status}</p>
               <div className="flex flex-wrap items-center gap-3">
-                <Button touch pending={pending} disabled={!dirty || errors.length > 0} onClick={save}>
+                <Button
+                  touch
+                  pending={pending}
+                  disabled={!dirty || errors.length > 0}
+                  onClick={save}
+                >
                   Spara
                 </Button>
                 <Button
@@ -359,12 +378,17 @@ export function ThemeEditor({
                   onClick={() => {
                     edit((t) => Object.assign(t, defaultTheme()));
                     setCopiedFrom(null);
-                    setMessage({ tone: "info", text: "Standardtemat är tillbaka. Spara för att behålla det." });
+                    setMessage({
+                      tone: "info",
+                      text: "Standardtemat är tillbaka. Spara för att behålla det.",
+                    });
                   }}
                 >
                   Återställ standard
                 </Button>
-                {dirty ? <span className="text-v2-xs text-v2-mute">Ändringar som inte är sparade.</span> : null}
+                {dirty ? (
+                  <span className="text-v2-xs text-v2-mute">Ändringar som inte är sparade.</span>
+                ) : null}
                 {!dirty && !isSaved ? (
                   <span className="text-v2-xs text-v2-mute">Spara temat innan det skickas.</span>
                 ) : null}
@@ -373,7 +397,11 @@ export function ThemeEditor({
                 <div className="flex flex-wrap items-end gap-2">
                   <div className="v2-field">
                     <label htmlFor="tema-copy">Kopiera från en annan automat</label>
-                    <Select id="tema-copy" value={copyPick} onChange={(e) => setCopyPick(e.target.value)}>
+                    <Select
+                      id="tema-copy"
+                      value={copyPick}
+                      onChange={(e) => setCopyPick(e.target.value)}
+                    >
                       {copyFrom.map((c) => (
                         <option key={c.machineId} value={c.machineId}>
                           {c.code} · {c.name}
@@ -388,7 +416,10 @@ export function ThemeEditor({
                       if (!source) return;
                       edit((t) => Object.assign(t, structuredClone(source.theme)));
                       setCopiedFrom(source.machineId);
-                      setMessage({ tone: "info", text: `Temat från ${source.code} är kopierat. Spara för att behålla det.` });
+                      setMessage({
+                        tone: "info",
+                        text: `Temat från ${source.code} är kopierat. Spara för att behålla det.`,
+                      });
                     }}
                   >
                     Kopiera
@@ -649,7 +680,12 @@ export function ThemeEditor({
                     <Button
                       size="sm"
                       variant="quiet"
-                      onClick={() => editBanner(i, (x) => void x.gradient.push(x.gradient[x.gradient.length - 1]!))}
+                      onClick={() =>
+                        editBanner(
+                          i,
+                          (x) => void x.gradient.push(x.gradient[x.gradient.length - 1]!),
+                        )
+                      }
                     >
                       Lägg till färg
                     </Button>
@@ -659,8 +695,8 @@ export function ThemeEditor({
                 <div className="tema-packs">
                   <span className="text-v2-sm font-semibold">Pack (högst 3)</span>
                   <p className="text-v2-xs text-v2-mute">
-                    Bara pack som finns i automaten visas. Utan pack visar automaten de första packen i lager.
-                    Bara bilder som ni laddat upp här skickas till automaten.
+                    Bara pack som finns i automaten visas. Utan pack visar automaten de första
+                    packen i lager. Bara bilder som ni laddat upp här skickas till automaten.
                   </p>
                   <ul>
                     {b.packs.map((titleId, pi) => {
@@ -676,7 +712,10 @@ export function ThemeEditor({
                           <span className="min-w-0 flex-1 truncate text-v2-sm">
                             {titleName.get(titleId) ?? "Okänt pack"}
                             {!inMachine.has(titleId) ? (
-                              <span className="text-v2-warn-text"> · finns inte i automaten, visas inte</span>
+                              <span className="text-v2-warn-text">
+                                {" "}
+                                · finns inte i automaten, visas inte
+                              </span>
                             ) : t && !t.imageSrc ? (
                               <span className="text-v2-mute"> · ingen bild</span>
                             ) : null}
@@ -684,7 +723,11 @@ export function ThemeEditor({
                           {canEdit ? (
                             <>
                               <label className="tema-upload text-v2-xs">
-                                {uploading === titleId ? "Laddar upp…" : t?.imageSrc ? "Byt bild" : "Ladda upp bild"}
+                                {uploading === titleId
+                                  ? "Laddar upp…"
+                                  : t?.imageSrc
+                                    ? "Byt bild"
+                                    : "Ladda upp bild"}
                                 <input
                                   type="file"
                                   accept="image/png,image/jpeg,image/webp"
@@ -736,7 +779,10 @@ export function ThemeEditor({
           </ol>
           {canEdit && theme.hero.banners.length < MAX_BANNERS ? (
             <div>
-              <Button touch onClick={() => edit((t) => void t.hero.banners.push(newBanner(t.hero.banners)))}>
+              <Button
+                touch
+                onClick={() => edit((t) => void t.hero.banners.push(newBanner(t.hero.banners)))}
+              >
                 Lägg till banner
               </Button>
             </div>
@@ -813,7 +859,13 @@ export function ThemeEditor({
               value={showAttract ? "attract" : "shop"}
               onChange={(v) => setShowAttract(v === "attract")}
             />
-            <ThemePreview theme={theme} lang={lang} slots={slots} images={images} attract={showAttract} />
+            <ThemePreview
+              theme={theme}
+              lang={lang}
+              slots={slots}
+              images={images}
+              attract={showAttract}
+            />
             <p className="text-v2-xs text-v2-mute">
               Ungefär som automatens skärm (stående, 9:16). Facken och priserna är automatens.
             </p>
@@ -834,7 +886,10 @@ export function ThemeEditor({
         confirmLabel={publish.preview ? `Skicka version ${publish.preview.revision}` : "Skicka"}
         onConfirm={() =>
           publish.apply((p) =>
-            publishThemeAction(machineId, { fingerprint: p.fingerprint, idempotencyKey: p.idempotencyKey }),
+            publishThemeAction(machineId, {
+              fingerprint: p.fingerprint,
+              idempotencyKey: p.idempotencyKey,
+            }),
           )
         }
       />

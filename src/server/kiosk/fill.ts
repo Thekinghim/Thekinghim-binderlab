@@ -35,7 +35,10 @@ export async function kioskMachineIdSet(
     ) as { machine_id: string }[];
     return new Set(rows.map((r) => r.machine_id));
   } catch (error) {
-    console.error("[automat] kunde inte läsa automaternas app", error instanceof Error ? error.name : "fel");
+    console.error(
+      "[automat] kunde inte läsa automaternas app",
+      error instanceof Error ? error.name : "fel",
+    );
     return new Set();
   }
 }
@@ -49,7 +52,11 @@ export async function pushSavedKioskMachines(
 ): Promise<AwishPushStatus | undefined> {
   const ids = [...new Set(machineIds)];
   if (ids.length === 0) return undefined;
-  const outcomes = await createLagerCommands(db, { orgId: organizationId, machineIds: ids, actorId });
+  const outcomes = await createLagerCommands(db, {
+    orgId: organizationId,
+    machineIds: ids,
+    actorId,
+  });
   const created = outcomes.reduce((n, o) => n + o.created, 0);
   const skippedIds = outcomes.filter((o) => o.skipped > 0).map((o) => o.machineId);
   if (skippedIds.length > 0) {
@@ -60,7 +67,10 @@ export async function pushSavedKioskMachines(
     };
   }
   if (created > 0) {
-    return { state: "sent", message: "Sparat och skickat till automaten. Den bekräftar när antalet är ändrat." };
+    return {
+      state: "sent",
+      message: "Sparat och skickat till automaten. Den bekräftar när antalet är ändrat.",
+    };
   }
   return undefined;
 }

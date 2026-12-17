@@ -63,31 +63,33 @@ export const maxDuration = 60;
 export default async function DatakallorPage() {
   await requireRoute("datakallor");
   const viewer = await currentViewer();
-  const [data, awish, demo, awishExpiry, nayax, sync, vndy, newMachines, kiosk] = await Promise.all([
-    loadDatakallorFor(viewer),
-    loadAwishPanelFor(viewer),
-    isDemoFor(viewer.user, viewer.organization.id),
-    loadAwishExpirySafe(viewer),
-    loadNayaxPanelFor(viewer),
-    // Skalets synkläge (samma som sidhuvudet och bannern); ett fel får inte stoppa sidan.
-    loadSyncInfo().catch(() => null),
-    loadVndyPanelFor(viewer).catch((error: unknown): VndyPanelData => {
-      console.error(
-        "[datakallor] Vndy kunde inte läsas:",
-        error instanceof Error ? error.name : "fel",
-      );
-      return { source: null };
-    }),
-    loadNewMachinesFor(viewer).catch((): NewMachinesState | null => null),
-    // Egen app (Binderlab Automat): ett fel visar en varning i kortet, inte ett sidfel.
-    loadKioskPanelFor(viewer).catch((error: unknown): KioskPanelData | null => {
-      console.error(
-        "[datakallor] Egen app kunde inte läsas:",
-        error instanceof Error ? error.name : "fel",
-      );
-      return null;
-    }),
-  ]);
+  const [data, awish, demo, awishExpiry, nayax, sync, vndy, newMachines, kiosk] = await Promise.all(
+    [
+      loadDatakallorFor(viewer),
+      loadAwishPanelFor(viewer),
+      isDemoFor(viewer.user, viewer.organization.id),
+      loadAwishExpirySafe(viewer),
+      loadNayaxPanelFor(viewer),
+      // Skalets synkläge (samma som sidhuvudet och bannern); ett fel får inte stoppa sidan.
+      loadSyncInfo().catch(() => null),
+      loadVndyPanelFor(viewer).catch((error: unknown): VndyPanelData => {
+        console.error(
+          "[datakallor] Vndy kunde inte läsas:",
+          error instanceof Error ? error.name : "fel",
+        );
+        return { source: null };
+      }),
+      loadNewMachinesFor(viewer).catch((): NewMachinesState | null => null),
+      // Egen app (Binderlab Automat): ett fel visar en varning i kortet, inte ett sidfel.
+      loadKioskPanelFor(viewer).catch((error: unknown): KioskPanelData | null => {
+        console.error(
+          "[datakallor] Egen app kunde inte läsas:",
+          error instanceof Error ? error.name : "fel",
+        );
+        return null;
+      }),
+    ],
+  );
   // Vndys okopplade automater: samma kort som "Ny automat hittad" på Att göra (kod och butik).
   const vndyNewMachines = (newMachines?.machines ?? []).filter(
     (m) => m.sourceName === VNDY_SOURCE_NAME,

@@ -73,7 +73,9 @@ describe("unitsToOrder: varje utfall och läge", () => {
 
   it("kundvagn: levererade och osäkra pack blir order, ej levererade inte", () => {
     const units = unitsToOrder(
-      cart(["DELIVERED", "UNCERTAIN", "NOT_DELIVERED", "NOT_ATTEMPTED"], { result: "NEEDS_REVIEW" }),
+      cart(["DELIVERED", "UNCERTAIN", "NOT_DELIVERED", "NOT_ATTEMPTED"], {
+        result: "NEEDS_REVIEW",
+      }),
     );
     expect(units.map((u) => [u.index, u.slotCode, u.uncertain])).toEqual([
       [0, "A1", false],
@@ -121,9 +123,9 @@ describe("hjälpare", () => {
   });
 
   it("2 av 3 levererade", () => {
-    expect(deliveredText([{ result: "DELIVERED" }, { result: "DELIVERED" }, { result: "UNCERTAIN" }])).toBe(
-      "2 av 3 levererade",
-    );
+    expect(
+      deliveredText([{ result: "DELIVERED" }, { result: "DELIVERED" }, { result: "UNCERTAIN" }]),
+    ).toBe("2 av 3 levererade");
   });
 
   it("förslaget att återbetala", () => {
@@ -131,9 +133,15 @@ describe("hjälpare", () => {
       { priceOre: 5000, result: "DELIVERED" },
       { priceOre: 6000, result: "UNCERTAIN" },
     ];
-    expect(suggestedRefundOre({ refundOre: 4000, paidOre: 11000, deliveredOre: 5000, items })).toBe(4000);
-    expect(suggestedRefundOre({ refundOre: null, paidOre: 11000, deliveredOre: 5000, items })).toBe(6000);
-    expect(suggestedRefundOre({ refundOre: null, paidOre: null, deliveredOre: null, items })).toBe(6000);
+    expect(suggestedRefundOre({ refundOre: 4000, paidOre: 11000, deliveredOre: 5000, items })).toBe(
+      4000,
+    );
+    expect(suggestedRefundOre({ refundOre: null, paidOre: 11000, deliveredOre: 5000, items })).toBe(
+      6000,
+    );
+    expect(suggestedRefundOre({ refundOre: null, paidOre: null, deliveredOre: null, items })).toBe(
+      6000,
+    );
   });
 
   it("schemat avvisar okänt utfall och fel fack", () => {

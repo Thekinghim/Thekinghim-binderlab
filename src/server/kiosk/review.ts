@@ -27,11 +27,7 @@ import { getRoleFor, withUserDbFor } from "@/server/access";
 import type { Viewer } from "@/server/data/core/loaders";
 import { typedMatches } from "@/server/machine-control/common";
 
-import {
-  attemptForDecision,
-  createRefundIncident,
-  markReviewSlots,
-} from "./orders";
+import { attemptForDecision, createRefundIncident, markReviewSlots } from "./orders";
 import { suggestedRefundOre } from "./orders-model";
 import {
   KIOSK_OPERATOR_ROLES,
@@ -135,7 +131,10 @@ export async function loadKioskLastContactSafe(viewer: Viewer): Promise<string |
 }
 
 /** Köpen att granska, äldst först (ägare och admin; tomt för andra roller). */
-export async function loadKioskReviewRowsFor(viewer: Viewer, limit = 50): Promise<KioskReviewRow[]> {
+export async function loadKioskReviewRowsFor(
+  viewer: Viewer,
+  limit = 50,
+): Promise<KioskReviewRow[]> {
   if (!(await isOperator(viewer))) return [];
   const rows = await withUserDbFor(viewer.user, (tx) =>
     rowsOf<Row>(
@@ -185,7 +184,10 @@ export async function loadKioskReviewRowsFor(viewer: Viewer, limit = 50): Promis
       machineCode: String(r.code),
       machineName: String(r.name),
       reference: String(r.reference),
-      finishedAt: (r.finished_at instanceof Date ? r.finished_at : new Date(String(r.finished_at))).toISOString(),
+      finishedAt: (r.finished_at instanceof Date
+        ? r.finished_at
+        : new Date(String(r.finished_at))
+      ).toISOString(),
       paidOre,
       deliveredOre,
       refundOre: suggestedRefundOre({ refundOre: num(r.refund_ore), paidOre, deliveredOre, items }),
@@ -360,7 +362,9 @@ export async function startKioskOrdersFor(
   }
   const device = await liveDeviceOf(serviceDbOf(deps), viewer.organization.id, machine.id);
   if (!device || !device.confirmed) {
-    throw new KioskPanelError("Automaten har ingen bekräftad Egen app. Koppla den under Datakällor.");
+    throw new KioskPanelError(
+      "Automaten har ingen bekräftad Egen app. Koppla den under Datakällor.",
+    );
   }
   const [row] = await withUserDbFor(viewer.user, (tx) =>
     rowsOf<{ at: Date | string }>(

@@ -115,7 +115,9 @@ export function SlotsEditor({
     Object.fromEntries(slots.map((s) => [s.id, initialDraft(s)])),
   );
   const [pending, start] = useTransition();
-  const [message, setMessage] = useState<{ tone: "success" | "critical"; text: string } | null>(null);
+  const [message, setMessage] = useState<{ tone: "success" | "critical"; text: string } | null>(
+    null,
+  );
   const [stockSlot, setStockSlot] = useState<StockSlot | null>(null);
   const [adding, setAdding] = useState({ code: "", addr: "", slot: "" });
   const publish = useKioskFlow<KioskPublishPreview>();
@@ -124,17 +126,26 @@ export function SlotsEditor({
 
   const changed = changedRows(slots, drafts, showPrices && canEdit);
   const problems = slots
-    .map((s) => ({ code: s.code, p: drafts[s.id] ? draftProblem(drafts[s.id]!, showPrices && canEdit) : null }))
+    .map((s) => ({
+      code: s.code,
+      p: drafts[s.id] ? draftProblem(drafts[s.id]!, showPrices && canEdit) : null,
+    }))
     .filter((x) => x.p !== null);
   const set = (id: string, patch: Partial<SlotDraft>) =>
-    setDrafts((p) => ({ ...p, [id]: { ...(p[id] ?? initialDraft(slots.find((s) => s.id === id)!)), ...patch } }));
+    setDrafts((p) => ({
+      ...p,
+      [id]: { ...(p[id] ?? initialDraft(slots.find((s) => s.id === id)!)), ...patch },
+    }));
 
   const save = () => {
     if (changed.length === 0 || problems.length > 0) return;
     start(async () => {
       const r = await saveKioskSlotsAction({ machineId, rows: changed });
       if (r.ok) {
-        setMessage({ tone: "success", text: `Utkastet är sparat (${formatInt(r.data.saved)} fack). Skicka det till automaten när du är klar.` });
+        setMessage({
+          tone: "success",
+          text: `Utkastet är sparat (${formatInt(r.data.saved)} fack). Skicka det till automaten när du är klar.`,
+        });
         router.refresh();
       } else setMessage({ tone: "critical", text: r.error });
     });
@@ -158,7 +169,12 @@ export function SlotsEditor({
 
   const accept = (w: PriceWarningView) => {
     start(async () => {
-      const r = await acceptKioskPriceAction({ machineId, slotCode: w.slot, titleId: w.titleId, priceOre: w.priceOre });
+      const r = await acceptKioskPriceAction({
+        machineId,
+        slotCode: w.slot,
+        titleId: w.titleId,
+        priceOre: w.priceOre,
+      });
       if (r.ok) {
         toastV2(`Priset i ${w.slot} är godkänt.`, { tone: "success" });
         router.refresh();
@@ -166,7 +182,8 @@ export function SlotsEditor({
     });
   };
 
-  const titleName = (id: string | null) => (id ? (titles.find((t) => t.id === id)?.name ?? null) : null);
+  const titleName = (id: string | null) =>
+    id ? (titles.find((t) => t.id === id)?.name ?? null) : null;
 
   return (
     <Card title="Fack" count={slots.length} id="fack">
@@ -207,7 +224,11 @@ export function SlotsEditor({
                     Antal
                   </th>
                   <th scope="col">Status</th>
-                  {canEdit || canCommand ? <th scope="col"><span className="sr-only">Åtgärder</span></th> : null}
+                  {canEdit || canCommand ? (
+                    <th scope="col">
+                      <span className="sr-only">Åtgärder</span>
+                    </th>
+                  ) : null}
                 </tr>
               </thead>
               <tbody>
@@ -219,7 +240,8 @@ export function SlotsEditor({
                   const empty = isEmptySlot(s, d);
                   const savedEmpty = isEmptySlot(s, initialDraft(s));
                   const waiting = pendingText(s.pendingChanges);
-                  const stopPending = s.pendingChanges.includes("stopp") || s.pendingChanges.includes("start");
+                  const stopPending =
+                    s.pendingChanges.includes("stopp") || s.pendingChanges.includes("start");
                   return (
                     <tr key={s.id} id={`fack-${s.code}`}>
                       <td className="k-code tnum font-[650]">{s.code}</td>
@@ -230,7 +252,12 @@ export function SlotsEditor({
                               aria-label={`Titel i ${s.code}`}
                               value={d.titleId}
                               // En vald titel ersätter automatens eget namn för facket.
-                              onChange={(e) => set(s.id, { titleId: e.target.value, ...(e.target.value ? { displayName: "" } : {}) })}
+                              onChange={(e) =>
+                                set(s.id, {
+                                  titleId: e.target.value,
+                                  ...(e.target.value ? { displayName: "" } : {}),
+                                })
+                              }
                             >
                               <option value="">Ingen titel</option>
                               {titles.map((t) => (
@@ -249,14 +276,20 @@ export function SlotsEditor({
                             </label>
                           </div>
                         ) : (
-                          (s.titleName ?? s.displayName ?? <span className="text-v2-mute">Ingen titel</span>)
+                          (s.titleName ??
+                          s.displayName ?? <span className="text-v2-mute">Ingen titel</span>)
                         )}
                         {s.productFromDeviceAt ? (
-                          <span className="block text-v2-xs text-v2-mute">Ändrat på automaten {at(s.productFromDeviceAt)}</span>
+                          <span className="block text-v2-xs text-v2-mute">
+                            Ändrat på automaten {at(s.productFromDeviceAt)}
+                          </span>
                         ) : null}
                       </td>
                       {showPrices ? (
-                        <td className="k-price tnum text-right max-[700px]:text-left" data-label="Pris">
+                        <td
+                          className="k-price tnum text-right max-[700px]:text-left"
+                          data-label="Pris"
+                        >
                           {empty ? (
                             <span className="text-v2-mute">–</span>
                           ) : canEdit ? (
@@ -275,13 +308,16 @@ export function SlotsEditor({
                             formatSek(s.priceOre / 100)
                           )}
                           {s.priceFromDeviceAt ? (
-                            <span className="block text-v2-xs text-v2-mute" data-testid="kiosk-price-device">
+                            <span
+                              className="block text-v2-xs text-v2-mute"
+                              data-testid="kiosk-price-device"
+                            >
                               Ändrat på automaten {at(s.priceFromDeviceAt)}
                             </span>
                           ) : s.olderDevicePrice ? (
                             <span className="block text-v2-xs text-v2-mute">
-                              Automaten satte {formatSek(s.olderDevicePrice.priceOre / 100)} {at(s.olderDevicePrice.at)}.
-                              Binderlabs pris är nyare.
+                              Automaten satte {formatSek(s.olderDevicePrice.priceOre / 100)}{" "}
+                              {at(s.olderDevicePrice.at)}. Binderlabs pris är nyare.
                             </span>
                           ) : null}
                         </td>
@@ -299,17 +335,26 @@ export function SlotsEditor({
                         ) : (
                           <span className="tnum">{s.capacity ?? "okänd"}</span>
                         )}
-                        {problem ? <span className="block text-v2-xs text-v2-crit-text">{problem}</span> : null}
+                        {problem ? (
+                          <span className="block text-v2-xs text-v2-crit-text">{problem}</span>
+                        ) : null}
                       </td>
-                      <td className="k-qty tnum text-right max-[700px]:text-left" data-label="Antal">
+                      <td
+                        className="k-qty tnum text-right max-[700px]:text-left"
+                        data-label="Antal"
+                      >
                         {s.quantity === null ? "–" : formatInt(s.quantity)}
                         {s.countStatus ? (
                           <span className="mt-1 block">
-                            <Badge tone={COUNT_TONE[s.countStatus]}>{COUNT_TEXT[s.countStatus]}</Badge>
+                            <Badge tone={COUNT_TONE[s.countStatus]}>
+                              {COUNT_TEXT[s.countStatus]}
+                            </Badge>
                           </span>
                         ) : null}
                         {s.pendingCommands > 0 ? (
-                          <span className="block text-v2-xs text-v2-mute">Antal väntar på automaten</span>
+                          <span className="block text-v2-xs text-v2-mute">
+                            Antal väntar på automaten
+                          </span>
                         ) : null}
                       </td>
                       <td className="k-state">
@@ -319,7 +364,10 @@ export function SlotsEditor({
                           <Badge tone={STATE_TONE[state]}>{SLOT_STATE_TEXT[state]}</Badge>
                         )}
                         {waiting ? (
-                          <span className="mt-1 block text-v2-xs text-v2-mute" data-testid={`vantar-${s.code}`}>
+                          <span
+                            className="mt-1 block text-v2-xs text-v2-mute"
+                            data-testid={`vantar-${s.code}`}
+                          >
                             {waiting}
                           </span>
                         ) : null}
@@ -375,7 +423,9 @@ export function SlotsEditor({
                                 variant="quiet"
                                 onClick={() =>
                                   archive.start({
-                                    lines: [`Fack ${s.code} (${titleName(s.titleId) ?? "ingen titel"}) tas bort ur utkastet.`],
+                                    lines: [
+                                      `Fack ${s.code} (${titleName(s.titleId) ?? "ingen titel"}) tas bort ur utkastet.`,
+                                    ],
                                     warnings: [],
                                     blocking: null,
                                     confirm: null,
@@ -401,7 +451,12 @@ export function SlotsEditor({
         {canEdit ? (
           <>
             <div className="flex flex-wrap items-center gap-3">
-              <Button touch pending={pending} disabled={changed.length === 0 || problems.length > 0} onClick={save}>
+              <Button
+                touch
+                pending={pending}
+                disabled={changed.length === 0 || problems.length > 0}
+                onClick={save}
+              >
                 Spara utkast
               </Button>
               <Button
@@ -413,7 +468,9 @@ export function SlotsEditor({
                 Skicka till automaten
               </Button>
               {changed.length > 0 ? (
-                <span className="text-v2-xs text-v2-mute">Spara utkastet först ({formatInt(changed.length)} ändrade fack).</span>
+                <span className="text-v2-xs text-v2-mute">
+                  Spara utkastet först ({formatInt(changed.length)} ändrade fack).
+                </span>
               ) : null}
             </div>
             <details className="kiosk-add">
@@ -453,7 +510,9 @@ export function SlotsEditor({
                 <Button
                   touch
                   pending={pending}
-                  disabled={!adding.code.trim() || adding.addr.trim() === "" || adding.slot.trim() === ""}
+                  disabled={
+                    !adding.code.trim() || adding.addr.trim() === "" || adding.slot.trim() === ""
+                  }
                   onClick={add}
                 >
                   Lägg till
@@ -482,7 +541,10 @@ export function SlotsEditor({
         confirmLabel={publish.preview ? `Skicka version ${publish.preview.revision}` : "Skicka"}
         onConfirm={() =>
           publish.apply((p) =>
-            publishKioskAction(machineId, { fingerprint: p.fingerprint, idempotencyKey: p.idempotencyKey }),
+            publishKioskAction(machineId, {
+              fingerprint: p.fingerprint,
+              idempotencyKey: p.idempotencyKey,
+            }),
           )
         }
       />
@@ -499,7 +561,11 @@ export function SlotsEditor({
         danger={slotFlow.preview?.stop === true}
         onConfirm={() =>
           slotFlow.apply((p) =>
-            (p.stop ? stopSlotAction : startSlotAction)({ machineId, slotId: p.slotId, idempotencyKey: p.key }),
+            (p.stop ? stopSlotAction : startSlotAction)({
+              machineId,
+              slotId: p.slotId,
+              idempotencyKey: p.key,
+            }),
           )
         }
       />

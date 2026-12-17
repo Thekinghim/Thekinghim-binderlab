@@ -69,7 +69,9 @@ function toGuardSlot(l: GuardLane): GuardSlot {
 export function ackMatches(lane: GuardLane, ack: PriceAck | undefined): boolean {
   return guardAckMatches(
     toGuardSlot(lane),
-    ack ? { slotKey: String(ack.slotNo), productKey: ack.productId, priceOre: ack.priceOre } : undefined,
+    ack
+      ? { slotKey: String(ack.slotNo), productKey: ack.productId, priceOre: ack.priceOre }
+      : undefined,
   );
 }
 
@@ -92,18 +94,16 @@ export function priceFlags(
     ]),
   );
   return guardFlags(lanes.map(toGuardSlot), unitCostByTitle, otherPrices, guardAcks)
-    .map(
-      (f): PriceFlag => ({
-        slotNo: slotNoByKey.get(f.slotKey) ?? Number(f.slotKey),
-        productId: f.productKey,
-        titleId: f.titleId,
-        priceOre: f.priceOre,
-        rule: f.rule,
-        severity: f.severity,
-        unitCostOre: f.unitCostOre,
-        refPriceOre: f.refPriceOre,
-      }),
-    )
+    .map((f): PriceFlag => ({
+      slotNo: slotNoByKey.get(f.slotKey) ?? Number(f.slotKey),
+      productId: f.productKey,
+      titleId: f.titleId,
+      priceOre: f.priceOre,
+      rule: f.rule,
+      severity: f.severity,
+      unitCostOre: f.unitCostOre,
+      refPriceOre: f.refPriceOre,
+    }))
     .sort((a, b) => a.slotNo - b.slotNo);
 }
 

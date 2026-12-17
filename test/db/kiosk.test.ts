@@ -155,7 +155,9 @@ describe("kiosk_create_pairing_code", () => {
   it("vägrar i en demo (BL092) och för en annan organisations automat", async () => {
     const demo = await makeOrg("D-01");
     await asPostgres((tx) =>
-      tx.execute(sql`update public.organizations set is_demo = true where id = ${demo.orgId}::uuid`),
+      tx.execute(
+        sql`update public.organizations set is_demo = true where id = ${demo.orgId}::uuid`,
+      ),
     );
     const r = await asUser(demo.owner, (tx) =>
       attempt(tx, (sp) =>
@@ -189,7 +191,9 @@ describe("kiosk_confirm_device och kiosk_revoke_device", () => {
     const d = await insertDevice(o);
     const wrong = await asUser(o.owner, (tx) =>
       attempt(tx, (sp) =>
-        sp.execute(sql`select public.kiosk_confirm_device(${o.orgId}::uuid, ${d.id}::uuid, 'ZZZZZZ')`),
+        sp.execute(
+          sql`select public.kiosk_confirm_device(${o.orgId}::uuid, ${d.id}::uuid, 'ZZZZZZ')`,
+        ),
       ),
     );
     // Nyckelkoden kan råka vara ZZZZZZ i 1 av 2^30 fall.
@@ -238,7 +242,10 @@ describe("kiosk_confirm_device och kiosk_revoke_device", () => {
     const o = await makeOrg();
     const d = await insertDevice(o, { confirmed: true });
     const r = await asUser(o.owner, (tx) =>
-      one<{ r: boolean }>(tx, sql`select public.kiosk_revoke_device(${o.orgId}::uuid, ${d.id}::uuid) as r`),
+      one<{ r: boolean }>(
+        tx,
+        sql`select public.kiosk_revoke_device(${o.orgId}::uuid, ${d.id}::uuid) as r`,
+      ),
     );
     expect(r.r).toBe(true);
     const undo = await asPostgres((tx) =>
@@ -277,7 +284,9 @@ describe("skydden på tabellerna", () => {
     const d = await insertDevice(o);
     const confirm = await asUser(o.owner, (tx) =>
       attempt(tx, (sp) =>
-        sp.execute(sql`update public.kiosk_devices set confirmed_at = now() where id = ${d.id}::uuid`),
+        sp.execute(
+          sql`update public.kiosk_devices set confirmed_at = now() where id = ${d.id}::uuid`,
+        ),
       ),
     );
     expect(confirm.ok).toBe(false);
@@ -335,7 +344,9 @@ describe("skydden på tabellerna", () => {
     );
     const body = await asPostgres((tx) =>
       attempt(tx, (sp) =>
-        sp.execute(sql`update public.kiosk_configs set body = '{"x":1}'::jsonb where id = ${id}::uuid`),
+        sp.execute(
+          sql`update public.kiosk_configs set body = '{"x":1}'::jsonb where id = ${id}::uuid`,
+        ),
       ),
     );
     expect(body.ok ? null : body.code).toBe("BL143");

@@ -221,7 +221,14 @@ describe("händelser", () => {
     const r = await fake.send([
       fake.event("boot", {
         planogram: [
-          { code: "A1", motorAddr: 1, motorSlot: 1, name: "Testpack", priceOre: 6900, capacity: 10 },
+          {
+            code: "A1",
+            motorAddr: 1,
+            motorSlot: 1,
+            name: "Testpack",
+            priceOre: 6900,
+            capacity: 10,
+          },
           { code: "A2", motorAddr: 1, motorSlot: 2, name: "Testbox", priceOre: 12900, capacity: 5 },
         ],
       }),
@@ -328,7 +335,9 @@ describe("inställningar och kvittens", () => {
     const fake = device();
     await pairAndConfirm(o, machineId, fake);
     await fake.send([
-      fake.event("boot", { planogram: [{ code: "A1", motorAddr: 1, motorSlot: 1, name: "Testpack" }] }),
+      fake.event("boot", {
+        planogram: [{ code: "A1", motorAddr: 1, motorSlot: 1, name: "Testpack" }],
+      }),
       fake.event("count", { slot: "A1", quantity: 2 }),
     ]);
     const slot = await asPostgres((tx) =>
@@ -465,7 +474,9 @@ describe("inställningar och kvittens", () => {
     const fake = device();
     await pairAndConfirm(o, machineId, fake);
     await fake.send([
-      fake.event("boot", { planogram: [{ code: "A1", motorAddr: 1, motorSlot: 1, name: "Testpack" }] }),
+      fake.event("boot", {
+        planogram: [{ code: "A1", motorAddr: 1, motorSlot: 1, name: "Testpack" }],
+      }),
       fake.event("count", { slot: "A1", quantity: 2 }),
     ]);
     const slot = await asPostgres((tx) =>
@@ -485,7 +496,12 @@ describe("inställningar och kvittens", () => {
             returning id::text as id`,
       ),
     );
-    const n = await publishKioskConfig(db(), { orgId: o.orgId, machineId, reason: "command", actorId: o.owner.id });
+    const n = await publishKioskConfig(db(), {
+      orgId: o.orgId,
+      machineId,
+      reason: "command",
+      actorId: o.owner.id,
+    });
     const cfg = await fake.pullConfig();
     expect(cfg.body.revision).toBe(n.revision);
     // Automaten var borta i mer än ett dygn: kommandot gick ut och en ny publicering avbröt det.
@@ -495,9 +511,17 @@ describe("inställningar och kvittens", () => {
             where id = ${cmd.id}::uuid`,
       ),
     );
-    await publishKioskConfig(db(), { orgId: o.orgId, machineId, reason: "planogram", actorId: o.owner.id });
+    await publishKioskConfig(db(), {
+      orgId: o.orgId,
+      machineId,
+      reason: "planogram",
+      actorId: o.owner.id,
+    });
     const cancelled = await asPostgres((tx) =>
-      one<{ status: string }>(tx, sql`select status from public.kiosk_stock_commands where id = ${cmd.id}::uuid`),
+      one<{ status: string }>(
+        tx,
+        sql`select status from public.kiosk_stock_commands where id = ${cmd.id}::uuid`,
+      ),
     );
     expect(cancelled.status).toBe("cancelled");
     const ack = await fake.ack(n.revision, String(cfg.body.fingerprint), {
@@ -520,7 +544,9 @@ describe("inställningar och kvittens", () => {
     const fake = device();
     await pairAndConfirm(o, machineId, fake);
     await fake.send([
-      fake.event("boot", { planogram: [{ code: "A1", motorAddr: 1, motorSlot: 1, name: "Testpack" }] }),
+      fake.event("boot", {
+        planogram: [{ code: "A1", motorAddr: 1, motorSlot: 1, name: "Testpack" }],
+      }),
     ]);
     const slot = await asPostgres((tx) =>
       one<{ id: string }>(
@@ -540,13 +566,20 @@ describe("inställningar och kvittens", () => {
       ),
     );
     await asPostgres(async (tx) => {
-      await tx.execute(sql`update public.kiosk_slots set archived_at = now() where id = ${slot.id}::uuid`);
+      await tx.execute(
+        sql`update public.kiosk_slots set archived_at = now() where id = ${slot.id}::uuid`,
+      );
       await tx.execute(
         sql`insert into public.kiosk_slots (organization_id, machine_id, slot_code, motor_addr, motor_slot)
             values (${o.orgId}::uuid, ${machineId}::uuid, 'A1', 1, 1)`,
       );
     });
-    await publishKioskConfig(db(), { orgId: o.orgId, machineId, reason: "planogram", actorId: o.owner.id });
+    await publishKioskConfig(db(), {
+      orgId: o.orgId,
+      machineId,
+      reason: "planogram",
+      actorId: o.owner.id,
+    });
     const cfg = await fake.pullConfig();
     expect(cfg.body.commands).toEqual([]);
     const row = await asPostgres((tx) =>

@@ -24,7 +24,11 @@ import type { MemberRole } from "@/db/schema";
 import type { FileStore } from "@/import/file-store";
 import { ECONOMY_ROLES } from "@/server/data/core/types";
 import { getRoleFor, requireRoleFor, withUserDbFor } from "@/server/access";
-import { CAMPAIGN_IMAGE_MAX_BYTES, sniffCampaignImage, type CampaignImageType } from "@/server/campaigns/model";
+import {
+  CAMPAIGN_IMAGE_MAX_BYTES,
+  sniffCampaignImage,
+  type CampaignImageType,
+} from "@/server/campaigns/model";
 import type { Viewer } from "@/server/data/core/loaders";
 import { isDemoFor } from "@/server/demo/guard";
 import { safeErrorForLog } from "@/server/errors";
@@ -43,7 +47,14 @@ import {
   serviceDbOf,
 } from "./panel-common";
 import { previewPublishFor, publishFor, type KioskPublishPreview } from "./publish";
-import { defaultTheme, packTitleIds, parseTheme, themeSchema, themeWarnings, type ScreenTheme } from "./theme-model";
+import {
+  defaultTheme,
+  packTitleIds,
+  parseTheme,
+  themeSchema,
+  themeWarnings,
+  type ScreenTheme,
+} from "./theme-model";
 
 type Row = Record<string, unknown>;
 
@@ -95,7 +106,12 @@ export type ThemePageData =
       theme: ScreenTheme;
       saved: { id: string; updatedAt: string } | null;
       /** Senaste versionen som automaten fått, med eller utan tema. */
-      sent: { revision: number; publishedAt: string; ackedAt: string | null; themeUpdatedAt: string | null } | null;
+      sent: {
+        revision: number;
+        publishedAt: string;
+        ackedAt: string | null;
+        themeUpdatedAt: string | null;
+      } | null;
       /** Är det sparade temat det som skickats? */
       upToDate: boolean;
       slots: ThemeSlotPreview[];
@@ -143,22 +159,26 @@ export async function loadThemePage(viewer: Viewer, code: string): Promise<Theme
   }
 
   const [saved, sent, media, slots, titles, copyFrom, deviceSeenAt] = await Promise.all([
-    keep("Temat", null as { id: string; updatedAt: string; theme: ScreenTheme } | null, async (tx) => {
-      const [t] = await rows<Row>(
-        tx,
-        sql`select id::text as id, theme, updated_at from public.kiosk_themes
+    keep(
+      "Temat",
+      null as { id: string; updatedAt: string; theme: ScreenTheme } | null,
+      async (tx) => {
+        const [t] = await rows<Row>(
+          tx,
+          sql`select id::text as id, theme, updated_at from public.kiosk_themes
             where organization_id = ${orgId}::uuid and machine_id = ${machine.id}::uuid
               and archived_at is null
             limit 1`,
-      );
-      if (!t) return null;
-      const parsed = themeSchema.safeParse(t.theme);
-      if (!parsed.success) {
-        errors.push("Det sparade temat är ogiltigt. Standardtemat visas.");
-        return null;
-      }
-      return { id: String(t.id), updatedAt: iso(t.updated_at) ?? "", theme: parsed.data };
-    }),
+        );
+        if (!t) return null;
+        const parsed = themeSchema.safeParse(t.theme);
+        if (!parsed.success) {
+          errors.push("Det sparade temat är ogiltigt. Standardtemat visas.");
+          return null;
+        }
+        return { id: String(t.id), updatedAt: iso(t.updated_at) ?? "", theme: parsed.data };
+      },
+    ),
     keep("Versionen", null as Extract<ThemePageData, { kind: "ready" }>["sent"], async (tx) => {
       const [c] = await rows<Row>(
         tx,
@@ -217,7 +237,12 @@ export async function loadThemePage(viewer: Viewer, code: string): Promise<Theme
       for (const r of list) {
         const parsed = themeSchema.safeParse(r.theme);
         if (parsed.success) {
-          out.push({ machineId: String(r.machine_id), code: String(r.code), name: String(r.name), theme: parsed.data });
+          out.push({
+            machineId: String(r.machine_id),
+            code: String(r.code),
+            name: String(r.name),
+            theme: parsed.data,
+          });
         }
       }
       return out;
@@ -243,19 +268,20 @@ export async function loadThemePage(viewer: Viewer, code: string): Promise<Theme
     sent,
     upToDate: saved !== null && sent?.themeUpdatedAt === saved.updatedAt,
     slots: slots
-      .map(
-        (s): ThemeSlotPreview => ({
-          code: String(s.slot_code),
-          titleId: s.title_id ? String(s.title_id) : null,
-          // Binderlabs titel före automatens eget namn (samma regel som versionen till automaten).
-          name: (s.title_name as string | null) ?? (s.display_name as string | null) ?? `Fack ${String(s.slot_code)}`,
-          priceOre: s.price_ore === null || s.price_ore === undefined ? null : Number(s.price_ore),
-          quantity: s.quantity === null || s.quantity === undefined ? null : Number(s.quantity),
-          isPopular: s.is_popular === true,
-          isNew: s.is_new === true,
-          imageSrc: s.title_id ? (media.get(String(s.title_id)) ?? null) : null,
-        }),
-      )
+      .map((s): ThemeSlotPreview => ({
+        code: String(s.slot_code),
+        titleId: s.title_id ? String(s.title_id) : null,
+        // Binderlabs titel före automatens eget namn (samma regel som versionen till automaten).
+        name:
+          (s.title_name as string | null) ??
+          (s.display_name as string | null) ??
+          `Fack ${String(s.slot_code)}`,
+        priceOre: s.price_ore === null || s.price_ore === undefined ? null : Number(s.price_ore),
+        quantity: s.quantity === null || s.quantity === undefined ? null : Number(s.quantity),
+        isPopular: s.is_popular === true,
+        isNew: s.is_new === true,
+        imageSrc: s.title_id ? (media.get(String(s.title_id)) ?? null) : null,
+      }))
       .sort((a, b) => compareSlotCodes(a.code, b.code)),
     titles: titles.map((t) => ({ titleId: t.id, name: t.name, imageSrc: media.get(t.id) ?? null })),
     copyFrom,
@@ -297,7 +323,8 @@ export async function saveKioskThemeFor(
             where organization_id = ${orgId}::uuid
               and id in (select jsonb_array_elements_text(${JSON.stringify(titleIds)}::jsonb)::uuid)`,
       );
-      if (found.length !== titleIds.length) throw new KioskPanelError("Ett pack i bannrarna finns inte längre.");
+      if (found.length !== titleIds.length)
+        throw new KioskPanelError("Ett pack i bannrarna finns inte längre.");
     }
     let copied: string | null = null;
     if (input.copiedFrom) {
@@ -348,7 +375,8 @@ export async function uploadKioskPackImageFor(
   await requireKioskRole(viewer, KIOSK_OPERATOR_ROLES);
   const input = uploadImageSchema.parse(raw);
   if (!image || image.byteLength === 0) throw new KioskPanelError("Välj en bild.");
-  if (image.byteLength > CAMPAIGN_IMAGE_MAX_BYTES) throw new KioskPanelError("Bilden är för stor (högst 3 MB).");
+  if (image.byteLength > CAMPAIGN_IMAGE_MAX_BYTES)
+    throw new KioskPanelError("Bilden är för stor (högst 3 MB).");
   const type = sniffCampaignImage(image);
   if (!type) throw new KioskPanelError("Bilden måste vara PNG, JPG eller WebP.");
   const orgId = viewer.organization.id;
@@ -456,4 +484,3 @@ export async function publishThemeFor(
     },
   });
 }
-

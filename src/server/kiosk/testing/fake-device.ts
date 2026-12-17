@@ -87,7 +87,11 @@ export interface FakeDevice {
     fingerprint: string,
     opts?: {
       status?: "applied" | "rejected";
-      commands?: Array<{ id: string; status: "applied" | "conflict"; quantityAfter?: number | null }>;
+      commands?: Array<{
+        id: string;
+        status: "applied" | "conflict";
+        quantityAfter?: number | null;
+      }>;
       decisions?: Array<{ orderRef: string; applied: true }>;
       reason?: string;
     },
@@ -107,7 +111,11 @@ export interface FakeDevice {
       deviceId?: string;
       ts?: number;
       nonce?: string;
-      tamper?: (r: { url: string; headers: Record<string, string>; body: string | undefined }) => void;
+      tamper?: (r: {
+        url: string;
+        headers: Record<string, string>;
+        body: string | undefined;
+      }) => void;
     },
   ): Promise<FakeResponse>;
 }
