@@ -3,8 +3,9 @@
  * databasen (en nyskapad P-256-nyckel, bekräftad, inga riktiga automater), med två fack.
  *
  * 1. Ägaren (1440 px) öppnar Styrning: statuskortet, fackstabellen och "Skicka till
- *    automaten". Ändrar priset i A1, sparar utkastet, förhandsvisningen visar prisraden och
- *    "Skicka version N" skapar versionen; statusen säger "väntar på automaten".
+ *    automaten". Skickar version 1, ändrar priset i A1, sparar utkastet, förhandsvisningen
+ *    visar prisraden och "Skicka version 2" skapar versionen; statusen säger "väntar på
+ *    automaten".
  * 2. Ändra antal i A1 (inventering 6): kommandot hamnar i "Antal till automaten" och i
  *    databasen, och lagret ändras inte förrän automaten kvitterat.
  * 3. Påfyllaren öppnar Fyll på → Fack för automaten: antalen syns, inga kronor.
@@ -116,21 +117,29 @@ describe.skipIf(!enabled)("Styrning för Egen app", () => {
     await p.getByRole("button", { name: "Skicka till automaten" }).waitFor();
     await shot(p, "styrning-1-sidan-1440");
 
+    // Första versionen (69 kr) först: förhandsvisningen jämför mot den senast skickade, och
+    // utan någon version visar den bara "Facken skickas till automaten (2 st)."
+    await p.getByRole("button", { name: "Skicka till automaten" }).click();
+    await p.getByText("Facken skickas till automaten (2 st).").waitFor();
+    await p.getByRole("button", { name: "Skicka version 1" }).click();
+    await p.getByText(/Version 1 skickad .* väntar på automaten/).waitFor();
+
     await p.getByLabel("Pris i A1 (kr)").fill("79");
     await p.getByRole("button", { name: "Spara utkast" }).click();
     await until(async () => {
+      // price_ore är bigint, som postgres.js svarar som text: läses som int.
       const [row] = await sql<{ price_ore: number }[]>`
-        select price_ore from public.kiosk_slot_prices where slot_id = ${slotA1}::uuid`;
+        select price_ore::int as price_ore from public.kiosk_slot_prices where slot_id = ${slotA1}::uuid`;
       return row?.price_ore === 7900;
     }, "Priset sparades inte");
     await p.getByRole("button", { name: "Skicka till automaten" }).click();
     await p.getByText(/A1: pris 69\s?kr → 79\s?kr/).waitFor();
     await shot(p, "styrning-2-forhandsvisning-1440");
-    await p.getByRole("button", { name: /^Skicka version \d+$/ }).click();
-    await p.getByText(/väntar på automaten/).waitFor();
+    await p.getByRole("button", { name: "Skicka version 2" }).click();
+    await p.getByText(/Version 2 skickad .* väntar på automaten/).waitFor();
     const [cfg] = await sql<{ n: number }[]>`
       select count(*)::int as n from public.kiosk_configs where machine_id = ${machine.id}::uuid`;
-    expect(cfg!.n).toBeGreaterThanOrEqual(1);
+    expect(cfg!.n).toBe(2);
     expectNoPageErrors(errors.at(-1)!);
   });
 
@@ -142,7 +151,8 @@ describe.skipIf(!enabled)("Styrning för Egen app", () => {
     await p.getByRole("button", { name: "Inventering" }).click();
     await p.getByLabel("Antal i A1", { exact: true }).fill("6");
     await p.getByRole("button", { name: "Skicka till automaten" }).last().click();
-    await p.getByText("Inventering 6 i A1").first().waitFor();
+    // Arket visar "Inventering 6 i A1." redan före sändningen: vänta på svaret (kvittot).
+    await p.getByText("Inventering 6 i A1 skickat").first().waitFor();
     const [cmd] = await sql<{ kind: string; quantity: number; status: string }[]>`
       select kind, quantity, status from public.kiosk_stock_commands
       where machine_id = ${machine.id}::uuid order by created_at desc limit 1`;
