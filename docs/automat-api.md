@@ -71,10 +71,20 @@ ny kod **och en ny nyckel**: fingeravtrycket är unikt över alla enheter, ocks�
 | Väg | Metod | Kropp (max) | Svar |
 | --- | --- | --- | --- |
 | `/pair` | POST | 4 KB | se ovan |
-| `/heartbeat` | POST | 8 KB | `{ serverTime, configRevision, ackedSeq, confirmed }` |
-| `/events` | POST | 256 KB | `{ ackedSeq }` |
-| `/config?have=N` | GET | – | inställningarna, eller `{ revision, unchanged: true }` |
-| `/config/ack` | POST | 64 KB | `{ ok, revision, commands }` |
+| `/heartbeat` | POST | 8 KB | `{ serverTime, configRevision, ackedSeq, confirmed, features, pendingCommands, pendingRelease, updateWindow }` |
+| `/events` | POST | 256 KB | `{ ackedSeq, serverTime }` |
+| `/config?have=N` | GET | – | inställningarna, eller `{ revision, unchanged: true }` (båda med `serverTime`) |
+| `/config/ack` | POST | 64 KB | `{ ok, revision, commands, decisions, serverTime }` |
+| `/commands` | GET | – | `{ serverTime, commands }` (bekräftad enhet) |
+| `/commands` | POST | 64 KB | `{ serverTime, results, unknown }` (bekräftad enhet) |
+| `/release` | GET | – | `{ serverTime, release }` (bekräftad enhet) |
+| `/ping` | GET | – | 204, rubriken `x-automat-server-time` (osignerad) |
+
+Varje felsvar har `error` (svensk text) och `code`: `disabled` (503), `too_large` (413),
+`invalid` (400), `clock` (401, med `serverTime`), `unknown_device` (401), `bad_signature`
+(401), `replay` (401), `rate_limited` (429), `unconfirmed` (403), `conflict` (409), `bad_code`
+(400, koppling), `live_device` (409, koppling), `key_in_use` (409, koppling), `not_found` (404)
+och `server_error` (500).
 
 ### Hjärtslag
 
@@ -82,6 +92,37 @@ ny kod **och en ny nyckel**: fingeravtrycket är unikt över alla enheter, ocks�
 { "appVersion": "1.4.0", "mode": "REAL", "latch": { "vend": null, "payment": null },
   "lastFault": null, "outboxLen": 0, "lastSeq": 41, "appliedRevision": 3, "uptimeS": 3600 }
 ```
+
+Synk del B lägger till (alla valfria): `versionCode`, `versionName`, `androidVersion`,
+`sdkInt`, `boardFirmware`, `temperatureC`, `wifiRssi`, `wifiLinkMbps`, `freeStorageMb`,
+`screen`, `idle`, `busyReason`, `deferredEvents`, `configRevision`, `otaState`,
+`clockTrusted`, `clockOffsetMs`, `safeMode`, `capabilities` och `readerState`. Ett nytt fält
+med ett värde som inte stämmer blir null; det ger aldrig 400 (livstecknet är enhetens enda väg
+in). `versionCode` och `versionName` sparas på enheten, resten som hälsa (JSON, högst 8 kB) och
+visas under Styrning → Läge. Ett stickprov sparas högst var 5:e minut (`kiosk_heartbeats`,
+gallras efter 30 dagar).
+
+Svaret:
+
+```json
+{ "serverTime": 1765900000000, "configRevision": 4, "ackedSeq": 41, "confirmed": true,
+  "features": ["commands.v1", "release.v1", "events.price_changed", "events.ota",
+               "media.sha256", "errors.code", "ping.v1"],
+  "pendingCommands": 1,
+  "pendingRelease": { "releaseId": "<uuid>", "versionCode": 12 },
+  "updateWindow": { "from": "03:00", "to": "05:00", "tz": "Europe/Stockholm" } }
+```
+
+- `features`: vad servern kan. Enheten använder en ny väg eller händelsetyp bara när den
+  står här. En typ under `events.*` listas först när den finns i både koden och databasens
+  kontroll.
+- `pendingCommands`: enhetens kommandon som väntar (`queued`, `delivered`, `deferred`,
+  `running`, inte utgångna). 0 för en obekräftad enhet.
+- `pendingRelease`: en version som ägaren godkänt för automaten, som inte är pausad eller
+  indragen och som är nyare än livstecknets `versionCode` (annars den senast sparade). Null för
+  en obekräftad enhet.
+- `updateWindow`: nattfönstret för appbyten (ägarens beslut: 03–05 svensk tid, bara när ingen
+  handlar).
 
 Alla fält är valfria. `appliedRevision` flyttas aldrig bakåt (en ominstallerad app som
 rapporterar 0 ändrar den inte). En bekräftad enhet markerar automaten online (samma anslutning som
@@ -118,6 +159,11 @@ cron-jobbet `/api/cron/awish`, och offlinelarmet gäller som för andra automate
   (`{ "A1": 6, "A2": 3 }`: fackens antal efter köpet) in i facken; utan det blir fackens antal
   gamla efter ett köp och lagret ändras då med fackets ändring i stället för titelns summa.
   `refill`/`waste` utan `quantityAfter` på ett fack med okänt antal lämnar antalet okänt.
+- Synk del B: `price_changed`, `product_changed` (se Ändrat på automaten nedan) och
+  `ota_downloaded`, `ota_installing`, `ota_installed`, `ota_rolled_back`, `ota_failed` (se
+  Appversioner). `fault` kan vara strukturerad: `{ code, severity, active, slot, latch,
+  message, details }`; Styrning visar de senaste felen, nyast först, och ett fel är aktivt
+  tills en senare `fault` med samma kod och fack säger `active: false`.
 
 ### Inställningar
 
@@ -129,13 +175,17 @@ cron-jobbet `/api/cron/awish`, och offlinelarmet gäller som för andra automate
   "slots": [ { "code": "A1", "motorAddr": 1, "motorSlot": 1, "titleId": "<uuid>",
                "title": "…", "name": "…", "priceOre": 6900, "capacity": 10, "hidden": false,
                "stopped": false, "category": "booster", "isPopular": false, "isNew": false,
-               "imageUrl": null } ],
+               "imageUrl": null, "imageSha256": "<sha256 hex, bara med en bild>" } ],
   "commands": [ … ],
   "decisions": [ { "orderRef": "<köp-id>", "decision": "REFUND_APPROVED",
                    "decidedAt": "…" } ],
   "theme": null }
 ```
 
+- `imageUrl` och `imageSha256`: titelns packbild (Tema → packbild) när den finns. Utan bild
+  är `imageUrl` null och `imageSha256` saknas (så att avtrycket för fack utan bild inte ändras).
+- `serverTime` (ms) ligger utanför avtrycket och läggs till efter det; enheten tar bort det innan
+  den jämför eller kvitterar.
 - `decisions`: beslut som ägaren fattat under Att göra → Att granska och som enheten ännu
   inte kvitterat (`REFUND_APPROVED` eller `NO_REFUND`). De följer med i varje ny version tills
   kvittensen säger att de är tillämpade.
@@ -172,6 +222,92 @@ ett kommando som gick ut efter att det publicerats: appen har hämtat och utför
 upprepad kvittens ändrar ingenting. Inventeringar (`count`) har aldrig `expectedQuantity`:
 antalet är absolut, och köp efter att kommandot skapades får inte göra det till en konflikt.
 Kommandon för ett arkiverat fack skickas aldrig (koden kan ha fått ett nytt fack).
+
+## Fjärrkommandon (synk del B)
+
+Styrning → Fjärrstyrning (ägare och admin; kontrollerat på servern, läsaren ser loggen):
+**Synka nu**, **Starta om appen**, **Starta om automaten** (skriv automatens kod),
+**Testa fack** (välj fack, bekräfta), **Återuppta efter fel**, **Läs diagnostik**,
+**Hämta loggar** och **Skärmbild**. Ett klick är ett kommando (idempotensnyckel), högst ett
+öppet kommando per typ (och fack) åt gången, och gränser per automat: omstart 3 per timme,
+appomstart 6 per timme, test 1 per fack per 10 minuter, skärmbild 10 och loggar 6 per timme.
+
+`GET /commands` (signerad, tom kropp): enhetens öppna kommandon som inte gått ut, äldst först,
+högst 20. Första gången ett kommando hämtas blir det `delivered`.
+
+```json
+{ "serverTime": 1765900000000,
+  "commands": [ { "id": "<uuid>", "kind": "test_vend", "args": { "slot": "A1" },
+                  "status": "delivered", "createdAt": 1765899000000, "expiresAt": 1765906200000 } ] }
+```
+
+`upload_logs` och `screenshot` har `args.upload = { url, method: "PUT", headers, maxBytes,
+expiresAt }`: en kortlivad signerad adress till den privata bucketen `kiosk-device-uploads`
+(ny vid varje hämtning). Loggar: zip, högst 20 MB. Skärmbild: png, högst 5 MB. Webben visar
+skärmbilden och länkar loggarna genom `/automater/<kod>/styrning/fil/<id>` (innehållet
+kontrolleras).
+
+`POST /commands`: `{ "results": [ { "id", "status", "at", "reasonCode", "detail", "result" } ] }`
+med `status` `running`, `deferred`, `succeeded`, `failed` eller `unsupported`, högst 50 svar.
+Svaret `{ serverTime, results: [ { id, status } ], unknown: [ id ] }` visar det sparade läget.
+Bara steg framåt; ett avslutat läge är slutgiltigt (samma svar igen gör ingenting, ett annat
+avslut loggas och ignoreras). Ett avslut för ett kommando som gått ut eller avbrutits sparas
+ändå (automaten gjorde något). Ett id från en annan enhet listas som okänt.
+
+Utgång: synka 10 minuter, diagnostik och skärmbild 15 minuter, loggar 1 timme, omstarter, test
+och återuppta 2 timmar. Avbryt går före `running`.
+
+Pengar: inget kommando lämnar ut varor för ett köp. **Betalspärren släpps aldrig på
+distans**: "Återuppta efter fel" släpper bara utmatningsspärren (med `expectedFault`), och
+servern nekar kommandot medan betalspärren är satt (köpet avgörs under Att granska).
+
+## Ändrat på automaten (synk del B)
+
+Priser kan ändras både i Binderlab och i automatens servicemeny. `price_changed`
+`{ slot, priceOre, previousPriceOre, source: "device", at, basedOnRevision }`:
+
+- Är händelsen (`occurredAt`) nyare än utkastets senaste prisändring skrivs priset i utkastet
+  (`kiosk_slot_prices`) med källan automaten och tiden; Styrning visar "Ändrat på automaten
+  <tid>". Inget publiceras av sig själv; prisvakten körs som vid en ändring i webben.
+- Är händelsen äldre står Binderlabs pris kvar och automatens pris sparas för sig ("Binderlabs
+  pris är nyare"); händelsen får den noteringen.
+- Ett pris som sparas i webben efteråt stämplas som webbens och vinner; nästa publicering tar
+  det till automaten.
+- `product_changed` `{ slot, changes: { name, hidden, capacity, category, isPopular, isNew } }`
+  följer samma regel för facket (allt eller inget per händelse).
+- Ett okänt fack ger ett fel på händelsen (som andra händelser). Samma händelse två gånger
+  räknas en gång (seq).
+
+## Appversioner (synk del B)
+
+Automater → Appversioner (ägare och admin; läsaren ser): ladda upp en APK direkt från
+webbläsaren till den privata bucketen `kiosk-apk` (signerad adress, aldrig genom en route).
+Servern läser sedan filen: paketnamnet (måste vara `se.binderlab.automat`), `versionCode`,
+`versionName`, signerarens certifikat (sha256 av DER, ur v3- eller v2-signaturblocket) och
+filens sha256. Ingen nedgradering: `versionCode` måste vara högre än alla tidigare. En annan
+signerare än förra versionens kräver ett uttryckligt ja.
+
+**Godkänn för <automat>** skapar ett byte; ett annat väntande byte för automaten avbryts.
+Livstecknet visar då `pendingRelease` och enheten hämtar:
+
+```json
+{ "serverTime": 1765900000000,
+  "release": { "releaseId": "<uuid>", "versionCode": 12, "versionName": "0.3.0",
+               "apkUrl": "https://…signerad…", "apkUrlExpiresAt": 1765900900000,
+               "sha256": "<64 hex>", "sizeBytes": 12345678, "signerSha256": "<64 hex>",
+               "approvedAt": 1765890000000 } }
+```
+
+`apkUrl` gäller 15 minuter; enheten frågar igen för en ny. `release` är null när inget
+godkänt, opausat byte är nyare än enhetens version.
+
+Läget per automat: `approved` → `ota_downloaded` (hämtad, väntar på nattfönstret 03–05) →
+`ota_installing` → installerad (`ota_installed` eller ett livstecken med den nya
+`versionCode`). `ota_rolled_back` (återställd till förra versionen, med orsak) och
+`ota_failed` gör bytet misslyckat; likaså om automaten installerat i mer än 15 minuter och
+fortfarande rapporterar den gamla versionen. Ett misslyckat byte **pausar versionen för alla
+automater** tills ägaren trycker Återuppta. **Avbryt** går innan installationen börjat.
+Händelserna flyttar aldrig ett byte bakåt.
 
 ## Lagret (steg 2)
 

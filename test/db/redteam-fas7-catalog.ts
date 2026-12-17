@@ -880,6 +880,57 @@ export const ACTIONS: ActionSpec[] = [
     allowed: OP,
     args: (c) => [{ machineId: c.A.machineId }],
   },
+  // Fjärrstyrning (Egen app): bara ägare och admin skapar och avbryter kommandon.
+  {
+    module: "@/app/(app)/automater/[automat]/styrning/actions",
+    name: "deviceCommandAction",
+    allowed: OP,
+    args: (c) => [{ machineId: c.A.machineId, command: { kind: "sync_now" }, idempotencyKey: "rodteam-fjarr-1" }],
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/styrning/actions",
+    name: "cancelDeviceCommandAction",
+    allowed: OP,
+    args: (c) => [{ machineId: c.A.machineId, commandId: c.idsA.kiosk_device_commands ?? "00000000-0000-4000-8000-0000000000c1" }],
+  },
+  // Appversioner (Egen app, OTA): ladda upp, spara, godkänn, avbryt och återuppta bara för ägare och admin.
+  {
+    module: "@/app/(app)/automater/appversioner/actions",
+    name: "prepareApkUploadAction",
+    allowed: OP,
+    readOnly: true,
+    args: () => [],
+  },
+  {
+    module: "@/app/(app)/automater/appversioner/actions",
+    name: "createReleaseAction",
+    allowed: OP,
+    args: (c) => [{ storagePath: `${c.A.orgId}/00000000-0000-4000-8000-0000000000d1.apk` }],
+  },
+  {
+    module: "@/app/(app)/automater/appversioner/actions",
+    name: "approveReleaseAction",
+    allowed: OP,
+    args: (c) => [
+      {
+        releaseId: c.idsA.kiosk_app_releases ?? "00000000-0000-4000-8000-0000000000d2",
+        machineId: c.A.machineId,
+        idempotencyKey: "rodteam-ota-1",
+      },
+    ],
+  },
+  {
+    module: "@/app/(app)/automater/appversioner/actions",
+    name: "cancelRolloutAction",
+    allowed: OP,
+    args: (c) => [{ rolloutId: c.idsA.kiosk_app_rollouts ?? "00000000-0000-4000-8000-0000000000d3" }],
+  },
+  {
+    module: "@/app/(app)/automater/appversioner/actions",
+    name: "resumeReleaseAction",
+    allowed: OP,
+    args: (c) => [{ releaseId: c.idsA.kiosk_app_releases ?? "00000000-0000-4000-8000-0000000000d2" }],
+  },
   // Tema (Egen app): spara, packbild och skicka bara för ägare och admin.
   {
     module: "@/app/(app)/automater/[automat]/tema/actions",

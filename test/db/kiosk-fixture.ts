@@ -1,7 +1,8 @@
 /**
  * Egen app (20270110000100_automat_enheter.sql): en datakälla, en automat hos källan, en
  * enhet (en nyskapad P-256-nyckel), ett fack med titel och pris, ett godkänt pris, styrningen, en version,
- * ett kommando, en åtgärd, en händelse, ett köp och ett köps fack, ett tema och en packbild, så att varje kiosk-tabell har en rad per
+ * ett kommando, en åtgärd, en händelse, ett köp och ett köps fack, ett tema och en packbild,
+ * ett stickprov av livstecknet, ett fjärrkommando, en appversion och ett byte, så att varje kiosk-tabell har en rad per
  * organisation i isoleringstesterna. Bara låtsasdata.
  */
 import { generateKeyPairSync, createHash } from "node:crypto";
@@ -135,6 +136,33 @@ export async function seedKiosk(f: TenantFixture): Promise<KioskFixture> {
             on conflict do nothing`,
       );
     }
+    // Synk del B (20270112000000–0200): ett stickprov av livstecknet, ett fjärrkommando, en
+    // appversion och ett byte.
+    await tx.execute(
+      sql`insert into public.kiosk_heartbeats (organization_id, device_id, machine_id, at, version_code)
+          values (${f.orgId}::uuid, ${device}::uuid, ${f.machineId}::uuid, now(), 1)`,
+    );
+    await tx.execute(
+      sql`insert into public.kiosk_device_commands (organization_id, machine_id, device_id, kind,
+            expires_at, idempotency_key)
+          values (${f.orgId}::uuid, ${f.machineId}::uuid, ${device}::uuid, 'sync_now',
+            now() + interval '10 minutes', ${`cmd:fixtur-${device.slice(0, 8)}`})`,
+    );
+    const apkSha = createHash("sha256").update(`apk-${f.orgId}`).digest("hex");
+    const { id: release } = await one<{ id: string }>(
+      tx,
+      sql`insert into public.kiosk_app_releases (organization_id, version_code, version_name,
+            package_name, sha256, size_bytes, signer_sha256, storage_path)
+          values (${f.orgId}::uuid, 2, '0.2.0', 'se.binderlab.automat', ${apkSha}, 1234,
+            ${"a".repeat(64)}, ${`${f.orgId}/fixtur.apk`})
+          returning id::text as id`,
+    );
+    await tx.execute(
+      sql`insert into public.kiosk_app_rollouts (organization_id, release_id, machine_id,
+            idempotency_key)
+          values (${f.orgId}::uuid, ${release}::uuid, ${f.machineId}::uuid,
+            ${`rollout:fixtur-${device.slice(0, 8)}`})`,
+    );
     return { dataSourceId: source, sourceMachineId: sm, deviceId: device, slotId: slot };
   });
 }

@@ -262,9 +262,13 @@ describe("tabeller", () => {
         // Egen app: enheter, fack, priser, styrning, versioner, kommandon, åtgärder, händelser
         // (20270110000100_automat_enheter.sql).
         "kiosk_actions",
+        "kiosk_app_releases",
+        "kiosk_app_rollouts",
         "kiosk_configs",
+        "kiosk_device_commands",
         "kiosk_devices",
         "kiosk_events",
+        "kiosk_heartbeats",
         "kiosk_machine_controls",
         // Egen app, steg 4: våra egna packbilder till skärmens bannrar (20270110000400_automat_tema.sql).
         "kiosk_media",
