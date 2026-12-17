@@ -252,6 +252,53 @@ först, och bara `authenticated` får köra dem.
 - Larmtypen `price_guard` (familjen `system`, nyckeln `price_guard:<automat>:<fack>`) skrivs av
   prisvakten (`src/server/vndy/price-guard.ts`). Rubrik och text utan belopp.
 
+#### Egen app: automatens egen app (`20270110000000`–`20270110000400`, `automat_*`)
+
+Automater med Binderlabs egen app (datakällan `kiosk`, i gränssnittet "Egen app", fliken "Styrning").
+API:t och flödena står i `docs/automat-api.md`. Rollerna: Ä ägare, A admin, L läsare, P påfyllare;
+butiker ser inget. Påfyllare och demo ser aldrig kronor. Alla tabeller har sammansatta FK:er med
+`organization_id`; rader arkiveras, tas aldrig bort.
+
+- `kiosk_devices` (`…0100_automat_enheter.sql`): en enhet per automat och koppling, nyckeln P-256
+  (`public_key`, `key_fingerprint`), `confirmed_at` (ägaren jämförde koden), `revoked_at`, hjärtslagets
+  fält, `last_seq`. `orders_from` (`…0300`): från den tiden blir automatens köp order (en gång,
+  BL141). `orders_until` (`…0300`): sätts av en trigger när enheten spärras, till det sista köpet som
+  räknades in från den; Nayax-fönstret för en spärrad enhet är `orders_from … orders_until` (se
+  `docs/nayax.md`). Läses av Ä/A/L; bara servern och RPC:erna `kiosk_create_pairing_code`,
+  `kiosk_confirm_device` (BL144 fel kod, BL145 redan kopplad), `kiosk_revoke_device` och
+  `kiosk_start_orders` (Ä/A, aldrig demo) skriver. Guarden (inte security definer): en kopplad enhet
+  ändras inte, en spärrad återställs inte (BL141); klienten rör aldrig hjärtslag och tider (BL142).
+- `kiosk_slots`, `kiosk_slot_prices`, `kiosk_machine_controls` (`…0100`): utkastet för fack, priser
+  och stopp. Facken läses av Ä/A/L/P (antal, inga kronor), priserna bara av Ä/A/L. Utkastet skrivs av
+  Ä/A som användaren (RLS). Fackens antal (`quantity`, `count_*`) skrivs bara av servern (BL142).
+  `kiosk_machine_controls.theme_id` (`…0400`) pekar på temat som senast skickades.
+- `kiosk_configs` (`…0100`): varje skickad version (`revision`, `body`, `fingerprint`, `reason`,
+  kvittensen). Append-only (BL143). Läses av Ä/A/L. En version som skickas för ett stopp, ett
+  antalskommando eller ett granskningsbeslut utgår från den senast skickade och byter bara sin del;
+  facken och priserna kommer bara med Styrning → Skicka, temat bara med Tema → Skicka.
+- `kiosk_stock_commands` (`…0100`, `…0210`): påfyllning, inventering och svinn per fack som
+  automaten utför (med väntat antal; fel antal BL146), går ut efter 24 h. Läses av Ä/A/L/P.
+- `kiosk_events` (`…0100`): automatens händelser, en per (enhet, `seq`), append-only utom
+  projektionens kolumner (`projected_at`, `projection_error`, `projection_attempts`). Parkerade
+  händelser visas under Styrning → Logg och kan räknas in igen ("Försök räkna in igen", Ä/A). Bara Ä/A
+  läser. Ingen audit (tabellen är själv loggen).
+- `kiosk_actions` (`…0100`, `…0300`): vad som gjordes i Styrning och av automaten. Bara Ä/A.
+- `kiosk_price_acks` (`…0210`): prisvaktens "OK, avsiktligt" per fack. Bara Ä/A.
+- `kiosk_vend_attempts`, `kiosk_order_slots` (`…0300_automat_forsaljning.sql`): varje köp i automaten
+  (utfall, varor, belopp, granskningens beslut) och vilket fack varje order kom från. Har kronor:
+  läses av Ä/A/L, skrivs bara av servern; ett beslut ändras aldrig (BL147). Köp i en stängd månad
+  sparas nu med en notering; återbetalningen blir ett kundärende (`incidents`, `kind = 'refund'`),
+  aldrig `test_purchase_at`.
+- `kiosk_themes`, `kiosk_media` (`…0400_automat_tema.sql`): skärmens tema per automat (BL148 för
+  ogiltigt eller större än 64 kB) och våra egna packbilder. Läses av Ä/A/L, skrivs av Ä/A.
+- `private.kiosk_pairing_codes`, `private.kiosk_nonces`: kopplingskoder (sha256, 15 min) och
+  använda nonces. Inga klienträttigheter.
+- `orders_stock_gap_insert_guard` (`…0300`): order i datakällan `kiosk` skapas bara av servern och
+  har automat och källautomat. `preliminary_stock_gaps` räknar inte Nayax-order i automatens fönster.
+- `nayax_transactions.status 'kiosk'` (`…0290` NOT VALID, `…0310` validerad): Nayax-köpet låg i
+  automatens fönster.
+- Felkoderna BL141–BL149 har svenska texter i `src/server/errors.ts`.
+
 ### Rapporter
 
 | Tabell eller funktion                        | Migrering                                       | Innehåll och regler                                                                                                                                                                                  | Roller                           |

@@ -1,8 +1,16 @@
 /**
- * Publicera en ny version av automatens inställningar (kiosk_configs) ur utkastet: facken,
- * priserna, stoppen, väntande antalskommandon (de som gått ut avbryts först), granskningens
- * beslut som automaten inte kvitterat (steg 3) och temat (steg 4). En rad per version, versionsnumret räknas upp under ett lås
- * per automat.
+ * Publicera en ny version av automatens inställningar (kiosk_configs): facken, priserna,
+ * stoppen, väntande antalskommandon (de som gått ut avbryts först), granskningens beslut som
+ * automaten inte kvitterat (steg 3) och temat (steg 4). En rad per version, versionsnumret
+ * räknas upp under ett lås per automat.
+ *
+ * Vad som tas ur utkastet beror på varför versionen skickas:
+ * - 'planogram' (Styrning → Skicka) och 'pairing': facken och priserna ur utkastet, temat som
+ *   redan är skickat.
+ * - 'theme' (Tema → Skicka): som 'planogram', men med automatens sparade tema.
+ * - 'stop', 'command', 'decision': den senast publicerade versionen, där bara stoppen,
+ *   kommandona och besluten byts (carryOverBody). Ett osparat pris eller ett sparat men inte
+ *   skickat tema följer aldrig med utan förhandsvisning.
  *
  * Kör med systemrollen (servern) för just organisationen och automaten som anroparen redan
  * fått behörighet till. Svarar bara versionsnumret, aldrig kroppen: en påfyllare kan
@@ -22,6 +30,7 @@ import type { Viewer } from "@/server/data/core/loaders";
 
 import {
   buildConfigBody,
+  carryOverBody,
   configFingerprint,
   type ConfigBody,
   type ConfigCommand,
@@ -82,6 +91,8 @@ export async function loadConfigDraft(
   now: Date,
   opts: { savedTheme?: boolean } = {},
 ): Promise<ConfigDraft> {
+  // Temat: med savedTheme automatens sparade tema (Tema → "Skicka till automaten"), annars det
+  // som redan skickats (den senaste versionens tema).
   const [machine] = await q<{ code: string; name: string }>(
     db,
     sql`select code, name from public.machines
@@ -161,9 +172,21 @@ export async function loadConfigDraft(
       decision: d.decision as "REFUND_APPROVED" | "NO_REFUND",
       decidedAt: (d.decided_at instanceof Date ? d.decided_at : new Date(d.decided_at)).toISOString(),
     })),
-    // Steg 4: temat som styrningen pekar på (med `savedTheme` automatens sparade tema).
     theme: await loadConfigTheme(db, orgId, machineId, { saved: opts.savedTheme === true }),
   };
+}
+
+/** Versioner som bara byter sin egen del av den senast publicerade (se filens början). */
+const CARRY_OVER: ReadonlySet<PublishReason> = new Set(["stop", "command", "decision"]);
+
+async function latestBody(tx: Executor, orgId: string, machineId: string): Promise<ConfigBody | null> {
+  const [row] = await q<{ body: ConfigBody }>(
+    tx,
+    sql`select body from public.kiosk_configs
+        where organization_id = ${orgId}::uuid and machine_id = ${machineId}::uuid
+        order by revision desc limit 1`,
+  );
+  return row?.body ?? null;
 }
 
 async function publishIn(
@@ -204,9 +227,14 @@ async function publishIn(
           and c.status = 'pending' and s.organization_id = c.organization_id and s.id = c.slot_id
           and s.archived_at is not null`,
   );
-  const draft = await loadConfigDraft(tx, input.orgId, input.machineId, now);
+  const draft = await loadConfigDraft(tx, input.orgId, input.machineId, now, {
+    savedTheme: input.reason === "theme",
+  });
   const revision = current + 1;
-  const body = buildConfigBody(draft, { revision, publishedAt: now.toISOString() });
+  const built = buildConfigBody(draft, { revision, publishedAt: now.toISOString() });
+  const body = CARRY_OVER.has(input.reason)
+    ? carryOverBody(await latestBody(tx, input.orgId, input.machineId), built)
+    : built;
   const fingerprint = configFingerprint(body);
   if (input.expectFingerprint !== undefined && input.expectFingerprint !== fingerprint) {
     throw new KioskStaleError();
@@ -239,7 +267,7 @@ async function publishIn(
     sql`insert into public.kiosk_actions (organization_id, machine_id, actor_id, kind, request,
           idempotency_key, status, config_revision)
         values (${input.orgId}::uuid, ${input.machineId}::uuid, ${input.actorId}::uuid, 'publish',
-          ${JSON.stringify({ reason: input.reason, slots: draft.slots.length, commands: draft.commands.length })}::jsonb,
+          ${JSON.stringify({ reason: input.reason, slots: body.slots.length, commands: draft.commands.length })}::jsonb,
           ${actionKey ?? `publish:${input.machineId}:${revision}`}, 'ok', ${revision})
         on conflict (organization_id, idempotency_key) do nothing`,
   );

@@ -4,7 +4,7 @@
 -- Från kiosk_devices.orders_from (ägaren trycker "Börja läsa försäljning från automaten" under
 -- Styrning) blir automatens köp order i datakällan "Egen app" (src/server/kiosk/orders.ts).
 -- Tidigare köp blir aldrig order: Nayax räknade dem. Nayax-köp i automaten från samma tid
--- (orders_from … revoked_at) blir inte order (src/server/nayax/reconcile.ts, status 'kiosk'),
+-- (orders_from … orders_until) blir inte order (src/server/nayax/reconcile.ts, status 'kiosk'),
 -- och preliminärt saldo räknar dem inte, så att inget köp räknas två gånger eller tappas.
 --
 -- Den här migreringen:
@@ -15,7 +15,11 @@
 -- * public.kiosk_order_slots: vilket fack och vilken vara i köpet varje order kom från.
 -- * private.orders_stock_gap_insert_guard: order från automaten skapas bara av servern och har
 --   automat och källautomat (samma kropp som 20270105005100_vndy.sql plus grenen 'kiosk').
--- * nayax_transactions.status 'kiosk': Nayax-köpet låg i automatens försäljningsfönster.
+-- * nayax_transactions.status 'kiosk' (Nayax-köpet låg i automatens försäljningsfönster): den nya
+--   kontrollen läggs till NOT VALID i 20270110000290_automat_nayax_kontroll.sql och valideras i
+--   20270110000310_automat_nayax_validera.sql (ingen genomgång av tabellen under ACCESS EXCLUSIVE).
+-- * kiosk_devices.orders_until: fönstret slutar vid det sista köpet som servern räknade in från
+--   enheten när den spärrades, inte vid spärren (köp som enheten aldrig hann skicka blir Nayax-order).
 -- * public.preliminary_stock_gaps: samma kropp som 20270104000500_preliminart_saldo.sql plus
 --   fönstret ovan.
 -- * public.kiosk_start_orders: ägare och admin sätter orders_from (en gång, aldrig i demo).
@@ -353,19 +357,136 @@ end
 $$;
 
 -- -----------------------------------------------------------------------------
--- Nayax-köp i automatens försäljningsfönster: 'kiosk' (ingen order; ordern kommer från
--- automaten, order_id pekar på den om automaten skickade Nayax transaktions-id).
+-- Fönstrets slut vid en spärr: det sista köpet som servern räknade in från enheten.
+--
+-- En spärrad enhet räknas aldrig in igen (src/server/kiosk/events.ts parkerar det den inte
+-- hann få inräknat), och automaten fortsätter sälja utan att kunna skicka. Slutade fönstret vid
+-- revoked_at skulle köpen mellan enhetens sista uppladdning och spärren varken bli order från
+-- automaten eller från Nayax. Därför: orders_until = det senaste inräknade köpets finished_at
+-- (null om inget köp räknades in: då blir hela tiden Nayax-order), och Nayax-köp som redan
+-- markerats 'kiosk' efter den tiden blir 'pending' igen så att nästa avstämning gör order av dem.
+-- Samma regel för båda vägarna (kiosk_revoke_device och en direkt uppdatering av revoked_at).
 -- -----------------------------------------------------------------------------
-alter table public.nayax_transactions drop constraint if exists nayax_transactions_status_check;
-alter table public.nayax_transactions add constraint nayax_transactions_status_check check (
-  status in ('pending', 'unmapped', 'matched_awish', 'replaced_gap', 'created', 'refunded', 'kiosk')
-);
+alter table public.kiosk_devices add column if not exists orders_until timestamptz;
+
+comment on column public.kiosk_devices.orders_until is
+  'Satt vid spärren: finished_at för det sista köpet som räknades in från enheten. Nayax-fönstret är orders_from … orders_until för en spärrad enhet.';
+
+-- Enheter som spärrats före den här migreringen.
+update public.kiosk_devices d
+set orders_until = (
+  select max(a.finished_at) from public.kiosk_vend_attempts a
+  where a.organization_id = d.organization_id and a.device_id = d.id
+    and a.finished_at >= d.orders_from
+)
+where d.revoked_at is not null and d.orders_from is not null and d.orders_until is null;
+
+-- Security definer: läser köpen och Nayax-köpen, som påfyllare och klienter inte når. Kontrollerar
+-- ingen användare (ingen current_user-jämförelse).
+create or replace function private.kiosk_devices_orders_until() returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if old.revoked_at is null and new.revoked_at is not null and new.orders_from is not null then
+    new.orders_until := (
+      select max(a.finished_at) from public.kiosk_vend_attempts a
+      where a.organization_id = new.organization_id and a.device_id = new.id
+        and a.finished_at >= new.orders_from
+    );
+  else
+    new.orders_until := old.orders_until;
+  end if;
+  return new;
+end
+$$;
+
+revoke all on function private.kiosk_devices_orders_until() from public;
+
+drop trigger if exists t12_orders_until on public.kiosk_devices;
+create trigger t12_orders_until before update on public.kiosk_devices
+  for each row execute function private.kiosk_devices_orders_until();
+
+create or replace function private.kiosk_devices_nayax_after_revoke() returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if old.revoked_at is null and new.revoked_at is not null and new.orders_from is not null then
+    update public.nayax_transactions n
+    set status = 'pending', order_id = null
+    where n.organization_id = new.organization_id and n.machine_id = new.machine_id
+      and n.status = 'kiosk' and n.paid_at >= new.orders_from
+      and not exists (
+        select 1 from public.kiosk_devices kd
+        where kd.organization_id = n.organization_id and kd.machine_id = n.machine_id
+          and kd.orders_from is not null and n.paid_at >= kd.orders_from
+          and (kd.revoked_at is null or n.paid_at <= kd.orders_until)
+      );
+  end if;
+  return null;
+end
+$$;
+
+revoke all on function private.kiosk_devices_nayax_after_revoke() from public;
+
+drop trigger if exists t60_nayax_after_revoke on public.kiosk_devices;
+create trigger t60_nayax_after_revoke after update of revoked_at on public.kiosk_devices
+  for each row execute function private.kiosk_devices_nayax_after_revoke();
+
+-- Spärren tar enhetens lås (samma som /events och projektionen, src/server/kiosk/events.ts
+-- deviceLock) före uppdateringen, så att en projektion som pågår hinner klart och orders_until
+-- ser dess köp. Annars samma kropp som 20270110000100_automat_enheter.sql.
+create or replace function public.kiosk_revoke_device(
+  p_organization_id uuid,
+  p_device_id uuid
+) returns boolean
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_machine uuid;
+  v_role text;
+begin
+  if not private.has_role(p_organization_id, 'owner'::public.member_role, 'admin'::public.member_role) then
+    raise exception 'Bara ägare och administratörer får spärra en automat.' using errcode = '42501';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended('binderlab:kiosk:' || p_device_id::text, 0));
+  update public.kiosk_devices
+  set revoked_at = now(), revoked_by = auth.uid()
+  where organization_id = p_organization_id and id = p_device_id and revoked_at is null
+  returning machine_id into v_machine;
+  if v_machine is null then
+    if exists (select 1 from public.kiosk_devices d
+               where d.organization_id = p_organization_id and d.id = p_device_id) then
+      return false;
+    end if;
+    raise exception 'Enheten finns inte.' using errcode = 'P0002';
+  end if;
+  select m.role::text into v_role from public.memberships m
+  where m.organization_id = p_organization_id and m.user_id = auth.uid();
+  insert into public.kiosk_actions (organization_id, machine_id, actor_id, actor_role, kind,
+                                    request, idempotency_key, status)
+  values (p_organization_id, v_machine, auth.uid(), v_role, 'revoke',
+          jsonb_build_object('deviceId', p_device_id), 'revoke:' || p_device_id::text, 'ok')
+  on conflict (organization_id, idempotency_key) do nothing;
+  return true;
+end
+$$;
+
+revoke all on function public.kiosk_revoke_device(uuid, uuid) from public, anon;
+grant execute on function public.kiosk_revoke_device(uuid, uuid) to authenticated;
 
 reset lock_timeout;
 
 -- -----------------------------------------------------------------------------
 -- Preliminärt saldo: samma som 20270104000500_preliminart_saldo.sql, utom att Nayax-order i
--- en automat medan försäljningen lästes från automaten (orders_from … revoked_at) inte räknas.
+-- en automat medan försäljningen lästes från automaten (orders_from … orders_until för en spärrad
+-- enhet) inte räknas. Samma fönster som KIOSK_SELLS i src/server/nayax/reconcile.ts.
 -- -----------------------------------------------------------------------------
 create or replace function public.preliminary_stock_gaps(p_organization_id uuid, p_since timestamptz)
 returns table (location_id uuid, title_id uuid, unregistered integer)
@@ -406,7 +527,7 @@ begin
           and kd.machine_id = o.machine_id
           and kd.orders_from is not null
           and o.ordered_at >= kd.orders_from
-          and o.ordered_at < coalesce(kd.revoked_at, 'infinity'::timestamptz)
+          and (kd.revoked_at is null or o.ordered_at <= kd.orders_until)
       )
       -- Saldot har inte räknat bort köpet: ingen försäljningshändelse, eller en senare
       -- inventering har skrivit över den.

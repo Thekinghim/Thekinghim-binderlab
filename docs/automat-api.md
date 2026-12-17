@@ -146,6 +146,11 @@ cron-jobbet `/api/cron/awish`, och offlinelarmet gäller som för andra automate
   fack än" (t.ex. före första `boot`).
 - `fingerprint` är sha256 av den kanoniska JSON-kroppen (sorterade nycklar) **utan**
   `revision` och `publishedAt`, så att två versioner med samma innehåll har samma avtryck.
+- **Vad en ny version innehåller** (`reason`): `planogram` (Styrning → Skicka) och `pairing`
+  tar facken och priserna ur utkastet och behåller det skickade temat; `theme` (Tema → Skicka)
+  tar dessutom automatens sparade tema. `stop`, `command` och `decision` utgår från den senast
+  skickade versionen och byter bara stoppen, kommandona och besluten. Ett sparat men inte skickat
+  pris eller tema följer alltså aldrig med utan förhandsvisning.
 
 ### Kvittens
 
@@ -209,18 +214,27 @@ Påfyllaren skickar antal under Fyll på → Fack och ser inga kronor.
 
 - **Från när:** ägaren slår på "Börja läsa försäljning från automaten" under Styrning
   (skriver automatens kod; går bara en gång, `kiosk_devices.orders_from`). Köp före det har
-  Nayax redan räknat och blir aldrig order ("före försäljningsimport").
-- **Nayax räknas inte dubbelt:** Nayax-köp på automaten från `orders_from` tills enheten
-  spärras får status `kiosk` och blir ingen order. Har köpet `nayaxTransactionId` kopplas
-  Nayax-raden till köpets order. Preliminärt saldo räknar inte heller Nayax i fönstret.
+  Nayax redan räknat och blir aldrig order ("före försäljningsimport"). Köpets egen tid avgör
+  (`max(timestampMs, startedMs)`, samma som orderns tid), inte händelsens: en senare
+  beslutsrad (`REFUND_APPROVED`/`NO_REFUND`) för ett köp före `orders_from` blir varken order
+  eller kundärende.
+- **Nayax räknas inte dubbelt:** Nayax-köp på automaten från `orders_from` får status `kiosk`
+  och blir ingen order. Spärras enheten slutar fönstret vid det sista köpet som servern räknade
+  in från den (`kiosk_devices.orders_until`); Nayax-köp efter det blir order som vanligt, också
+  de som redan hade status `kiosk`. Har köpet `nayaxTransactionId` kopplas Nayax-raden till
+  köpets order. Preliminärt saldo räknar inte heller Nayax i fönstret (`docs/nayax.md`).
+- **Parkerade köp:** ett köp som inte går att räkna in (fel innehåll, eller fem misslyckade
+  försök) syns under Styrning → Logg och blir ingen order förrän ägaren trycker "Försök räkna
+  in igen" (den kopplade enhetens parkerade händelser prövas igen). Fackens antal efter köpet
+  (`quantityAfter`) sparas ändå.
 - **Testköp** (`mode` `SIMULATOR`, `TEST_OK`, `TEST_FAILED`) sparas men blir aldrig order.
 - **Order:** en per sålt pack (`DELIVERED` och `UNCERTAIN`; ett osäkert pack räknas som sålt),
   ordernummer `<köp-id>:<plats>`, idempotent. `paidOre` fördelas på packen efter pris.
   Ordern drar lagret (som alla order). Ett köp i en stängd månad flyttas till nu med
   noteringen `Sen uppladdning, hände <datum>`. `FAILED`, `CANCELLED`, `VOIDED` blir inga order.
 - **Att granska:** ett köp med `NEEDS_REVIEW` visas för ägare och admin under Att göra. De
-  godkänner en återbetalning (valda pack; blir ett kundärende, återbetalas i Nayax) eller
-  avslår. Beslutet går tillbaka till enheten i `decisions` och kan inte ändras.
+  godkänner en återbetalning (valda pack; blir ett kundärende med det första valda packets
+  order och titel, återbetalas i Nayax) eller avslår. Beslutet går tillbaka till enheten i `decisions` och kan inte ändras.
 - **Beslut i automaten:** ett köp med `REFUND_APPROVED`/`NO_REFUND`, eller en händelse
   `review_local` (`{ "orderRef", "decision", "decidedAt"?, "note"? }`), sparas som automatens
   beslut om Binderlab inte redan har ett. En godkänd återbetalning blir ett kundärende.

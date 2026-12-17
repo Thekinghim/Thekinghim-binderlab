@@ -82,6 +82,8 @@ export const kioskDevices = pgTable("kiosk_devices", {
   confirmedAt: ts("confirmed_at"),
   confirmedBy: uuid("confirmed_by"),
   ordersFrom: ts("orders_from"),
+  /** Satt vid spärren: det sista inräknade köpets tid (Nayax-fönstrets slut). */
+  ordersUntil: ts("orders_until"),
   revokedAt: ts("revoked_at"),
   revokedBy: uuid("revoked_by"),
   lastSeenAt: ts("last_seen_at"),

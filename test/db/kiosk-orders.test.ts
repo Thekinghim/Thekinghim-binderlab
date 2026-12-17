@@ -15,6 +15,13 @@
  * - Nayax: köp i automatens fönster blir inte order (status 'kiosk', länkad till automatens
  *   order), köp före fönstret blir det; Nayax-köp + automatens köp = exakt en order.
  * - Läsaren läser köpen, påfyllaren inget.
+ * - Köpets egen tid avgör orders_from: ett sent beslut i automaten för ett köp före orders_from
+ *   blir varken order eller kundärende.
+ * - Kundärendet pekar på de pack som ägaren kryssade i.
+ * - Ett köp som inte går att räkna in behåller fackens antal och kan räknas in igen.
+ * - Spärren: fönstret slutar vid det sista inräknade köpet; Nayax-köp efter det blir order
+ *   (exakt en order per köp), även de som redan markerats 'kiosk'.
+ * - Preliminärt saldo räknar inte Nayax-order i automatens fönster.
  */
 
 import { randomUUID } from "node:crypto";
@@ -35,7 +42,11 @@ import {
   type DeviceApiDeps,
 } from "../../src/server/kiosk/device-api";
 import { handle } from "../../src/server/kiosk/http";
-import { confirmKioskDeviceFor, createPairingCodeFor } from "../../src/server/kiosk/manage";
+import {
+  confirmKioskDeviceFor,
+  createPairingCodeFor,
+  revokeKioskDeviceFor,
+} from "../../src/server/kiosk/manage";
 import {
   decideKioskReviewFor,
   loadKioskReviewCountFor,
@@ -43,6 +54,7 @@ import {
   startKioskOrdersFor,
 } from "../../src/server/kiosk/review";
 import { publishKioskConfig } from "../../src/server/kiosk/publish";
+import { retryParkedKioskEventsFor } from "../../src/server/kiosk/retry";
 import { saveKioskSlotsFor } from "../../src/server/kiosk/slots";
 import {
   createFakeDevice,
@@ -651,5 +663,272 @@ describe("Egen app och Nayax: inget köp räknas två gånger", () => {
       expect.objectContaining({ transaction_id: "TX-FORE", status: "created" }),
       { transaction_id: "TX-UTAN-APP", status: "kiosk", order_id: null },
     ]);
+  });
+});
+
+/** Nayax-källan och automatens Nayax-id (låtsas). */
+async function nayaxFor(st: Setup, external: string) {
+  const nayaxMachine = { id: external, name: null, serial: null, device: null, operatorId: null };
+  const source = await db().transaction(async (tx) => {
+    const id = await nayaxSourceId(tx, st.orgId);
+    await tx.execute(
+      sql`insert into public.source_machines (organization_id, data_source_id, external_id,
+            external_name, machine_id)
+          values (${st.orgId}::uuid, ${id}::uuid, ${external}, ${`Nayax ${external}`}, ${st.machineId}::uuid)`,
+    );
+    return id;
+  });
+  const sale = (id: string, paidAt: Date): NayaxSale => ({
+    transactionId: id,
+    kind: "sale",
+    refundOf: null,
+    machine: nayaxMachine,
+    amountOre: 6900,
+    currency: "SEK",
+    paidAt,
+    product: "Testpack",
+    productCode: null,
+    paymentMethod: "Card",
+    line: 1,
+  });
+  const importSales = (sales: NayaxSale[]) =>
+    importNayaxSales(db(), {
+      organizationId: st.orgId,
+      sales,
+      trigger: "schedule",
+      fileName: "test",
+      actorUserId: null,
+    });
+  return { source, sale, importSales };
+}
+
+async function nayaxStatus(orgId: string) {
+  return asPostgres((t) =>
+    rows<{ transaction_id: string; status: string }>(
+      t,
+      sql`select transaction_id, status from public.nayax_transactions
+          where organization_id = ${orgId}::uuid order by transaction_id`,
+    ),
+  );
+}
+
+async function incidentCount(orgId: string): Promise<number> {
+  const r = await asPostgres((tx) =>
+    one<{ n: number }>(tx, sql`select count(*)::int as n from public.incidents where organization_id = ${orgId}::uuid`),
+  );
+  return Number(r.n);
+}
+
+describe("Egen app: köpets egen tid och de valda packen", () => {
+  it("ett sent beslut i automaten för ett köp före orders_from blir ingen order och inget kundärende", async () => {
+    const st = await setup("F-04");
+    const t0 = Date.now() - 60_000;
+    const sale = entry(
+      {
+        result: "NEEDS_REVIEW",
+        paidOre: 13_800,
+        items: [
+          { code: "A1", name: "Testpack", priceOre: 6900, result: "DELIVERED" },
+          { code: "A2", name: "Testpack", priceOre: 6900, result: "UNCERTAIN" },
+        ],
+      },
+      t0,
+    );
+    await st.fake.send([st.fake.event("order", sale, t0)]);
+    await startOrders(st);
+    await new Promise((r) => setTimeout(r, 20));
+    // Automaten skriver beslutet som en ny rad för samma köp (samma timestampMs), långt senare.
+    const decided = { ...sale, result: "REFUND_APPROVED", decidedMs: Date.now() };
+    expect((await st.fake.send([st.fake.event("order", decided, Date.now())])).status).toBe(200);
+    expect(await kioskOrders(st.orgId)).toEqual([]);
+    expect(await incidentCount(st.orgId)).toBe(0);
+    const ev = await lastEvent(st.orgId, st.fake.deviceId!);
+    expect(ev.projection_error).toBe("före försäljningsimport");
+    const attempts = await asPostgres((tx) =>
+      one<{ n: number }>(
+        tx,
+        sql`select count(*)::int as n from public.kiosk_vend_attempts where organization_id = ${st.orgId}::uuid`,
+      ),
+    );
+    expect(Number(attempts.n)).toBe(0);
+  });
+
+  it("kundärendet pekar på det pack som ägaren kryssade i, inte på det osäkra", async () => {
+    const st = await setup("F-05");
+    await startOrders(st);
+    await new Promise((r) => setTimeout(r, 20));
+    const [other] = await asUser(st.owner, (tx) =>
+      tx.insert(s.titles).values({ organizationId: st.orgId, name: "Annat pack" }).returning(),
+    );
+    await saveKioskSlotsFor(st.viewer, {
+      machineId: st.machineId,
+      rows: [{ slotId: st.slot.A1!, titleId: other!.id, priceOre: 4500, capacity: 10, hidden: false }],
+    });
+    const cart = entry({
+      result: "NEEDS_REVIEW",
+      paidOre: 11_400,
+      items: [
+        { code: "A1", name: "Annat pack", priceOre: 4500, result: "DELIVERED" },
+        { code: "A2", name: "Testpack", priceOre: 6900, result: "UNCERTAIN" },
+      ],
+    });
+    await st.fake.send([st.fake.event("order", cart)]);
+    const orders = await kioskOrders(st.orgId);
+    expect(orders).toHaveLength(2);
+    const [row] = await loadKioskReviewRowsFor(st.viewer);
+    // Ägaren återbetalar det levererade (skadade) packet, inte det osäkra.
+    const res = await decideKioskReviewFor(
+      st.viewer,
+      { attemptId: row!.id, decision: "REFUND_APPROVED", refundItems: [0], idempotencyKey: key() },
+      { serviceDb: db() },
+    );
+    expect(res.message).toContain("45,00\u00a0kr");
+    const inc = await asPostgres((tx) =>
+      one<{ order_id: string; title_id: string | null; refunded_ore: number }>(
+        tx,
+        sql`select order_id::text as order_id, title_id::text as title_id, refunded_ore::int as refunded_ore
+            from public.incidents where organization_id = ${st.orgId}::uuid`,
+      ),
+    );
+    expect(inc).toEqual({
+      order_id: orders.find((o) => o.external_id === `${String(cart.id)}:0`)!.id,
+      title_id: other!.id,
+      refunded_ore: 4500,
+    });
+  });
+});
+
+describe("Egen app: parkerade köp", () => {
+  it("ett köp som inte går att räkna in behåller fackens antal och kan räknas in igen", async () => {
+    const st = await setup("F-06");
+    await startOrders(st);
+    await new Promise((r) => setTimeout(r, 20));
+    const bad = { ...entry(), result: "KONSTIGT", quantityAfter: { A1: 4 } };
+    expect((await st.fake.send([st.fake.event("order", bad)])).status).toBe(200);
+    const parked = await asPostgres((tx) =>
+      one<{ id: string; projected_at: Date | null; projection_attempts: number }>(
+        tx,
+        sql`select id::text as id, projected_at, projection_attempts from public.kiosk_events
+            where organization_id = ${st.orgId}::uuid and device_id = ${st.fake.deviceId!}::uuid
+            order by seq desc limit 1`,
+      ),
+    );
+    expect(parked.projected_at).toBeNull();
+    expect(Number(parked.projection_attempts)).toBe(5);
+    const qty = await asPostgres((tx) =>
+      one<{ quantity: number }>(
+        tx,
+        sql`select quantity from public.kiosk_slots where id = ${st.slot.A1!}::uuid`,
+      ),
+    );
+    expect(Number(qty.quantity)).toBe(4);
+    expect(await kioskOrders(st.orgId)).toEqual([]);
+
+    // Ett giltigt köp som parkerades efter fem misslyckade försök (databasen svarade inte): e2
+    // kommer före e1 (ett hål), parkeras, sedan fylls hålet. Ägaren försöker igen: köpet blir
+    // order, det trasiga stannar parkerat.
+    const e1 = st.fake.event("order", entry());
+    const e2 = st.fake.event("order", entry());
+    await st.fake.send([e2]);
+    await asPostgres((tx) =>
+      tx.execute(
+        sql`update public.kiosk_events set projection_attempts = 5,
+              projection_error = 'Databasen svarade inte.'
+            where organization_id = ${st.orgId}::uuid and device_id = ${st.fake.deviceId!}::uuid
+              and seq = ${e2.seq}`,
+      ),
+    );
+    await st.fake.send([e1]);
+    expect(await kioskOrders(st.orgId)).toHaveLength(1);
+    const r = await retryParkedKioskEventsFor(st.viewer, { machineId: st.machineId }, { serviceDb: db() });
+    expect(r).toMatchObject({ projected: 1, parked: 1 });
+    expect(await kioskOrders(st.orgId)).toHaveLength(2);
+    expect(Number(qty.quantity)).toBe(4);
+  });
+});
+
+describe("Egen app och Nayax: spärren och preliminärt saldo", () => {
+  it("efter spärren blir Nayax-köp efter det sista inräknade köpet order, exakt en per köp", async () => {
+    const st = await setup("F-07");
+    const nx = await nayaxFor(st, "N-F07");
+    await startOrders(st);
+    await new Promise((r) => setTimeout(r, 20));
+    const t1 = Date.now();
+    // Automaten hann skicka köpet t1, men inte köpet t1 + 60 s (offline), sedan spärras den.
+    await st.fake.send([st.fake.event("order", entry({ nayaxTransactionId: "TX-1" }, t1), t1)]);
+    const s1 = await nx.importSales([nx.sale("TX-1", new Date(t1 - 5)), nx.sale("TX-2", new Date(t1 + 60_000))]);
+    expect(s1.kiosk).toBe(2);
+    await revokeKioskDeviceFor(st.viewer, { deviceId: st.fake.deviceId!, typed: st.code });
+    const dev = await asPostgres((tx) =>
+      one<{ orders_until: Date | null }>(
+        tx,
+        sql`select orders_until from public.kiosk_devices where id = ${st.fake.deviceId!}::uuid`,
+      ),
+    );
+    expect(new Date(dev.orders_until!).getTime()).toBe(t1);
+    expect(await nayaxStatus(st.orgId)).toEqual([
+      { transaction_id: "TX-1", status: "kiosk" },
+      { transaction_id: "TX-2", status: "pending" },
+    ]);
+    // Nästa import stämmer av det som väntar; ett köp efter spärren blir också order.
+    const s2 = await nx.importSales([nx.sale("TX-3", new Date(Date.now() + 1_000))]);
+    expect(s2.created).toBe(2);
+    expect(await nayaxStatus(st.orgId)).toEqual([
+      { transaction_id: "TX-1", status: "kiosk" },
+      { transaction_id: "TX-2", status: "created" },
+      { transaction_id: "TX-3", status: "created" },
+    ]);
+    const all = await allOrders(st.orgId, st.machineId);
+    expect(all.filter((o) => o.provider === "kiosk")).toHaveLength(1);
+    expect(all.filter((o) => o.provider === "nayax")).toHaveLength(2);
+    // Den spärrade enheten räknas aldrig in igen.
+    const late = await st.fake.send([st.fake.event("order", entry({}, t1 + 60_000), t1 + 60_000)]);
+    expect(late.status).toBe(401);
+  });
+
+  it("preliminärt saldo räknar inte Nayax-order i automatens fönster, men före och efter det", async () => {
+    const st = await setup("F-08");
+    const nx = await nayaxFor(st, "N-F08");
+    const s1 = await nx.importSales([nx.sale("TX-FORE", new Date(Date.now() - 3_600_000))]);
+    expect(s1.created).toBe(1);
+    await startOrders(st);
+    await new Promise((r) => setTimeout(r, 20));
+    const sm = await asPostgres((tx) =>
+      one<{ id: string }>(
+        tx,
+        sql`select id::text as id from public.source_machines
+            where organization_id = ${st.orgId}::uuid and data_source_id = ${nx.source}::uuid`,
+      ),
+    );
+    // En Nayax-order i fönstret (t.ex. importerad före en ändring): ska inte räknas.
+    await asPostgres((tx) =>
+      tx.execute(
+        sql`insert into public.orders (organization_id, data_source_id, external_id, raw_title, title_id,
+              ordered_at, amount_ore, payment_method, machine_id, source_machine_id, source_hash)
+            values (${st.orgId}::uuid, ${nx.source}::uuid, 'TX-I-FONSTRET', 'Testpack', ${st.titleId}::uuid,
+              now(), 6900, 'Kort', ${st.machineId}::uuid, ${sm.id}::uuid, md5('TX-I-FONSTRET'))`,
+      ),
+    );
+    // Awishs antal efter köpen: försäljningshändelserna räknas inte längre in i saldot.
+    await asPostgres((tx) =>
+      tx.execute(
+        sql`insert into public.stock_events
+              (organization_id, location_id, title_id, kind, quantity, occurred_at, performed_by, source)
+            values (${st.orgId}::uuid, ${st.machineLocId}::uuid, ${st.titleId}::uuid, 'count', 5,
+                    now() + interval '1 minute', null, 'awish')`,
+      ),
+    );
+    const gaps = async () =>
+      asUser(st.owner, (tx) =>
+        rows<{ unregistered: number }>(
+          tx,
+          sql`select unregistered from public.preliminary_stock_gaps(${st.orgId}::uuid, now() - interval '1 day')
+              where title_id = ${st.titleId}::uuid`,
+        ),
+      );
+    expect((await gaps()).map((g) => Number(g.unregistered))).toEqual([1]);
+    // Spärrad utan inräknade köp: inget fönster, båda räknas.
+    await revokeKioskDeviceFor(st.viewer, { deviceId: st.fake.deviceId!, typed: st.code });
+    expect((await gaps()).map((g) => Number(g.unregistered))).toEqual([2]);
   });
 });

@@ -13,7 +13,8 @@
  *    transaktion under samma lås: lyckas den sätts projected_at; misslyckas den sparas felet,
  *    projection_attempts räknas upp och de senare händelserna väntar (ordningen spelar roll för
  *    antalen). Cron försöker igen; efter 5 försök parkeras händelsen (syns i loggen) och de
- *    senare går vidare. En trasig händelse stoppar alltså aldrig kvittensen.
+ *    senare går vidare. En trasig händelse stoppar alltså aldrig kvittensen. Ägaren kan räkna in
+ *    den kopplade enhetens parkerade händelser igen (./retry.ts).
  *
  * Räkning, påfyllning, svinn och stopp uppdaterar facken (kiosk_slots), och automatens första
  * planogram (boot) läses in om automaten inte har några fack. Räkning, påfyllning och svinn
@@ -22,7 +23,7 @@
  * första räkning efter steg 2 sätter saldot. Köp (steg 3, ./orders.ts) blir order från enhetens
  * orders_from; tidigare köp markeras "före försäljningsimport" och blir aldrig order i efterhand
  * (Nayax gjorde orderna). Köpets quantityAfter (fackens antal efter köpet) sparas alltid i
- * facken. review_local speglar ett beslut från automaten. En spärrad enhets väntande
+ * facken, i en egen savepoint före köpet (också när köpet parkeras). review_local speglar ett beslut från automaten. En spärrad enhets väntande
  * händelser parkeras utan att räknas in.
  */
 
@@ -495,43 +496,54 @@ export async function projectEvent(
       await importBootPlanogram(tx, scope, p.planogram ?? []);
       return null;
     }
-    case "order": {
-      // Fackens antal efter köpet (quantityAfter) sparas alltid, så att kommandonas jämförelse
-      // och titelns summa utgår från automatens antal och inte från antalet före köpen. Köpet
-      // blir order från orders_from (./orders.ts); tidigare köp har Nayax redan räknat.
-      const p = orderPayload.safeParse(e.payload);
-      const after = p.success ? (p.data.quantityAfter ?? {}) : {};
-      let changed = 0;
-      for (const [code, n] of Object.entries(after).slice(0, 200)) {
-        if (!/^[A-Z][0-9]{1,2}$/.test(code)) continue;
-        const [slot] = await q<{ id: string }>(
-          tx,
-          sql`select id::text as id from public.kiosk_slots
-              where organization_id = ${scope.orgId}::uuid and machine_id = ${scope.machineId}::uuid
-                and slot_code = ${code} and archived_at is null`,
-        );
-        if (!slot) continue;
-        await setQuantity(
-          tx,
-          scope,
-          slot.id,
-          sql`${n}::int`,
-          e.occurredAt,
-          sql`coalesce(count_status, 'uppskattat')`,
-          sql`count_reason`,
-        );
-        changed += 1;
-      }
-      const r = await projectOrderEvent(tx, scope, e, now);
-      if (changed > 0) await refreshKioskFill(tx, scope.orgId, scope.machineId, now);
-      return r.note;
-    }
+    case "order":
+      // Fackens antal efter köpet (quantityAfter) är redan sparat i en egen savepoint
+      // (applyOrderQuantities), så att de finns kvar även när köpet inte går att räkna in.
+      return (await projectOrderEvent(tx, scope, e, now)).note;
     case "review_local":
       return projectReviewLocal(tx, scope, e, now);
     default:
       // fault, command_result: sparade som rådata.
       return null;
   }
+}
+
+/**
+ * Fackens antal efter köpet (quantityAfter) sparas alltid, så att kommandonas jämförelse och
+ * titelns summa utgår från automatens antal och inte från antalet före köpen. Körs i en egen
+ * savepoint före köpets projektion: misslyckas köpet (parkeras, försöks igen) finns antalen
+ * kvar. Att köra den igen är ofarligt (quantity_at skriver aldrig över ett nyare antal).
+ */
+async function applyOrderQuantities(
+  tx: Executor,
+  scope: DeviceScope,
+  e: StoredEvent,
+  now: Date,
+): Promise<void> {
+  const p = orderPayload.safeParse(e.payload);
+  const after = p.success ? (p.data.quantityAfter ?? {}) : {};
+  let changed = 0;
+  for (const [code, n] of Object.entries(after).slice(0, 200)) {
+    if (!/^[A-Z][0-9]{1,2}$/.test(code)) continue;
+    const [slot] = await q<{ id: string }>(
+      tx,
+      sql`select id::text as id from public.kiosk_slots
+          where organization_id = ${scope.orgId}::uuid and machine_id = ${scope.machineId}::uuid
+            and slot_code = ${code} and archived_at is null`,
+    );
+    if (!slot) continue;
+    await setQuantity(
+      tx,
+      scope,
+      slot.id,
+      sql`${n}::int`,
+      e.occurredAt,
+      sql`coalesce(count_status, 'uppskattat')`,
+      sql`count_reason`,
+    );
+    changed += 1;
+  }
+  if (changed > 0) await refreshKioskFill(tx, scope.orgId, scope.machineId, now);
 }
 
 function messageOf(error: unknown): string {
@@ -623,6 +635,14 @@ export async function projectDeviceEvents(
         clockShiftMs: Number(row.clock_shift_ms ?? 0),
         payload: (row.payload ?? {}) as Record<string, unknown>,
       };
+      if (event.kind === "order") {
+        try {
+          await tx.transaction((sp) => applyOrderQuantities(sp, scope, event, now()));
+        } catch (error) {
+          // Antalen är en bonus till köpet; nästa räkning eller köp rättar dem.
+          console.error("[automat] fackens antal efter köpet", safeErrorForLog(error));
+        }
+      }
       try {
         const note = await tx.transaction((sp) => projectEvent(sp, scope, event, now()));
         await tx.execute(

@@ -874,6 +874,12 @@ export const ACTIONS: ActionSpec[] = [
     allowed: OP,
     args: (c) => [{ machineId: c.A.machineId, typed: "X" }],
   },
+  {
+    module: "@/app/(app)/automater/[automat]/styrning/actions",
+    name: "retryParkedEventsAction",
+    allowed: OP,
+    args: (c) => [{ machineId: c.A.machineId }],
+  },
   // Tema (Egen app): spara, packbild och skicka bara för ägare och admin.
   {
     module: "@/app/(app)/automater/[automat]/tema/actions",

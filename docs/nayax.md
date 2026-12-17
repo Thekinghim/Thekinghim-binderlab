@@ -62,6 +62,18 @@ För varje nytt avräknat köp med känd automat, i ordning:
    preliminära (samma mekanism som när Awishs order kommer sent). Status `replaced_gap`.
 3. **Annars en ny order** i datakällan "Nayax" (`status = 'created'`), kort, beloppet och tiden från Nayax.
 
+**Automater med Egen app** (`KIOSK_SELLS` i `reconcile.ts`, före stegen ovan): ett köp i en automat medan
+försäljningen lästes från automatens egen app blir ingen order från Nayax. Köpet sparas med `status = 'kiosk'`
+(utbetalningen stäms av mot det), och ordern kommer från automaten (`docs/automat-api.md`). Skickade automaten Nayax
+transaktions-id med köpet pekar `order_id` på automatens första order för köpet. Fönstret är per enhet: från
+`kiosk_devices.orders_from` (ägaren: "Börja läsa försäljning från automaten" under Styrning) och, för en spärrad
+enhet, till och med det sista köpet som servern räknade in från den (`orders_until`, satt vid spärren). Köp före
+`orders_from` och köp som en spärrad enhet aldrig hann skicka blir vanliga Nayax-order; spärren gör redan markerade
+köp efter `orders_until` till `pending` igen, och nästa avstämning gör order av dem. Inget köp räknas alltså två
+gånger eller tappas. `public.preliminary_stock_gaps` hoppar över Nayax-order i samma fönster. Ett köp från automaten
+som inte gick att räkna in (parkerat, syns under Styrning → Logg) blir varken order från automaten eller från Nayax
+förrän ägaren räknar in det igen.
+
 **Titeln** (`title_source`): från Awishs order eller den preliminära ordern; annars produktnamnet i Nayax om det
 känns igen (titel eller alias); annars priset, men bara när exakt en titel har det priset i automaten
 (`machine_sale_prices`); annars ingen titel ("Okänd vara (Nayax)" i Order). En order utan titel räknas i

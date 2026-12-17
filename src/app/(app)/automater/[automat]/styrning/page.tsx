@@ -13,6 +13,7 @@ import { loadStyrningPage, type KioskLogRow } from "@/server/kiosk/load";
 
 import { currentViewer } from "../../_lib/session";
 import { MachineStopCard } from "./_components/machine-stop-card";
+import { RetryParkedButton } from "./_components/retry-parked";
 import { SalesCard } from "./_components/sales-card";
 import { SlotsEditor } from "./_components/slots-editor";
 import { StatusCard } from "./_components/status-card";
@@ -175,6 +176,12 @@ export default async function StyrningPage({ params }: { params: Params }) {
             {data.parked.length > 0 ? (
               <div className="px-[18px] pt-3 max-[900px]:px-4">
                 <Notice tone="warning" title="Händelser från automaten som inte gick att räkna in">
+                  {data.parked.some((p) => p.kind === "order") ? (
+                    <p className="mb-2">
+                      Köp som inte räknats in blir varken order från automaten eller från Nayax.
+                      Åtgärda felet och försök igen.
+                    </p>
+                  ) : null}
                   <ul className="kiosk-parked">
                     {data.parked.map((p) => (
                       <li key={p.seq}>
@@ -182,6 +189,9 @@ export default async function StyrningPage({ params }: { params: Params }) {
                       </li>
                     ))}
                   </ul>
+                  <div className="mt-2">
+                    <RetryParkedButton machineId={machine.id} />
+                  </div>
                 </Notice>
               </div>
             ) : null}

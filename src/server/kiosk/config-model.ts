@@ -142,6 +142,30 @@ export function buildConfigBody(
   };
 }
 
+/**
+ * En version som inte kommer från en redigerare (stopp, antalskommandon, granskningens beslut):
+ * utgår från den senast publicerade versionen och byter bara sin egen del. Facken, priserna och
+ * temat är de publicerade; utkastet (osparade priser, fack, ett sparat men inte skickat tema)
+ * skickas bara med Styrningens eller Temats förhandsvisning. Fackens stopp följer utkastet för
+ * fack som finns i den publicerade versionen; stoppen för automaten likaså.
+ */
+export function carryOverBody(prev: ConfigBody | null, next: ConfigBody): ConfigBody {
+  const stopped = new Map(next.slots.map((s) => [s.code, s.stopped]));
+  return {
+    schema: CONFIG_SCHEMA,
+    revision: next.revision,
+    publishedAt: next.publishedAt,
+    machine: next.machine,
+    slots: (prev?.slots ?? []).map((s) => {
+      const st = stopped.get(s.code);
+      return st === undefined || st === s.stopped ? s : { ...s, stopped: st };
+    }),
+    commands: next.commands,
+    decisions: next.decisions,
+    theme: prev?.theme ?? null,
+  };
+}
+
 /** JSON med nycklarna i bokstavsordning på varje nivå (samma innehåll = samma text). */
 export function canonicalJson(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";

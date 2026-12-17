@@ -1,7 +1,7 @@
 /**
- * Temat i automatens config (steg 4): temat som styrningen pekar på (kiosk_machine_controls.
- * theme_id) med packen som adresser till våra egna uppladdade bilder (kiosk_media), aldrig
- * public/packs. Läses av publiceringen (./publish.ts) med systemrollen, alltid för
+ * Temat i automatens config (steg 4): automatens sparade tema när ägaren skickar det, annars
+ * det som redan är skickat. Packen blir adresser till våra egna uppladdade bilder (kiosk_media),
+ * aldrig public/packs. Läses av publiceringen (./publish.ts) med systemrollen, alltid för
  * organisationen och automaten som anroparen redan kontrollerats för.
  */
 
@@ -32,8 +32,13 @@ function iso(value: unknown): string {
 }
 
 /**
- * Temat för automaten, eller null (automaten behåller sitt eget). Med `saved` läses automatens
- * sparade tema även när det inte skickats än (förhandsvisningen före "Skicka till automaten").
+ * Temat för automatens nästa version, eller null (automaten behåller sitt eget).
+ *
+ * - `saved`: automatens sparade tema (utkastet), med packens bilder lösta nu. Bara Tema →
+ *   "Skicka till automaten" och dess förhandsvisning läser det.
+ * - annars: temat i den senast publicerade versionen, oförändrat. Att spara temat ändrar alltså
+ *   inget i automaten förrän ägaren skickar det; ett stopp, ett kommando eller ett beslut tar
+ *   aldrig med ett sparat men inte skickat tema.
  */
 export async function loadConfigTheme(
   db: Executor,
@@ -41,23 +46,22 @@ export async function loadConfigTheme(
   machineId: string,
   opts: { saved?: boolean } = {},
 ): Promise<ConfigTheme | null> {
-  const [row] = opts.saved
-    ? await q<{ id: string; theme: unknown; updated_at: unknown }>(
-        db,
-        sql`select id::text as id, theme, updated_at from public.kiosk_themes
-            where organization_id = ${orgId}::uuid and machine_id = ${machineId}::uuid
-              and archived_at is null
-            limit 1`,
-      )
-    : await q<{ id: string; theme: unknown; updated_at: unknown }>(
-        db,
-        sql`select t.id::text as id, t.theme, t.updated_at
-            from public.kiosk_machine_controls c
-            join public.kiosk_themes t
-              on t.organization_id = c.organization_id and t.machine_id = c.machine_id and t.id = c.theme_id
-            where c.organization_id = ${orgId}::uuid and c.machine_id = ${machineId}::uuid
-              and t.archived_at is null`,
-      );
+  if (!opts.saved) {
+    const [sent] = await q<{ theme: ConfigTheme | null }>(
+      db,
+      sql`select body->'theme' as theme from public.kiosk_configs
+          where organization_id = ${orgId}::uuid and machine_id = ${machineId}::uuid
+          order by revision desc limit 1`,
+    );
+    return sent?.theme ?? null;
+  }
+  const [row] = await q<{ id: string; theme: unknown; updated_at: unknown }>(
+    db,
+    sql`select id::text as id, theme, updated_at from public.kiosk_themes
+        where organization_id = ${orgId}::uuid and machine_id = ${machineId}::uuid
+          and archived_at is null
+        limit 1`,
+  );
   if (!row) return null;
   const parsed = themeSchema.safeParse(row.theme);
   if (!parsed.success) {

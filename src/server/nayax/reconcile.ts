@@ -78,7 +78,7 @@ export interface NayaxImportSummary {
   gapsWithoutNayax: number;
   /**
    * Köp i en automat med Egen app medan försäljningen lästes från automaten (orders_from …
-   * revoked_at): ingen order från Nayax, automatens order räknas (status 'kiosk').
+   * orders_until, se KIOSK_SELLS): ingen order från Nayax, automatens order räknas (status 'kiosk').
    */
   kiosk: number;
 }
@@ -299,14 +299,18 @@ export interface ReconcileCounts {
 
 /**
  * Nayax-köp i en automat medan försäljningen lästes från automaten (Egen app): från enhetens
- * orders_from till spärren. Ett tidsfönster, inte "har en enhet nu": köp före orders_from eller
- * efter en spärr blir order som vanligt, annars skulle de försvinna. `n` är nayax_transactions.
+ * orders_from, och för en spärrad enhet till och med det sista köpet som servern räknade in
+ * från den (orders_until, satt vid spärren; null = inget köp, inget fönster). Ett tidsfönster,
+ * inte "har en enhet nu": köp före orders_from, och köp som en spärrad enhet aldrig hann skicka,
+ * blir order som vanligt, annars skulle de försvinna. Spärren gör redan markerade köp efter
+ * orders_until till 'pending' igen (20270110000300_automat_forsaljning.sql). Samma fönster i
+ * public.preliminary_stock_gaps. `n` är nayax_transactions.
  */
 export const KIOSK_SELLS = sql`exists (
   select 1 from public.kiosk_devices kd
   where kd.organization_id = n.organization_id and kd.machine_id = n.machine_id
     and kd.orders_from is not null and n.paid_at >= kd.orders_from
-    and n.paid_at < coalesce(kd.revoked_at, 'infinity'::timestamptz))`;
+    and (kd.revoked_at is null or n.paid_at <= kd.orders_until))`;
 
 /**
  * Stämmer av alla köp i datakällan som väntar (pending, unmapped). Köp i en automat som inte

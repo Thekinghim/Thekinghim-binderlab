@@ -2,8 +2,10 @@
  * Steg 3: automatens köp blir order (projektionen av `order`- och `review_local`-händelser,
  * ./events.ts). docs/automat-api.md.
  *
- * - Bara köp från enhetens orders_from (ägaren: "Börja läsa försäljning från automaten").
- *   Tidigare köp har Nayax räknat; de markeras "före försäljningsimport" och blir aldrig order.
+ * - Bara köp från enhetens orders_from (ägaren: "Börja läsa försäljning från automaten"), räknat
+ *   på köpets egen tid (finished_at), inte händelsens. Tidigare köp har Nayax räknat; de markeras
+ *   "före försäljningsimport" och blir aldrig order, inte heller när automaten senare skickar
+ *   ett beslut för dem.
  * - Varje köp sparas i kiosk_vend_attempts (ett per enhet och köp-id). En senare händelse för
  *   samma köp (t.ex. automatens beslut) uppdaterar utfallet.
  * - Testköp (simulatorn, TEST_*) blir aldrig order (./orders-model.ts).
@@ -89,6 +91,11 @@ export function ordersOpenAt(ordersFrom: Date | string | null, at: Date): boolea
   return ordersFrom !== null && at.getTime() >= asDate(ordersFrom).getTime();
 }
 
+/** Köpets tid (finished_at): när det sista packet lämnades ut, med klockans förskjutning. */
+export function saleTimeOf(e: { timestampMs: number; startedMs: number }, shiftMs: number): Date {
+  return new Date(Math.max(e.timestampMs, e.startedMs) + shiftMs);
+}
+
 /** En import per enhet och dag (alla köpen den dagen hör till den). */
 async function ensureImport(
   tx: Executor,
@@ -156,7 +163,7 @@ async function upsertAttempt(
   eventId: string,
 ): Promise<AttemptRow> {
   const startedAt = new Date(e.startedMs + shiftMs);
-  const finishedAt = new Date(Math.max(e.timestampMs, e.startedMs) + shiftMs);
+  const finishedAt = saleTimeOf(e, shiftMs);
   const items = (e.items ?? []).map((i) => ({
     code: i.code,
     name: i.name,
@@ -207,14 +214,22 @@ export async function projectOrderEvent(
   now: Date = new Date(),
 ): Promise<OrderProjection> {
   const device = await deviceOf(tx, scope);
-  if (!ordersOpenAt(device.orders_from, ev.occurredAt)) {
-    return { note: BEFORE_ORDERS_NOTE, ordersCreated: 0 };
-  }
   const parsed = orderEntrySchema.safeParse(ev.payload);
   if (!parsed.success) {
+    // En trasig rad från tiden före orders_from räknades av Nayax: ingen anledning att parkera den.
+    if (!ordersOpenAt(device.orders_from, ev.occurredAt)) {
+      return { note: BEFORE_ORDERS_NOTE, ordersCreated: 0 };
+    }
     throw new ProjectionError(parsed.error.issues[0]?.message ?? "Ogiltigt köp.");
   }
   const entry = parsed.data;
+  // Köpets egen tid avgör, inte händelsens: automaten skriver ett beslut (REFUND_APPROVED,
+  // NO_REFUND) som en ny rad för samma köp med samma timestampMs, och den kan komma långt efter
+  // orders_from för ett köp som Nayax redan gjort order av. Samma tid som orderns ordered_at
+  // och som Nayax-fönstret jämför paid_at med.
+  if (!ordersOpenAt(device.orders_from, saleTimeOf(entry, ev.clockShiftMs))) {
+    return { note: BEFORE_ORDERS_NOTE, ordersCreated: 0 };
+  }
   if (!isFinal(entry.result)) {
     return { note: "Köpet var inte klart: räknas inte.", ordersCreated: 0 };
   }
@@ -395,13 +410,21 @@ export async function attemptForDecision(
 
 /**
  * Kundärendet för en godkänd återbetalning: ett per beslut, löst, återbetalt i dag (dagen är
- * öppen, så ett köp i en stängd månad går att granska). Ordern är det första osäkra packets
- * (annars köpets första), titeln bara om alla återbetalda pack har samma titel.
+ * öppen, så ett köp i en stängd månad går att granska). Ordern är det första återbetalda packets
+ * (de valda packen, utan val de som inte levererades; annars köpets första), titeln bara om
+ * alla återbetalda pack har samma titel.
  */
 export async function createRefundIncident(
   tx: Executor,
   a: AttemptForDecision,
-  input: { amountOre: number; actorId: string | null; note: string | null; origin: "web" | "device" },
+  input: {
+    amountOre: number;
+    actorId: string | null;
+    note: string | null;
+    origin: "web" | "device";
+    /** Packen (platsen i köpet) som återbetalas; utan val de som inte levererades. */
+    items?: readonly number[];
+  },
 ): Promise<string> {
   const orders = await q<{ order_id: string; item_index: number; slot_code: string; title_id: string | null }>(
     tx,
@@ -411,9 +434,10 @@ export async function createRefundIncident(
         where k.organization_id = ${a.orgId}::uuid and k.vend_attempt_id = ${a.id}::uuid
         order by k.item_index`,
   );
+  const chosen = input.items !== undefined ? new Set(input.items) : null;
   const refunded = a.items
     .map((item, index) => ({ ...item, index }))
-    .filter((i) => i.result !== "DELIVERED");
+    .filter((i) => (chosen ? chosen.has(i.index) : i.result !== "DELIVERED"));
   const refundedIdx = new Set(refunded.map((i) => i.index));
   const firstOrder =
     orders.find((o) => refundedIdx.has(Number(o.item_index)))?.order_id ?? orders[0]?.order_id ?? null;

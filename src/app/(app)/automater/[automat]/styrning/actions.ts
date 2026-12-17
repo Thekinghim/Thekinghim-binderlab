@@ -29,6 +29,7 @@ import {
   publishFor,
   type KioskPublishPreview,
 } from "@/server/kiosk/publish";
+import { retryParkedKioskEventsFor } from "@/server/kiosk/retry";
 import { startKioskOrdersFor } from "@/server/kiosk/review";
 import { addKioskSlotFor, archiveKioskSlotFor, saveKioskSlotsFor } from "@/server/kiosk/slots";
 
@@ -174,6 +175,16 @@ export async function acceptKioskPriceAction(raw: unknown): Promise<KioskActionR
 export async function startKioskOrdersAction(raw: unknown): Promise<KioskActionResult<{ message: string }>> {
   try {
     const r = await startKioskOrdersFor(await operator(), raw);
+    return await refreshed({ message: r.message });
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/** Parkerade händelser från den kopplade enheten räknas in igen (ägare och admin). */
+export async function retryParkedEventsAction(raw: unknown): Promise<KioskActionResult<{ message: string }>> {
+  try {
+    const r = await retryParkedKioskEventsFor(await operator(), raw);
     return await refreshed({ message: r.message });
   } catch (error) {
     return failure(error);

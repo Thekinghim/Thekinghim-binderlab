@@ -22,6 +22,7 @@ import { sql } from "drizzle-orm";
 import { z } from "zod";
 
 import type { Db } from "@/db/client";
+import { formatKronor } from "@/lib/format";
 import { getRoleFor, withUserDbFor } from "@/server/access";
 import type { Viewer } from "@/server/data/core/loaders";
 import { typedMatches } from "@/server/machine-control/common";
@@ -237,6 +238,8 @@ export async function decideKioskReviewFor(
         actorId: viewer.user.userId,
         note,
         origin: "web",
+        // Packen som ägaren kryssade i (ordern och titeln i kundärendet följer dem).
+        items: input.refundItems,
       });
     }
     await tx.execute(
@@ -278,7 +281,7 @@ export async function decideKioskReviewFor(
     return { machine, reference: a.reference, amount, revision };
   });
 
-  const kr = result.amount !== null ? `${(result.amount / 100).toLocaleString("sv-SE")} kr` : null;
+  const kr = result.amount !== null ? formatKronor(result.amount / 100) : null;
   const toDevice = result.revision !== null ? " Beslutet skickas till automaten." : "";
   return {
     message:

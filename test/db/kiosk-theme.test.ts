@@ -12,6 +12,8 @@
  * - Skicka: förhandsvisningen säger att temat skickas, automaten hämtar `theme` med packen som
  *   bildadresser (våra egna uppladdningar) och bilderna med sha256.
  * - Kopiera från en annan automat.
+ * - Ett sparat men inte skickat tema, och osparade priser, följer aldrig med ett stopp eller ett
+ *   beslut (bara Tema → Skicka byter temat; bara Styrning → Skicka byter priserna).
  */
 
 import { sql } from "drizzle-orm";
@@ -32,6 +34,8 @@ import {
 } from "../../src/server/kiosk/device-api";
 import { handle } from "../../src/server/kiosk/http";
 import { confirmKioskDeviceFor, createPairingCodeFor } from "../../src/server/kiosk/manage";
+import { setSlotStoppedFor } from "../../src/server/kiosk/controls";
+import { publishKioskConfig } from "../../src/server/kiosk/publish";
 import { saveKioskSlotsFor } from "../../src/server/kiosk/slots";
 import { createFakeDevice, routeDispatcher, type FakeDevice } from "../../src/server/kiosk/testing/fake-device";
 import {
@@ -447,6 +451,58 @@ describe("tema: skicka till automaten och kopiera", () => {
     expect(page2?.kind === "ready" && page2.upToDate).toBe(false);
     const next = await previewThemePublishFor(st.viewer, st.machineId);
     expect(next.lines).toContain("Skärmens tema uppdateras.");
+  });
+
+  it("stopp och beslut tar den publicerade versionen: varken utkastets tema eller priser följer med", async () => {
+    const st = await setup("TM9");
+    const fake = st.fake!;
+    const t1 = defaultTheme();
+    t1.colors.accent = "#FF112233";
+    await saveKioskThemeFor(st.viewer, { machineId: st.machineId, theme: t1, idempotencyKey: key() });
+    const p1 = await previewThemePublishFor(st.viewer, st.machineId);
+    await publishThemeFor(st.viewer, st.machineId, { fingerprint: p1.fingerprint, idempotencyKey: p1.idempotencyKey });
+    const sent = await fake.pullConfig();
+    expect((sent.body.theme as unknown as ConfigTheme).colors.accent).toBe("#FF112233");
+
+    // Utkast: ett nytt tema sparas och priset ändras, inget skickas.
+    const t2 = defaultTheme();
+    t2.colors.accent = "#FF445566";
+    await saveKioskThemeFor(st.viewer, { machineId: st.machineId, theme: t2, idempotencyKey: key() });
+    const [slot] = await asPostgres((tx) =>
+      rows<{ id: string }>(
+        tx,
+        sql`select id::text as id from public.kiosk_slots
+            where organization_id = ${st.orgId}::uuid and machine_id = ${st.machineId}::uuid and slot_code = 'A1'`,
+      ),
+    );
+    await saveKioskSlotsFor(st.viewer, {
+      machineId: st.machineId,
+      rows: [{ slotId: slot!.id, titleId: st.titleId, priceOre: 7900, capacity: 10, hidden: false }],
+    });
+
+    // Ett stopp och ett beslut: temat och priset är de skickade, stoppet följer med.
+    await setSlotStoppedFor(st.viewer, { machineId: st.machineId, slotId: slot!.id, idempotencyKey: key() }, true);
+    await publishKioskConfig(db(), { orgId: st.orgId, machineId: st.machineId, reason: "decision", actorId: null });
+    const after = await fake.pullConfig(Number(sent.body.revision));
+    const slots = after.body.slots as unknown as { code: string; priceOre: number; stopped: boolean }[];
+    expect(Number(after.body.revision)).toBeGreaterThan(Number(sent.body.revision));
+    expect((after.body.theme as unknown as ConfigTheme).colors.accent).toBe("#FF112233");
+    expect(after.body.theme).toEqual(sent.body.theme);
+    expect(slots).toEqual([expect.objectContaining({ code: "A1", priceOre: 6900, stopped: true })]);
+    const page = await loadThemePage(st.viewer, "TM9");
+    expect(page?.kind === "ready" && page.upToDate).toBe(false);
+
+    // Styrning → Skicka: priset följer med, temat är fortfarande det skickade.
+    await publishKioskConfig(db(), { orgId: st.orgId, machineId: st.machineId, reason: "planogram", actorId: null });
+    const planogram = await fake.pullConfig(Number(after.body.revision));
+    expect((planogram.body.slots as unknown as { priceOre: number }[])[0]!.priceOre).toBe(7900);
+    expect((planogram.body.theme as unknown as ConfigTheme).colors.accent).toBe("#FF112233");
+
+    // Tema → Skicka: först nu byts temat.
+    const p2 = await previewThemePublishFor(st.viewer, st.machineId);
+    await publishThemeFor(st.viewer, st.machineId, { fingerprint: p2.fingerprint, idempotencyKey: p2.idempotencyKey });
+    const themed = await fake.pullConfig(Number(planogram.body.revision));
+    expect((themed.body.theme as unknown as ConfigTheme).colors.accent).toBe("#FF445566");
   });
 
   it("kopiera från en annan automat (loggas)", async () => {

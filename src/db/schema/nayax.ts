@@ -20,7 +20,7 @@ export const nayaxTransactions = pgTable("nayax_transactions", {
   currency: text("currency"),
   product: text("product"),
   paymentMethod: text("payment_method"),
-  /** pending, unmapped, matched_awish, replaced_gap, created, refunded. */
+  /** pending, unmapped, matched_awish, replaced_gap, created, refunded, kiosk (Egen app sålde, ingen order). */
   status: text("status").notNull().default("pending"),
   orderId: uuid("order_id"),
   /** awish, gap, product, price, drop, none. */
