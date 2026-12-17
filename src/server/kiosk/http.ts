@@ -62,20 +62,48 @@ export function parseJson(bytes: Uint8Array): unknown {
   }
 }
 
-/** Kör hanteraren; flaggan först, fel blir svar. */
+/** Felkoden (docs/automat-api.md B.9) när kastaren inte satt en egen. */
+export function defaultErrorCode(status: number): string {
+  switch (status) {
+    case 400:
+      return "invalid";
+    case 401:
+      return "bad_signature";
+    case 403:
+      return "unconfirmed";
+    case 404:
+      return "not_found";
+    case 409:
+      return "conflict";
+    case 413:
+      return "too_large";
+    case 429:
+      return "rate_limited";
+    case 503:
+      return "disabled";
+    default:
+      return status >= 500 ? "server_error" : "invalid";
+  }
+}
+
+/** Kör hanteraren; flaggan först, fel blir svar (med en maskinläsbar code). */
 export async function handle(fn: () => Promise<Response>): Promise<Response> {
-  if (!kioskApiEnabled()) return json(503, { error: DISABLED_MESSAGE });
+  if (!kioskApiEnabled()) return json(503, { error: DISABLED_MESSAGE, code: "disabled" });
   try {
     return await fn();
   } catch (error) {
     unstable_rethrow(error);
     if (error instanceof KioskHttpError) {
-      return json(error.status, { error: error.message, ...error.extra }, error.headers);
+      return json(
+        error.status,
+        { error: error.message, code: defaultErrorCode(error.status), ...error.extra },
+        error.headers,
+      );
     }
     if (error instanceof ZodError) {
-      return json(400, { error: error.issues[0]?.message ?? "Ogiltigt anrop." });
+      return json(400, { error: error.issues[0]?.message ?? "Ogiltigt anrop.", code: "invalid" });
     }
     console.error("[automat]", safeErrorForLog(error));
-    return json(500, { error: "Något gick fel." });
+    return json(500, { error: "Något gick fel.", code: "server_error" });
   }
 }

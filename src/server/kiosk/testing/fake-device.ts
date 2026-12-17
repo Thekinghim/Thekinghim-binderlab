@@ -31,7 +31,14 @@ export type FakeEventKind =
   | "fault"
   | "review_local"
   | "command_result"
-  | "boot";
+  | "boot"
+  | "price_changed"
+  | "product_changed"
+  | "ota_downloaded"
+  | "ota_installing"
+  | "ota_installed"
+  | "ota_rolled_back"
+  | "ota_failed";
 
 export interface FakeEvent {
   seq: number;
@@ -85,6 +92,12 @@ export interface FakeDevice {
       reason?: string;
     },
   ): Promise<FakeResponse>;
+  /** GET /commands (B.3). */
+  commands(): Promise<FakeResponse>;
+  /** POST /commands: automatens svar. */
+  commandResults(results: ReadonlyArray<Record<string, unknown>>): Promise<FakeResponse>;
+  /** GET /release (B.7). */
+  release(): Promise<FakeResponse>;
   /** Ett godtyckligt signerat anrop (för attacktester: ändra efter signering med `tamper`). */
   request(
     method: "GET" | "POST",
@@ -205,6 +218,18 @@ export function createFakeDevice(options: FakeDeviceOptions = {}): FakeDevice {
         sentAtMs: sentAtMs ?? clock() + device.clockOffsetMs,
         events,
       });
+    },
+
+    commands() {
+      return device.request("GET", "/api/automat/v1/commands");
+    },
+
+    commandResults(results) {
+      return device.request("POST", "/api/automat/v1/commands", { results });
+    },
+
+    release() {
+      return device.request("GET", "/api/automat/v1/release");
     },
 
     pullConfig(have = 0) {

@@ -120,7 +120,7 @@ export function readSignedHeaders(req: Request, opts: { pair?: boolean } = {}): 
 /** Steg 2: klockan. 401 med serverTime när skillnaden är för stor. */
 export function checkSkew(ts: number, now: number): void {
   if (Math.abs(now - ts) > MAX_SKEW_MS) {
-    throw new KioskHttpError(401, CLOCK_MESSAGE, { serverTime: now });
+    throw new KioskHttpError(401, CLOCK_MESSAGE, { code: "clock", serverTime: now });
   }
 }
 
@@ -172,7 +172,7 @@ export async function authenticateDevice(
     device.orgDemo ||
     device.machineArchived
   ) {
-    throw new KioskHttpError(401, UNKNOWN_DEVICE_MESSAGE);
+    throw new KioskHttpError(401, UNKNOWN_DEVICE_MESSAGE, { code: "unknown_device" });
   }
 
   if (!verifySignature(device.publicKey, canonicalFor(req, headers, rawBody), headers.signature)) {
@@ -180,7 +180,7 @@ export async function authenticateDevice(
     if (!decision.allowed) {
       throw new KioskHttpError(429, RATE_MESSAGE, {}, retryAfter(decision.retryAfterMs));
     }
-    throw new KioskHttpError(401, BAD_SIGNATURE_MESSAGE);
+    throw new KioskHttpError(401, BAD_SIGNATURE_MESSAGE, { code: "bad_signature" });
   }
 
   const fresh = await deps.store.consumeNonce(
@@ -188,12 +188,12 @@ export async function authenticateDevice(
     headers.nonce,
     new Date(headers.ts + NONCE_TTL_MS),
   );
-  if (!fresh) throw new KioskHttpError(401, REPLAY_MESSAGE);
+  if (!fresh) throw new KioskHttpError(401, REPLAY_MESSAGE, { code: "replay" });
 
   await consumeOrThrow(deps.limiter, [deviceLimit(device.id)]);
 
   if (opts.requireConfirmed && device.confirmedAt === null) {
-    throw new KioskHttpError(403, UNCONFIRMED_MESSAGE);
+    throw new KioskHttpError(403, UNCONFIRMED_MESSAGE, { code: "unconfirmed" });
   }
   return {
     device,

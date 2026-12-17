@@ -35,6 +35,7 @@ import { z } from "zod";
 import type { Db, Tx } from "@/db/client";
 import { safeErrorForLog } from "@/server/errors";
 
+import { projectOtaEvent, projectPriceChanged, projectProductChanged } from "./device-edits";
 import { EVENT_SKEW_SHIFT_MS, MAX_EVENTS_PER_BATCH, MAX_PROJECTION_ATTEMPTS } from "./limits";
 import { projectOrderEvent, projectReviewLocal } from "./orders";
 import { ProjectionError } from "./projection-error";
@@ -60,6 +61,14 @@ export const EVENT_KINDS = [
   "review_local",
   "command_result",
   "boot",
+  // docs/automat-api.md B.5 och B.7 (./device-edits.ts)
+  "price_changed",
+  "product_changed",
+  "ota_downloaded",
+  "ota_installing",
+  "ota_installed",
+  "ota_rolled_back",
+  "ota_failed",
 ] as const;
 
 export type EventKind = (typeof EVENT_KINDS)[number];
@@ -502,6 +511,16 @@ export async function projectEvent(
       return (await projectOrderEvent(tx, scope, e, now)).note;
     case "review_local":
       return projectReviewLocal(tx, scope, e, now);
+    case "price_changed":
+      return projectPriceChanged(tx, scope, e);
+    case "product_changed":
+      return projectProductChanged(tx, scope, e);
+    case "ota_downloaded":
+    case "ota_installing":
+    case "ota_installed":
+    case "ota_rolled_back":
+    case "ota_failed":
+      return projectOtaEvent(tx, scope, e);
     default:
       // fault, command_result: sparade som rådata.
       return null;

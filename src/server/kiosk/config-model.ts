@@ -6,7 +6,8 @@
  * - priceOre 0 = "Ej i försäljning" (PlanogramSlot.forSale).
  * - En tom `slots` ändrar aldrig automatens planogram: enheten behåller sitt eget tills en
  *   version med minst ett fack kommer (vid kopplingen och för en obekräftad enhet).
- * - imageUrl är reserverat (null i steg 1); enheten använder sina egna bilder.
+ * - imageUrl och imageSha256: titelns bild (kiosk_media) när den finns; annars null och
+ *   enheten använder sina egna bilder.
  */
 
 import { createHash } from "node:crypto";
@@ -32,6 +33,8 @@ export interface ConfigSlot {
   readonly isPopular: boolean;
   readonly isNew: boolean;
   readonly imageUrl: string | null;
+  /** sha256 (gemener) av bilden; finns bara när imageUrl finns (B.8, media.sha256). */
+  readonly imageSha256?: string;
 }
 
 export interface ConfigCommand {
@@ -82,6 +85,8 @@ export interface ConfigDraft {
     readonly category: "booster" | "box" | "graded" | null;
     readonly isPopular: boolean;
     readonly isNew: boolean;
+    /** Titelns bild (kiosk_media), eller null. */
+    readonly image?: { readonly url: string; readonly sha256: string } | null;
   }>;
   readonly commands: readonly ConfigCommand[];
   readonly decisions: readonly ConfigDecision[];
@@ -121,7 +126,9 @@ export function buildConfigBody(
         category: s.category,
         isPopular: s.isPopular,
         isNew: s.isNew,
-        imageUrl: null,
+        imageUrl: s.image?.url ?? null,
+        // Bara med en bild, så att fingeravtrycket för fack utan bild inte ändras.
+        ...(s.image ? { imageSha256: s.image.sha256 } : {}),
       }),
     );
   return {

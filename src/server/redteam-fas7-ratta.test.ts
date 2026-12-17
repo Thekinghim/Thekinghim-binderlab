@@ -86,6 +86,15 @@ describe("säkerhetshuvuden: PDF-rutter och produktion", () => {
     );
   });
 
+  it("lagringens ursprung (direktuppladdning av APK) bara via https och bara ursprunget", () => {
+    expect(
+      contentSecurityPolicy({ dev: false, storageUrl: "https://abc.supabase.co/storage/v1/x" }),
+    ).toMatch(/connect-src 'self' https:\/\/abc\.supabase\.co(;|$)/);
+    expect(contentSecurityPolicy({ dev: false, storageUrl: "http://127.0.0.1:54321" })).toMatch(
+      /connect-src 'self'(;|$)/,
+    );
+  });
+
   it("samma rubriker för alla miljöer utom eval/websocket i development", () => {
     const dev = securityHeaderRules({ dev: true })[0]!.headers.map((h) => h.key);
     const prod = securityHeaderRules({ dev: false })[0]!.headers.map((h) => h.key);

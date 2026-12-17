@@ -35,10 +35,21 @@ import {
 } from "./commands-model";
 import { ackSchema, configFingerprint, emptyConfigBody, type ConfigBody } from "./config-model";
 import { markKioskOnline } from "./connectivity";
+import { deliverDeviceCommands, pendingCommandCount, storeCommandResults } from "./device-commands";
 import { eventsBatchSchema, projectDeviceEvents, storeKioskEvents } from "./events";
+import {
+  HEARTBEAT_SAMPLE_MS,
+  healthOf,
+  heartbeatSchema,
+  SERVER_FEATURES,
+  UPDATE_WINDOW,
+} from "./heartbeat-model";
 import { json, KioskHttpError, parseJson, readBody } from "./http";
 import { badSignatureLimit, ipLimit, MAX_BODY, MAX_PAIR_ATTEMPTS, pairLimit } from "./limits";
+import { syncKioskPriceAlerts } from "./price-guard";
+import type { PrivateFileStore } from "./private-files";
 import { configLock, publishKioskConfig } from "./publish";
+import { pendingReleaseFor, reconcileRollouts, releaseForDevice } from "./releases";
 import {
   fingerprint,
   hashPairingCode,
@@ -60,6 +71,8 @@ export interface DeviceApiDeps {
   readonly db?: Db;
   readonly auth?: KioskAuthDeps;
   readonly now?: () => Date;
+  /** Privata filer (uppladdningar och APK); standard: kioskPrivateStore(). */
+  readonly files?: PrivateFileStore;
 }
 
 async function resolve(deps: DeviceApiDeps) {
@@ -108,7 +121,7 @@ export async function handlePair(req: Request, deps: DeviceApiDeps = {}): Promis
   const raw = await readBody(req, MAX_BODY.pair);
   const input = pairSchema.parse(parseJson(raw));
   const code = normalizePairingCode(input.code);
-  if (!code) throw new KioskHttpError(400, CODE_MESSAGE);
+  if (!code) throw new KioskHttpError(400, CODE_MESSAGE, { code: "bad_code" });
   const spki = Buffer.from(input.publicKey, "base64");
   if (!p256KeyOf(spki)) {
     throw new KioskHttpError(400, "Nyckeln ska vara EC P-256 (SPKI, base64).");
@@ -211,16 +224,18 @@ export async function handlePair(req: Request, deps: DeviceApiDeps = {}): Promis
     case "ok":
       return json(201, outcome.body);
     case "invalid":
-      throw new KioskHttpError(400, CODE_MESSAGE);
+      throw new KioskHttpError(400, CODE_MESSAGE, { code: "bad_code" });
     case "bad_signature": {
       const decision = await auth.limiter.consume([badSignatureLimit(ip)]);
       if (!decision.allowed) throw new KioskHttpError(429, RATE_MESSAGE);
-      throw new KioskHttpError(401, BAD_SIGNATURE_MESSAGE);
+      throw new KioskHttpError(401, BAD_SIGNATURE_MESSAGE, { code: "bad_signature" });
     }
     case "live_device":
-      throw new KioskHttpError(409, LIVE_DEVICE_MESSAGE);
+      throw new KioskHttpError(409, LIVE_DEVICE_MESSAGE, { code: "live_device" });
     case "key_in_use":
-      throw new KioskHttpError(409, "Nyckeln används redan. Skapa en ny nyckel i appen och försök igen.");
+      throw new KioskHttpError(409, "Nyckeln används redan. Skapa en ny nyckel i appen och försök igen.", {
+        code: "key_in_use",
+      });
   }
 }
 
@@ -228,18 +243,7 @@ export async function handlePair(req: Request, deps: DeviceApiDeps = {}): Promis
 // POST /heartbeat
 // ---------------------------------------------------------------------------
 
-const reasonSv = z.string().trim().max(200).nullable().optional();
-
-export const heartbeatSchema = z.object({
-  appVersion: z.string().trim().min(1).max(40).optional(),
-  mode: z.enum(["SIMULATOR", "REAL"]).optional(),
-  latch: z.object({ vend: reasonSv, payment: reasonSv }).nullable().optional(),
-  lastFault: z.string().max(200).nullable().optional(),
-  outboxLen: z.number().int().min(0).max(10_000_000).optional(),
-  lastSeq: z.number().int().min(0).optional(),
-  appliedRevision: z.number().int().min(0).max(2_000_000_000).nullable().optional(),
-  uptimeS: z.number().int().min(0).optional(),
-});
+export { heartbeatSchema };
 
 async function latestRevision(db: Db | Tx, orgId: string, machineId: string): Promise<number> {
   const [row] = await q<{ revision: number | null }>(
@@ -259,7 +263,10 @@ export async function handleHeartbeat(req: Request, deps: DeviceApiDeps = {}): P
   const latch = input.latch
     ? { vend: input.latch.vend ?? null, payment: input.latch.payment ?? null }
     : null;
-  await db.execute(
+  const health = healthOf(input);
+  const versionCode = input.versionCode ?? null;
+  const [sample] = await q<{ sample: boolean }>(
+    db,
     sql`update public.kiosk_devices
         set last_seen_at = ${at.toISOString()}::timestamptz,
             app_version = coalesce(${input.appVersion ?? null}, app_version),
@@ -269,9 +276,27 @@ export async function handleHeartbeat(req: Request, deps: DeviceApiDeps = {}): P
             outbox_len = ${input.outboxLen ?? null},
             -- Aldrig bakåt (en ominstallerad app börjar om på 0); som i kvittensen.
             applied_revision = case when ${input.appliedRevision ?? null}::int is null then applied_revision
-                                    else greatest(coalesce(applied_revision, 0), ${input.appliedRevision ?? null}::int) end
-        where organization_id = ${a.orgId}::uuid and id = ${a.device.id}::uuid`,
+                                    else greatest(coalesce(applied_revision, 0), ${input.appliedRevision ?? null}::int) end,
+            version_code = coalesce(${versionCode}::int, version_code),
+            version_name = coalesce(${input.versionName ?? null}, version_name),
+            health = coalesce(${health === null ? null : JSON.stringify(health)}::jsonb, health),
+            health_at = case when ${health !== null} then ${at.toISOString()}::timestamptz else health_at end
+        where organization_id = ${a.orgId}::uuid and id = ${a.device.id}::uuid
+        returning not exists (
+          select 1 from public.kiosk_heartbeats h
+          where h.organization_id = ${a.orgId}::uuid and h.device_id = ${a.device.id}::uuid
+            and h.at > ${new Date(at.getTime() - HEARTBEAT_SAMPLE_MS).toISOString()}::timestamptz
+        ) as sample`,
   );
+  if (sample?.sample) {
+    await db.execute(
+      sql`insert into public.kiosk_heartbeats (organization_id, device_id, machine_id, at, version_code,
+            latch, outbox_len, health)
+          values (${a.orgId}::uuid, ${a.device.id}::uuid, ${a.machineId}::uuid, ${at.toISOString()}::timestamptz,
+            ${versionCode}::int, ${latch === null ? null : JSON.stringify(latch)}::jsonb,
+            ${input.outboxLen ?? null}::int, ${health === null ? null : JSON.stringify(health)}::jsonb)`,
+    );
+  }
   const confirmed = a.device.confirmedAt !== null;
   if (confirmed) {
     try {
@@ -284,12 +309,21 @@ export async function handleHeartbeat(req: Request, deps: DeviceApiDeps = {}): P
       // Anslutningen är bara ett läge; livstecknet är redan sparat.
       console.error("[automat] anslutningen", safeErrorForLog(error));
     }
+    try {
+      await reconcileRollouts(db, a, versionCode, at);
+    } catch (error) {
+      console.error("[automat] appbytet", safeErrorForLog(error));
+    }
   }
   return json(200, {
     serverTime: at.getTime(),
     configRevision: confirmed ? await latestRevision(db, a.orgId, a.machineId) : 0,
     ackedSeq: a.device.lastSeq,
     confirmed,
+    features: SERVER_FEATURES,
+    pendingCommands: confirmed ? await pendingCommandCount(db, a, at) : 0,
+    pendingRelease: confirmed ? await pendingReleaseFor(db, a, versionCode) : null,
+    updateWindow: UPDATE_WINDOW,
   });
 }
 
@@ -310,7 +344,11 @@ export async function handleEvents(req: Request, deps: DeviceApiDeps = {}): Prom
   } catch (error) {
     console.error("[automat] projektionen", safeErrorForLog(error));
   }
-  return json(200, { ackedSeq: stored.ackedSeq });
+  // Ett pris som ändrats på automaten går genom prisvakten som en ändring i webben.
+  if (input.events.some((e) => e.kind === "price_changed")) {
+    await syncKioskPriceAlerts(db, { org: a.orgId, machineId: a.machineId, code: a.device.machineCode, now: now() });
+  }
+  return json(200, { ackedSeq: stored.ackedSeq, serverTime: now().getTime() });
 }
 
 // ---------------------------------------------------------------------------
@@ -328,7 +366,8 @@ export async function handleConfig(req: Request, deps: DeviceApiDeps = {}): Prom
   const haveRaw = new URL(req.url).searchParams.get("have");
   const have = haveRaw !== null && /^[0-9]{1,10}$/.test(haveRaw) ? Number(haveRaw) : 0;
   const empty = emptyConfigBody({ code: a.device.machineCode, name: a.device.machineName }, now());
-  if (a.device.confirmedAt === null) return json(200, withFingerprint(empty));
+  const serverTime = now().getTime();
+  if (a.device.confirmedAt === null) return json(200, { ...withFingerprint(empty), serverTime });
   const [row] = await q<{ revision: number; body: ConfigBody; fingerprint: string }>(
     db,
     sql`select revision, body, fingerprint from public.kiosk_configs
@@ -336,11 +375,12 @@ export async function handleConfig(req: Request, deps: DeviceApiDeps = {}): Prom
         order by revision desc
         limit 1`,
   );
-  if (!row) return json(200, withFingerprint(empty));
+  if (!row) return json(200, { ...withFingerprint(empty), serverTime });
   if (have >= Number(row.revision)) {
-    return json(200, { revision: Number(row.revision), unchanged: true });
+    return json(200, { revision: Number(row.revision), unchanged: true, serverTime });
   }
-  return json(200, { ...row.body, revision: Number(row.revision), fingerprint: row.fingerprint });
+  // serverTime ligger utanför fingeravtrycket (automaten tar bort det innan den räknar).
+  return json(200, { ...row.body, revision: Number(row.revision), fingerprint: row.fingerprint, serverTime });
 }
 
 // ---------------------------------------------------------------------------
@@ -482,12 +522,61 @@ export async function handleAck(req: Request, deps: DeviceApiDeps = {}): Promise
     }
     return { settled, decisions };
   });
-  if (!result) throw new KioskHttpError(409, "Okänd version eller fel fingeravtryck. Hämta inställningarna igen.");
+  if (!result) throw new KioskHttpError(409, "Okänd version eller fel fingeravtryck. Hämta inställningarna igen.", {
+      code: "conflict",
+    });
   return json(200, {
     ok: true,
     revision: input.revision,
     commands: result.settled,
     decisions: result.decisions,
+    serverTime: at.getTime(),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// GET och POST /commands (B.3)
+// ---------------------------------------------------------------------------
+
+export async function handleCommandsGet(req: Request, deps: DeviceApiDeps = {}): Promise<Response> {
+  const { db, auth, now } = await resolve(deps);
+  const raw = await readBody(req, 0);
+  const a = await authenticateDevice(req, raw, { requireConfirmed: true }, auth);
+  const at = now();
+  const commands = await deliverDeviceCommands(db, a, at, deps.files);
+  return json(200, { serverTime: at.getTime(), commands });
+}
+
+export async function handleCommandsPost(req: Request, deps: DeviceApiDeps = {}): Promise<Response> {
+  const { db, auth, now } = await resolve(deps);
+  const raw = await readBody(req, MAX_BODY.commands);
+  const a = await authenticateDevice(req, raw, { requireConfirmed: true }, auth);
+  const at = now();
+  const out = await storeCommandResults(db, a, parseJson(raw), at);
+  return json(200, { serverTime: at.getTime(), results: out.results, unknown: out.unknown });
+}
+
+// ---------------------------------------------------------------------------
+// GET /release (B.7)
+// ---------------------------------------------------------------------------
+
+export async function handleRelease(req: Request, deps: DeviceApiDeps = {}): Promise<Response> {
+  const { db, auth, now } = await resolve(deps);
+  const raw = await readBody(req, 0);
+  const a = await authenticateDevice(req, raw, { requireConfirmed: true }, auth);
+  const at = now();
+  const release = await releaseForDevice(db, a, at, deps.files);
+  return json(200, { serverTime: at.getTime(), release });
+}
+
+// ---------------------------------------------------------------------------
+// GET /ping (B.10): osignerad, ingen databas
+// ---------------------------------------------------------------------------
+
+export function handlePing(now: () => Date = () => new Date()): Response {
+  return new Response(null, {
+    status: 204,
+    headers: { "cache-control": "no-store", "x-automat-server-time": String(now().getTime()) },
   });
 }
 

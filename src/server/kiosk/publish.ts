@@ -45,6 +45,7 @@ import {
   serviceDbOf,
 } from "./panel-common";
 import { kioskPriceWarning, loadKioskPriceGuard, syncKioskPriceAlerts } from "./price-guard";
+import { kioskMediaPublicUrl } from "./media";
 import { publishDiff } from "./publish-model";
 import { loadConfigTheme } from "./theme-config";
 
@@ -108,9 +109,12 @@ export async function loadConfigDraft(
     db,
     sql`select s.slot_code, s.motor_addr, s.motor_slot, s.title_id::text as title_id,
                t.name as title_name, s.display_name, p.price_ore, s.capacity, s.hidden,
-               s.stopped_at, s.category, s.is_popular, s.is_new
+               s.stopped_at, s.category, s.is_popular, s.is_new,
+               m.id::text as media_id, m.storage_path as media_path, m.sha256 as media_sha256
         from public.kiosk_slots s
         left join public.titles t on t.organization_id = s.organization_id and t.id = s.title_id
+        left join public.kiosk_media m
+          on m.organization_id = s.organization_id and m.title_id = s.title_id and m.archived_at is null
         left join public.kiosk_slot_prices p
           on p.organization_id = s.organization_id and p.slot_id = s.id
         where s.organization_id = ${orgId}::uuid and s.machine_id = ${machineId}::uuid
@@ -157,6 +161,11 @@ export async function loadConfigDraft(
       category: (s.category as "booster" | "box" | "graded" | null) ?? null,
       isPopular: s.is_popular === true,
       isNew: s.is_new === true,
+      // Titelns bild (docs/automat-api.md B.8): automaten kontrollerar sha256 efter hämtningen.
+      image:
+        typeof s.media_path === "string" && typeof s.media_sha256 === "string"
+          ? { url: kioskMediaPublicUrl(s.media_path, String(s.media_id)), sha256: s.media_sha256 }
+          : null,
     })),
     commands: commands.map(
       (c): ConfigCommand => ({

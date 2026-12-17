@@ -110,7 +110,11 @@ export async function logKioskAction(
       | "stock_command"
       | "review_decision"
       | "theme"
-      | "publish";
+      | "publish"
+      | "device_command"
+      | "device_command_cancel"
+      | "app_rollout"
+      | "app_rollout_cancel";
     request: Record<string, unknown>;
     idempotencyKey: string;
     status?: "ok" | "failed" | "blocked";

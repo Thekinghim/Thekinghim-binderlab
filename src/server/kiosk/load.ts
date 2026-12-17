@@ -22,8 +22,12 @@ import { safeErrorForLog } from "@/server/errors";
 import { COMMAND_KIND_LABEL, commandLine, type StockCommandKind } from "./commands-model";
 import { compareSlotCodes, pendingSlotChanges, slotsOfBody, type PendingSlotChange } from "./config-model";
 import { KIOSK_OFFLINE_AFTER_MS } from "./connectivity";
+import { loadDeviceCommands, type DeviceCommandView } from "./device-commands";
+import { faultPayload } from "./device-edits";
+import type { DeviceHealth } from "./heartbeat-model";
 import { MAX_PROJECTION_ATTEMPTS } from "./limits";
 import { kioskPriceWarning, loadKioskPriceGuard } from "./price-guard";
+import type { RolloutView } from "./releases";
 
 type Row = Record<string, unknown>;
 
@@ -49,6 +53,12 @@ export interface KioskSlotView {
   readonly displayName: string | null;
   /** Öre; utelämnat för den som inte ser kronor. null = inget pris satt. */
   readonly priceOre?: number | null;
+  /** Priset ändrades senast på automaten (B.5): tiden. Bara roller som ser kronor. */
+  readonly priceFromDeviceAt?: string | null;
+  /** Automatens pris när Binderlabs var nyare ("Binderlabs pris är nyare"). */
+  readonly olderDevicePrice?: { priceOre: number; at: string } | null;
+  /** Namn, dold, kapacitet eller kategori ändrades senast på automaten: tiden. */
+  readonly productFromDeviceAt?: string | null;
   readonly capacity: number | null;
   readonly hidden: boolean;
   readonly stopped: boolean;
@@ -90,6 +100,11 @@ export interface KioskDeviceView {
   readonly online: boolean;
   readonly confirmed: boolean;
   readonly appliedRevision: number | null;
+  readonly versionCode: number | null;
+  readonly versionName: string | null;
+  /** Livstecknets hälsa (B.1), eller null från en äldre app. */
+  readonly health: DeviceHealth | null;
+  readonly healthAt: string | null;
   /** Försäljningen läses från automaten sedan (steg 3), eller null (Nayax gör orderna). */
   readonly ordersFrom: string | null;
 }
@@ -105,6 +120,20 @@ export interface KioskMachineView {
   readonly id: string;
   readonly code: string;
   readonly name: string;
+}
+
+export interface KioskFaultView {
+  readonly id: string;
+  readonly at: string;
+  readonly code: string;
+  readonly severity: "info" | "warning" | "error" | "critical";
+  /** Felet är kvar (senaste händelsen för samma kod och fack säger active). */
+  readonly active: boolean;
+  /** Händelsen själv rensade felet. */
+  readonly cleared: boolean;
+  readonly slot: string | null;
+  readonly latch: "vend" | "payment" | null;
+  readonly message: string | null;
 }
 
 export type StyrningPageData =
@@ -128,6 +157,12 @@ export type StyrningPageData =
       parked: { seq: number; kind: string; error: string; at: string }[];
       /** Prisvaktens varningar (ägare och admin). */
       priceWarnings: { slot: string; titleId: string; priceOre: number; text: string; severity: "critical" | "warning" }[];
+      /** Fjärrkommandon (nyast först). */
+      remote: DeviceCommandView[];
+      /** Automatens fel (fault, B.6), nyast först. */
+      faults: KioskFaultView[];
+      /** Senaste appbytet för automaten. */
+      rollout: RolloutView | null;
       errors: string[];
     };
 
@@ -146,6 +181,10 @@ const ACTION_TEXT: Record<string, string> = {
   theme: "Tema",
   event_conflict: "Händelse med samma nummer",
   orders_from: "Försäljningen läses från automaten",
+  device_command: "Fjärrkommando",
+  device_command_cancel: "Fjärrkommando avbrutet",
+  app_rollout: "Appversion godkänd",
+  app_rollout_cancel: "Appbyte avbrutet",
 };
 
 const REASON_TEXT: Record<string, string> = {
@@ -248,12 +287,13 @@ export async function loadStyrningPage(
     }
   }
 
-  const [device, stopped, config, slots, titles, commands, log, parked, guard, versions] = await Promise.all([
+  const [device, stopped, config, slots, titles, commands, log, parked, guard, versions, remote, faults, rollout] = await Promise.all([
     keep("Automatens läge", null as KioskDeviceView | null, async (tx) => {
       const [d] = await rows<Row>(
         tx,
         sql`select app_version, mode, latch, last_fault, outbox_len, last_seen_at, applied_revision,
-                   (confirmed_at is not null) as confirmed, orders_from
+                   (confirmed_at is not null) as confirmed, orders_from, version_code, version_name,
+                   health, health_at
             from public.kiosk_devices
             where organization_id = ${orgId}::uuid and machine_id = ${machine.id}::uuid
               and revoked_at is null
@@ -279,6 +319,10 @@ export async function loadStyrningPage(
         appliedRevision:
           d.applied_revision === null || d.applied_revision === undefined ? null : Number(d.applied_revision),
         ordersFrom: iso(d.orders_from),
+        versionCode: d.version_code === null || d.version_code === undefined ? null : Number(d.version_code),
+        versionName: (d.version_name as string | null) ?? null,
+        health: d.health && typeof d.health === "object" ? (d.health as DeviceHealth) : null,
+        healthAt: iso(d.health_at),
       };
     }),
     keep("Stoppet", null as { at: string; reason: string | null } | null, async (tx) => {
@@ -311,6 +355,7 @@ export async function loadStyrningPage(
         sql`select s.id::text as id, s.slot_code, s.motor_addr, s.motor_slot, s.title_id::text as title_id,
                    t.name as title_name, s.display_name, s.capacity, s.hidden, s.stopped_at,
                    s.stopped_reason, s.quantity, s.quantity_at, s.count_status,
+                   case when s.product_source = 'device' then s.product_changed_at end as product_device_at,
                    (select count(*)::int from public.kiosk_stock_commands c
                      where c.organization_id = s.organization_id and c.slot_id = s.id
                        and c.status = 'pending' and c.expires_at > now()) as pending
@@ -321,12 +366,29 @@ export async function loadStyrningPage(
       );
       // Priserna bara för roller som ser kronor (RLS släpper inte igenom andra).
       const prices = new Map<string, number>();
-      for (const p of await rows<{ slot_id: string; price_ore: unknown }>(
+      const fromDevice = new Map<string, string>();
+      const olderDevice = new Map<string, { priceOre: number; at: string }>();
+      for (const p of await rows<Row>(
         tx,
-        sql`select slot_id::text as slot_id, price_ore from public.kiosk_slot_prices
+        sql`select slot_id::text as slot_id, price_ore, price_source, price_changed_at,
+                   device_price_ore, device_price_at
+            from public.kiosk_slot_prices
             where organization_id = ${orgId}::uuid and machine_id = ${machine.id}::uuid`,
       )) {
-        prices.set(p.slot_id, Number(p.price_ore));
+        const slotId = String(p.slot_id);
+        prices.set(slotId, Number(p.price_ore));
+        const changed = iso(p.price_changed_at);
+        if (p.price_source === "device" && changed) fromDevice.set(slotId, changed);
+        const deviceAt = iso(p.device_price_at);
+        if (
+          p.price_source !== "device" &&
+          deviceAt &&
+          p.device_price_ore !== null &&
+          Number(p.device_price_ore) !== Number(p.price_ore) &&
+          (!changed || deviceAt <= changed)
+        ) {
+          olderDevice.set(slotId, { priceOre: Number(p.device_price_ore), at: deviceAt });
+        }
       }
       return list
         .map(
@@ -339,6 +401,9 @@ export async function loadStyrningPage(
             titleName: (s.title_name as string | null) ?? null,
             displayName: (s.display_name as string | null) ?? null,
             priceOre: prices.get(String(s.id)) ?? null,
+            priceFromDeviceAt: fromDevice.get(String(s.id)) ?? null,
+            olderDevicePrice: olderDevice.get(String(s.id)) ?? null,
+            productFromDeviceAt: iso(s.product_device_at),
             capacity: s.capacity === null || s.capacity === undefined ? null : Number(s.capacity),
             hidden: s.hidden === true,
             stopped: s.stopped_at !== null && s.stopped_at !== undefined,
@@ -466,6 +531,40 @@ export async function loadStyrningPage(
         applied: applied ? { revision: Number(applied.revision), body: applied.body } : null,
       };
     }),
+    keep("Fjärrkommandona", [] as DeviceCommandView[], (tx) => loadDeviceCommands(tx, orgId, machine.id, now)),
+    keep("Felen", [] as KioskFaultView[], async (tx) => {
+      const list = await rows<Row>(
+        tx,
+        sql`select id::text as id, occurred_at, payload from public.kiosk_events
+            where organization_id = ${orgId}::uuid and machine_id = ${machine.id}::uuid and kind = 'fault'
+            order by occurred_at desc, seq desc limit 50`,
+      );
+      return faultsOf(list);
+    }),
+    keep("Appbytet", null as RolloutView | null, async (tx) => {
+      const [r] = await rows<Row>(
+        tx,
+        sql`select ro.id::text as id, ro.release_id::text as release_id, r.version_name, r.version_code,
+                   ro.status, ro.approved_at, greatest(ro.downloaded_at, ro.installing_at, ro.installed_at,
+                     ro.failed_at, ro.cancelled_at) as updated_at, ro.reason, ro.detail
+            from public.kiosk_app_rollouts ro
+            join public.kiosk_app_releases r on r.organization_id = ro.organization_id and r.id = ro.release_id
+            where ro.organization_id = ${orgId}::uuid and ro.machine_id = ${machine.id}::uuid
+            order by ro.approved_at desc limit 1`,
+      );
+      if (!r) return null;
+      return {
+        id: String(r.id),
+        releaseId: String(r.release_id),
+        versionName: String(r.version_name),
+        versionCode: Number(r.version_code),
+        status: r.status as RolloutView["status"],
+        approvedAt: iso(r.approved_at) ?? now.toISOString(),
+        updatedAt: iso(r.updated_at),
+        reason: (r.reason as string | null) ?? null,
+        detail: (r.detail as string | null) ?? null,
+      };
+    }),
   ]);
 
   // Senaste versionen som automaten tillämpat (kvittensen eller pulsens appliedRevision).
@@ -505,6 +604,8 @@ export async function loadStyrningPage(
       : slotsWithPending.map((s) => {
           const rest = { ...s };
           delete rest.priceOre;
+          delete rest.priceFromDeviceAt;
+          delete rest.olderDevicePrice;
           return rest;
         }),
     titles,
@@ -518,8 +619,37 @@ export async function loadStyrningPage(
       text: kioskPriceWarning(f),
       severity: f.severity,
     })),
+    remote,
+    faults,
+    rollout,
     errors,
   };
+}
+
+/** Felen nyast först; ett fel är aktivt om den senaste händelsen för samma kod och fack säger det. */
+export function faultsOf(list: readonly Row[]): KioskFaultView[] {
+  const out: KioskFaultView[] = [];
+  const seen = new Set<string>();
+  for (const e of list) {
+    const r = faultPayload.safeParse(e.payload);
+    if (!r.success) continue;
+    const p = r.data;
+    const key = `${p.code}:${p.slot ?? ""}`;
+    const latest = !seen.has(key);
+    seen.add(key);
+    out.push({
+      id: String(e.id),
+      at: iso(e.occurred_at) ?? "",
+      code: p.code,
+      severity: p.severity,
+      active: latest && p.active,
+      cleared: !p.active,
+      slot: p.slot ?? null,
+      latch: p.latch ?? null,
+      message: p.message ?? null,
+    });
+  }
+  return out.slice(0, 20);
 }
 
 /** Ett fack i Fyll på → Fack (inga kronor). */
