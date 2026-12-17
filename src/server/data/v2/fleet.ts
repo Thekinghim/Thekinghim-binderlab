@@ -187,6 +187,7 @@ export async function loadFleetBaseFor(viewer: Viewer, now: Date): Promise<Fleet
       activeFrom: m.activeFrom,
       activeTo: m.activeTo,
       archived: m.archived,
+      isTest: m.isTest ?? false,
       appearance: m.appearance,
     })),
     stores,

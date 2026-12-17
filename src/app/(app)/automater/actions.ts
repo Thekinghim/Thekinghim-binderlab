@@ -64,6 +64,7 @@ export async function updateMachine(input: {
   activeFrom: string;
   appearance?: string;
   paymentProvider?: string;
+  isTest?: boolean;
 }): Promise<ActionResult> {
   return withViewer((v) => updateMachineFor(v, input));
 }

@@ -1,0 +1,421 @@
+/* Tema (Egen app): redigeraren och förhandsvisningen av kundskärmen (9:16). */
+@layer components {
+  .tema-body {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 12px 18px 16px;
+  }
+  .tema-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 10px 12px;
+  }
+  .tema-colors {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 10px 12px;
+  }
+  .tema-color label {
+    display: block;
+    font-size: 13px;
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+  .tema-color-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .tema-color input[type="color"] {
+    width: 36px;
+    height: 36px;
+    padding: 2px;
+    border: 1px solid var(--v2-line);
+    border-radius: 8px;
+    background: transparent;
+    flex: none;
+  }
+  .tema-hex {
+    width: 112px;
+    font-family: ui-monospace, monospace;
+    text-transform: uppercase;
+  }
+  .tema-alpha {
+    width: 64px;
+  }
+  .tema-banners {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .tema-banner {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid var(--v2-line2);
+    border-radius: 10px;
+  }
+  .tema-packs ul {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 6px 0;
+  }
+  .tema-pack-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .tema-thumb {
+    width: 32px;
+    height: 44px;
+    object-fit: contain;
+    border-radius: 4px;
+    flex: none;
+  }
+  .tema-thumb-empty {
+    background: var(--v2-line2);
+  }
+  .tema-upload {
+    cursor: pointer;
+    color: var(--v2-info-text);
+    text-decoration: underline;
+    white-space: nowrap;
+  }
+  .tema-upload:focus-within {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+  }
+  .tema-aside {
+    position: sticky;
+    top: 12px;
+  }
+  @media (max-width: 1100px) {
+    .tema-aside {
+      position: static;
+      order: -1;
+    }
+  }
+  @media (max-width: 900px) {
+    .tema-body {
+      padding: 12px 16px 14px;
+    }
+  }
+
+  /* Förhandsvisningen: 360 × 640 dp skalat till rutans bredd. */
+  .tp-box {
+    position: relative;
+    width: 100%;
+    max-width: 340px;
+    margin: 0 auto;
+    overflow: hidden;
+    border-radius: 14px;
+    box-shadow: 0 0 0 1px var(--v2-line);
+  }
+  .tp-screen {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: 0 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    font-family: system-ui, sans-serif;
+    font-size: 12px;
+    line-height: 1.25;
+  }
+  .tp-sim {
+    text-align: center;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    padding: 3px 0;
+  }
+  .tp-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 14px 10px;
+    border-bottom: 1px solid;
+  }
+  .tp-logo {
+    font-weight: 800;
+    font-size: 17px;
+    letter-spacing: -0.01em;
+  }
+  .tp-tagline {
+    flex: 1;
+    min-width: 0;
+    font-size: 10px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tp-lang {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 4px 7px;
+  }
+  .tp-hero {
+    position: relative;
+    margin: 10px 12px 0;
+    overflow: hidden;
+    flex: none;
+  }
+  .tp-hero-track {
+    display: flex;
+    height: 100%;
+    transition-property: transform;
+    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  .tp-banner {
+    position: relative;
+    flex: 0 0 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    padding: 12px 14px;
+    overflow: hidden;
+  }
+  .tp-decor-card::before,
+  .tp-decor-winter::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(
+      115deg,
+      transparent 40%,
+      rgba(255, 255, 255, 0.07) 50%,
+      transparent 60%
+    );
+  }
+  .tp-decor-card::after {
+    content: "";
+    position: absolute;
+    right: 18%;
+    top: 12%;
+    width: 34%;
+    height: 90%;
+    border: 1.5px solid rgba(255, 255, 255, 0.12);
+    border-radius: 8px;
+    transform: rotate(12deg);
+    pointer-events: none;
+  }
+  .tp-decor-winter::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(circle at 78% 22%, rgba(255, 255, 255, 0.14) 0 9px, transparent 10px),
+      radial-gradient(circle at 62% 78%, rgba(255, 255, 255, 0.1) 0 14px, transparent 15px),
+      radial-gradient(circle at 92% 64%, rgba(255, 255, 255, 0.08) 0 7px, transparent 8px);
+  }
+  .tp-banner-text {
+    position: relative;
+    z-index: 1;
+    width: 58%;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 5px;
+  }
+  .tp-pill {
+    font-size: 9px;
+    font-weight: 700;
+    padding: 2px 7px;
+  }
+  .tp-headline {
+    font-size: 17px;
+    font-weight: 800;
+    line-height: 1.1;
+  }
+  .tp-subline {
+    font-size: 10px;
+  }
+  .tp-fan {
+    position: absolute;
+    right: 8px;
+    top: 0;
+    bottom: 0;
+    width: 40%;
+    z-index: 1;
+  }
+  .tp-fan img {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    height: 78%;
+    width: auto;
+    object-fit: contain;
+    filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.45));
+  }
+  .tp-fan .tp-fan-0 {
+    transform: translate(-50%, -50%);
+    z-index: 3;
+  }
+  .tp-fan .tp-fan-1 {
+    transform: translate(-95%, -48%) rotate(-12deg) scale(0.85);
+    z-index: 2;
+  }
+  .tp-fan .tp-fan-2 {
+    transform: translate(-5%, -48%) rotate(12deg) scale(0.85);
+    z-index: 1;
+  }
+  .tp-dots {
+    position: absolute;
+    bottom: 7px;
+    left: 0;
+    right: 0;
+    display: flex;
+    justify-content: center;
+    gap: 4px;
+    z-index: 2;
+  }
+  .tp-dots span {
+    height: 5px;
+    border-radius: 3px;
+    transition: width 0.3s;
+  }
+  .tp-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    padding: 10px 12px;
+    flex: 1;
+    min-height: 0;
+    align-content: start;
+  }
+  .tp-empty {
+    grid-column: 1 / -1;
+    text-align: center;
+    padding: 24px 0;
+  }
+  .tp-tile {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 7px;
+    border: 1px solid;
+    min-width: 0;
+  }
+  .tp-tile-img {
+    position: relative;
+    height: 96px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .tp-pack {
+    max-height: 90px;
+    max-width: 100%;
+    object-fit: contain;
+  }
+  .tp-pack-empty {
+    width: 56px;
+    height: 80px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 800;
+    font-size: 15px;
+    border: 1px solid;
+    border-radius: 6px;
+  }
+  .tp-badge {
+    position: absolute;
+    top: 0;
+    left: 0;
+    font-size: 8px;
+    font-weight: 700;
+    padding: 2px 5px;
+  }
+  .tp-tile-name {
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1.2;
+    height: 2.4em;
+    overflow: hidden;
+  }
+  .tp-tile-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+  }
+  .tp-price {
+    font-size: 12px;
+    font-weight: 800;
+    white-space: nowrap;
+  }
+  .tp-stock {
+    font-size: 8px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .tp-few {
+    padding: 1px 4px;
+  }
+  .tp-dock {
+    margin: 0 12px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 8px 8px 14px;
+    border: 1px solid;
+    font-size: 11px;
+  }
+  .tp-dock-btn,
+  .tp-cta {
+    font-weight: 700;
+    padding: 8px 16px;
+  }
+  .tp-attract {
+    position: relative;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    padding: 0 24px 64px;
+    text-align: center;
+  }
+  .tp-attract-glow {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  .tp-attract-fan {
+    position: absolute;
+    left: 15%;
+    right: 15%;
+    width: auto;
+    top: 12%;
+    height: 40%;
+  }
+  .tp-attract-headline {
+    position: relative;
+    font-size: 26px;
+    font-weight: 800;
+    line-height: 1.1;
+  }
+  .tp-attract .tp-subline {
+    position: relative;
+    font-size: 12px;
+  }
+  .tp-attract .tp-cta {
+    position: relative;
+    margin-top: 10px;
+    font-size: 14px;
+    padding: 12px 24px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .tp-hero-track {
+      transition: none;
+    }
+  }
+}

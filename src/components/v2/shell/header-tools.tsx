@@ -12,19 +12,44 @@ import { PeriodSegment } from "../period-segment";
 import { useV2Shell } from "./shell-context";
 
 /**
+ * Senaste kontakten med automater med Egen app. Ensam (also utelämnad): stämpeln är automatens
+ * kontakt (Styrning, Tema). Med also: Awish-stämpeln med automaternas kontakt efter (Att göra).
+ */
+export interface DeviceContact {
+  readonly at: string | null;
+  readonly also?: boolean;
+}
+
+/**
  * "Uppdaterad 10:43" (senaste hämtningen från Awish, i organisationens tidszon), "Uppdaterad
  * i går 23:10" när den inte är från i dag. Gammal data och fel bär ton och glyf: "Gammal data
  * · hämtat 14:10", "Awish svarar inte · senast 14:10" (samma text som Mer och sidomenyn).
  * Döljs på telefonen, där SyncChip står under rubriken i stället.
  */
-export function UpdatedAt() {
+export function UpdatedAt({ contact }: { contact?: DeviceContact }) {
   const shell = useV2Shell();
   if (!shell) return null;
-  const label = syncLabel(shell.syncState, shell.syncedAt, new Date(), shell.timeZone);
+  const now = new Date();
+  const deviceStamp = contact?.at ? syncStamp(contact.at, now, shell.timeZone) : null;
+  // En sida om en automat med Egen app: automatens senaste kontakt, inte Awish-hämtningen.
+  if (contact && !contact.also) {
+    return (
+      <span className="upd" data-testid="uppdaterad">
+        {deviceStamp ? `Uppdaterad ${deviceStamp}` : "Automaten inte hörd än"}
+      </span>
+    );
+  }
+  const label = syncLabel(shell.syncState, shell.syncedAt, now, shell.timeZone);
   if (!label.problem) {
-    const stamp = shell.syncedAt ? syncStamp(shell.syncedAt, new Date(), shell.timeZone) : null;
-    if (!stamp) return null;
-    return <span className="upd">Uppdaterad {stamp}</span>;
+    const stamp = shell.syncedAt ? syncStamp(shell.syncedAt, now, shell.timeZone) : null;
+    if (!stamp && !deviceStamp) return null;
+    return (
+      <span className="upd" data-testid="uppdaterad">
+        {stamp ? `Uppdaterad ${stamp}` : null}
+        {stamp && deviceStamp ? " · " : null}
+        {deviceStamp ? `${stamp ? "automater" : "Automater"} ${deviceStamp}` : null}
+      </span>
+    );
   }
   return (
     <span className="upd" data-tone={label.tone} role="status">
@@ -71,13 +96,19 @@ const ICON = {
 };
 
 /** Sök (öppnar kommandomenyn), Assistenten och periodvalet, till höger i sidhuvudet. */
-export function HeaderTools({ period = false }: { period?: boolean }) {
+export function HeaderTools({
+  period = false,
+  contact,
+}: {
+  period?: boolean;
+  contact?: DeviceContact;
+}) {
   const shell = useV2Shell();
   const assistant = useAssistantPanel();
   const hasAssistant = shell ? routesForRole(shell.role).some((r) => r.id === "assistent") : false;
   return (
     <div className="tools">
-      <UpdatedAt />
+      <UpdatedAt contact={contact} />
       {hasAssistant && assistant ? (
         <button
           type="button"

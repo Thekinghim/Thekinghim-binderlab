@@ -71,6 +71,8 @@ export const dataSourceProvider = pgEnum("data_source_provider", [
   "nayax",
   // Vndys automater, köp och fack (20270105005000_vndy_kalla.sql).
   "vndy",
+  // Binderlab Automat, "Egen app" (20270110000000_automat_kalla.sql).
+  "kiosk",
 ]);
 export const dataSourceStatus = pgEnum("data_source_status", ["active", "paused", "error"]);
 export const importTrigger = pgEnum("import_trigger", [
@@ -352,6 +354,8 @@ export const machines = pgTable("machines", {
   appearance: text("appearance").default("stjarnor"),
   /** Kortsystemet i automaten (20270109000000_kortsystem.sql): 'nayax' (standard) eller 'loomis'. */
   paymentProvider: text("payment_provider").notNull().default("nayax"),
+  /** Testmaskin (20270113000000_testmaskin.sql): larmar inte, räknas inte i drift eller påfyllning. */
+  isTest: boolean("is_test").notNull().default(false),
   ...stamps(),
 });
 
@@ -998,3 +1002,5 @@ export * from "./schema/awish-styrning";
 export * from "./schema/nayax";
 // Vndy som automatplattform (20270105005100_vndy.sql).
 export * from "./schema/vndy";
+// Binderlab Automat, "Egen app" (20270110000100_automat_enheter.sql).
+export * from "./schema/kiosk";

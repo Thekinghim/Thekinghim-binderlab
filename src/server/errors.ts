@@ -39,6 +39,19 @@ const GENERIC: Record<string, string> = {
   "40P01": "Någon annan ändrade samtidigt. Försök igen.",
 };
 
+/** Binderlab Automat ("Egen app"): BL141–BL149. */
+export const KIOSK_MESSAGES: Record<string, string> = {
+  BL141: "En kopplad enhet kan inte ändras, bara spärras.",
+  BL142: "Antalet i facket kommer från automaten.",
+  BL143: "En skickad version av inställningarna ändras inte.",
+  BL144: "Koden gäller inte längre. Skapa en ny i Binderlab.",
+  BL145: "Automaten har redan en kopplad enhet. Spärra den först.",
+  BL146: "Automaten hade ett annat antal än väntat. Räkna facket igen.",
+  BL147: "Köpet är redan granskat.",
+  BL148: "Temat är ogiltigt.",
+  BL149: "Något gick fel med automaten. Försök igen.",
+};
+
 /** Svenskt meddelande för ett fel från databasen. */
 export function dbErrorMessage(error: unknown, fallback = "Något gick fel. Försök igen."): string {
   const pg = pgErrorOf(error);
@@ -51,6 +64,9 @@ export function dbErrorMessage(error: unknown, fallback = "Något gick fel. För
   if ((/^BL0\d\d$/.test(pg.code) || pg.code === "BL132") && pg.message) {
     return pg.message;
   }
+  // BL141–BL149: Binderlab Automat (20270110000100_automat_enheter.sql). Databasens egna
+  // svenska meddelande när det finns, annars texten här.
+  if (pg.code in KIOSK_MESSAGES) return pg.message || KIOSK_MESSAGES[pg.code]!;
   return GENERIC[pg.code] ?? fallback;
 }
 

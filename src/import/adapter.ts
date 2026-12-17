@@ -93,7 +93,9 @@ export type DataSourceProvider =
   // Köp från Nayax (kortläsaren) som Awish saknar (src/server/nayax). Egen inläsning.
   | "nayax"
   // Vndys automater, köp och fack (src/server/vndy). Egen inläsning.
-  | "vndy";
+  | "vndy"
+  // Binderlab Automat, "Egen app" (src/server/kiosk). Enheten skickar själv.
+  | "kiosk";
 
 /** Indata till en adapter: alltid datakällans inställningar, plus adapterns egna. */
 export interface AdapterInput {

@@ -239,7 +239,14 @@ export async function loadFillDataFor(viewer: Viewer, now: Date = new Date()): P
           appearance: s.machines.appearance,
         })
         .from(s.machines)
-        .where(and(eq(s.machines.organizationId, orgId), isNull(s.machines.archivedAt))),
+        // Testmaskiner fylls inte på genom appen: de står aldrig i Fyll på.
+        .where(
+          and(
+            eq(s.machines.organizationId, orgId),
+            isNull(s.machines.archivedAt),
+            eq(s.machines.isTest, false),
+          ),
+        ),
       tx
         .select({
           machineId: s.machinePlacements.machineId,
@@ -405,6 +412,15 @@ export async function loadFillDataFor(viewer: Viewer, now: Date = new Date()): P
       laneStatus.set(r.machineId, m);
     }
 
+    // Egen app: automater med fack i Binderlab (påfyllaren läser facken, inga kronor).
+    const kioskRows = Array.from(
+      await tx.execute(
+        sql`select distinct machine_id::text as machine_id from public.kiosk_slots
+            where organization_id = ${orgId}::uuid and archived_at is null`,
+      ),
+    ) as { machine_id: string }[];
+    const kioskMachines = new Set(kioskRows.map((r) => r.machine_id));
+
     const list = fillMachines({
       machines: machines.map((m) => {
         const loc = locationOf.get(m.id);
@@ -418,6 +434,7 @@ export async function loadFillDataFor(viewer: Viewer, now: Date = new Date()): P
           channels: cleanChannels(loc?.channels ?? null),
           mine: isMine(responsibles.get(m.id), me),
           ...(laneStatus.has(m.id) ? { laneStatus: laneStatus.get(m.id) } : {}),
+          ...(kioskMachines.has(m.id) ? { kiosk: true } : {}),
         };
       }),
       titles: new Map(titles.map((t) => [t.id, t.name])),

@@ -73,6 +73,8 @@ export interface AutoMachine {
   readonly offlineSince: string | null;
   readonly slots: readonly AutoSlot[];
   readonly economy: AutoEconomy | null;
+  /** Automaten har Egen app (en kopplad enhet eller fack i Binderlab). */
+  readonly kiosk?: boolean;
 }
 
 export type AutoFilter = "alla" | "behover" | "ny" | "offline" | "av" | "under";

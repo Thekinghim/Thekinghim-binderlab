@@ -301,7 +301,7 @@ export async function loadVndyFacts(db: Db, orgId: string): Promise<VndySourceFa
                      from public.vndy_pushes p
                      join public.machines m
                        on m.organization_id = p.organization_id and m.id = p.machine_id
-                      and m.archived_at is null
+                      and m.archived_at is null and not m.is_test
                      where p.organization_id = ds.organization_id and p.data_source_id = ds.id
                        and p.status = 'failed'
                        -- Bara automater som fortfarande är kopplade till källan (en
@@ -453,7 +453,7 @@ export async function loadAwishWatchFacts(db: Db, orgId: string): Promise<AwishW
             order by a.machine_id, a.occurred_at desc, a.created_at desc, a.id desc
           ) l
           join public.machines m on m.organization_id = ${orgId}::uuid and m.id = l.machine_id
-          where l.kind = 'awish_push_failed' and m.archived_at is null`,
+          where l.kind = 'awish_push_failed' and m.archived_at is null and not m.is_test`,
     ),
   ) as { pending: number; oldest: unknown; since: unknown }[];
   // Påfyllningar som inget skickar till Awish (batch 1 loggar 'awish_push_manual'): senaste per
@@ -465,7 +465,7 @@ export async function loadAwishWatchFacts(db: Db, orgId: string): Promise<AwishW
           from public.automation_log a
           join public.machines m on m.organization_id = a.organization_id and m.id = a.machine_id
           where a.organization_id = ${orgId}::uuid and a.kind = 'awish_push_manual'
-            and a.machine_id is not null and m.archived_at is null
+            and a.machine_id is not null and m.archived_at is null and not m.is_test
             and a.occurred_at > now() - interval '2 days'
             and not exists (
               select 1 from public.automation_log p
@@ -494,7 +494,7 @@ export async function loadAwishWatchFacts(db: Db, orgId: string): Promise<AwishW
           left join public.stock_locations l
             on l.organization_id = ${orgId}::uuid and l.machine_id = k.machine_id
            and l.kind = 'machine' and l.archived_at is null
-          where m.archived_at is null`,
+          where m.archived_at is null and not m.is_test`,
     ),
   ) as { read_at: unknown; linked_at: unknown }[];
   return {
@@ -621,7 +621,8 @@ export async function loadMachineAges(
           join public.machines m
             on m.organization_id = sm.organization_id and m.id = sm.machine_id
           where sm.organization_id = ${orgId}::uuid and ds.provider = 'awish_grpc'
-            and ds.archived_at is null and ds.status = 'active' and m.archived_at is null
+            and ds.archived_at is null and ds.status = 'active'
+            and m.archived_at is null and not m.is_test
           group by m.id, m.code, m.name
           order by coalesce(nullif(m.code, ''), m.name)`,
     ),
@@ -964,7 +965,7 @@ export async function awishFreshnessFor(
                    join public.machines m
                      on m.organization_id = l.organization_id and m.id = l.machine_id
                    where l.organization_id = o.id and l.machine_id is not null
-                     and l.archived_at is null and m.archived_at is null
+                     and l.archived_at is null and m.archived_at is null and not m.is_test
                      and exists (
                        select 1 from public.source_machines sm
                        join public.data_sources ds

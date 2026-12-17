@@ -244,6 +244,14 @@ export async function resolveOrphanPriceGuards(
               where sm.organization_id = a.organization_id and m.archived_at is null
                 and ds.provider = 'vndy' and ds.archived_at is null
                 and m.id::text = split_part(a.incident_key, ':', 2))
+            -- Egen app har en egen prisvakt (src/server/kiosk/price-guard.ts).
+            and not exists (
+              select 1 from public.kiosk_slots ks
+              join public.machines km
+                on km.organization_id = ks.organization_id and km.id = ks.machine_id
+              where ks.organization_id = a.organization_id and km.archived_at is null
+                and ks.archived_at is null
+                and ks.machine_id::text = split_part(a.incident_key, ':', 2))
           returning a.id`),
       );
       return rows.length;

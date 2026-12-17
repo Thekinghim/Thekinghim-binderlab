@@ -15,6 +15,9 @@
  *   6. tom-snart  tom inom SOON_DAYS (3) dagar med nuvarande takt ("Tom om 2 d")
  *   7. i-drift    allt annat
  *
+ * En testmaskin (machines.is_test) får alltid `test` ("Testmaskin", grå): den står aldrig i
+ * Kräver åtgärd, Behöver påfyllning eller räknarna, och har ingen vinst eller förlust.
+ *
  * Listorna sorteras på `FLEET_STATUS_RANK` (som prototypen): offline, tom, fyll på i dag,
  * startklar, tom om N d, i drift och sist ström av (planerat och lugnt).
  * Offline är ett larm, ström av är planerat: de ser aldrig likadana ut (prick + text).
@@ -22,7 +25,7 @@
 
 /** Automatens läge. */
 export type FleetStatus =
-  "offline" | "tom" | "fyll-pa" | "startklar" | "strom-av" | "tom-snart" | "i-drift";
+  "offline" | "tom" | "fyll-pa" | "startklar" | "strom-av" | "tom-snart" | "i-drift" | "test";
 
 /** Fyllnad (bp) som ger "Fyll på i dag" (25 %, prototypens värde). */
 export const LOW_FILL_BP = 2_500;
@@ -38,6 +41,7 @@ export const FLEET_STATUS_RANK: Readonly<Record<FleetStatus, number>> = {
   "tom-snart": 4,
   "i-drift": 5,
   "strom-av": 6,
+  test: 7,
 };
 
 /** Kräver något av någon i dag (Kräver åtgärd på Hem, filtret "Behöver påfyllning"). */
@@ -112,6 +116,8 @@ export function fleetStatusLabel(status: FleetStatus, daysLeft?: number | null):
           : `Tom om ${daysLeft} d`;
     case "i-drift":
       return "I drift";
+    case "test":
+      return "Testmaskin";
   }
 }
 
@@ -126,6 +132,7 @@ export const FLEET_STATUS_TONE: Readonly<Record<FleetStatus, FleetStatusTone>> =
   "tom-snart": "neutral",
   "i-drift": "neutral",
   "strom-av": "off",
+  test: "neutral",
 };
 
 /** Jämför två automater för listorna: status, sedan kortast tid till tom, sedan kod. */

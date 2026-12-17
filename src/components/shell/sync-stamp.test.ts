@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { newerSync, syncLabel, syncStamp } from "./sync-stamp";
+import { dayStamp, newerSync, syncLabel, syncStamp } from "./sync-stamp";
 
 const TZ = "Europe/Stockholm";
 // 12:00 i Stockholm (CET, UTC+1).
@@ -78,5 +78,14 @@ describe("newerSync: skalet följer sidan efter en klientnavigering", () => {
     };
     expect(newerSync(layout, live)).toEqual(layout);
     expect(newerSync(layout, null)).toEqual(layout);
+  });
+});
+
+describe("dayStamp", () => {
+  it("'i dag' före klockslaget, annars som syncStamp", () => {
+    expect(dayStamp("2026-12-06T08:39:00Z", NOW, TZ)).toBe("i dag 09:39");
+    expect(dayStamp("2026-12-05T22:10:00Z", NOW, TZ)).toBe("i går 23:10");
+    expect(sp(dayStamp("2026-12-03T22:10:00Z", NOW, TZ))).toBe("3 dec. 23:10");
+    expect(dayStamp("nej", NOW, TZ)).toBeNull();
   });
 });

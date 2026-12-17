@@ -126,6 +126,19 @@ export const ACTIONS: ActionSpec[] = [
     allowed: OP,
     args: (c) => [sink(c)],
   },
+  // Att granska (Egen app): godkänn återbetalning eller ingen, bara ägare och admin.
+  {
+    module: "@/app/(app)/att-gora/actions",
+    name: "decideKioskReview",
+    allowed: OP,
+    args: (c) => [
+      {
+        attemptId: c.idsA.kiosk_vend_attempts ?? "00000000-0000-4000-8000-0000000000c1",
+        decision: "NO_REFUND",
+        idempotencyKey: "rodteam-review-1",
+      },
+    ],
+  },
   // Vem gör vad (managerpaket): ansvarig per automat och tilldelning i Att göra
   {
     module: "@/app/(app)/_team/actions",
@@ -591,6 +604,32 @@ export const ACTIONS: ActionSpec[] = [
     allowed: OP,
     args: (c) => [{ machineId: c.A.machineId }],
   },
+  // Datakällor → Egen app: kopplingskod, bekräftelse, spärr och kortets data (ägare, admin).
+  {
+    module: "@/app/(app)/datakallor/kiosk-actions",
+    name: "createPairingCode",
+    allowed: OP,
+    args: (c) => [{ machineId: c.A.machineId }],
+  },
+  {
+    module: "@/app/(app)/datakallor/kiosk-actions",
+    name: "confirmKioskDevice",
+    allowed: OP,
+    args: () => [{ deviceId: "00000000-0000-4000-8000-0000000000a1", keyCode: "ABC123" }],
+  },
+  {
+    module: "@/app/(app)/datakallor/kiosk-actions",
+    name: "revokeKioskDevice",
+    allowed: OP,
+    args: () => [{ deviceId: "00000000-0000-4000-8000-0000000000a1", typed: "X" }],
+  },
+  {
+    module: "@/app/(app)/datakallor/kiosk-actions",
+    name: "loadKioskPanelAction",
+    allowed: OP,
+    readOnly: true,
+    args: () => [],
+  },
   // Om Awish krånglar → "Testa reservvägen": läser facken via webbpanelen, sparar bara hälsan.
   {
     module: "@/app/(app)/datakallor/actions",
@@ -755,6 +794,239 @@ export const ACTIONS: ActionSpec[] = [
     name: "setStaffMachinesAction",
     allowed: OP,
     args: (c) => [crypto.randomUUID(), [c.A.machineId]],
+  },
+  // Styrning (Egen app): fack, priser, version, stopp och prisvakt bara för ägare och admin;
+  // antal (påfyllning, inventering, svinn) också för påfyllaren.
+  {
+    module: "@/app/(app)/automater/[automat]/styrning/actions",
+    name: "saveKioskSlotsAction",
+    allowed: OP,
+    args: (c) => [
+      {
+        machineId: c.A.machineId,
+        rows: [
+          {
+            slotId: "00000000-0000-4000-8000-0000000000b1",
+            titleId: c.A.titleId,
+            priceOre: 100,
+            capacity: 10,
+            hidden: false,
+          },
+        ],
+      },
+    ],
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/styrning/actions",
+    name: "addKioskSlotAction",
+    allowed: OP,
+    args: (c) => [{ machineId: c.A.machineId, code: "Z9", motorAddr: 9, motorSlot: 9 }],
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/styrning/actions",
+    name: "archiveKioskSlotAction",
+    allowed: OP,
+    args: (c) => [{ machineId: c.A.machineId, slotId: "00000000-0000-4000-8000-0000000000b1" }],
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/styrning/actions",
+    name: "previewPublishAction",
+    allowed: OP,
+    readOnly: true,
+    args: (c) => [c.A.machineId],
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/styrning/actions",
+    name: "publishKioskAction",
+    allowed: OP,
+    args: (c) => [
+      c.A.machineId,
+      { fingerprint: "0".repeat(64), idempotencyKey: "rodteam-publish-1" },
+    ],
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/styrning/actions",
+    name: "stopMachineAction",
+    allowed: OP,
+    args: (c) => [
+      {
+        machineId: c.A.machineId,
+        typed: "X",
+        reason: "Rödteam stopp",
+        idempotencyKey: "rodteam-stop-1",
+      },
+    ],
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/styrning/actions",
+    name: "startMachineAction",
+    allowed: OP,
+    args: (c) => [{ machineId: c.A.machineId, idempotencyKey: "rodteam-start-1" }],
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/styrning/actions",
+    name: "stopSlotAction",
+    allowed: OP,
+    args: (c) => [
+      {
+        machineId: c.A.machineId,
+        slotId: "00000000-0000-4000-8000-0000000000b1",
+        idempotencyKey: "rodteam-stopslot-1",
+      },
+    ],
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/styrning/actions",
+    name: "startSlotAction",
+    allowed: OP,
+    args: (c) => [
+      {
+        machineId: c.A.machineId,
+        slotId: "00000000-0000-4000-8000-0000000000b1",
+        idempotencyKey: "rodteam-startslot-1",
+      },
+    ],
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/styrning/actions",
+    name: "stockCommandAction",
+    allowed: FIELD,
+    args: (c) => [
+      {
+        machineId: c.A.machineId,
+        slotId: "00000000-0000-4000-8000-0000000000b1",
+        kind: "count",
+        quantity: 1,
+        idempotencyKey: "rodteam-cmd-1",
+      },
+    ],
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/styrning/actions",
+    name: "acceptKioskPriceAction",
+    allowed: OP,
+    args: (c) => [
+      { machineId: c.A.machineId, slotCode: "A1", titleId: c.A.titleId, priceOre: 100 },
+    ],
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/styrning/actions",
+    name: "startKioskOrdersAction",
+    allowed: OP,
+    args: (c) => [{ machineId: c.A.machineId, typed: "X" }],
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/styrning/actions",
+    name: "retryParkedEventsAction",
+    allowed: OP,
+    args: (c) => [{ machineId: c.A.machineId }],
+  },
+  // Fjärrstyrning (Egen app): bara ägare och admin skapar och avbryter kommandon.
+  {
+    module: "@/app/(app)/automater/[automat]/styrning/actions",
+    name: "deviceCommandAction",
+    allowed: OP,
+    args: (c) => [
+      {
+        machineId: c.A.machineId,
+        command: { kind: "sync_now" },
+        idempotencyKey: "rodteam-fjarr-1",
+      },
+    ],
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/styrning/actions",
+    name: "cancelDeviceCommandAction",
+    allowed: OP,
+    args: (c) => [
+      {
+        machineId: c.A.machineId,
+        commandId: c.idsA.kiosk_device_commands ?? "00000000-0000-4000-8000-0000000000c1",
+      },
+    ],
+  },
+  // Appversioner (Egen app, OTA): ladda upp, spara, godkänn, avbryt och återuppta bara för ägare och admin.
+  {
+    module: "@/app/(app)/automater/appversioner/actions",
+    name: "prepareApkUploadAction",
+    allowed: OP,
+    readOnly: true,
+    args: () => [],
+  },
+  {
+    module: "@/app/(app)/automater/appversioner/actions",
+    name: "createReleaseAction",
+    allowed: OP,
+    args: (c) => [{ storagePath: `${c.A.orgId}/00000000-0000-4000-8000-0000000000d1.apk` }],
+  },
+  {
+    module: "@/app/(app)/automater/appversioner/actions",
+    name: "approveReleaseAction",
+    allowed: OP,
+    args: (c) => [
+      {
+        releaseId: c.idsA.kiosk_app_releases ?? "00000000-0000-4000-8000-0000000000d2",
+        machineId: c.A.machineId,
+        idempotencyKey: "rodteam-ota-1",
+      },
+    ],
+  },
+  {
+    module: "@/app/(app)/automater/appversioner/actions",
+    name: "cancelRolloutAction",
+    allowed: OP,
+    args: (c) => [
+      { rolloutId: c.idsA.kiosk_app_rollouts ?? "00000000-0000-4000-8000-0000000000d3" },
+    ],
+  },
+  {
+    module: "@/app/(app)/automater/appversioner/actions",
+    name: "resumeReleaseAction",
+    allowed: OP,
+    args: (c) => [
+      { releaseId: c.idsA.kiosk_app_releases ?? "00000000-0000-4000-8000-0000000000d2" },
+    ],
+  },
+  // Tema (Egen app): spara, packbild och skicka bara för ägare och admin.
+  {
+    module: "@/app/(app)/automater/[automat]/tema/actions",
+    name: "saveKioskThemeAction",
+    allowed: OP,
+    args: (c) => [{ machineId: c.A.machineId, theme: {}, idempotencyKey: "rodteam-tema-1" }],
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/tema/actions",
+    name: "uploadKioskPackImageAction",
+    allowed: OP,
+    args: (c) => {
+      const form = new FormData();
+      form.set("titleId", c.A.titleId);
+      form.set(
+        "image",
+        new File(
+          [new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1])],
+          "pack.png",
+          { type: "image/png" },
+        ),
+      );
+      return [form];
+    },
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/tema/actions",
+    name: "previewThemePublishAction",
+    allowed: OP,
+    readOnly: true,
+    args: (c) => [c.A.machineId],
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/tema/actions",
+    name: "publishThemeAction",
+    allowed: OP,
+    args: (c) => [
+      c.A.machineId,
+      { fingerprint: "0".repeat(64), idempotencyKey: "rodteam-tema-publish-1" },
+    ],
   },
   // Vndy-fack: kapacitet och räknestatus (ägare, admin, påfyllare)
   {

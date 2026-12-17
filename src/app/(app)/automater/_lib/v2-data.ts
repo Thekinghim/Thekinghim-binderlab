@@ -159,16 +159,43 @@ async function loadPeriodMoney(
   }
 }
 
+/**
+ * Automater med Egen app (märket i listan): en kopplad enhet eller levande fack i Binderlab,
+ * läst som den inloggade (påfyllaren ser bara facken). Ett fel ger inga märken.
+ */
+async function loadKioskMachines(orgId: string): Promise<Set<string>> {
+  try {
+    const viewer = await currentViewer();
+    return await withUserDbFor(viewer.user, async (tx) => {
+      const rows = Array.from(
+        await tx.execute(
+          sql`select machine_id::text as machine_id from public.kiosk_devices
+              where organization_id = ${orgId}::uuid and revoked_at is null
+              union
+              select machine_id::text from public.kiosk_slots
+              where organization_id = ${orgId}::uuid and archived_at is null`,
+        ),
+      ) as { machine_id: string }[];
+      return new Set(rows.map((r) => r.machine_id));
+    });
+  } catch (error) {
+    console.error("[automater/v2] Egen app kunde inte läsas:", error);
+    return new Set();
+  }
+}
+
 export async function loadAutomaterV2(
   ctx: AppContext,
   sp: SearchParamsInput,
 ): Promise<AutomaterV2Data> {
-  const [fleet, slotData, money] = await Promise.all([
+  const [fleet, slotData, money, kiosk] = await Promise.all([
     loadFleetState(),
     loadSlots(ctx.organization.id),
     ctx.canSeeEconomy ? loadPeriodMoney(sp, ctx.timeZone) : Promise.resolve(null),
+    loadKioskMachines(ctx.organization.id),
   ]);
-  const machines: AutoMachine[] = fleet.machines.map((m) => {
+  // Testmaskinerna sist, med den grå etiketten "Testmaskin" och utan belopp.
+  const machines: AutoMachine[] = [...fleet.machines, ...(fleet.testMachines ?? [])].map((m) => {
     const p = money?.byId.get(m.id);
     return {
       id: m.id,
@@ -198,6 +225,7 @@ export async function loadAutomaterV2(
       powerOffNow: m.powerOffNow,
       offlineSince: m.offlineSince,
       slots: slotData.slots.get(m.id) ?? [],
+      ...(kiosk.has(m.id) ? { kiosk: true } : {}),
       // Belopp bara för roller med ekonomi (flottans läge har redan null för påfyllaren).
       economy:
         ctx.canSeeEconomy && m.economy
@@ -260,7 +288,7 @@ export async function loadMachineScreens(
   try {
     const [fleet, slotData] = await Promise.all([loadFleetStatus(), loadSlots(orgId, machineId)]);
     return new Map(
-      fleet.machines.map((m) => [
+      [...fleet.machines, ...(fleet.testMachines ?? [])].map((m) => [
         m.id,
         {
           id: m.id,

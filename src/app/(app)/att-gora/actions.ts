@@ -7,9 +7,15 @@
  * räknas alla sidor om (Hem, Att göra med menyns räknare, Lager, Lönsamhet …).
  */
 
+import { unstable_rethrow } from "next/navigation";
+import { ZodError } from "zod";
+
 import type { ActionResult } from "@/server/auth/flows";
 import { revalidateAppData } from "@/server/data/core";
 import type { Viewer } from "@/server/data/core/loaders";
+import { dbErrorMessage, safeErrorForLog } from "@/server/errors";
+import { KioskPanelError } from "@/server/kiosk/panel-common";
+import { decideKioskReviewFor } from "@/server/kiosk/review";
 import { AuthorizationError, getActiveOrganization, requireUser } from "@/server/session";
 
 import {
@@ -70,4 +76,36 @@ export async function mergeTitles(input: {
   intoTitleId: string;
 }): Promise<ActionResult<{ moved: number }>> {
   return run((viewer) => mergeTitlesFor(viewer, input));
+}
+
+/**
+ * Att granska (automater med Egen app): godkänn en återbetalning (ett kundärende) eller säg
+ * nej. Ägare och admin; rollen och demo kontrolleras i decideKioskReviewFor.
+ */
+export async function decideKioskReview(input: {
+  attemptId: string;
+  decision: "REFUND_APPROVED" | "NO_REFUND";
+  refundItems?: number[];
+  note?: string;
+  idempotencyKey: string;
+}): Promise<ActionResult<{ message: string }>> {
+  return run(async (viewer) => {
+    try {
+      const r = await decideKioskReviewFor(viewer, input);
+      return { ok: true, data: { message: r.message } };
+    } catch (error) {
+      unstable_rethrow(error);
+      if (error instanceof ZodError) {
+        return { ok: false, error: error.issues[0]?.message ?? "Ogiltiga uppgifter." };
+      }
+      if (error instanceof AuthorizationError || error instanceof KioskPanelError) {
+        return { ok: false, error: error.message || TODO_MESSAGES.forbidden };
+      }
+      console.error("[att-gora] granskningen", safeErrorForLog(error));
+      return {
+        ok: false,
+        error: dbErrorMessage(error, "Det gick inte just nu. Försök igen om en stund."),
+      };
+    }
+  });
 }

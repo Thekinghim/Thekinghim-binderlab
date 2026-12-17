@@ -108,7 +108,8 @@ export interface GoalInput extends EconomicsSources {
    */
   readonly dataStart?: IsoDate | null;
   readonly stores?: readonly { id: string; name: string }[];
-  readonly machines?: readonly { id: string; name: string }[];
+  /** Testmaskiner (isTest) räknas inte i målet Automater i drift. */
+  readonly machines?: readonly { id: string; name: string; isTest?: boolean }[];
   readonly options?: GoalOptions;
 }
 
@@ -185,11 +186,17 @@ function assertGoal(goal: Goal): void {
 export function activeMachinesOn(
   placements: EconomicsSources["placements"],
   date: IsoDate,
-  filter: { storeId?: string | null; machineId?: string | null } = {},
+  filter: {
+    storeId?: string | null;
+    machineId?: string | null;
+    /** Automater som inte räknas (testmaskiner). */
+    exclude?: ReadonlySet<string>;
+  } = {},
 ): string[] {
   const ids = new Set<string>();
   for (const p of placements) {
     if (p.from > date || (p.to !== null && p.to < date)) continue;
+    if (filter.exclude?.has(p.machineId)) continue;
     if (filter.storeId && p.storeId !== filter.storeId) continue;
     if (filter.machineId && p.machineId !== filter.machineId) continue;
     ids.add(p.machineId);
@@ -218,6 +225,7 @@ export function goalProgress(input: GoalInput): GoalProgress[] {
   }
   const { asOf } = input;
   addDays(asOf, 0); // kontrollerar datumet
+  const testIds = new Set((input.machines ?? []).filter((m) => m.isTest).map((m) => m.id));
   // Sista hela dagen med data: asOf, men aldrig i dag (dagen pågår).
   const today = input.today ?? null;
   const lastDay = today !== null ? minDate(asOf, lastCompleteDay(today)) : asOf;
@@ -325,7 +333,7 @@ export function goalProgress(input: GoalInput): GoalProgress[] {
     ];
 
     if (goal.metric === "active_machines") {
-      const filter = { storeId: goal.storeId, machineId: goal.machineId };
+      const filter = { storeId: goal.storeId, machineId: goal.machineId, exclude: testIds };
       const nowIds = started
         ? activeMachinesOn(input.placements, finished ? end : (today ?? asOf), filter)
         : [];

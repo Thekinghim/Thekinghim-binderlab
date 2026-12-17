@@ -10,6 +10,8 @@
  * routen 503 och gör ingenting.
  */
 
+import { sql } from "drizzle-orm";
+
 import { freshServiceDb } from "@/db/client";
 import { getServerEnv } from "@/lib/env";
 import { cronAuthorized } from "@/server/alerts/cron-auth";
@@ -105,6 +107,12 @@ export async function GET(request: Request): Promise<Response> {
     await purgeRateLimits(db);
   } catch (error) {
     console.error("[cron/larm] gränsräknare", error instanceof Error ? error.message : error);
+  }
+  // Egen app: använda nonces och utgångna kopplingskoder (private.kiosk_nonces/_pairing_codes).
+  try {
+    await db.execute(sql`select private.kiosk_purge()`);
+  } catch (error) {
+    console.error("[cron/larm] egen app", error instanceof Error ? error.name : "fel");
   }
   return json(
     { ...result, settlements, payouts, selfChecks, watch },

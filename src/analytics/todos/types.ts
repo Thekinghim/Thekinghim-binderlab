@@ -53,6 +53,11 @@ export interface MachineRef {
   /** Sista dag i drift (inklusive). `null` = i drift. */
   readonly activeTo: IsoDate | null;
   readonly archived?: boolean;
+  /**
+   * Testmaskin (machines.is_test): aldrig i drift för larm, Kräver åtgärd, vinstlistan,
+   * prognoser och påfyllning. Försäljningen finns kvar i datan. Saknas = nej.
+   */
+  readonly isTest?: boolean;
 }
 
 /** Lagersaldo för en titel i en automat (vyn stock_levels). */

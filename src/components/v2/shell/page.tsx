@@ -4,7 +4,7 @@ import { cn } from "@/lib/cn";
 
 import { PeriodSegment } from "../period-segment";
 import { V2Back } from "./back";
-import { HeaderTools, SyncChip } from "./header-tools";
+import { HeaderTools, SyncChip, type DeviceContact } from "./header-tools";
 import { PageFilters } from "./page-filters";
 import { V2Logo } from "./nav-icon";
 
@@ -26,6 +26,7 @@ export function V2Page({
   filters = false,
   tools,
   status,
+  contact,
   children,
   className,
 }: {
@@ -48,6 +49,11 @@ export function V2Page({
    * src/app/(app)/_vakt/data-age-line.tsx). Sidan ger den, så att V2Page förblir klientsäker.
    */
   status?: ReactNode;
+  /**
+   * Automater med Egen app: sidhuvudets "Uppdaterad" visar automatens senaste kontakt i stället
+   * för Awish-hämtningen (eller efter den, med also).
+   */
+  contact?: DeviceContact;
   children: ReactNode;
   className?: string;
 }) {
@@ -64,7 +70,7 @@ export function V2Page({
         </h1>
         <div className="flex min-w-0 items-center gap-2">
           {tools}
-          <HeaderTools period={period} />
+          <HeaderTools period={period} contact={contact} />
         </div>
       </header>
       <SyncChip />

@@ -1,0 +1,148 @@
+/* Styrning (Egen app): fackens tabell och "Lägg till fack". */
+@layer components {
+  .kiosk-slots td {
+    vertical-align: top;
+  }
+  .kiosk-slots .v2-select {
+    min-width: 180px;
+    max-width: 280px;
+  }
+  .kiosk-add summary {
+    cursor: pointer;
+    color: var(--v2-mute);
+  }
+  .kiosk-parked {
+    display: flex;
+    flex-direction: column;
+    padding: 4px 18px 12px;
+    font-size: 13px;
+  }
+  .kiosk-parked li {
+    padding: 6px 0;
+    border-top: 1px solid var(--v2-line2);
+  }
+  .kiosk-parked li:first-child {
+    border-top: 0;
+  }
+  @media (max-width: 900px) {
+    .kiosk-parked {
+      padding: 4px 16px 12px;
+    }
+  }
+  /*
+   * Telefon: varje fack är ett kort (fack och läge överst, titeln, pris och kapacitet bredvid
+   * varandra, antal och knapparna), så att tabellen aldrig rullar i sidled och facket och
+   * "Dölj på skärmen" syns när ett fält har fokus.
+   */
+  @media (max-width: 700px) {
+    .v2-table.kiosk-slots,
+    .v2-table.kiosk-slots tbody {
+      display: block;
+    }
+    .v2-table.kiosk-slots thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    .v2-table.kiosk-slots tr {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      grid-template-areas:
+        "code state state state state state"
+        "title title title title title title"
+        "price price price cap cap cap"
+        "qty qty qty qty qty qty"
+        "act act act act act act";
+      gap: 8px 12px;
+      padding: 12px 0;
+      border-top: 1px solid var(--v2-line2);
+    }
+    .v2-table.kiosk-slots tbody tr:first-child {
+      border-top: 0;
+    }
+    .v2-table.kiosk-slots td,
+    .v2-table.kiosk-slots :is(th, td):first-child,
+    .v2-table.kiosk-slots :is(th, td):last-child {
+      display: block;
+      padding: 0;
+      border: 0;
+      text-align: left;
+      min-width: 0;
+    }
+    .v2-table.kiosk-slots td[data-label]::before {
+      content: attr(data-label);
+      display: block;
+      margin-bottom: 4px;
+      font-size: var(--v2-t-xs);
+      color: var(--v2-mute);
+    }
+    .v2-table.kiosk-slots .k-code {
+      grid-area: code;
+      font-size: var(--v2-t-md);
+      align-self: center;
+    }
+    .v2-table.kiosk-slots .k-state {
+      grid-area: state;
+      justify-self: end;
+      text-align: right;
+    }
+    .v2-table.kiosk-slots .k-title {
+      grid-area: title;
+    }
+    .v2-table.kiosk-slots .k-price {
+      grid-area: price;
+    }
+    .v2-table.kiosk-slots .k-cap {
+      grid-area: cap;
+    }
+    .v2-table.kiosk-slots .k-qty {
+      grid-area: qty;
+    }
+    .v2-table.kiosk-slots .k-act {
+      grid-area: act;
+    }
+    .v2-table.kiosk-slots .k-act .v2-btn {
+      min-height: 44px;
+    }
+    .v2-table.kiosk-slots .v2-select {
+      min-width: 0;
+      max-width: none;
+      width: 100%;
+    }
+    .v2-table.kiosk-slots .k-price .v2-input-wrap {
+      width: 100%;
+    }
+  }
+  /* Fjärrstyrning: kommandona och svaren. */
+  .styr-remote-log > li {
+    padding-top: 8px;
+    border-top: 1px solid var(--v2-line2);
+  }
+  .styr-remote-pre {
+    max-height: 320px;
+    overflow: auto;
+    margin-top: 6px;
+    padding: 8px;
+    font-size: 12px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    background: var(--v2-hover);
+    border-radius: 6px;
+  }
+  .styr-remote-shot {
+    max-width: min(100%, 360px);
+    height: auto;
+    border: 1px solid var(--v2-line2);
+    border-radius: 6px;
+  }
+  .kiosk-faults li {
+    padding: 6px 0;
+    border-top: 1px solid var(--v2-line2);
+  }
+  .kiosk-faults li:first-child {
+    border-top: 0;
+  }
+}

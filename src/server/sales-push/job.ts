@@ -14,6 +14,7 @@
  *   import (historik som hämtas i senare körningar blir ingen hög), och i källans första
  *   import bara köp från de sista SALE_FIRST_IMPORT_MINUTES (den första hämtningen och
  *   historiken blir inga notiser, men en helt ny automats första köp blir det).
+ * - Testmaskin (machines.is_test): ingen notis för köp på den (de blir testköp direkt).
  * - Testköp: bara order som redan är markerade (orders.test_purchase_at) när jobbet kör.
  *   Testköp markeras för hand efteråt, så ett testköp vid automaten ger i praktiken en
  *   notis inom fem minuter. Awish egna test-, gratis- och obetalda order hämtas aldrig.
@@ -127,6 +128,13 @@ async function claimNewSales(db: Db, orgId: string, since: Date, now: Date): Pro
               where o.organization_id = ${orgId}::uuid
                 and ds.provider = 'awish_grpc'
                 and o.test_purchase_at is null
+                -- Testmaskiner ger ingen notis (köpen där är testköp, men även köp från
+                -- innan automaten blev testmaskin och som hämtas sent).
+                and not exists (
+                  select 1 from public.machines m
+                  where m.organization_id = o.organization_id and m.id = o.machine_id
+                    and m.is_test
+                )
                 and o.ordered_at >= ${now.toISOString()}::timestamptz - make_interval(hours => ${SALE_MAX_AGE_HOURS})
                 and o.created_at >= ${since.toISOString()}::timestamptz
                 and o.created_at >= ${now.toISOString()}::timestamptz - make_interval(mins => ${SALE_PENDING_MINUTES})

@@ -39,6 +39,8 @@ export interface SnapshotMachine {
   readonly activeFrom: IsoDate | null;
   readonly activeTo: IsoDate | null;
   readonly archived?: boolean;
+  /** Testmaskin: aldrig med i lagerrader, tysta automater eller förslag. */
+  readonly isTest?: boolean;
 }
 export interface SnapshotStore {
   readonly id: string;
@@ -284,7 +286,7 @@ export function buildSnapshot(input: SnapshotInput) {
   const stockRows = input.machineStock
     .filter((s) => {
       const m = machineById.get(s.machineId);
-      return m && !m.archived && (!m.activeTo || m.activeTo >= input.today);
+      return m && !m.archived && !m.isTest && (!m.activeTo || m.activeTo >= input.today);
     })
     .map((s) => {
       const m = machineById.get(s.machineId)!;
@@ -351,7 +353,7 @@ export function buildSnapshot(input: SnapshotInput) {
     input.orders.filter((o) => o.businessDate >= addDays(asOf, -2)).map((o) => o.machineId),
   );
   const silent = input.machines
-    .filter((m) => !m.archived && (!m.activeTo || m.activeTo >= input.today))
+    .filter((m) => !m.archived && !m.isTest && (!m.activeTo || m.activeTo >= input.today))
     .filter((m) => !m.activeFrom || m.activeFrom <= addDays(asOf, -2))
     .filter((m) => !recent.has(m.id))
     .map((m) => machineLabel(m.id));

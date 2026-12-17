@@ -19,6 +19,7 @@ import { ImportLog } from "../_components/import-log";
 import { MachineQueue } from "../_components/machine-queue";
 import { NayaxCard } from "../_components/nayax-card";
 import { VndyCard } from "../_components/vndy-card";
+import { KioskCard } from "../_components/kiosk-card";
 import { SourceList } from "../_components/source-list";
 import { UploadPanel } from "../_components/upload-panel";
 import { formatWhen, plural } from "../_lib/display";
@@ -31,6 +32,7 @@ import { loadAwishPanelFor } from "@/server/awish/manage";
 import { loadNayaxPanelFor } from "@/server/nayax/manage";
 import { loadNewMachinesFor, type NewMachinesState } from "@/server/machines/new-machines";
 import { loadVndyPanelFor, type VndyPanelData } from "@/server/vndy/manage";
+import { loadKioskPanelFor, type KioskPanelData } from "@/server/kiosk/manage";
 import { VNDY_SOURCE_NAME } from "@/server/vndy/source";
 import { NewMachineCards } from "@/app/(app)/_nya-automater/new-machine-cards";
 import { DEMO_MESSAGES, isDemoFor } from "@/server/demo/guard";
@@ -61,23 +63,33 @@ export const maxDuration = 60;
 export default async function DatakallorPage() {
   await requireRoute("datakallor");
   const viewer = await currentViewer();
-  const [data, awish, demo, awishExpiry, nayax, sync, vndy, newMachines] = await Promise.all([
-    loadDatakallorFor(viewer),
-    loadAwishPanelFor(viewer),
-    isDemoFor(viewer.user, viewer.organization.id),
-    loadAwishExpirySafe(viewer),
-    loadNayaxPanelFor(viewer),
-    // Skalets synkläge (samma som sidhuvudet och bannern); ett fel får inte stoppa sidan.
-    loadSyncInfo().catch(() => null),
-    loadVndyPanelFor(viewer).catch((error: unknown): VndyPanelData => {
-      console.error(
-        "[datakallor] Vndy kunde inte läsas:",
-        error instanceof Error ? error.name : "fel",
-      );
-      return { source: null };
-    }),
-    loadNewMachinesFor(viewer).catch((): NewMachinesState | null => null),
-  ]);
+  const [data, awish, demo, awishExpiry, nayax, sync, vndy, newMachines, kiosk] = await Promise.all(
+    [
+      loadDatakallorFor(viewer),
+      loadAwishPanelFor(viewer),
+      isDemoFor(viewer.user, viewer.organization.id),
+      loadAwishExpirySafe(viewer),
+      loadNayaxPanelFor(viewer),
+      // Skalets synkläge (samma som sidhuvudet och bannern); ett fel får inte stoppa sidan.
+      loadSyncInfo().catch(() => null),
+      loadVndyPanelFor(viewer).catch((error: unknown): VndyPanelData => {
+        console.error(
+          "[datakallor] Vndy kunde inte läsas:",
+          error instanceof Error ? error.name : "fel",
+        );
+        return { source: null };
+      }),
+      loadNewMachinesFor(viewer).catch((): NewMachinesState | null => null),
+      // Egen app (Binderlab Automat): ett fel visar en varning i kortet, inte ett sidfel.
+      loadKioskPanelFor(viewer).catch((error: unknown): KioskPanelData | null => {
+        console.error(
+          "[datakallor] Egen app kunde inte läsas:",
+          error instanceof Error ? error.name : "fel",
+        );
+        return null;
+      }),
+    ],
+  );
   // Vndys okopplade automater: samma kort som "Ny automat hittad" på Att göra (kod och butik).
   const vndyNewMachines = (newMachines?.machines ?? []).filter(
     (m) => m.sourceName === VNDY_SOURCE_NAME,
@@ -184,6 +196,17 @@ export default async function DatakallorPage() {
                 />
               ) : null
             }
+          />
+        </section>
+
+        {/* Egen app: Binderlabs app i automaten (docs/automat-api.md). */}
+        <section aria-labelledby="egen-app" className="flex scroll-mt-24 flex-col gap-3">
+          <KioskCard
+            data={kiosk}
+            demo={demo}
+            demoMessage={DEMO_MESSAGES.integrations}
+            timeZone={data.timeZone}
+            now={data.now}
           />
         </section>
 

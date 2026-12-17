@@ -1,6 +1,7 @@
 /**
  * Raden "Välj titel för N Vndy-varor" (Att göra och Hem): varor utan titel som ligger i ett
- * fack (inte dolt) i en Vndy-automat som är kopplad till en automat i Binderlab (inte arkiverad).
+ * fack (inte dolt) i en Vndy-automat som är kopplad till en automat i Binderlab (inte arkiverad,
+ * inte testmaskin: den larmar inte och står inte i Att göra).
  * Varor där ägaren valt "Koppla inte" (match = 'none') räknas inte. Facken med
  * en sådan vara räknas inte i saldot och köpen får ingen titel, så ägaren väljer titeln under
  * Datakällor → Vndy (Varor och titlar). Varor som inte är kort (dryck) räknas tills ägaren
@@ -30,7 +31,7 @@ export async function loadVndyUnmatchedFor(viewer: Viewer): Promise<number> {
               on sm.organization_id = l.organization_id and sm.id = l.source_machine_id
             join public.machines m
               on m.organization_id = sm.organization_id and m.id = sm.machine_id
-             and m.archived_at is null
+             and m.archived_at is null and not m.is_test
             join public.data_sources ds
               on ds.organization_id = sm.organization_id and ds.id = sm.data_source_id
             join public.vndy_products p

@@ -63,7 +63,7 @@ export async function loadStoreStartDataFor(
         )
         select m.code
         from public.machines m, t
-        where m.organization_id = ${org} and m.archived_at is null
+        where m.organization_id = ${org} and m.archived_at is null and not m.is_test
           and (m.active_to is null or m.active_to >= t.today)
           and not exists (
             select 1 from public.machine_placements p

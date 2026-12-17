@@ -306,7 +306,7 @@ export const dateForecastTool = defineTool({
       })
     ).filter((o) => !machine || o.machineId === machine.id);
     const machines = master.machines
-      .filter((m) => !m.isExample && (!machine || m.id === machine.id))
+      .filter((m) => !m.isExample && !m.isTest && (!machine || m.id === machine.id))
       .map((m) => ({
         id: m.id,
         activeFrom: m.activeFrom ?? "2000-01-01",

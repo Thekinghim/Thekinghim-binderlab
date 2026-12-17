@@ -134,7 +134,7 @@ async function loadInputs(
                   limit 1) as commission
           from public.machine_sale_prices msp
           join public.machines m on m.organization_id = msp.organization_id and m.id = msp.machine_id
-          where msp.organization_id = ${orgId}::uuid and m.archived_at is null
+          where msp.organization_id = ${orgId}::uuid and m.archived_at is null and not m.is_test
             and (m.active_to is null or m.active_to >= ${today}::date)`,
     ),
     query<{ title_id: string }>(

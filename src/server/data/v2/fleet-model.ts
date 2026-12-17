@@ -27,7 +27,7 @@ import {
 } from "@/analytics/fleet-status";
 import { isPowerOffAt, type PowerHours } from "@/analytics/health/power";
 import { assortmentKey, retiredPairs, type SlotPeriod } from "@/analytics/todos/assortment";
-import { isMachineActive } from "@/analytics/todos/common";
+import { isMachineActive, isTestMachineShown } from "@/analytics/todos/common";
 import { addDays, type IsoDate } from "@/domain";
 import { DEFAULT_MACHINE_LOOK, type MachineLook } from "@/lib/machine-look";
 
@@ -41,6 +41,8 @@ export interface FleetMachineInput {
   readonly activeFrom: IsoDate | null;
   readonly activeTo: IsoDate | null;
   readonly archived?: boolean;
+  /** Testmaskin: aldrig med i flottans läge (Kräver åtgärd, Fyll på, räknare). */
+  readonly isTest?: boolean;
   /** Utseende (machines.appearance). Saknas = svart med stjärnor. */
   readonly appearance?: MachineLook;
 }
@@ -102,6 +104,7 @@ const STATUSES: readonly FleetStatus[] = [
   "strom-av",
   "tom-snart",
   "i-drift",
+  "test",
 ];
 
 export function buildFleetState(input: FleetInput): FleetState {
@@ -161,9 +164,14 @@ export function buildFleetState(input: FleetInput): FleetState {
   }
   const none: ReadonlySet<string> = new Set();
 
-  const machines: FleetMachine[] = input.machines
-    .filter((m) => isMachineActive({ ...m, archived: m.archived ?? false }, today))
+  const all: FleetMachine[] = input.machines
+    .filter(
+      (m) =>
+        isMachineActive({ ...m, archived: m.archived ?? false }, today) ||
+        isTestMachineShown({ ...m, archived: m.archived ?? false }, today),
+    )
     .map((m) => {
+      const test = m.isTest === true;
       // Samma regel som Fyll på (machineFill): lagret i appen per titel, annars Awish.
       const fill = machineFill(input.fills.get(m.id) ?? null, ledger.get(m.id));
       const units = fill ? fill.units : stockUnits.has(m.id) ? stockUnits.get(m.id)! : null;
@@ -181,37 +189,41 @@ export function buildFleetState(input: FleetInput): FleetState {
         current: current.get(m.id) ?? none,
         retired: retiredBy.get(m.id) ?? none,
       });
-      const status = fleetStatusOf({
-        offline,
-        powerOff: powerOffNow,
-        startklar: input.startklar.has(m.id),
-        units,
-        fillBp: fill?.fillBp ?? null,
-        emptyChannels: fill?.emptyChannels ?? 0,
-        outTitles: outTitleIds.length,
-        daysLeft,
-      });
+      const status: FleetStatus = test
+        ? "test"
+        : fleetStatusOf({
+            offline,
+            powerOff: powerOffNow,
+            startklar: input.startklar.has(m.id),
+            units,
+            fillBp: fill?.fillBp ?? null,
+            emptyChannels: fill?.emptyChannels ?? 0,
+            outTitles: outTitleIds.length,
+            daysLeft,
+          });
       // Titlar med tomt fack (Awish) eller slut (0 pack).
       const emptyTitleIds = [...new Set([...(fill?.emptyTitleIds ?? []), ...outTitleIds])].sort();
       const eco = input.economy;
       const row = eco?.rows.get(m.id);
-      const economy = eco
-        ? {
-            profitPerDayOre: row?.profitPerDayOre ?? null,
-            vsMedianOre: row?.vsMedianOre ?? null,
-            verdict: row?.verdict ?? null,
-            lossProfitPerDayOre: lossProfitPerDayOre({
-              status,
+      // En testmaskin har ingen vinst, inget mot snittet och ingen förlorad vinst.
+      const economy =
+        eco && !test
+          ? {
               profitPerDayOre: row?.profitPerDayOre ?? null,
-              unitsPerDayMilli: perDay,
-              medianProfitPerDayOre: eco.medianProfitPerDayOre,
-              daysLeft,
-              emptyTitles: emptyTitleIds.map((t) => ({
-                unitsPerDayMilli: unitsPerDayMilli(soldTitle.get(`${m.id}:${t}`) ?? 0),
-              })),
-            }),
-          }
-        : null;
+              vsMedianOre: row?.vsMedianOre ?? null,
+              verdict: row?.verdict ?? null,
+              lossProfitPerDayOre: lossProfitPerDayOre({
+                status,
+                profitPerDayOre: row?.profitPerDayOre ?? null,
+                unitsPerDayMilli: perDay,
+                medianProfitPerDayOre: eco.medianProfitPerDayOre,
+                daysLeft,
+                emptyTitles: emptyTitleIds.map((t) => ({
+                  unitsPerDayMilli: unitsPerDayMilli(soldTitle.get(`${m.id}:${t}`) ?? 0),
+                })),
+              }),
+            }
+          : null;
       const series = daily.get(m.id);
       return {
         id: m.id,
@@ -228,13 +240,16 @@ export function buildFleetState(input: FleetInput): FleetState {
         daysLeft,
         lastRefillAt: input.lastRefill.get(m.id) ?? null,
         sales30: days30.map((d) => series?.get(d) ?? 0),
-        powerOffNow,
-        offlineSince: offline ? (health?.since ?? null) : null,
+        powerOffNow: test ? false : powerOffNow,
+        offlineSince: offline && !test ? (health?.since ?? null) : null,
         emptyTitleIds,
         economy,
       };
     })
     .sort(compareFleetRows);
+  // Testmaskiner i en egen lista: Hem, Rutt, Fyll på och räknarna läser bara `machines`.
+  const machines = all.filter((m) => m.status !== "test");
+  const testMachines = all.filter((m) => m.status === "test");
 
   const counts = Object.fromEntries(STATUSES.map((s) => [s, 0])) as Record<FleetStatus, number>;
   for (const m of machines) counts[m.status] += 1;
@@ -244,6 +259,7 @@ export function buildFleetState(input: FleetInput): FleetState {
     now: now.toISOString(),
     timeZone,
     machines,
+    testMachines,
     counts,
     economy: input.economy !== null,
     // Bara med ekonomi: annars finns inga öre-fält alls i svaret (red-team-testerna).

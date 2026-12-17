@@ -11,8 +11,11 @@ import type { IsoDate, StoreAgreement } from "@/domain";
 import type { MachineLook } from "@/lib/machine-look";
 import type { CardProvider } from "@/lib/card-provider";
 
-/** Automatens läge i registret (active_from / active_to mot i dag). */
-export type MachineLifecycle = "active" | "planned" | "decommissioned";
+/**
+ * Automatens läge i registret (active_from / active_to mot i dag). "test" = testmaskin
+ * (machines.is_test): står i listan men är aldrig i drift, larmar inte och har inget omdöme.
+ */
+export type MachineLifecycle = "active" | "planned" | "decommissioned" | "test";
 
 /** Statusetikettens form (samma som StatusTag). */
 export type TagStatus = "ok" | "warning" | "critical" | "offline" | "neutral";
@@ -253,6 +256,8 @@ export interface MachineEditable {
   readonly appearance: MachineLook;
   /** Kortsystemet i automaten (machines.payment_provider): "Kortsystem" i Redigera. */
   readonly paymentProvider: CardProvider;
+  /** Testmaskin (machines.is_test): "Testmaskin" i Redigera. */
+  readonly isTest: boolean;
   readonly activeFrom: IsoDate | null;
   readonly activeTo: IsoDate | null;
   readonly storeId: string | null;

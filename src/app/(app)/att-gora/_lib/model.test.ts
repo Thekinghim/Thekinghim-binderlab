@@ -417,6 +417,16 @@ describe("buildPage", () => {
     expect(page.header.description).toBe("Först: Välj butik för 2\u00a0nya automater.");
   });
 
+  it("köp att granska (Egen app) står först och är i dag", () => {
+    const extras = extraTodos({ bokforingMonth: "oktober 2026", newMachines: 0, kioskReview: 2 });
+    expect(extras[0]).toMatchObject({
+      key: "kiosk-review",
+      title: `Att granska: 2${NBSP}köp`,
+      level: "now",
+    });
+    expect(extraTodos({ bokforingMonth: null, newMachines: 0, kioskReview: 0 })).toEqual([]);
+  });
+
   it("Awish-kontot som går ut står först och räknas (brådskande = i dag)", () => {
     const text = "Awish-kontot går ut 18 apr. 2027 – förläng hos Awish";
     const soon = extraTodos({

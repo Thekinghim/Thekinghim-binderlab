@@ -71,7 +71,7 @@ export async function queryAwishReads(db: Db, orgId: string): Promise<AwishMachi
           from public.stock_locations l
           join public.machines m on m.organization_id = l.organization_id and m.id = l.machine_id
           where l.organization_id = ${orgId}::uuid and l.machine_id is not null
-            and l.archived_at is null and m.archived_at is null
+            and l.archived_at is null and m.archived_at is null and not m.is_test
             and exists (select 1 from public.source_machines sm
                         join public.data_sources ds
                           on ds.organization_id = sm.organization_id and ds.id = sm.data_source_id
@@ -352,7 +352,7 @@ async function querySyncHealth(
           order by a.machine_id, a.occurred_at desc, a.created_at desc, a.id desc
         ) l
         join public.machines m on m.organization_id = ${orgId}::uuid and m.id = l.machine_id
-        where l.kind = 'awish_push_failed' and m.archived_at is null`,
+        where l.kind = 'awish_push_failed' and m.archived_at is null and not m.is_test`,
   );
   const fallbacks = await rows<{ source_id: string; path: string; since: unknown }>(
     db,

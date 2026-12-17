@@ -68,6 +68,8 @@ export const updateMachineSchema = z.object({
   appearance: z.enum(MACHINE_LOOKS, { message: "Välj ett utseende." }).optional(),
   /** Kortsystem (Nayax eller Loomis Pay). Utelämnat = oförändrat. */
   paymentProvider: z.enum(CARD_PROVIDERS, { message: "Välj ett kortsystem." }).optional(),
+  /** Testmaskin (machines.is_test). Utelämnat = oförändrat. */
+  isTest: z.boolean({ message: "Välj om automaten är en testmaskin." }).optional(),
 });
 export type UpdateMachineInput = z.infer<typeof updateMachineSchema>;
 
@@ -86,6 +88,13 @@ export const decommissionSchema = z.object({
 export type DecommissionInput = z.infer<typeof decommissionSchema>;
 
 export const reactivateSchema = z.object({ machineId: uuid });
+
+/** Testmaskin på eller av (machines.is_test). */
+export const setTestMachineSchema = z.object({
+  machineId: uuid,
+  isTest: z.boolean({ message: "Välj om automaten är en testmaskin." }),
+});
+export type SetTestMachineInput = z.infer<typeof setTestMachineSchema>;
 
 /**
  * Två meningar där den första kan sluta på ett förkortat datum ("1 nov."): ingen

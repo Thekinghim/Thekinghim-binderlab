@@ -73,8 +73,13 @@ export interface FleetState {
   /** Tidpunkten läget gäller (ISO). */
   readonly now: string;
   readonly timeZone: string;
-  /** Aktiva automater, i listordning (status, dagar till tom, kod). */
+  /** Aktiva automater, i listordning (status, dagar till tom, kod). Inga testmaskiner. */
   readonly machines: readonly FleetMachine[];
+  /**
+   * Testmaskiner (machines.is_test) som inte är avvecklade, med status `test` och utan ekonomi.
+   * Bara listan på Automater visar dem; de räknas inte i `counts`. Utelämnad = inga.
+   */
+  readonly testMachines?: readonly FleetMachine[];
   readonly counts: Readonly<Record<FleetStatus, number>>;
   /** Ekonomin finns (ägare, admin, läsare). */
   readonly economy: boolean;

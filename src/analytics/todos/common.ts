@@ -55,14 +55,25 @@ export function machineNames(machines: readonly MachineRef[]): (id: string) => s
 }
 
 /**
- * Sant om automaten är i drift dagen `date`: inte arkiverad, `activeFrom` ≤ dagen
- * (eller okänd) och `activeTo` ≥ dagen (eller öppen).
+ * Sant om automaten är i drift dagen `date`: inte arkiverad, inte testmaskin, `activeFrom` ≤
+ * dagen (eller okänd) och `activeTo` ≥ dagen (eller öppen). En testmaskin är aldrig i drift:
+ * den larmar inte, står inte under Kräver åtgärd och räknas inte i vinst eller påfyllning.
  */
 export function isMachineActive(machine: MachineRef, date: IsoDate): boolean {
   if (machine.archived) return false;
+  if (machine.isTest) return false;
   if (machine.activeFrom !== null && machine.activeFrom > date) return false;
   if (machine.activeTo !== null && machine.activeTo < date) return false;
   return true;
+}
+
+/**
+ * Sant om automaten är en testmaskin som ska synas i listorna dagen `date` (inte arkiverad
+ * eller avvecklad). Den är ändå aldrig i drift (isMachineActive).
+ */
+export function isTestMachineShown(machine: MachineRef, date: IsoDate): boolean {
+  if (!machine.isTest || machine.archived) return false;
+  return machine.activeTo === null || machine.activeTo >= date;
 }
 
 function query(params: Record<string, string>): string {

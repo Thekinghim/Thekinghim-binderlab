@@ -1,0 +1,78 @@
+# Gör en automat till testmaskin eller tar bort det (machines.is_test).
+# Startas för hand: Actions → "Testmaskin" → Run workflow → välj miljö, skriv organisationens
+# id eller slug och automatens kod, och välj på eller av.
+#
+# En testmaskin larmar inte och räknas inte i drift eller påfyllning. Köpen på den blir
+# testköp (räknas inte i försäljningen). Organisationen och koden måste träffa exakt en
+# automat, annars ändras inget.
+#
+# DATABASE_URL är en hemlighet i GitHub Environment med samma namn som miljön
+# (development/production), som i migrate.yml. Production bara från grenen main.
+name: Testmaskin
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Miljö
+        type: choice
+        required: true
+        default: development
+        options:
+          - development
+          - production
+      org:
+        description: Organisationens id eller slug
+        type: string
+        required: true
+      code:
+        description: Automatens kod
+        type: string
+        required: true
+      value:
+        description: Testmaskin
+        type: choice
+        required: true
+        default: "on"
+        options:
+          - "on"
+          - "off"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testmaskin-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  set:
+    name: Testmaskin ${{ inputs.value }} (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Production bara från main
+        if: inputs.environment == 'production' && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Production ändras bara från grenen main (nu: ${GITHUB_REF})."
+          exit 1
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Sätt testmaskin
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          ENV_NAME: ${{ inputs.environment }}
+          ORG: ${{ inputs.org }}
+          MACHINE_CODE: ${{ inputs.code }}
+          TEST_VALUE: ${{ inputs.value }}
+        run: |
+          if [ -z "${DATABASE_URL}" ]; then
+            echo "::error::Hemligheten DATABASE_URL saknas i GitHub Environment '${ENV_NAME}'."
+            exit 1
+          fi
+          npx tsx scripts/db/set-test-machine.ts --org "${ORG}" --code "${MACHINE_CODE}" --value "${TEST_VALUE}"

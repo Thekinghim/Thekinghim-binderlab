@@ -19,7 +19,8 @@ export type ProviderKey =
   | "manual_csv"
   | "awish_stock_gap"
   | "nayax"
-  | "vndy";
+  | "vndy"
+  | "kiosk";
 export type SourceStatus = "active" | "paused" | "error";
 export type ImportStatus = "pending" | "running" | "succeeded" | "failed";
 export type ImportTrigger = "upload" | "schedule" | "webhook" | "extension";

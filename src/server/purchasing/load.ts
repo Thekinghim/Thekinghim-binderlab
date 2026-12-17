@@ -277,6 +277,7 @@ const machineRefs = (input: DomainInput) =>
     activeFrom: m.activeFrom,
     activeTo: m.activeTo,
     archived: m.archived,
+    isTest: m.isTest ?? false,
   }));
 
 /**

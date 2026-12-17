@@ -348,6 +348,7 @@ export async function queryMachines(
       archivedAt: s.machines.archivedAt,
       appearance: s.machines.appearance,
       paymentProvider: s.machines.paymentProvider,
+      isTest: s.machines.isTest,
     })
     .from(s.machines)
     .where(eq(s.machines.organizationId, orgId))
@@ -367,6 +368,7 @@ export async function queryMachines(
     archived: r.archivedAt !== null,
     appearance: machineLookOf(r.appearance),
     paymentProvider: cardProviderOf(r.paymentProvider),
+    isTest: r.isTest,
     storeId: current.get(r.id) ?? null,
   }));
 }
@@ -453,7 +455,7 @@ export async function queryMasterData(
           'id', m.id, 'code', m.code, 'name', m.name, 'serial', m.serial,
           'activeFrom', m.active_from, 'activeTo', m.active_to, 'isExample', m.is_example,
           'archived', m.archived_at is not null, 'appearance', m.appearance,
-          'paymentProvider', m.payment_provider
+          'paymentProvider', m.payment_provider, 'isTest', m.is_test
         ) order by m.code, m.id), '[]'::json)
         from public.machines m where m.organization_id = ${orgId}::uuid) as machines
   `)) as unknown as Iterable<MasterRow>;

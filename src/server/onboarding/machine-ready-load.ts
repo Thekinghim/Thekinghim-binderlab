@@ -4,7 +4,7 @@
  *
  * Ägare, admin och läsare (stegen läser inköpspriser och automatens kostnad). Andra roller
  * får en tom lista, så att sidor kan anropa laddaren utan att först fråga efter rollen.
- * Avvecklade och arkiverade automater är inte med.
+ * Avvecklade, arkiverade och testmaskiner är inte med.
  */
 
 import "server-only";
@@ -107,7 +107,7 @@ export async function queryMachineReadyFacts(tx: Tx, orgId: string): Promise<Mac
         left join public.stock_locations loc
           on loc.organization_id = m.organization_id and loc.machine_id = m.id
          and loc.kind = 'machine'
-        where m.organization_id = ${org} and m.archived_at is null
+        where m.organization_id = ${org} and m.archived_at is null and not m.is_test
           and (m.active_to is null or m.active_to >= t.today)
         order by m.created_at, m.code`,
   );

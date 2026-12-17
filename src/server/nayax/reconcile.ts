@@ -50,6 +50,15 @@ export const NAYAX_PARSER_VERSION = "nayax-1";
 
 const AWISH_PROVIDERS = sql`('awish_grpc', 'awish_web', 'awish_csv', 'awish_extension')`;
 
+/**
+ * Ordern `o` gäller lagret och avstämningen: den är inte ett testköp, eller den är ett köp på
+ * en testmaskin (där varje köp blir testköp, t12_test_machine, men packet lämnar automaten
+ * som vanligt).
+ */
+const STOCK_ORDER = sql`(o.test_purchase_at is null or exists (
+  select 1 from public.machines tm
+  where tm.organization_id = o.organization_id and tm.id = o.machine_id and tm.is_test))`;
+
 export interface NayaxImportSummary {
   importId: string | null;
   /** Rader i underlaget (köp och återbetalningar). */
@@ -76,6 +85,11 @@ export interface NayaxImportSummary {
   refundedCounted: number;
   /** Preliminära order från saldot i underlagets tidsspann som Nayax inte har. */
   gapsWithoutNayax: number;
+  /**
+   * Köp i en automat med Egen app medan försäljningen lästes från automaten (orders_from …
+   * orders_until, se KIOSK_SELLS): ingen order från Nayax, automatens order räknas (status 'kiosk').
+   */
+  kiosk: number;
 }
 
 export function emptySummary(): NayaxImportSummary {
@@ -93,6 +107,7 @@ export function emptySummary(): NayaxImportSummary {
     refunded: 0,
     refundedCounted: 0,
     gapsWithoutNayax: 0,
+    kiosk: 0,
   };
 }
 
@@ -287,7 +302,24 @@ export interface ReconcileCounts {
   createdOre: number;
   untitled: number;
   unmapped: number;
+  /** Köp i automatens försäljningsfönster (Egen app): ingen order från Nayax. */
+  kiosk: number;
 }
+
+/**
+ * Nayax-köp i en automat medan försäljningen lästes från automaten (Egen app): från enhetens
+ * orders_from, och för en spärrad enhet till och med det sista köpet som servern räknade in
+ * från den (orders_until, satt vid spärren; null = inget köp, inget fönster). Ett tidsfönster,
+ * inte "har en enhet nu": köp före orders_from, och köp som en spärrad enhet aldrig hann skicka,
+ * blir order som vanligt, annars skulle de försvinna. Spärren gör redan markerade köp efter
+ * orders_until till 'pending' igen (20270110000300_automat_forsaljning.sql). Samma fönster i
+ * public.preliminary_stock_gaps. `n` är nayax_transactions.
+ */
+export const KIOSK_SELLS = sql`exists (
+  select 1 from public.kiosk_devices kd
+  where kd.organization_id = n.organization_id and kd.machine_id = n.machine_id
+    and kd.orders_from is not null and n.paid_at >= kd.orders_from
+    and (kd.revoked_at is null or n.paid_at <= kd.orders_until))`;
 
 /**
  * Stämmer av alla köp i datakällan som väntar (pending, unmapped). Köp i en automat som inte
@@ -306,6 +338,7 @@ export async function reconcilePending(
     createdOre: 0,
     untitled: 0,
     unmapped: 0,
+    kiosk: 0,
   };
   await tx.execute(
     sql`update public.nayax_transactions n
@@ -325,6 +358,26 @@ export async function reconcilePending(
           and status = 'unmapped'`,
   );
   counts.unmapped = Number(unmapped?.n ?? 0);
+  // Egen app: automaten skickar köpen själv. Ordern från automaten länkas om automaten
+  // skickade Nayax transaktions-id. Nayax-köpet sparas ändå (utbetalningen stäms av mot det).
+  const skipped = await query<{ id: string }>(
+    tx,
+    sql`update public.nayax_transactions n
+        set status = 'kiosk',
+            order_id = (
+              select k.order_id from public.kiosk_vend_attempts a
+              join public.kiosk_order_slots k
+                on k.organization_id = a.organization_id and k.vend_attempt_id = a.id
+              where a.organization_id = n.organization_id and a.machine_id = n.machine_id
+                and a.nayax_transaction_id = n.transaction_id
+              order by k.item_index
+              limit 1)
+        where n.organization_id = ${org}::uuid and n.data_source_id = ${sourceId}::uuid
+          and n.status = 'pending' and n.machine_id is not null
+          and ${KIOSK_SELLS}
+        returning n.id::text as id`,
+  );
+  counts.kiosk = skipped.length;
   const pending = await query<PendingRow>(
     tx,
     sql`select id::text as id, transaction_id, machine_id::text as machine_id,
@@ -405,7 +458,7 @@ export async function reconcilePending(
         from public.orders o
         where o.organization_id = ${org}::uuid
           and o.stock_gap_from is not null and o.replaced_by_order_id is null
-          and o.test_purchase_at is null
+          and ${STOCK_ORDER}
           and o.machine_id in (${machineList})
           and o.ordered_at >= ${minAt}::timestamptz - interval '10 minutes'
           and o.stock_gap_from <= ${maxAt}::timestamptz + interval '10 minutes'
@@ -674,6 +727,7 @@ export async function importNayaxSales(
     summary.createdOre = counts.createdOre;
     summary.untitled = counts.untitled;
     summary.unmapped = counts.unmapped;
+    summary.kiosk = counts.kiosk;
     if (counts.unmapped > 0) {
       const names = await query<{ name: string }>(
         tx,
@@ -824,7 +878,7 @@ export async function claimUntitledNayaxOrders(
         join public.data_sources ds on ds.organization_id = o.organization_id and ds.id = o.data_source_id
         where o.organization_id = ${input.org}::uuid and ds.provider = 'nayax'
           and o.machine_id = ${input.machineId}::uuid and o.title_id is null
-          and o.replaced_by_order_id is null and o.test_purchase_at is null
+          and o.replaced_by_order_id is null and ${STOCK_ORDER}
           and o.amount_ore = ${input.priceOre}
           and o.ordered_at between ${input.from.toISOString()}::timestamptz - interval '10 minutes'
                                and ${input.at.toISOString()}::timestamptz
@@ -939,7 +993,7 @@ export async function salesUnseenByAwish(
         join public.orders o on o.organization_id = e.organization_id and o.id = e.order_id
         join public.data_sources ds on ds.organization_id = o.organization_id and ds.id = o.data_source_id
         where e.organization_id = ${input.org}::uuid and e.location_id = ${input.locationId}::uuid
-          and e.kind = 'sale' and o.test_purchase_at is null and o.replaced_by_order_id is null
+          and e.kind = 'sale' and ${STOCK_ORDER} and o.replaced_by_order_id is null
           and e.occurred_at > ${input.at.toISOString()}::timestamptz
                               - ${`${AWISH_CATCH_UP_DAYS} days`}::interval
           and not exists (
@@ -972,7 +1026,7 @@ export async function overwrittenSalesUnseenByAwish(
         left join public.stock_events e
           on e.organization_id = o.organization_id and e.order_id = o.id and e.kind = 'sale'
         where o.organization_id = ${input.org}::uuid and o.machine_id = ${input.machineId}::uuid
-          and o.title_id is not null and o.test_purchase_at is null
+          and o.title_id is not null and ${STOCK_ORDER}
           and o.replaced_by_order_id is null
           and o.ordered_at <= ${input.at.toISOString()}::timestamptz
           and o.ordered_at > ${input.at.toISOString()}::timestamptz

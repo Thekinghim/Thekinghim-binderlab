@@ -410,6 +410,8 @@ export function MachineActions({
             activeFrom: text(data, "activeFrom"),
             appearance: text(data, "appearance") || undefined,
             paymentProvider: text(data, "paymentProvider") || undefined,
+            // Sparas i samma transaktion som de andra fälten (allt eller inget).
+            isTest: data.get("isTest") === "on",
           });
           return r.ok ? done("Ändringen är sparad") : r;
         }}
@@ -467,6 +469,21 @@ export function MachineActions({
                 label: CARD_PROVIDER_LABEL[provider],
               }))}
             />
+            <label className="flex items-start gap-3 text-sm">
+              <input
+                type="checkbox"
+                name="isTest"
+                className="mt-0.5 size-4 accent-current"
+                defaultChecked={machine.isTest}
+                aria-describedby={`${machine.id}-test-hint`}
+              />
+              <span className="flex flex-col gap-0.5">
+                <span>Testmaskin</span>
+                <span id={`${machine.id}-test-hint`} className="text-xs text-subtle">
+                  Larmar inte och räknas inte i drift eller påfyllning. Köpen blir testköp.
+                </span>
+              </span>
+            </label>
           </>
         ) : null}
       </FormDialog>

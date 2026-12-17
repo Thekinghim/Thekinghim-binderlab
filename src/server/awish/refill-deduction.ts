@@ -74,3 +74,14 @@ export function vndyRefillNote(code: string, place: string): string {
   const where = place.trim();
   return `${VNDY_REFILL_NOTE_PREFIX}${code}${where ? ` ${where}` : ""}`.slice(0, 500);
 }
+
+/**
+ * Samma uttag när någon fyller på i automatens egen app (src/server/kiosk/stock.ts):
+ * "Automat-påfyllning BL-004 …". register_refill kvittar mot prefixet (20270110000210).
+ */
+export const KIOSK_REFILL_NOTE_PREFIX = "Automat-påfyllning ";
+
+export function kioskRefillNote(code: string, place: string): string {
+  const where = place.trim();
+  return `${KIOSK_REFILL_NOTE_PREFIX}${code}${where ? ` ${where}` : ""}`.slice(0, 500);
+}

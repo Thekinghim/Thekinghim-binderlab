@@ -17,9 +17,15 @@
  * räknas bort här: godkänn priset i stället.
  */
 
-import { commonSalePrice } from "@/domain";
+import {
+  guardAckMatches,
+  guardFlags,
+  type GuardAck,
+  type GuardRule,
+  type GuardSlot,
+} from "@/domain/price-guard";
 
-export type PriceGuardRule = "under_inkop" | "langt_under";
+export type PriceGuardRule = GuardRule;
 
 export interface GuardLane {
   readonly slotNo: number;
@@ -48,22 +54,30 @@ export interface PriceFlag {
   readonly refPriceOre: number | null;
 }
 
+/** Facket som det gemensamma regelverket ser det (src/domain/price-guard.ts). */
+function toGuardSlot(l: GuardLane): GuardSlot {
+  return {
+    slotKey: String(l.slotNo),
+    productKey: l.productId,
+    titleId: l.titleId,
+    priceOre: l.priceOre,
+    hidden: l.hidden,
+  };
+}
+
 /** Godkänt för exakt den här varan och det här priset? */
 export function ackMatches(lane: GuardLane, ack: PriceAck | undefined): boolean {
-  return (
-    ack !== undefined &&
-    lane.productId !== null &&
-    lane.priceOre !== null &&
-    ack.productId === lane.productId &&
-    ack.priceOre === lane.priceOre
+  return guardAckMatches(
+    toGuardSlot(lane),
+    ack
+      ? { slotKey: String(ack.slotNo), productKey: ack.productId, priceOre: ack.priceOre }
+      : undefined,
   );
 }
 
-const validPrice = (p: number | null | undefined): p is number =>
-  typeof p === "number" && Number.isSafeInteger(p) && p >= 0;
-
 /**
- * Facken som säljer under inköpspriset eller långt under det vanliga priset.
+ * Facken som säljer under inköpspriset eller långt under det vanliga priset (reglerna i
+ * src/domain/price-guard.ts, med facknumret som nyckel).
  * `otherPrices`: titelns priser i organisationens andra automater (öre).
  */
 export function priceFlags(
@@ -72,39 +86,25 @@ export function priceFlags(
   otherPrices: ReadonlyMap<string, readonly number[]>,
   acks: ReadonlyMap<number, PriceAck>,
 ): PriceFlag[] {
-  const out: PriceFlag[] = [];
-  const priced = lanes.filter(
-    (l): l is GuardLane & { productId: string; titleId: string; priceOre: number } =>
-      !l.hidden && l.productId !== null && l.titleId !== null && validPrice(l.priceOre),
+  const slotNoByKey = new Map(lanes.map((l) => [String(l.slotNo), l.slotNo]));
+  const guardAcks = new Map<string, GuardAck>(
+    [...acks.values()].map((a) => [
+      String(a.slotNo),
+      { slotKey: String(a.slotNo), productKey: a.productId, priceOre: a.priceOre },
+    ]),
   );
-  for (const lane of priced) {
-    if (ackMatches(lane, acks.get(lane.slotNo))) continue;
-    const costRaw = unitCostByTitle.get(lane.titleId);
-    const cost = validPrice(costRaw) && costRaw > 0 ? costRaw : null;
-    const sameMachine = priced
-      .filter((o) => o.slotNo !== lane.slotNo && o.titleId === lane.titleId)
-      .map((o) => o.priceOre);
-    const ref =
-      commonSalePrice([...(otherPrices.get(lane.titleId) ?? []), ...sameMachine])?.priceOre ?? null;
-    const base = {
-      slotNo: lane.slotNo,
-      productId: lane.productId,
-      titleId: lane.titleId,
-      priceOre: lane.priceOre,
-      unitCostOre: cost,
-      refPriceOre: ref,
-    };
-    if (cost !== null && lane.priceOre < cost) {
-      out.push({
-        ...base,
-        rule: "under_inkop",
-        severity: lane.priceOre * 2 < cost ? "critical" : "warning",
-      });
-    } else if (ref !== null && lane.priceOre * 2 <= ref) {
-      out.push({ ...base, rule: "langt_under", severity: "warning" });
-    }
-  }
-  return out.sort((a, b) => a.slotNo - b.slotNo);
+  return guardFlags(lanes.map(toGuardSlot), unitCostByTitle, otherPrices, guardAcks)
+    .map((f): PriceFlag => ({
+      slotNo: slotNoByKey.get(f.slotKey) ?? Number(f.slotKey),
+      productId: f.productKey,
+      titleId: f.titleId,
+      priceOre: f.priceOre,
+      rule: f.rule,
+      severity: f.severity,
+      unitCostOre: f.unitCostOre,
+      refPriceOre: f.refPriceOre,
+    }))
+    .sort((a, b) => a.slotNo - b.slotNo);
 }
 
 /** Larmets nyckel: en per fack i automaten. */

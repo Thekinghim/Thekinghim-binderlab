@@ -58,6 +58,19 @@ const offline = vi.fn(async (_db: unknown, _orgs: string[], _o: unknown) => ({
   deliveries: { processed: 1, sent: 1, failed: 0, skipped: 0 },
 }));
 vi.mock("@/server/awish/offline-alerts", () => ({ runOfflineAlerts: offline }));
+// Egen app: automater utan livstecken blir offline före offlinelarmet; händelser räknas in.
+const kioskMarked = vi.fn(async (_db: unknown): Promise<string[]> => []);
+const kioskOrgs = vi.fn(async (_db: unknown): Promise<string[]> => []);
+vi.mock("@/server/kiosk/connectivity", () => ({
+  markStaleKioskOffline: kioskMarked,
+  kioskOrgIds: kioskOrgs,
+}));
+const kioskProject = vi.fn(async (_db: unknown, _o: unknown) => ({
+  devices: 0,
+  projected: 0,
+  failed: 0,
+}));
+vi.mock("@/server/kiosk/events", () => ({ projectPendingKioskEvents: kioskProject }));
 const salePush = vi.fn(async (_db: unknown, _o: unknown) => ({
   ranAt: "2026-11-23T10:00:00.000Z",
   organizations: [{ organizationId: "org-1", orders: 2, sent: 1, failed: 0, quiet: 0, late: 0 }],
@@ -136,6 +149,7 @@ describe("/api/cron/awish", () => {
       watch: { raised: 0, resolved: 0 },
       salePush: { orders: 2, sent: 1 },
       reminders: { sent: 0, reminders: 0 },
+      kiosk: { offline: 0, projected: 0, failed: 0 },
       offlineAlerts: { organizations: 1, sent: 1 },
       timings: {
         nayax: expect.any(Number),
@@ -144,7 +158,9 @@ describe("/api/cron/awish", () => {
         vndyRetry: expect.any(Number),
         awish: expect.any(Number),
         watch: expect.any(Number),
+        kioskOffline: expect.any(Number),
         offlineAlerts: expect.any(Number),
+        kioskProject: expect.any(Number),
         pushRetry: expect.any(Number),
         salePush: expect.any(Number),
         reminders: expect.any(Number),
@@ -170,6 +186,22 @@ describe("/api/cron/awish", () => {
     } as never);
     await GET(req(`Bearer ${SECRET}`));
     expect(offline.mock.calls[0]?.[1]).toEqual(["org-2"]);
+  });
+
+  it("Egen app: offline före larmet, och organisationerna med en enhet får offlinelarmet", async () => {
+    process.env.CRON_SECRET = SECRET;
+    offline.mockClear();
+    kioskMarked.mockResolvedValueOnce(["org-k"]);
+    kioskOrgs.mockResolvedValueOnce(["org-k", "org-1"]);
+    kioskProject.mockResolvedValueOnce({ devices: 1, projected: 3, failed: 0 });
+    const res = await GET(req(`Bearer ${SECRET}`));
+    expect(kioskMarked).toHaveBeenCalled();
+    expect(kioskMarked.mock.invocationCallOrder.at(-1)!).toBeLessThan(
+      offline.mock.invocationCallOrder[0]!,
+    );
+    expect(offline.mock.calls[0]?.[1]).toEqual(["org-1", "org-k"]);
+    const body = (await res.json()) as { kiosk: unknown };
+    expect(body.kiosk).toEqual({ offline: 1, projected: 3, failed: 0 });
   });
 
   it("Vndy: hämtas i samma körning, och dess organisationer får offlinelarmet", async () => {
