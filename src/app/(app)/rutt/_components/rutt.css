@@ -536,9 +536,18 @@
     );
     z-index: 6;
     /* Kompakt: knappen tar så lite som möjligt av stoppen bakom. */
-    margin: 8px -12px 0;
-    padding: 8px 12px 6px;
+    margin: 8px 0 0;
+    padding: 8px 0 6px;
+  }
+  /* Tonningen går kant till kant över sidans 12 px marginal. Den ritas av ::before, så att
+     raden själv (och knapparna) håller sig inom sidan. */
+  .v2-rutt .rgo::before {
+    content: "";
+    position: absolute;
+    inset: 0 -12px;
+    z-index: -1;
     background: linear-gradient(rgb(241 241 241 / 0), var(--v2-bg) 30%);
+    pointer-events: none;
   }
   .v2-rutt .rgo .v2-btn {
     flex: 1;
