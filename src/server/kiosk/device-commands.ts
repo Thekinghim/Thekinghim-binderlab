@@ -15,6 +15,7 @@ import { sql } from "drizzle-orm";
 
 import type { Db, Tx } from "@/db/client";
 import { withUserDbFor } from "@/server/access";
+import { safeErrorForLog } from "@/server/errors";
 import type { Viewer } from "@/server/data/core/loaders";
 
 import type { AuthenticatedDevice } from "./auth";
@@ -45,7 +46,12 @@ import {
   rowsOf,
   serviceDbOf,
 } from "./panel-common";
-import { KIOSK_UPLOADS_BUCKET, kioskPrivateStore, type PrivateFileStore } from "./private-files";
+import {
+  KIOSK_UPLOADS_BUCKET,
+  kioskPrivateStore,
+  type PrivateFileStore,
+  type SignedUpload,
+} from "./private-files";
 
 type Executor = Db | Tx;
 
@@ -61,6 +67,12 @@ function ms(v: unknown): number {
 }
 
 const OPEN_SQL = sql`('queued', 'delivered', 'deferred', 'running')`;
+
+/**
+ * Så länge ett avbrutet (redan hämtat) kommando räknas i livstecknets pendingCommands. Automaten
+ * kör bara kommandon ur en hämtning som är högst 10 minuter gammal; lite marginal på det.
+ */
+export const CANCEL_NOTICE_MS = 12 * 60_000;
 
 /** Pågående kommandon som passerat expires_at blir 'expired'. */
 export async function expireDeviceCommands(
@@ -88,11 +100,16 @@ export async function pendingCommandCount(
   a: AuthenticatedDevice,
   now: Date,
 ): Promise<number> {
+  // Ett nyss avbrutet kommando som automaten redan hämtat räknas med en stund: då hämtar den
+  // listan igen och släpper det (automaten kör bara det som fanns i senaste hämtningen).
+  const cancelledSince = new Date(now.getTime() - CANCEL_NOTICE_MS).toISOString();
   const [row] = await rowsOf<{ n: number }>(
     db,
     sql`select count(*)::int as n from public.kiosk_device_commands
         where organization_id = ${a.orgId}::uuid and device_id = ${a.device.id}::uuid
-          and status in ${OPEN_SQL} and expires_at > ${now.toISOString()}::timestamptz`,
+          and ((status in ${OPEN_SQL} and expires_at > ${now.toISOString()}::timestamptz)
+            or (status = 'cancelled' and delivered_at is not null
+                and cancelled_at > ${cancelledSince}::timestamptz))`,
   );
   return Number(row?.n ?? 0);
 }
@@ -159,12 +176,20 @@ export async function deliverDeviceCommands(
     if (isUploadKind(r.kind) && r.upload_path) {
       const spec = UPLOAD_SPEC[r.kind];
       // En ny adress vid varje hämtning (automaten hämtar igen om den gått ut).
-      const store = files ?? kioskPrivateStore();
-      const up = await store.signedUpload(KIOSK_UPLOADS_BUCKET, r.upload_path, {
-        contentType: spec.contentType,
-        expiresInS: Math.max(60, Math.ceil((expiresAt - now.getTime()) / 1000)),
-        now: now.getTime(),
-      });
+      let up: SignedUpload;
+      try {
+        const store = files ?? kioskPrivateStore();
+        up = await store.signedUpload(KIOSK_UPLOADS_BUCKET, r.upload_path, {
+          contentType: spec.contentType,
+          expiresInS: Math.max(60, Math.ceil((expiresAt - now.getTime()) / 1000)),
+          now: now.getTime(),
+        });
+      } catch (error) {
+        // Ett fel i lagringen stoppar bara det här kommandot (nästa hämtning försöker igen),
+        // inte de andra (sync_now, restart_app …).
+        console.error("[automat] uppladdningsadressen", safeErrorForLog(error));
+        continue;
+      }
       args.upload = {
         url: up.url,
         method: up.method,
@@ -506,12 +531,40 @@ export async function loadDeviceCommands(
   });
 }
 
-/** Loggen eller skärmbilden för ett avslutat kommando (ägare, admin, läsare), eller null. */
+/** En skärmbild upp till så här stor skickas direkt; större filer via en signerad adress. */
+export const INLINE_FILE_MAX_BYTES = 4 * 1024 * 1024;
+/** Den signerade hämtadressen gäller så här länge (s). */
+const FILE_LINK_TTL_S = 60;
+
+export type DeviceCommandFile =
+  | {
+      readonly kind: "inline";
+      readonly bytes: Uint8Array;
+      readonly type: string;
+      readonly name: string;
+    }
+  | { readonly kind: "redirect"; readonly url: string; readonly name: string };
+
+function isPng(b: Uint8Array): boolean {
+  return b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47;
+}
+
+function isZip(b: Uint8Array): boolean {
+  return b[0] === 0x50 && b[1] === 0x4b;
+}
+
+/**
+ * Filen från ett fjärrkommando, läst som användaren (RLS: ägare, admin och läsare). Innehållet
+ * kontrolleras alltid (PNG eller ZIP) innan det lämnas ut. Loggarna (upp till 20 MB) och stora
+ * skärmbilder går via en kortlivad signerad adress till lagringen (en funktion på Vercel kan inte
+ * svara med så stora kroppar); en vanlig skärmbild skickas direkt (CSP tillåter bara 'self' för
+ * bilder).
+ */
 export async function readDeviceCommandFileFor(
   viewer: Viewer,
   commandId: string,
-  deps: { files?: PrivateFileStore } = {},
-): Promise<{ bytes: Uint8Array; type: string; name: string } | null> {
+  deps: { files?: PrivateFileStore; now?: Date } = {},
+): Promise<DeviceCommandFile | null> {
   const row = await withUserDbFor(viewer.user, async (tx) => {
     const [r] = await rowsOf<{
       kind: DeviceCommandKind;
@@ -529,19 +582,25 @@ export async function readDeviceCommandFileFor(
   });
   if (!row || !row.upload_path || !isUploadKind(row.kind) || row.status !== "succeeded")
     return null;
-  const bytes = await (deps.files ?? kioskPrivateStore()).get(
-    KIOSK_UPLOADS_BUCKET,
-    row.upload_path,
-  );
-  if (!bytes) return null;
+  const store = deps.files ?? kioskPrivateStore();
   const spec = UPLOAD_SPEC[row.kind];
-  // Bara det vi väntar oss: en PNG börjar med sin signatur, en ZIP med "PK".
-  const png = bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
-  const zip = bytes[0] === 0x50 && bytes[1] === 0x4b;
-  if ((row.kind === "screenshot" && !png) || (row.kind === "upload_logs" && !zip)) return null;
-  return {
-    bytes,
-    type: spec.contentType,
-    name: `${row.code.replace(/[^A-Za-z0-9_-]/g, "_")}-${row.kind === "screenshot" ? "skarmbild" : "loggar"}-${commandId.slice(0, 8)}.${spec.ext}`,
+  const name = `${row.code.replace(/[^A-Za-z0-9_-]/g, "_")}-${row.kind === "screenshot" ? "skarmbild" : "loggar"}-${commandId.slice(0, 8)}.${spec.ext}`;
+  const link = async (): Promise<DeviceCommandFile> => {
+    const { url } = await store.signedDownload(KIOSK_UPLOADS_BUCKET, row.upload_path!, {
+      expiresInS: FILE_LINK_TTL_S,
+      now: (deps.now ?? new Date()).getTime(),
+      downloadName: name,
+    });
+    return { kind: "redirect", url, name };
   };
+  if (row.kind === "upload_logs") {
+    // Bara början läses: en ZIP börjar med "PK".
+    const head = await store.prefix(KIOSK_UPLOADS_BUCKET, row.upload_path, 4);
+    if (!head || !isZip(head)) return null;
+    return link();
+  }
+  const bytes = await store.get(KIOSK_UPLOADS_BUCKET, row.upload_path);
+  if (!bytes || !isPng(bytes)) return null;
+  if (bytes.byteLength > INLINE_FILE_MAX_BYTES) return link();
+  return { kind: "inline", bytes, type: spec.contentType, name };
 }

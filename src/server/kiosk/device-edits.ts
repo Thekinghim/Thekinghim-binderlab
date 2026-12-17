@@ -10,13 +10,17 @@
  * - ota_*: bytets läge (kiosk_app_rollouts), bara framåt. Misslyckas ett byte pausas versionen
  *   för alla automater tills ägaren återupptar den.
  *
- * Tiden är händelsens occurredAt (redan rättad för automatens klocka). Systemrollen; bara
- * automatens eget utkastpris (kiosk_slot_prices), aldrig butikens pris mot kund.
+ * Binderlab vinner också när en publicering efter automatens version (basedOnRevision, annars
+ * den senaste före ändringen) bytte värdet: automaten släpper då sin egen ändring (B.5), så
+ * utkastet ska inte ta den. En händelse med clockTrusted:false vinner aldrig.
+ *
+ * Tiden är händelsens occurredAt (redan rättad för automatens klocka), men aldrig senare än
+ * när servern tog emot den. Systemrollen; bara automatens eget utkastpris (kiosk_slot_prices), aldrig butikens pris mot kund.
  */
 
 import "server-only";
 
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 
 import type { Db, Tx } from "@/db/client";
@@ -39,6 +43,8 @@ interface EventLike {
   readonly id: string;
   readonly kind: string;
   readonly occurredAt: Date;
+  /** När servern tog emot händelsen (kiosk_events.received_at). */
+  readonly receivedAt?: Date;
   readonly payload: Record<string, unknown>;
 }
 
@@ -83,6 +89,94 @@ async function liveSlot(tx: Executor, scope: Scope, code: string): Promise<strin
 }
 
 export const DEVICE_PRICE_OLDER_NOTE = "Binderlabs pris är nyare.";
+export const DEVICE_PRODUCT_OLDER_NOTE = "Binderlabs fack är nyare.";
+
+/**
+ * Tiden som jämförs: händelsens occurredAt, men aldrig senare än när servern tog emot den (en
+ * klocka som går före vinner annars varje jämförelse).
+ */
+export function deviceEditTime(e: Pick<EventLike, "occurredAt" | "receivedAt">): Date {
+  const occurred = e.occurredAt.getTime();
+  const received = e.receivedAt?.getTime();
+  return new Date(
+    received !== undefined && Number.isFinite(received) ? Math.min(occurred, received) : occurred,
+  );
+}
+
+/** En händelse från en start utan rättad klocka (C.3) vinner aldrig över Binderlab. */
+export function clockUntrusted(payload: Record<string, unknown>): boolean {
+  return payload.clockTrusted === false;
+}
+
+type ConfigSlotValues = Record<string, unknown>;
+
+interface PublishedForSlot {
+  /** Facket i den senast publicerade versionen (null om facket inte finns där). */
+  readonly latest: ConfigSlotValues | null;
+  /** Facket i versionen automaten utgick från (null om den inte går att hitta). */
+  readonly base: ConfigSlotValues | null;
+  /** Den senaste versionen publicerades efter ändringen på automaten. */
+  readonly publishedAfter: boolean;
+}
+
+/**
+ * Det automaten utgick från och det som publicerats sedan. Basen är basedOnRevision, annars den
+ * senaste versionen som publicerades före ändringen. null: inget publicerat efter basen.
+ */
+async function publishedSince(
+  tx: Executor,
+  scope: Scope,
+  slot: string,
+  basedOnRevision: number | null,
+  at: Date,
+): Promise<PublishedForSlot | null> {
+  const slotOf = (rev: SQL) =>
+    sql`(select x from jsonb_array_elements(coalesce(${rev}->'slots', '[]'::jsonb)) x where x->>'code' = ${slot} limit 1)`;
+  const [latest] = await q<{ revision: number; slot: ConfigSlotValues | null; after: boolean }>(
+    tx,
+    sql`select c.revision, ${slotOf(sql`c.body`)} as slot,
+               c.published_at >= ${at.toISOString()}::timestamptz as after
+        from public.kiosk_configs c
+        where c.organization_id = ${scope.orgId}::uuid and c.machine_id = ${scope.machineId}::uuid
+        order by c.revision desc
+        limit 1`,
+  );
+  if (!latest) return null;
+  const [base] = await q<{ revision: number; slot: ConfigSlotValues | null }>(
+    tx,
+    basedOnRevision !== null
+      ? sql`select c.revision, ${slotOf(sql`c.body`)} as slot
+            from public.kiosk_configs c
+            where c.organization_id = ${scope.orgId}::uuid and c.machine_id = ${scope.machineId}::uuid
+              and c.revision = ${basedOnRevision}::int`
+      : sql`select c.revision, ${slotOf(sql`c.body`)} as slot
+            from public.kiosk_configs c
+            where c.organization_id = ${scope.orgId}::uuid and c.machine_id = ${scope.machineId}::uuid
+              and c.published_at < ${at.toISOString()}::timestamptz
+            order by c.revision desc
+            limit 1`,
+  );
+  const baseRevision = base ? Number(base.revision) : (basedOnRevision ?? 0);
+  if (baseRevision >= Number(latest.revision)) return null;
+  return { latest: latest.slot ?? null, base: base?.slot ?? null, publishedAfter: latest.after };
+}
+
+/**
+ * Har Binderlab publicerat ett annat värde för fältet efter versionen automaten utgick från?
+ * Då tappar automaten sin egen ändring (B.5: servern vinner) och utkastet ska inte ta den.
+ */
+export function serverChangedSince(
+  pub: PublishedForSlot | null,
+  key: string,
+  deviceValue: unknown,
+): boolean {
+  if (!pub || !pub.latest || !(key in pub.latest)) return false;
+  const latest = pub.latest[key] ?? null;
+  if (latest === (deviceValue ?? null)) return false;
+  if (pub.base && key in pub.base) return latest !== (pub.base[key] ?? null);
+  // Basen saknas: publicerat efter ändringen räknas som Binderlabs ändring.
+  return pub.publishedAfter;
+}
 
 /** price_changed → utkastets pris (senaste ändringen vinner). Svarar en notering eller null. */
 export async function projectPriceChanged(
@@ -92,7 +186,11 @@ export async function projectPriceChanged(
 ): Promise<string | null> {
   const p = parse(priceChangedPayload, e.payload);
   const slotId = await liveSlot(tx, scope, p.slot);
-  const at = e.occurredAt.toISOString();
+  const when = deviceEditTime(e);
+  const at = when.toISOString();
+  const pub = await publishedSince(tx, scope, p.slot, p.basedOnRevision ?? null, when);
+  const serverWins = serverChangedSince(pub, "priceOre", p.priceOre);
+  const untrusted = clockUntrusted(e.payload);
   const [current] = await q<{ id: string; newer: boolean }>(
     tx,
     sql`select id::text as id,
@@ -102,16 +200,18 @@ export async function projectPriceChanged(
         for update`,
   );
   if (!current) {
+    const publishedPrice = Number(pub?.latest?.priceOre);
+    const draft = serverWins && Number.isInteger(publishedPrice) ? publishedPrice : p.priceOre;
     await tx.execute(
       sql`insert into public.kiosk_slot_prices (organization_id, machine_id, slot_id, price_ore,
             price_changed_at, price_source, device_price_ore, device_price_at)
-          values (${scope.orgId}::uuid, ${scope.machineId}::uuid, ${slotId}::uuid, ${p.priceOre},
-            ${at}::timestamptz, 'device', ${p.priceOre}, ${at}::timestamptz)
+          values (${scope.orgId}::uuid, ${scope.machineId}::uuid, ${slotId}::uuid, ${draft},
+            ${at}::timestamptz, ${draft === p.priceOre ? "device" : "panel"}, ${p.priceOre}, ${at}::timestamptz)
           on conflict (organization_id, slot_id) do nothing`,
     );
-    return null;
+    return draft === p.priceOre ? null : DEVICE_PRICE_OLDER_NOTE;
   }
-  if (!current.newer) {
+  if (!current.newer && !serverWins && !untrusted) {
     await tx.execute(
       sql`update public.kiosk_slot_prices
           set price_ore = ${p.priceOre}, price_changed_at = ${at}::timestamptz, price_source = 'device',
@@ -120,17 +220,29 @@ export async function projectPriceChanged(
     );
     return null;
   }
-  // Binderlab ändrade priset efter automaten: utkastet står kvar, automatens pris sparas.
+  // Binderlab ändrade (eller publicerade) priset efter automaten, eller automatens klocka var inte
+  // rättad: utkastet står kvar, automatens pris sparas. Tiden för utkastets ändring fästs (en rad
+  // från före migreringen har bara updated_at, som annars flyttas av den här uppdateringen).
   await tx.execute(
     sql`update public.kiosk_slot_prices
-        set device_price_ore = ${p.priceOre}, device_price_at = ${at}::timestamptz
-        where organization_id = ${scope.orgId}::uuid and id = ${current.id}::uuid
-          and (device_price_at is null or device_price_at < ${at}::timestamptz)`,
+        set price_changed_at = coalesce(price_changed_at, updated_at),
+            device_price_ore = case when device_price_at is null or device_price_at < ${at}::timestamptz
+                                    then ${p.priceOre} else device_price_ore end,
+            device_price_at = case when device_price_at is null or device_price_at < ${at}::timestamptz
+                                   then ${at}::timestamptz else device_price_at end
+        where organization_id = ${scope.orgId}::uuid and id = ${current.id}::uuid`,
   );
   return DEVICE_PRICE_OLDER_NOTE;
 }
 
-/** product_changed → utkastets fack (senaste ändringen vinner, hela ändringen eller ingenting). */
+const PRODUCT_KEYS = ["name", "hidden", "capacity", "category", "isPopular", "isNew"] as const;
+type ProductKey = (typeof PRODUCT_KEYS)[number];
+
+/**
+ * product_changed → utkastets fack (senaste ändringen vinner). Ett fält som Binderlab publicerat
+ * ett annat värde för efter automatens version tas inte (automaten släpper det själv); resten
+ * skrivs tillsammans, eller ingenting när utkastet är nyare.
+ */
 export async function projectProductChanged(
   tx: Executor,
   scope: Scope,
@@ -139,19 +251,25 @@ export async function projectProductChanged(
   const p = parse(productChangedPayload, e.payload);
   const slotId = await liveSlot(tx, scope, p.slot);
   const c = p.changes;
-  const at = e.occurredAt.toISOString();
-  const has = (k: keyof typeof c) =>
-    Object.prototype.hasOwnProperty.call(c, k) && c[k] !== undefined;
-  if (
-    !has("name") &&
-    !has("hidden") &&
-    !has("capacity") &&
-    !has("category") &&
-    !has("isPopular") &&
-    !has("isNew")
-  ) {
-    return null;
-  }
+  const when = deviceEditTime(e);
+  const at = when.toISOString();
+  const sent = PRODUCT_KEYS.filter(
+    (k) => Object.prototype.hasOwnProperty.call(c, k) && c[k] !== undefined,
+  );
+  if (sent.length === 0) return null;
+  if (clockUntrusted(e.payload)) return DEVICE_PRODUCT_OLDER_NOTE;
+  const basedOn = (e.payload as { basedOnRevision?: unknown }).basedOnRevision;
+  const pub = await publishedSince(
+    tx,
+    scope,
+    p.slot,
+    typeof basedOn === "number" && Number.isInteger(basedOn) && basedOn >= 0 ? basedOn : null,
+    when,
+  );
+  const deviceValue = (k: ProductKey): unknown => (k === "name" ? c.name?.trim() || null : c[k]);
+  const take = new Set(sent.filter((k) => !serverChangedSince(pub, k, deviceValue(k))));
+  if (take.size === 0) return DEVICE_PRODUCT_OLDER_NOTE;
+  const has = (k: ProductKey) => take.has(k);
   const updated = await q<{ id: string }>(
     tx,
     sql`update public.kiosk_slots
@@ -167,7 +285,8 @@ export async function projectProductChanged(
           and coalesce(product_changed_at, created_at) < ${at}::timestamptz
         returning id::text as id`,
   );
-  return updated.length > 0 ? null : "Binderlabs fack är nyare.";
+  if (updated.length === 0) return DEVICE_PRODUCT_OLDER_NOTE;
+  return take.size < sent.length ? DEVICE_PRODUCT_OLDER_NOTE : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -183,8 +302,11 @@ export const OTA_EVENT_KINDS = [
 ] as const;
 export type OtaEventKind = (typeof OTA_EVENT_KINDS)[number];
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const otaPayload = z.object({
-  releaseId: z.string().uuid("Ogiltig version."),
+  // Automaten skickar "unknown" när den tappat sitt läge: sparas med en notering, parkeras inte.
+  releaseId: z.string().max(64),
   versionCode: z.number().int().min(1).max(2_100_000_000).nullable().optional(),
   fromVersionCode: z.number().int().min(0).max(2_100_000_000).nullable().optional(),
   toVersionCode: z.number().int().min(0).max(2_100_000_000).nullable().optional(),
@@ -219,6 +341,8 @@ export function rolloutStep(stored: string, next: string): boolean {
   return (RANK[next] ?? -1) > (RANK[stored] ?? 99);
 }
 
+export const UNKNOWN_RELEASE_NOTE = "Okänd appversion för automaten.";
+
 /** Bytets händelser → kiosk_app_rollouts. En okänd version ger en notering (förgiftar inte). */
 export async function projectOtaEvent(
   tx: Executor,
@@ -228,6 +352,7 @@ export async function projectOtaEvent(
   const kind = e.kind as OtaEventKind;
   const p = parse(otaPayload, e.payload);
   const next = STATUS_OF[kind];
+  if (!UUID_RE.test(p.releaseId)) return UNKNOWN_RELEASE_NOTE;
   const [row] = await q<{ id: string; status: string }>(
     tx,
     sql`select id::text as id, status from public.kiosk_app_rollouts
@@ -237,7 +362,7 @@ export async function projectOtaEvent(
         limit 1
         for update`,
   );
-  if (!row) return "Okänd appversion för automaten.";
+  if (!row) return UNKNOWN_RELEASE_NOTE;
   if (!rolloutStep(row.status, next)) return null;
   const at = e.occurredAt.toISOString();
   const failed = next === "failed" || next === "rolled_back";

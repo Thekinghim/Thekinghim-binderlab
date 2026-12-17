@@ -14,7 +14,8 @@ export const MAX_BODY = {
   heartbeat: 8 * 1024,
   events: 256 * 1024,
   ack: 64 * 1024,
-  commands: 64 * 1024,
+  // 50 svar à högst 32 KB result (B.3) ryms, med marginal för resten av fälten.
+  commands: 2 * 1024 * 1024,
 } as const;
 
 /** Högst så här många händelser per anrop till /events. */

@@ -345,13 +345,16 @@ export function RemoteCard({
                     </details>
                   ) : null}
                   {c.hasFile && c.kind === "screenshot" ? (
-                    // eslint-disable-next-line @next/next/no-img-element -- privat bild genom appens route
-                    <img
-                      src={`${fileBase}/${c.id}`}
-                      alt={`Skärmbild från ${code}`}
-                      className="styr-remote-shot"
-                      loading="lazy"
-                    />
+                    // En mycket stor skärmbild hämtas via en signerad adress: länken öppnar den då.
+                    <a href={`${fileBase}/${c.id}`} target="_blank" rel="noopener noreferrer">
+                      {/* eslint-disable-next-line @next/next/no-img-element -- privat bild genom appens route */}
+                      <img
+                        src={`${fileBase}/${c.id}`}
+                        alt={`Skärmbild från ${code}`}
+                        className="styr-remote-shot"
+                        loading="lazy"
+                      />
+                    </a>
                   ) : null}
                   {c.hasFile && c.kind === "upload_logs" ? (
                     <a className="ops-link text-v2-sm" href={`${fileBase}/${c.id}`} download>

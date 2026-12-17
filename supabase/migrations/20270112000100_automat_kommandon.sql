@@ -108,12 +108,25 @@ create policy kiosk_device_commands_select on public.kiosk_device_commands
 -- -----------------------------------------------------------------------------
 -- Loggen får typerna för fjärrkommandon och appversioner.
 -- -----------------------------------------------------------------------------
-alter table public.kiosk_actions drop constraint if exists kiosk_actions_kind_check;
-alter table public.kiosk_actions add constraint kiosk_actions_kind_check check (kind in (
-  'pair_code', 'pair', 'confirm', 'revoke', 'publish', 'stop_machine', 'start_machine',
-  'stop_slot', 'start_slot', 'stock_command', 'review_decision', 'theme', 'event_conflict',
-  'orders_from', 'device_command', 'device_command_cancel', 'app_rollout', 'app_rollout_cancel'
-));
+-- Läggs NOT VALID (inget långt lås medan tabellen gås igenom) och valideras i
+-- 20270112000300_automat_handelser_validera.sql. Byts bara när de nya typerna saknas, så att en
+-- omkörning inte gör en redan validerad kontroll ogiltig igen.
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conrelid = 'public.kiosk_actions'::regclass and conname = 'kiosk_actions_kind_check'
+      and pg_get_constraintdef(oid) like '%app_rollout_cancel%'
+  ) then
+    alter table public.kiosk_actions drop constraint if exists kiosk_actions_kind_check;
+    alter table public.kiosk_actions add constraint kiosk_actions_kind_check check (kind in (
+      'pair_code', 'pair', 'confirm', 'revoke', 'publish', 'stop_machine', 'start_machine',
+      'stop_slot', 'start_slot', 'stock_command', 'review_decision', 'theme', 'event_conflict',
+      'orders_from', 'device_command', 'device_command_cancel', 'app_rollout', 'app_rollout_cancel'
+    )) not valid;
+  end if;
+end
+$$;
 
 -- -----------------------------------------------------------------------------
 -- Privata bucketen för automatens loggar och skärmbilder. Inga policyer för klienter: bara

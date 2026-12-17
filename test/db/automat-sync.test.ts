@@ -49,8 +49,11 @@ import { confirmKioskDeviceFor, createPairingCodeFor } from "../../src/server/ki
 import {
   KIOSK_UPLOADS_BUCKET,
   KIOSK_APK_BUCKET,
+  FileExistsError,
   LocalPrivateFileStore,
+  type PrivateFileStore,
 } from "../../src/server/kiosk/private-files";
+import { publishKioskConfig } from "../../src/server/kiosk/publish";
 import {
   approveReleaseFor,
   cancelRolloutFor,
@@ -100,11 +103,23 @@ async function viewerFor(u: TestUser, orgId: string): Promise<Viewer> {
   return { user, organization };
 }
 
+/** Lagret där varje uppladdningsadress misslyckas (som ett fel i Storage). */
+const brokenUploads: PrivateFileStore = {
+  kind: "local",
+  signedUpload: async () => {
+    throw new Error("lagringen svarar inte");
+  },
+  signedDownload: (b, p, o) => files.signedDownload(b, p, o),
+  get: (b, p) => files.get(b, p),
+  prefix: (b, p, n) => files.prefix(b, p, n),
+};
+let failUploads = false;
+
 const deps = (): DeviceApiDeps => {
   const d = db();
   return {
     db: d,
-    files,
+    files: failUploads ? brokenUploads : files,
     now: serverNow,
     auth: {
       store: dbKioskAuthStore(d),
@@ -379,8 +394,9 @@ describe("fjärrkommandon (B.3)", () => {
     ).toEqual([unknownId]);
 
     const file = await readDeviceCommandFileFor(viewerRole, shot.id, { files });
-    expect(file?.type).toBe("image/png");
-    expect(file?.bytes.byteLength).toBe(png.length);
+    expect(file).toMatchObject({ kind: "inline", type: "image/png" });
+    if (file?.kind !== "inline") throw new Error("väntade inline");
+    expect(file.bytes.byteLength).toBe(png.length);
     // Påfyllaren ser inte kommandona (RLS).
     expect(await readDeviceCommandFileFor(refiller, shot.id, { files })).toBeNull();
   });
@@ -424,6 +440,99 @@ describe("fjärrkommandon (B.3)", () => {
         ),
       );
       expect(row!.status).toBe("expired");
+    } finally {
+      shiftMs = 0;
+    }
+  });
+
+  it("loggarna går via en signerad adress; innehållet kontrolleras först", async () => {
+    const logs = await createDeviceCommandFor(
+      o.viewer,
+      { machineId, command: { kind: "upload_logs" }, idempotencyKey: key() },
+      { serviceDb: db() },
+    );
+    await fake.commands();
+    const zipPath = `${o.orgId}/${machineId}/${logs.id}.zip`;
+    await files.put(KIOSK_UPLOADS_BUCKET, zipPath, Buffer.from("inte en zip"));
+    await fake.commandResults([{ id: logs.id, status: "succeeded", result: { sizeBytes: 11 } }]);
+    expect(await readDeviceCommandFileFor(o.viewer, logs.id, { files })).toBeNull();
+    await files.put(
+      KIOSK_UPLOADS_BUCKET,
+      zipPath,
+      Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(64)]),
+    );
+    const file = await readDeviceCommandFileFor(viewerRole, logs.id, { files });
+    expect(file).toMatchObject({ kind: "redirect" });
+    if (file?.kind !== "redirect") throw new Error("väntade redirect");
+    expect(file.url).toMatch(/^https:\/\/binderlab\.test\/api\/automat\/v1\/filer\?t=/);
+    expect(file.name).toMatch(/^CMD-01-loggar-[0-9a-f]{8}\.zip$/);
+    expect(await readDeviceCommandFileFor(refiller, logs.id, { files })).toBeNull();
+  });
+
+  it("ett fel i lagringen stoppar bara uppladdningskommandot, inte de andra", async () => {
+    const shot = await createDeviceCommandFor(
+      o.viewer,
+      { machineId, command: { kind: "screenshot" }, idempotencyKey: key() },
+      { serviceDb: db() },
+    );
+    const diag = await createDeviceCommandFor(
+      o.viewer,
+      { machineId, command: { kind: "read_diagnostics" }, idempotencyKey: key() },
+      { serviceDb: db() },
+    );
+    failUploads = true;
+    let g;
+    try {
+      g = await fake.commands();
+    } finally {
+      failUploads = false;
+    }
+    expect(g.status).toBe(200);
+    const ids = (g.body.commands as Array<{ id: string }>).map((c) => c.id);
+    expect(ids).toContain(diag.id);
+    expect(ids).not.toContain(shot.id);
+    // Nästa hämtning (lagringen svarar igen) har skärmbilden med adress.
+    const again = (await fake.commands()).body.commands as Array<{
+      id: string;
+      args: Record<string, unknown>;
+    }>;
+    expect(again.find((c) => c.id === shot.id)?.args.upload).toBeTruthy();
+    await fake.commandResults([
+      { id: shot.id, status: "failed", reasonCode: "too_large" },
+      { id: diag.id, status: "succeeded", result: {} },
+    ]);
+  });
+
+  it("ett avbrutet kommando som automaten hämtat räknas en stund, så att den hämtar igen", async () => {
+    const t = await createDeviceCommandFor(
+      o.viewer,
+      {
+        machineId,
+        command: { kind: "test_vend", slot: "A1", confirmed: true },
+        idempotencyKey: key(),
+      },
+      { serviceDb: db() },
+    );
+    await fake.commands();
+    const before = (await fake.heartbeat()).body.pendingCommands as number;
+    await cancelDeviceCommandFor(o.viewer, { machineId, commandId: t.id }, { serviceDb: db() });
+    expect((await fake.heartbeat()).body.pendingCommands).toBe(before);
+    const g = await fake.commands();
+    expect((g.body.commands as Array<{ id: string }>).some((c) => c.id === t.id)).toBe(false);
+    shiftMs = 13 * 60_000;
+    try {
+      const hb = await fake.heartbeat();
+      const [open] = await asPostgres((tx) =>
+        rows<{ n: number }>(
+          tx,
+          sql`select count(*)::int as n from public.kiosk_device_commands
+              where device_id = ${fake.deviceId}::uuid
+                and status in ('queued', 'delivered', 'deferred', 'running')
+                and expires_at > ${serverNow().toISOString()}::timestamptz`,
+        ),
+      );
+      // Efter 12 minuter räknas bara de öppna.
+      expect(hb.body.pendingCommands).toBe(Number(open!.n));
     } finally {
       shiftMs = 0;
     }
@@ -544,6 +653,135 @@ describe("pris ändrat på automaten (B.5)", () => {
     expect(await price("A1")).toMatchObject({ ore: 8900, source: "panel" });
   });
 
+  async function lastNote(): Promise<string | null> {
+    const [ev] = await asPostgres((tx) =>
+      rows<{ projection_error: string | null }>(
+        tx,
+        sql`select projection_error from public.kiosk_events
+            where device_id = ${fake.deviceId}::uuid order by seq desc limit 1`,
+      ),
+    );
+    return ev!.projection_error;
+  }
+
+  const publish = () =>
+    publishKioskConfig(db(), {
+      orgId: o.orgId,
+      machineId,
+      reason: "planogram",
+      actorId: o.owner.id,
+    });
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  it("en ändring på automaten från en äldre version förlorar mot ett publicerat pris", async () => {
+    await panelPrice("A1", 8900);
+    const r1 = await publish();
+    await panelPrice("A1", 6000);
+    const r2 = await publish();
+    expect(r2.revision).toBeGreaterThan(r1.revision);
+    // Automaten hade r1 och ändrade (efter webbens ändring) till 7500; r2 bytte priset, så
+    // automaten släpper sin ändring och säljer för 6000. Utkastet ska stå kvar.
+    const now = Date.now();
+    await fake.send([
+      fake.event(
+        "price_changed",
+        { slot: "A1", priceOre: 7500, source: "device", at: now, basedOnRevision: r1.revision },
+        now,
+      ),
+    ]);
+    expect(await price("A1")).toMatchObject({ ore: 6000, source: "panel", device: 7500 });
+    expect(await lastNote()).toMatch(/Binderlabs pris är nyare/);
+    // Från den senaste versionen: automatens ändring vinner (senaste ändringen).
+    const later = Date.now() + 5;
+    await pause(10);
+    await fake.send([
+      fake.event(
+        "price_changed",
+        { slot: "A1", priceOre: 7700, source: "device", at: later, basedOnRevision: r2.revision },
+        later,
+      ),
+    ]);
+    expect(await price("A1")).toMatchObject({ ore: 7700, source: "device", device: 7700 });
+  });
+
+  it("utan basedOnRevision: ändrat före en publicering som bytte priset förlorar", async () => {
+    await panelPrice("A2", 6100);
+    await publish();
+    await pause(20);
+    await panelPrice("A2", 6200);
+    await pause(20);
+    const edited = Date.now();
+    await pause(20);
+    await publish();
+    await fake.send([
+      fake.event(
+        "price_changed",
+        { slot: "A2", priceOre: 5000, source: "device", at: edited },
+        edited,
+      ),
+    ]);
+    expect(await price("A2")).toMatchObject({ ore: 6200, source: "panel", device: 5000 });
+  });
+
+  it("en klocka som inte är rättad eller går före vinner aldrig", async () => {
+    await panelPrice("A2", 6300);
+    await pause(20);
+    const now = Date.now();
+    await fake.send(
+      [
+        fake.event(
+          "price_changed",
+          { slot: "A2", priceOre: 5100, source: "device", at: now, clockTrusted: false },
+          now,
+        ),
+      ],
+      now,
+    );
+    expect(await price("A2")).toMatchObject({ ore: 6300, source: "panel", device: 5100 });
+    // En timme fram (men skickad med rätt tid): räknas som mottagningstiden, så en senare
+    // ändring på automaten vinner ändå.
+    const future = Date.now() + 3_600_000;
+    await fake.send(
+      [fake.event("price_changed", { slot: "A2", priceOre: 5200, source: "device" }, future)],
+      Date.now(),
+    );
+    expect(await price("A2")).toMatchObject({ ore: 5200, source: "device" });
+    await pause(20);
+    const next = Date.now();
+    await fake.send(
+      [fake.event("price_changed", { slot: "A2", priceOre: 5300, source: "device" }, next)],
+      next,
+    );
+    expect(await price("A2")).toMatchObject({ ore: 5300, source: "device" });
+  });
+
+  it("en rad utan stämpel: en äldre händelse flyttar inte jämförelsen till nu", async () => {
+    await panelPrice("A2", 6400);
+    await asPostgres(async (tx) => {
+      await tx.execute(sql`set local session_replication_role = replica`);
+      await tx.execute(
+        sql`update public.kiosk_slot_prices p set price_changed_at = null,
+              updated_at = now() - interval '1 hour', device_price_at = null
+            from public.kiosk_slots s
+            where s.organization_id = p.organization_id and s.id = p.slot_id
+              and s.machine_id = ${machineId}::uuid and s.slot_code = 'A2'`,
+      );
+    });
+    // Automaten har den senaste versionen (ingen publicering efter dess version).
+    const { revision } = await publish();
+    const old = Date.now() - 2 * 3_600_000;
+    const ev = (ore: number, at: number) =>
+      fake.event(
+        "price_changed",
+        { slot: "A2", priceOre: ore, source: "device", basedOnRevision: revision },
+        at,
+      );
+    await fake.send([ev(4000, old)], Date.now());
+    expect(await price("A2")).toMatchObject({ ore: 6400, device: 4000 });
+    await fake.send([ev(4100, Date.now() - 30 * 60_000)], Date.now());
+    expect(await price("A2")).toMatchObject({ ore: 4100, source: "device" });
+  });
+
   it("ett okänt fack parkeras inte tyst: händelsen får ett fel", async () => {
     await fake.send([
       fake.event("price_changed", { slot: "B7", priceOre: 100, source: "device", at: Date.now() }),
@@ -606,6 +844,18 @@ describe("appversioner (B.7)", () => {
 
   let v2: string;
   let v3: string;
+  let v4: string;
+
+  it("en uppladdad APK skrivs aldrig över", async () => {
+    const p = await upload({ versionCode: 2, versionName: "0.2.0" });
+    await expect(files.put(KIOSK_APK_BUCKET, p, Buffer.from("annat"))).rejects.toBeInstanceOf(
+      FileExistsError,
+    );
+    // Automatens loggar och skärmbilder får skrivas om (automaten försöker igen).
+    const q = `${o.orgId}/${machineId}/${crypto.randomUUID()}.png`;
+    await files.put(KIOSK_UPLOADS_BUCKET, q, Buffer.from("ett"));
+    await files.put(KIOSK_UPLOADS_BUCKET, q, Buffer.from("två"));
+  });
 
   it("läser APK:n; samma fil igen; fel app och nedgradering nekas", async () => {
     const p = await upload({ versionCode: 2, versionName: "0.2.0" });
@@ -751,14 +1001,41 @@ describe("appversioner (B.7)", () => {
       ),
     ).rejects.toThrow(/pausad/);
     await resumeReleaseFor(o.viewer, { releaseId: v3 }, { serviceDb: db() });
+    // Automaten provar aldrig igen en version som misslyckats på den: nytt godkännande nekas.
+    await expect(
+      approveReleaseFor(
+        o.viewer,
+        { releaseId: v3, machineId, idempotencyKey: key() },
+        { serviceDb: db() },
+      ),
+    ).rejects.toThrow(/redan misslyckats/);
+    // Ett misslyckande utan känd version ("unknown") sparas med en notering, parkeras inte.
+    await fake.send([fake.event("ota_failed", { releaseId: "unknown", reason: "no_state" })]);
+    const [ev] = await asPostgres((tx) =>
+      rows<{ projection_error: string | null; projected_at: unknown }>(
+        tx,
+        sql`select projection_error, projected_at from public.kiosk_events
+            where device_id = ${fake.deviceId}::uuid order by seq desc limit 1`,
+      ),
+    );
+    expect(ev!.projected_at).not.toBeNull();
+    expect(ev!.projection_error).toMatch(/Okänd appversion/);
+
+    const r4 = await createReleaseFor(
+      o.viewer,
+      { storagePath: await upload({ versionCode: 4, versionName: "0.4.0", cert: OTHER }) },
+      { serviceDb: db(), files },
+    );
+    if (r4.kind !== "created") throw new Error("väntade created");
+    v4 = r4.releaseId;
     const b = await approveReleaseFor(
       o.viewer,
-      { releaseId: v3, machineId, idempotencyKey: key() },
+      { releaseId: v4, machineId, idempotencyKey: key() },
       { serviceDb: db() },
     );
     expect((await fake.heartbeat({ versionCode: 2 })).body.pendingRelease).toEqual({
-      releaseId: v3,
-      versionCode: 3,
+      releaseId: v4,
+      versionCode: 4,
     });
     await cancelRolloutFor(o.viewer, { rolloutId: b.rolloutId }, { serviceDb: db() });
     expect((await rollout(b.rolloutId)).status).toBe("cancelled");
@@ -768,11 +1045,11 @@ describe("appversioner (B.7)", () => {
   it("installerar men rapporterar inte den nya versionen inom 15 minuter: misslyckat", async () => {
     const a = await approveReleaseFor(
       o.viewer,
-      { releaseId: v3, machineId, idempotencyKey: key() },
+      { releaseId: v4, machineId, idempotencyKey: key() },
       { serviceDb: db() },
     );
     await fake.send([
-      fake.event("ota_installing", { releaseId: v3, versionCode: 3, fromVersionCode: 2 }),
+      fake.event("ota_installing", { releaseId: v4, versionCode: 4, fromVersionCode: 2 }),
     ]);
     shiftMs = 16 * 60_000;
     try {

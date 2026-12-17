@@ -2,7 +2,9 @@
  * GET /automater/<kod>/styrning/fil/{id} → skärmbilden eller loggarna från ett fjärrkommando
  * (privata bucketen kiosk-device-uploads). Ägare, admin och läsare i automatens organisation:
  * raden läses som användaren med RLS (src/server/kiosk/device-commands.ts), och innehållet
- * kontrolleras (PNG eller ZIP) innan det skickas. CSP tillåter bara 'self' för bilder.
+ * kontrolleras (PNG eller ZIP) innan det lämnas ut. En vanlig skärmbild skickas direkt (CSP
+ * tillåter bara 'self' för bilder); loggarna och stora skärmbilder svarar 302 till en signerad
+ * adress som gäller i 60 sekunder (en funktion kan inte svara med flera MB).
  */
 
 import { AuthorizationError, isUuid } from "@/server/access";
@@ -26,6 +28,16 @@ export async function GET(
     const viewer = await requireViewer();
     const file = await readDeviceCommandFileFor(viewer, id.toLowerCase());
     if (!file) return text(404, "Filen finns inte.");
+    if (file.kind === "redirect") {
+      return new Response(null, {
+        status: 302,
+        headers: {
+          location: file.url,
+          "cache-control": "no-store",
+          "referrer-policy": "no-referrer",
+        },
+      });
+    }
     const headers: Record<string, string> = {
       "content-type": file.type,
       "cache-control": "private, max-age=3600",

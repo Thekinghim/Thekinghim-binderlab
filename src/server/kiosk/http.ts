@@ -68,7 +68,9 @@ export function defaultErrorCode(status: number): string {
     case 400:
       return "invalid";
     case 401:
-      return "bad_signature";
+      // Varje 401 sätter sin egen code (clock, unknown_device, bad_signature, replay). En utan
+      // code får inte se ut som fel nyckel (automaten väntar då länge och ber om ny koppling).
+      return "invalid";
     case 403:
       return "unconfirmed";
     case 404:

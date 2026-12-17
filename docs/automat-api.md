@@ -76,7 +76,7 @@ ny kod **och en ny nyckel**: fingeravtrycket är unikt över alla enheter, ocks�
 | `/config?have=N` | GET | – | inställningarna, eller `{ revision, unchanged: true }` (båda med `serverTime`) |
 | `/config/ack` | POST | 64 KB | `{ ok, revision, commands, decisions, serverTime }` |
 | `/commands` | GET | – | `{ serverTime, commands }` (bekräftad enhet) |
-| `/commands` | POST | 64 KB | `{ serverTime, results, unknown }` (bekräftad enhet) |
+| `/commands` | POST | 2 MB | `{ serverTime, results, unknown }` (bekräftad enhet) |
 | `/release` | GET | – | `{ serverTime, release }` (bekräftad enhet) |
 | `/ping` | GET | – | 204, rubriken `x-automat-server-time` (osignerad) |
 
@@ -117,7 +117,9 @@ Svaret:
   står här. En typ under `events.*` listas först när den finns i både koden och databasens
   kontroll.
 - `pendingCommands`: enhetens kommandon som väntar (`queued`, `delivered`, `deferred`,
-  `running`, inte utgångna). 0 för en obekräftad enhet.
+  `running`, inte utgångna), plus kommandon som avbrutits under de senaste 12 minuterna efter
+  att automaten hämtat dem (så hämtar automaten listan igen och släpper dem). 0 för en
+  obekräftad enhet.
 - `pendingRelease`: en version som ägaren godkänt för automaten, som inte är pausad eller
   indragen och som är nyare än livstecknets `versionCode` (annars den senast sparade). Null för
   en obekräftad enhet.
@@ -245,7 +247,10 @@ högst 20. Första gången ett kommando hämtas blir det `delivered`.
 expiresAt }`: en kortlivad signerad adress till den privata bucketen `kiosk-device-uploads`
 (ny vid varje hämtning). Loggar: zip, högst 20 MB. Skärmbild: png, högst 5 MB. Webben visar
 skärmbilden och länkar loggarna genom `/automater/<kod>/styrning/fil/<id>` (innehållet
-kontrolleras).
+kontrolleras först). Loggarna och skärmbilder över 4 MB svarar 302 till en signerad adress som
+gäller i 60 sekunder (en funktion kan inte svara med så stora kroppar). Kan adressen inte
+skapas för ett kommando (fel i lagringen) lämnas just det kommandot ute ur svaret; de andra
+skickas som vanligt. En APK-adress kan aldrig skriva över en fil som redan finns.
 
 `POST /commands`: `{ "results": [ { "id", "status", "at", "reasonCode", "detail", "result" } ] }`
 med `status` `running`, `deferred`, `succeeded`, `failed` eller `unsupported`, högst 50 svar.
@@ -266,6 +271,11 @@ servern nekar kommandot medan betalspärren är satt (köpet avgörs under Att g
 Priser kan ändras både i Binderlab och i automatens servicemeny. `price_changed`
 `{ slot, priceOre, previousPriceOre, source: "device", at, basedOnRevision }`:
 
+- Tiden är `occurredAt`, men aldrig senare än när servern tog emot händelsen. En händelse med
+  `clockTrusted: false` vinner aldrig (sparas bara som automatens pris).
+- Har Binderlab publicerat ett annat pris för facket efter versionen automaten utgick från
+  (`basedOnRevision`, annars den senaste versionen före ändringen) släpper automaten sin
+  ändring (servern vinner), så utkastet står kvar och automatens pris sparas för sig.
 - Är händelsen (`occurredAt`) nyare än utkastets senaste prisändring skrivs priset i utkastet
   (`kiosk_slot_prices`) med källan automaten och tiden; Styrning visar "Ändrat på automaten
   <tid>". Inget publiceras av sig själv; prisvakten körs som vid en ändring i webben.
@@ -274,7 +284,8 @@ Priser kan ändras både i Binderlab och i automatens servicemeny. `price_change
 - Ett pris som sparas i webben efteråt stämplas som webbens och vinner; nästa publicering tar
   det till automaten.
 - `product_changed` `{ slot, changes: { name, hidden, capacity, category, isPopular, isNew } }`
-  följer samma regel för facket (allt eller inget per händelse).
+  följer samma regel för facket: fält som Binderlab publicerat om efter automatens version tas
+  inte; resten skrivs tillsammans, eller inget när utkastet är nyare.
 - Ett okänt fack ger ett fel på händelsen (som andra händelser). Samma händelse två gånger
   räknas en gång (seq).
 
@@ -287,7 +298,10 @@ Servern läser sedan filen: paketnamnet (måste vara `se.binderlab.automat`), `v
 filens sha256. Ingen nedgradering: `versionCode` måste vara högre än alla tidigare. En annan
 signerare än förra versionens kräver ett uttryckligt ja.
 
-**Godkänn för <automat>** skapar ett byte; ett annat väntande byte för automaten avbryts.
+**Godkänn för <automat>** skapar ett byte; ett annat väntande byte för automaten avbryts. En
+version som redan misslyckats på automaten godkänns inte igen (automaten provar den aldrig
+igen); ladda upp en ny version. En `ota_*` med ett `releaseId` som inte är en känd version (även
+`"unknown"`) sparas med en notering och parkeras inte.
 Livstecknet visar då `pendingRelease` och enheten hämtar:
 
 ```json

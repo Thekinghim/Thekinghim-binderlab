@@ -285,6 +285,8 @@ interface StoredEvent {
   readonly occurredAt: Date;
   /** Hur mycket occurredAt flyttades (automatens klocka). */
   readonly clockShiftMs: number;
+  /** När servern tog emot händelsen. */
+  readonly receivedAt?: Date;
   readonly payload: Record<string, unknown>;
 }
 
@@ -636,7 +638,7 @@ export async function projectDeviceEvents(
       }
       const [row] = await q<Row>(
         tx,
-        sql`select e.id::text as id, e.seq, e.kind, e.occurred_at, e.payload, e.clock_shift_ms
+        sql`select e.id::text as id, e.seq, e.kind, e.occurred_at, e.received_at, e.payload, e.clock_shift_ms
             from public.kiosk_events e
             join public.kiosk_devices d on d.organization_id = e.organization_id and d.id = e.device_id
             where e.organization_id = ${scope.orgId}::uuid and e.device_id = ${scope.deviceId}::uuid
@@ -652,6 +654,12 @@ export async function projectDeviceEvents(
         kind: row.kind as EventKind,
         occurredAt: row.occurred_at instanceof Date ? row.occurred_at : new Date(String(row.occurred_at)),
         clockShiftMs: Number(row.clock_shift_ms ?? 0),
+        receivedAt:
+          row.received_at instanceof Date
+            ? row.received_at
+            : row.received_at
+              ? new Date(String(row.received_at))
+              : undefined,
         payload: (row.payload ?? {}) as Record<string, unknown>,
       };
       if (event.kind === "order") {

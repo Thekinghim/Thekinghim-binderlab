@@ -430,6 +430,20 @@ export async function approveReleaseFor(
   );
   if (already)
     return { rolloutId: already.id, message: "Redan godkänd för automaten.", replayed: true };
+  // Automaten provar aldrig igen en version som misslyckats på den (den minns versionen), så ett
+  // nytt godkännande skulle stå som Godkänd för alltid. Ladda upp en rättad version i stället.
+  const [failedBefore] = await rowsOf<{ status: string }>(
+    db,
+    sql`select status from public.kiosk_app_rollouts
+        where organization_id = ${orgId}::uuid and machine_id = ${input.machineId}::uuid
+          and release_id = ${input.releaseId}::uuid and status in ('failed', 'rolled_back')
+        limit 1`,
+  );
+  if (failedBefore) {
+    throw new KioskPanelError(
+      `Versionen ${release.version_name} har redan misslyckats på ${machine.code}. Automaten provar den inte igen; ladda upp en ny version.`,
+    );
+  }
 
   const id = randomUUID();
   try {

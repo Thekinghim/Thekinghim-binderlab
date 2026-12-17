@@ -6,6 +6,7 @@
  */
 
 import {
+  FileExistsError,
   kioskPrivateStore,
   kioskPrivateStoreKind,
   verifyLocalToken,
@@ -58,6 +59,12 @@ export async function PUT(request: Request): Promise<Response> {
   if (bytes.byteLength > max) return text(413, "Filen är för stor.");
   const store = kioskPrivateStore();
   if (!store.put) return text(404, "Filen finns inte.");
-  await store.put(t.b, t.p, bytes);
+  try {
+    await store.put(t.b, t.p, bytes);
+  } catch (error) {
+    // En APK skrivs bara en gång (som upsert av i Supabase).
+    if (error instanceof FileExistsError) return text(409, "Filen finns redan.");
+    throw error;
+  }
   return new Response(null, { status: 200, headers: { "cache-control": "no-store" } });
 }

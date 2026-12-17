@@ -345,8 +345,19 @@ export async function handleEvents(req: Request, deps: DeviceApiDeps = {}): Prom
     console.error("[automat] projektionen", safeErrorForLog(error));
   }
   // Ett pris som ändrats på automaten går genom prisvakten som en ändring i webben.
+  // Händelserna är redan sparade och kvitterade: ett fel här ger aldrig 500 (då skulle automaten
+  // vänta och skicka om i onödan); prisvakten körs igen vid nästa prisändring.
   if (input.events.some((e) => e.kind === "price_changed")) {
-    await syncKioskPriceAlerts(db, { org: a.orgId, machineId: a.machineId, code: a.device.machineCode, now: now() });
+    try {
+      await syncKioskPriceAlerts(db, {
+        org: a.orgId,
+        machineId: a.machineId,
+        code: a.device.machineCode,
+        now: now(),
+      });
+    } catch (error) {
+      console.error("[automat] prisvakten", safeErrorForLog(error));
+    }
   }
   return json(200, { ackedSeq: stored.ackedSeq, serverTime: now().getTime() });
 }
