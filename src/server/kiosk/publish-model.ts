@@ -8,7 +8,7 @@
 import { formatSek } from "@/lib/format";
 
 import { COMMAND_KIND_LABEL } from "./commands-model";
-import { compareSlotCodes, type ConfigBody, type ConfigSlot } from "./config-model";
+import { canonicalJson, compareSlotCodes, type ConfigBody, type ConfigSlot } from "./config-model";
 
 const kr = (ore: number): string => (ore === 0 ? "ej i försäljning" : formatSek(ore / 100));
 
@@ -63,6 +63,17 @@ export function publishDiff(
         lines.push(`${code}: motor ${a.motorAddr}/${a.motorSlot} → ${b.motorAddr}/${b.motorSlot}.`);
       }
     }
+  }
+  // Steg 4: skärmens tema (packens bilder ingår, så en ny bild syns också här).
+  const prevTheme = prev?.theme ?? null;
+  if (canonicalJson(prevTheme) !== canonicalJson(next.theme ?? null)) {
+    lines.push(
+      next.theme
+        ? prevTheme
+          ? "Skärmens tema uppdateras."
+          : "Skärmens tema skickas."
+        : "Skärmens tema tas bort (automaten använder sitt eget).",
+    );
   }
   const sent = new Set((prev?.commands ?? []).map((c) => c.id));
   for (const c of next.commands) {

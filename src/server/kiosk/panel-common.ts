@@ -109,6 +109,7 @@ export async function logKioskAction(
       | "start_slot"
       | "stock_command"
       | "review_decision"
+      | "theme"
       | "publish";
     request: Record<string, unknown>;
     idempotencyKey: string;

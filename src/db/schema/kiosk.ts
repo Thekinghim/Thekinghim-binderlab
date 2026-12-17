@@ -296,3 +296,30 @@ export const kioskOrderSlots = pgTable(
   },
   (t) => [unique().on(t.organizationId, t.orderId)],
 );
+
+/**
+ * Skärmens tema per automat (steg 4, 20270110000400_automat_tema.sql). ScreenTheme-JSON
+ * (src/server/kiosk/theme-model.ts). Ägare och admin skriver under RLS.
+ */
+export const kioskThemes = pgTable("kiosk_themes", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").notNull(),
+  machineId: uuid("machine_id").notNull(),
+  name: text("name").notNull(),
+  theme: jsonb("theme").$type<Record<string, unknown>>().notNull(),
+  archivedAt: ts("archived_at"),
+  ...stamps(),
+});
+
+/** Våra egna packbilder till automatens bannrar (bucketen kiosk-media), en levande per titel. */
+export const kioskMedia = pgTable("kiosk_media", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").notNull(),
+  titleId: uuid("title_id").notNull(),
+  contentType: text("content_type").$type<"image/png" | "image/jpeg" | "image/webp">().notNull(),
+  byteSize: integer("byte_size").notNull(),
+  sha256: text("sha256").notNull(),
+  storagePath: text("storage_path").notNull(),
+  archivedAt: ts("archived_at"),
+  ...stamps(),
+});

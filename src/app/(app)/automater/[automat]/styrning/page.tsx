@@ -103,6 +103,11 @@ export default async function StyrningPage({ params }: { params: Params }) {
           <Notice key={e} tone="critical" title={e} />
         ))}
 
+        <div className="flex flex-wrap gap-2">
+          <ButtonLink href={`${back}/tema`} size="sm" touch>
+            Skärmens tema
+          </ButtonLink>
+        </div>
         <StatusCard
           device={data.device}
           config={data.config}

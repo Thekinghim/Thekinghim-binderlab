@@ -874,6 +874,37 @@ export const ACTIONS: ActionSpec[] = [
     allowed: OP,
     args: (c) => [{ machineId: c.A.machineId, typed: "X" }],
   },
+  // Tema (Egen app): spara, packbild och skicka bara för ägare och admin.
+  {
+    module: "@/app/(app)/automater/[automat]/tema/actions",
+    name: "saveKioskThemeAction",
+    allowed: OP,
+    args: (c) => [{ machineId: c.A.machineId, theme: {}, idempotencyKey: "rodteam-tema-1" }],
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/tema/actions",
+    name: "uploadKioskPackImageAction",
+    allowed: OP,
+    args: (c) => {
+      const form = new FormData();
+      form.set("titleId", c.A.titleId);
+      form.set("image", new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1])], "pack.png", { type: "image/png" }));
+      return [form];
+    },
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/tema/actions",
+    name: "previewThemePublishAction",
+    allowed: OP,
+    readOnly: true,
+    args: (c) => [c.A.machineId],
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/tema/actions",
+    name: "publishThemeAction",
+    allowed: OP,
+    args: (c) => [c.A.machineId, { fingerprint: "0".repeat(64), idempotencyKey: "rodteam-tema-publish-1" }],
+  },
   // Vndy-fack: kapacitet och räknestatus (ägare, admin, påfyllare)
   {
     module: "@/app/(app)/automater/[automat]/fack-actions",

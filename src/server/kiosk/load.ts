@@ -174,6 +174,10 @@ function describeAction(kind: string, request: Record<string, unknown>, revision
     if (request.decision === "REFUND_APPROVED") parts.push("återbetalning godkänd");
     if (request.decision === "NO_REFUND") parts.push("ingen återbetalning");
   }
+  if (kind === "theme") {
+    if (typeof request.copiedFrom === "string") parts.push(`kopierat från ${request.copiedFrom}`);
+    else if (request.saved === true) parts.push("sparat");
+  }
   if (revision !== null) parts.push(`version ${revision}`);
   return parts.length > 0 ? `${base} · ${parts.join(" · ")}` : base;
 }

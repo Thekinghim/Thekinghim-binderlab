@@ -37,6 +37,7 @@ import {
 } from "./panel-common";
 import { kioskPriceWarning, loadKioskPriceGuard, syncKioskPriceAlerts } from "./price-guard";
 import { publishDiff } from "./publish-model";
+import { loadConfigTheme } from "./theme-config";
 
 type Row = Record<string, unknown>;
 type Executor = Db | Tx;
@@ -79,6 +80,7 @@ export async function loadConfigDraft(
   orgId: string,
   machineId: string,
   now: Date,
+  opts: { savedTheme?: boolean } = {},
 ): Promise<ConfigDraft> {
   const [machine] = await q<{ code: string; name: string }>(
     db,
@@ -159,8 +161,8 @@ export async function loadConfigDraft(
       decision: d.decision as "REFUND_APPROVED" | "NO_REFUND",
       decidedAt: (d.decided_at instanceof Date ? d.decided_at : new Date(d.decided_at)).toISOString(),
     })),
-    // Steg 4 (kiosk_themes).
-    theme: null,
+    // Steg 4: temat som styrningen pekar på (med `savedTheme` automatens sparade tema).
+    theme: await loadConfigTheme(db, orgId, machineId, { saved: opts.savedTheme === true }),
   };
 }
 
@@ -294,6 +296,7 @@ export async function previewPublishFor(
   viewer: Viewer,
   machineIdRaw: unknown,
   deps: { serviceDb?: Db; now?: Date } = {},
+  opts: { savedTheme?: boolean } = {},
 ): Promise<KioskPublishPreview> {
   await requireKioskRole(viewer, KIOSK_OPERATOR_ROLES);
   const machineId = z.string().uuid("Automaten saknas.").parse(machineIdRaw);
@@ -301,7 +304,8 @@ export async function previewPublishFor(
   const db = serviceDbOf(deps);
   const now = deps.now ?? new Date();
   const orgId = viewer.organization.id;
-  const draft = await loadConfigDraft(db, orgId, machine.id, now);
+  // Temat (steg 4): med savedTheme skickas automatens sparade tema (Tema → "Skicka till automaten").
+  const draft = await loadConfigDraft(db, orgId, machine.id, now, { savedTheme: opts.savedTheme });
   const latest = await latestConfig(db, orgId, machine.id);
   const revision = (latest?.revision ?? 0) + 1;
   const body = buildConfigBody(draft, { revision, publishedAt: now.toISOString() });
@@ -314,10 +318,15 @@ export async function previewPublishFor(
     warnings.push("Automaten har ingen bekräftad Egen app ännu. Versionen hämtas när den är kopplad.");
   }
   const unchanged = latest !== null && latest.fingerprint === fingerprint;
+  const noTheme = opts.savedTheme === true && body.theme === null;
   return {
     lines: lines.length > 0 ? lines : ["Inga ändringar i facken."],
     warnings,
-    blocking: unchanged ? `Inget nytt att skicka: version ${latest.revision} är samma.` : null,
+    blocking: noTheme
+      ? "Spara temat först."
+      : unchanged
+        ? `Inget nytt att skicka: version ${latest.revision} är samma.`
+        : null,
     confirm: guard.flags.length > 0 ? "Jag har sett prisvarningarna och vill skicka ändå." : null,
     typed: null,
     fingerprint,
@@ -332,6 +341,11 @@ export async function publishFor(
   machineIdRaw: unknown,
   confirm: unknown,
   deps: { serviceDb?: Db; now?: Date } = {},
+  opts: {
+    reason?: PublishReason;
+    /** Körs efter roll- och automatkontrollen, före publiceringen (temat sätter theme_id). */
+    before?: (machine: { id: string; code: string }) => Promise<void>;
+  } = {},
 ): Promise<{ revision: number; replayed: boolean; message: string }> {
   await requireKioskRole(viewer, KIOSK_OPERATOR_ROLES);
   const machineId = z.string().uuid("Automaten saknas.").parse(machineIdRaw);
@@ -345,12 +359,13 @@ export async function publishFor(
   const machine = await kioskMachineFor(viewer, machineId);
   const db = serviceDbOf(deps);
   const now = deps.now ?? new Date();
+  if (opts.before) await opts.before(machine);
   const result = await publishKioskConfig(
     db,
     {
       orgId: viewer.organization.id,
       machineId: machine.id,
-      reason: "planogram",
+      reason: opts.reason ?? "planogram",
       actorId: viewer.user.userId,
       expectFingerprint: c.fingerprint,
       idempotencyKey: key,

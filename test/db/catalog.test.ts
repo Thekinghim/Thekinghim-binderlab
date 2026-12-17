@@ -266,6 +266,8 @@ describe("tabeller", () => {
         "kiosk_devices",
         "kiosk_events",
         "kiosk_machine_controls",
+        // Egen app, steg 4: våra egna packbilder till skärmens bannrar (20270110000400_automat_tema.sql).
+        "kiosk_media",
         // Egen app, steg 3: vilket fack varje order kom från (20270110000300_automat_forsaljning.sql).
         "kiosk_order_slots",
         // Prisvakten för Egen app: godkända priser per fack (20270110000210_automat_lager.sql).
@@ -273,6 +275,8 @@ describe("tabeller", () => {
         "kiosk_slot_prices",
         "kiosk_slots",
         "kiosk_stock_commands",
+        // Egen app, steg 4: skärmens tema per automat.
+        "kiosk_themes",
         // Egen app, steg 3: köpen från automaten och granskningen.
         "kiosk_vend_attempts",
         "ledger_accounts",

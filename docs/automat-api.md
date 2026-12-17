@@ -225,9 +225,40 @@ Påfyllaren skickar antal under Fyll på → Fack och ser inga kronor.
   `review_local` (`{ "orderRef", "decision", "decidedAt"?, "note"? }`), sparas som automatens
   beslut om Binderlab inte redan har ett. En godkänd återbetalning blir ett kundärende.
 
+## Skärmens tema (steg 4)
+
+`theme` i inställningarna är `null` (enheten behåller sitt eget tema) eller appens
+ScreenTheme (`ui/theme/ScreenTheme.kt`) med samma fältnamn
+(`src/server/kiosk/theme-model.ts`):
+
+```json
+{ "themeId": "<uuid>", "themeUpdatedAt": "…",
+  "colors": { "background": "#FF0B1220", "…": "…", "spotlightAlpha": 0.5 },
+  "radii": { "badge": 6, "button": 10, "card": 12, "tile": 14, "hero": 18, "cta": 16, "dock": 22 },
+  "tagline": { "sv": "…", "en": "…" },
+  "hero": { "enabled": true, "intervalMs": 7000, "transitionMs": 900, "heightFraction": 0.21,
+            "maxHeightDp": 300,
+            "banners": [ { "id": "next-hit", "label": {…}, "headline": {…}, "accentWord": {…},
+                           "subline": {…}, "gradient": ["#FF0B1426", "…"],
+                           "packs": ["https://…/kiosk-media/<org>/<sha256>.webp"],
+                           "decor": "CARD" } ] },
+  "attract": { "enabled": true, "afterIdleMs": 60000, "panelIntervalMs": 6000,
+               "headline": {…}, "accentWord": {…}, "subline": {…}, "button": {…} },
+  "images": [ { "url": "https://…", "sha256": "<hex>", "contentType": "image/webp" } ] }
+```
+
+- Färger är `"#AARRGGBB"` (blir `Long` 0xAARRGGBB i appen). 24 färger plus `spotlightAlpha`.
+- `packs` är adresser till **våra egna uppladdade bilder** i den publika bucketen
+  `kiosk-media` (aldrig appens eller webbens `packs/`-bilder). `images` listar varje bild en
+  gång med sha256, så att enheten kan spara bilden och se när den ändrats. En banner utan pack
+  tar enhetens första pack i lager (som `HeroSettings.forStock`).
+- Ett tema per automat. Webben: Automater → automaten → Styrning → Tema (ägare och admin
+  ändrar och skickar; läsaren ser). Temat kan kopieras från en annan automat. "Skicka till
+  automaten" ger en ny version med `reason` `theme` efter samma förhandsvisning som Styrning.
+- Enheten byter tema när den tillämpar versionen (när ingen handlar), som resten av
+  inställningarna.
+
 ## Kvar att veta
 
-- Tema per automat och "kopiera från en annan automat" kommer i ett senare steg
-  (`kiosk_machine_controls.theme_id` finns, utan koppling).
 - Kopplingskodens hash har ett domänprefix (`binderlab-automat-pair:`), så att en hash inte
   kan återanvändas från något annat sammanhang.

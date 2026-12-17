@@ -1,0 +1,163 @@
+{
+  "_source": "binderlab-automat app/src/main/java/se/binderlab/automat/ui/theme/ScreenTheme.kt (ScreenTheme.Default)",
+  "colors": {
+    "background": "#FF0B1220",
+    "surface": "#FF121D33",
+    "surfaceRaised": "#FF18263F",
+    "border": "#FF24344F",
+    "borderStrong": "#FF34486B",
+    "text": "#FFF2F5FA",
+    "textMuted": "#FFAAB7CD",
+    "textFaint": "#FF8593AD",
+    "accent": "#FF0072DE",
+    "accentDeep": "#FF0067D1",
+    "onAccent": "#FFFFFFFF",
+    "accentText": "#FF4DB2FF",
+    "logoBlue": "#FF0A95FF",
+    "warning": "#FFFFC145",
+    "onWarning": "#FF251A00",
+    "danger": "#FFFF6B6B",
+    "dangerBackground": "#FF3A1218",
+    "success": "#FF3DD68C",
+    "soldOut": "#FF5A6781",
+    "spotlight": "#FF0A95FF",
+    "popularBackground": "#FFEAF2FF",
+    "onPopular": "#FF0B1220",
+    "simulatorBackground": "#FF221C0C",
+    "simulatorText": "#FFFFCB5C",
+    "spotlightAlpha": 0.5
+  },
+  "radii": {
+    "badge": 6,
+    "button": 10,
+    "card": 12,
+    "tile": 14,
+    "hero": 18,
+    "cta": 16,
+    "dock": 22
+  },
+  "tagline": {
+    "sv": "Pokémon-kort direkt ur automaten",
+    "en": "Pokémon cards from the machine"
+  },
+  "hero": {
+    "enabled": true,
+    "intervalMs": 7000,
+    "transitionMs": 900,
+    "heightFraction": 0.21,
+    "maxHeightDp": 300,
+    "banners": [
+      {
+        "id": "next-hit",
+        "label": {
+          "sv": "Pokémon TCG",
+          "en": "Pokémon TCG"
+        },
+        "headline": {
+          "sv": "Nästa hit väntar här.",
+          "en": "Your next hit is waiting."
+        },
+        "accentWord": {
+          "sv": "hit",
+          "en": "hit"
+        },
+        "subline": {
+          "sv": "Boosters direkt ur automaten.",
+          "en": "Boosters straight from the machine."
+        },
+        "gradient": [
+          "#FF0B1426",
+          "#FF0C2148",
+          "#FF0B3A78"
+        ],
+        "packs": [
+          "packs/prismatic-evolutions.webp",
+          "packs/surging-sparks.webp",
+          "packs/scarlet-violet-151.webp"
+        ],
+        "decor": "CARD"
+      },
+      {
+        "id": "christmas",
+        "label": {
+          "sv": "Julklappstips",
+          "en": "Gift idea"
+        },
+        "headline": {
+          "sv": "Julklappen till samlaren",
+          "en": "The gift for every collector"
+        },
+        "accentWord": {
+          "sv": "samlaren",
+          "en": "collector"
+        },
+        "subline": {
+          "sv": "Färdig julklapp – direkt ur automaten.",
+          "en": "A ready-made gift, straight from the machine."
+        },
+        "gradient": [
+          "#FF0B1426",
+          "#FF101C45",
+          "#FF15306E"
+        ],
+        "packs": [
+          "packs/prismatic-evolutions-bundle.webp",
+          "packs/destined-rivals.webp",
+          "packs/psa-piplup-10-jp.webp"
+        ],
+        "decor": "WINTER"
+      },
+      {
+        "id": "tap-to-pay",
+        "label": {
+          "sv": "Betala med kort",
+          "en": "Pay by card"
+        },
+        "headline": {
+          "sv": "Välj, blippa och öppna.",
+          "en": "Pick, tap and open."
+        },
+        "accentWord": {
+          "sv": "blippa",
+          "en": "tap"
+        },
+        "subline": {
+          "sv": "Kort eller mobil – klart på sekunder.",
+          "en": "Card or phone – done in seconds."
+        },
+        "gradient": [
+          "#FF0B1426",
+          "#FF08264A",
+          "#FF064A86"
+        ],
+        "packs": [
+          "packs/journey-together.webp",
+          "packs/black-bolt.webp",
+          "packs/destined-rivals.webp"
+        ],
+        "decor": "CARD"
+      }
+    ]
+  },
+  "attract": {
+    "enabled": true,
+    "afterIdleMs": 60000,
+    "panelIntervalMs": 6000,
+    "headline": {
+      "sv": "Nästa hit väntar här.",
+      "en": "Your next hit is waiting."
+    },
+    "accentWord": {
+      "sv": "hit",
+      "en": "hit"
+    },
+    "subline": {
+      "sv": "Välj, blippa kortet och öppna direkt.",
+      "en": "Pick, tap your card and open right away."
+    },
+    "button": {
+      "sv": "Tryck för att handla",
+      "en": "Tap to shop"
+    }
+  }
+}

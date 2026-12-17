@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { configFingerprint, type ConfigBody, type ConfigSlot } from "./config-model";
 import { publishDiff } from "./publish-model";
+import { DEFAULT_THEME, resolveConfigTheme } from "./theme-model";
 
 const slot = (code: string, over: Partial<ConfigSlot> = {}): ConfigSlot => ({
   code,
@@ -90,5 +91,20 @@ describe("publishDiff", () => {
     expect(configFingerprint(a)).not.toBe(
       configFingerprint(body({ slots: [slot("A1", { priceOre: 7900 })] })),
     );
+  });
+
+  it("skärmens tema: skickas, uppdateras och tas bort", () => {
+    const theme = resolveConfigTheme(DEFAULT_THEME, {
+      themeId: "tema-1",
+      updatedAt: "2026-12-01T10:00:00.000Z",
+      images: new Map(),
+    });
+    const later = { ...theme, themeUpdatedAt: "2026-12-02T10:00:00.000Z" };
+    expect(publishDiff(body(), body({ theme }))).toEqual(["Skärmens tema skickas."]);
+    expect(publishDiff(body({ theme }), body({ theme: later }))).toEqual(["Skärmens tema uppdateras."]);
+    expect(publishDiff(body({ theme }), body({ theme: JSON.parse(JSON.stringify(theme)) }))).toEqual([]);
+    expect(publishDiff(body({ theme }), body())).toEqual([
+      "Skärmens tema tas bort (automaten använder sitt eget).",
+    ]);
   });
 });

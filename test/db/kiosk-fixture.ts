@@ -1,7 +1,7 @@
 /**
  * Egen app (20270110000100_automat_enheter.sql): en datakälla, en automat hos källan, en
  * enhet (en nyskapad P-256-nyckel), ett fack med titel och pris, ett godkänt pris, styrningen, en version,
- * ett kommando, en åtgärd, en händelse, ett köp och ett köps fack, så att varje kiosk-tabell har en rad per
+ * ett kommando, en åtgärd, en händelse, ett köp och ett köps fack, ett tema och en packbild, så att varje kiosk-tabell har en rad per
  * organisation i isoleringstesterna. Bara låtsasdata.
  */
 import { generateKeyPairSync, createHash } from "node:crypto";
@@ -65,9 +65,23 @@ export async function seedKiosk(f: TenantFixture): Promise<KioskFixture> {
             price_ore)
           values (${f.orgId}::uuid, ${f.machineId}::uuid, 'A1', ${f.titleId}::uuid, 6900)`,
     );
+    // Steg 4 (20270110000400_automat_tema.sql): automatens tema och en egen packbild.
+    const { id: theme } = await one<{ id: string }>(
+      tx,
+      sql`insert into public.kiosk_themes (organization_id, machine_id, name, theme)
+          values (${f.orgId}::uuid, ${f.machineId}::uuid, 'Fixturtema', '{"colors":{}}'::jsonb)
+          returning id::text as id`,
+    );
+    const sha = createHash("sha256").update(`fixtur-${f.orgId}`).digest("hex");
     await tx.execute(
-      sql`insert into public.kiosk_machine_controls (organization_id, machine_id)
-          values (${f.orgId}::uuid, ${f.machineId}::uuid)`,
+      sql`insert into public.kiosk_media (organization_id, title_id, content_type, byte_size, sha256,
+            storage_path)
+          values (${f.orgId}::uuid, ${f.titleId}::uuid, 'image/png', 12, ${sha},
+            ${`${f.orgId}/${sha}.png`})`,
+    );
+    await tx.execute(
+      sql`insert into public.kiosk_machine_controls (organization_id, machine_id, theme_id)
+          values (${f.orgId}::uuid, ${f.machineId}::uuid, ${theme}::uuid)`,
     );
     await tx.execute(
       sql`insert into public.kiosk_configs (organization_id, machine_id, revision, body,

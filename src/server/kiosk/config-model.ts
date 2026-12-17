@@ -13,6 +13,8 @@ import { createHash } from "node:crypto";
 
 import { z } from "zod";
 
+import type { ConfigTheme } from "./theme-model";
+
 export const CONFIG_SCHEMA = 1;
 
 export interface ConfigSlot {
@@ -59,7 +61,7 @@ export interface ConfigBody {
   readonly slots: readonly ConfigSlot[];
   readonly commands: readonly ConfigCommand[];
   readonly decisions: readonly ConfigDecision[];
-  readonly theme: Record<string, unknown> | null;
+  readonly theme: ConfigTheme | null;
 }
 
 /** Utkastet som publiceringen läser (./publish.ts). */
@@ -83,7 +85,7 @@ export interface ConfigDraft {
   }>;
   readonly commands: readonly ConfigCommand[];
   readonly decisions: readonly ConfigDecision[];
-  readonly theme: Record<string, unknown> | null;
+  readonly theme: ConfigTheme | null;
 }
 
 /** Fack sorterade som på automaten: bokstav, sedan nummer (A2 före A10). */
