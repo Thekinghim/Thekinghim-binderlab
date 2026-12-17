@@ -1,0 +1,88 @@
+# Ändrar namn och/eller utseende på en automat (machines) direkt i databasen, via koden.
+# Startas för hand: Actions → "Ändra automat" → Run workflow. Samma sak som Redigera på
+# automatens sida, för när ingen kan logga in. Inget hårdkodat: organisation, kod och nya
+# värden anges vid körningen. Rör exakt en automat, annars ändras ingenting.
+name: Ändra automat
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Miljö
+        type: choice
+        required: true
+        default: development
+        options:
+          - development
+          - production
+      organization_id:
+        description: Organisationens id (uuid)
+        required: true
+      code:
+        description: Automatens kod, t.ex. BL-001
+        required: true
+      name:
+        description: Nytt namn (tomt = oförändrat)
+        required: false
+        default: ""
+      appearance:
+        description: Nytt utseende (tomt = oförändrat)
+        type: choice
+        required: false
+        default: ""
+        options:
+          - ""
+          - stjarnor
+          - gul
+          - vndy
+
+permissions:
+  contents: read
+
+concurrency:
+  group: andra-automat-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  andra:
+    name: Ändra ${{ inputs.code }} (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Production bara från main
+        if: inputs.environment == 'production' && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Production ändras bara från grenen main (nu: ${GITHUB_REF})."
+          exit 1
+      - name: Ändra automaten
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          ORG: ${{ inputs.organization_id }}
+          CODE: ${{ inputs.code }}
+          NEW_NAME: ${{ inputs.name }}
+          LOOK: ${{ inputs.appearance }}
+        run: |
+          if [ -z "${DATABASE_URL}" ]; then
+            echo "::error::Hemligheten DATABASE_URL saknas."
+            exit 1
+          fi
+          psql "${DATABASE_URL}" -v ON_ERROR_STOP=1 -X -q \
+            -v org="${ORG}" -v code="${CODE}" -v new_name="${NEW_NAME}" -v look="${LOOK}" <<'SQL'
+          begin;
+          create temp table changed on commit drop as
+          with u as (
+            update public.machines
+               set name = coalesce(nullif(btrim(:'new_name'), ''), name),
+                   appearance = coalesce(nullif(:'look', ''), appearance)
+             where organization_id = :'org'::uuid and code = :'code'
+            returning code, name, appearance
+          ) select * from u;
+          do $$ begin
+            if (select count(*) from changed) <> 1 then
+              raise exception 'Hittade % automater med den koden, inget ändrat.', (select count(*) from changed);
+            end if;
+          end $$;
+          select code, name, appearance from changed;
+          commit;
+          SQL
