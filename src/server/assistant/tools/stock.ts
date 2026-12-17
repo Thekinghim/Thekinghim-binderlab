@@ -107,9 +107,11 @@ export const lookupTool = defineTool({
               butik: m.storeId ? (names.store.get(m.storeId) ?? null) : null,
               status: m.archived
                 ? "arkiverad"
-                : m.activeTo && m.activeTo < ctx.today
-                  ? "ur drift"
-                  : "i drift",
+                : m.isTest
+                  ? "testmaskin"
+                  : m.activeTo && m.activeTo < ctx.today
+                    ? "ur drift"
+                    : "i drift",
             }))
         : [];
     const stores =
@@ -372,7 +374,7 @@ export const coverageTool = defineTool({
       .filter((s) => !title || s.titleId === title.id)
       .filter((s) => {
         const m = names.machine.get(s.machineId);
-        return m && !m.archived && (!m.activeTo || m.activeTo >= ctx.today);
+        return m && !m.archived && !m.isTest && (!m.activeTo || m.activeTo >= ctx.today);
       })
       .map((s) => {
         const m = names.machine.get(s.machineId)!;

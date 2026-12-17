@@ -239,7 +239,14 @@ export async function loadFillDataFor(viewer: Viewer, now: Date = new Date()): P
           appearance: s.machines.appearance,
         })
         .from(s.machines)
-        .where(and(eq(s.machines.organizationId, orgId), isNull(s.machines.archivedAt))),
+        // Testmaskiner fylls inte på genom appen: de står aldrig i Fyll på.
+        .where(
+          and(
+            eq(s.machines.organizationId, orgId),
+            isNull(s.machines.archivedAt),
+            eq(s.machines.isTest, false),
+          ),
+        ),
       tx
         .select({
           machineId: s.machinePlacements.machineId,

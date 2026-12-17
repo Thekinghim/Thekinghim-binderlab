@@ -87,6 +87,13 @@ export type DecommissionInput = z.infer<typeof decommissionSchema>;
 
 export const reactivateSchema = z.object({ machineId: uuid });
 
+/** Testmaskin på eller av (machines.is_test). */
+export const setTestMachineSchema = z.object({
+  machineId: uuid,
+  isTest: z.boolean({ message: "Välj om automaten är en testmaskin." }),
+});
+export type SetTestMachineInput = z.infer<typeof setTestMachineSchema>;
+
 /**
  * Två meningar där den första kan sluta på ett förkortat datum ("1 nov."): ingen
  * dubbel punkt.

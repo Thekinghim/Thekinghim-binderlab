@@ -152,9 +152,10 @@ export async function loadFleetRankingWith(
   if (!scopeFiltered(p.scope)) {
     for (const m of input.machines) if (!m.archived) inScope.add(m.id);
   }
+  // Testmaskiner står utanför rangordningen, medianen och omdömena (som arkiverade).
   const machines = new Map<string, RankedMachine>(
     input.machines
-      .filter((m) => !m.archived && inScope.has(m.id))
+      .filter((m) => !m.archived && !m.isTest && inScope.has(m.id))
       .map((m) => [m.id, { id: m.id, code: m.code, name: m.name }]),
   );
   const machineIds = [...machines.keys()].sort();

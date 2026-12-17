@@ -189,6 +189,13 @@ export async function collectCandidates(
     })),
     today,
   );
+  // Testmaskiner larmar aldrig (isMachineActive): deras order räknas inte heller i hela
+  // flottans avvikande dag.
+  const testIds = new Set(data.machines.filter((m) => m.isTest).map((m) => m.id));
+  const fleetOrders =
+    testIds.size > 0
+      ? data.orders.filter((o) => !o.machineId || !testIds.has(o.machineId))
+      : data.orders;
   const candidates: AlertCandidate[] = [
     ...healthAlerts(health),
     ...lowStockAlerts(
@@ -208,13 +215,13 @@ export async function collectCandidates(
     ),
     ...(yesterdayKnown
       ? dayAnomalyAlerts(
-          { orders: data.orders, machines: data.machines, options: { timeZone } },
+          { orders: fleetOrders, machines: data.machines, options: { timeZone } },
           now,
         )
       : []),
     ...discoveredMachineAlerts(discovered),
   ];
-  return { candidates, machines: data.machines.length };
+  return { candidates, machines: data.machines.length - testIds.size };
 }
 
 /** Sparar incidenterna: uppdaterar ändrade rader (stängningar först), skapar nya. Ger id-bytet. */

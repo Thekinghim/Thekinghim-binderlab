@@ -502,6 +502,7 @@ export async function loadMachineDetail(
       serial: machine.serial,
       appearance: machine.appearance ?? DEFAULT_MACHINE_LOOK,
       paymentProvider: machine.paymentProvider ?? DEFAULT_CARD_PROVIDER,
+      isTest: machine.isTest ?? false,
       activeFrom: machine.activeFrom,
       activeTo: machine.activeTo,
       storeId: store?.id ?? null,

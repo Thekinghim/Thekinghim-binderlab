@@ -20,6 +20,7 @@ import {
   decommissionMachine,
   moveMachine,
   reactivateMachine,
+  setTestMachine,
   updateMachine,
 } from "../actions";
 import { placementAgreementWarning, placementContractWarning } from "../_lib/placement-warning";
@@ -411,7 +412,14 @@ export function MachineActions({
             appearance: text(data, "appearance") || undefined,
             paymentProvider: text(data, "paymentProvider") || undefined,
           });
-          return r.ok ? done("Ändringen är sparad") : r;
+          if (!r.ok) return r;
+          // Testmaskin sparas bara när rutan ändrats (egen åtgärd, loggas som de andra).
+          const isTest = data.get("isTest") === "on";
+          if (isTest !== machine.isTest) {
+            const t = await setTestMachine({ machineId: machine.id, isTest });
+            if (!t.ok) return t;
+          }
+          return done("Ändringen är sparad");
         }}
       >
         {dialog === "edit" ? (
@@ -467,6 +475,21 @@ export function MachineActions({
                 label: CARD_PROVIDER_LABEL[provider],
               }))}
             />
+            <label className="flex items-start gap-3 text-sm">
+              <input
+                type="checkbox"
+                name="isTest"
+                className="mt-0.5 size-4 accent-current"
+                defaultChecked={machine.isTest}
+                aria-describedby={`${machine.id}-test-hint`}
+              />
+              <span className="flex flex-col gap-0.5">
+                <span>Testmaskin</span>
+                <span id={`${machine.id}-test-hint`} className="text-xs text-subtle">
+                  Larmar inte och räknas inte i försäljning eller påfyllning.
+                </span>
+              </span>
+            </label>
           </>
         ) : null}
       </FormDialog>

@@ -767,6 +767,31 @@ Checklista när panelen lämnas över (till en köpare eller en ny driftansvarig
 
 Kända brister och vad som återstår står sist i `README.md`.
 
+## Testmaskin
+
+En automat som bara används för att testa (den kan stå i en butik men säljer inget på
+riktigt) markeras som **Testmaskin** (`machines.is_test`, migreringen
+`20270113000000_testmaskin.sql`). Ägare och admin slår på och av den under Automater →
+automaten → Redigera → "Testmaskin". Ändringen loggas i `audit_log`.
+
+En testmaskin:
+
+- larmar aldrig (offline, tyst, tom, gammal data från Awish, saknade köp, misslyckad sändning),
+- står aldrig under Kräver åtgärd, i Fyll på, i Dagens rutt eller i Att göra,
+- räknas inte som i drift ("1 i drift", "Alla N automater", målet Automater i drift,
+  menyns räknare) och inte i vinstlistan, omdömet, "tappar ca X kr vinst/dag" eller prognoserna,
+- syns i listan på Automater med den grå etiketten "Testmaskin" i stället för status och omdöme.
+
+Köp som ändå görs på den sparas som vanligt och syns på automatens egen sida. De räknas i
+försäljningen och avräkningarna precis som köpen på en avvecklad automat (inget tas bort ur
+datan); bara uppskattningar, larm och påfyllning hoppar över testmaskinen.
+
+Utan att logga in i appen: GitHub → Actions → **Testmaskin** → Run workflow. Välj miljö
+(development eller production), skriv automatens kod och välj `on` eller `off`. Flödet kör
+`scripts/db/set-test-machine.ts` med miljöns `DATABASE_URL` (samma hemlighet som
+`migrate.yml`). Koden måste träffa exakt en automat, annars ändras inget. Production bara från
+grenen `main`. Lokalt: `npx tsx scripts/db/set-test-machine.ts --code <kod> --value on`.
+
 ## Påfyllare i butiken (QR-kod och PIN-kod)
 
 Personal i en butik kan få ett eget konto som bara fyller på deras automat (rollen

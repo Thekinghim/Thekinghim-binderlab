@@ -36,6 +36,7 @@ import {
   planMove,
   reactivateSchema,
   sentences,
+  setTestMachineSchema,
   updateMachineSchema,
   type PlacementSpan,
 } from "./validation";
@@ -156,6 +157,7 @@ interface MachineRow {
   activeFrom: IsoDate | null;
   activeTo: IsoDate | null;
   archived: boolean;
+  isTest: boolean;
 }
 
 async function guard(viewer: Viewer): Promise<ActionResult | null> {
@@ -178,10 +180,11 @@ async function lockMachine(tx: Tx, orgId: string, machineId: string): Promise<Ma
     active_from: unknown;
     active_to: unknown;
     archived_at: unknown;
+    is_test: boolean | null;
   }>(
     tx,
     sql`select id, code, name, active_from::text as active_from, active_to::text as active_to,
-               archived_at
+               archived_at, is_test
         from public.machines
         where organization_id = ${orgId}::uuid and id = ${machineId}::uuid
         for update`,
@@ -195,6 +198,7 @@ async function lockMachine(tx: Tx, orgId: string, machineId: string): Promise<Ma
     activeFrom: isoDateOrNull(r.active_from),
     activeTo: isoDateOrNull(r.active_to),
     archived: r.archived_at !== null && r.archived_at !== undefined,
+    isTest: r.is_test === true,
   };
 }
 
@@ -463,6 +467,38 @@ export async function decommissionMachineFor(viewer: Viewer, raw: unknown): Prom
         .set({ activeTo: input.activeTo })
         .where(and(eq(s.machines.organizationId, orgId), eq(s.machines.id, m.id)));
       return { ok: true as const };
+    }),
+  );
+}
+
+/**
+ * Gör automaten till testmaskin eller tar bort det (machines.is_test). En testmaskin larmar
+ * inte och räknas inte i drift, vinstlistan eller påfyllning; försäljningen sparas som vanligt.
+ * Ägare och admin (guard + RLS machines_update). Ändringen loggas i audit_log (t90_audit).
+ * Ett oförändrat värde skriver ingenting.
+ */
+export async function setTestMachineFor(
+  viewer: Viewer,
+  raw: unknown,
+): Promise<ActionResult<{ code: string; isTest: boolean }>> {
+  const denied = await guard(viewer);
+  if (denied) return denied;
+  const parsed = setTestMachineSchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, error: firstIssue(parsed.error) };
+  const input = parsed.data;
+  const orgId = viewer.organization.id;
+  return run(() =>
+    withUserDbFor(viewer.user, async (tx) => {
+      const m = await lockMachine(tx, orgId, input.machineId);
+      if (!m) throw new UserError("Automaten finns inte.");
+      if (m.archived) throw new UserError(`${m.code} är arkiverad och kan inte ändras.`);
+      if (m.isTest !== input.isTest) {
+        await tx
+          .update(s.machines)
+          .set({ isTest: input.isTest })
+          .where(and(eq(s.machines.organizationId, orgId), eq(s.machines.id, m.id)));
+      }
+      return { ok: true as const, data: { code: m.code, isTest: input.isTest } };
     }),
   );
 }

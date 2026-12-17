@@ -101,10 +101,11 @@ export function machineHref(code: string, query = ""): string {
 
 /** Automatens läge i registret i dag. */
 export function lifecycleOf(
-  m: Pick<MachineRecord, "activeFrom" | "activeTo" | "archived">,
+  m: Pick<MachineRecord, "activeFrom" | "activeTo" | "archived" | "isTest">,
   today: IsoDate,
 ): MachineLifecycle {
   if (m.archived || (m.activeTo !== null && m.activeTo < today)) return "decommissioned";
+  if (m.isTest) return "test";
   if (m.activeFrom !== null && m.activeFrom > today) return "planned";
   return "active";
 }
@@ -358,7 +359,7 @@ const HEALTH_VIEW: Record<
 };
 
 /**
- * Status att visa för en automat. Ordning: avvecklad/planerad, fel, tom, ur drift, fyll
+ * Status att visa för en automat. Ordning: testmaskin, avvecklad/planerad, fel, tom, ur drift, fyll
  * på nu, misstänkt fel, fyll på snart, okänt, i drift. Fel, tom, ur drift och "fyll på
  * nu" kräver åtgärd (signal, samma som Drift); övrigt är grått och bärs av form och text.
  */
@@ -371,6 +372,15 @@ export function statusOf(args: {
   refill: readonly TodoItem[];
 }): MachineStatusView {
   const { lifecycle, health, refill, today } = args;
+  if (lifecycle === "test") {
+    return {
+      status: "neutral",
+      label: "Testmaskin",
+      flagged: false,
+      health: null,
+      reason: "Larmar inte och räknas inte i försäljning eller påfyllning.",
+    };
+  }
   if (lifecycle === "decommissioned") {
     return {
       status: "offline",
@@ -616,8 +626,13 @@ export function buildOverview(args: OverviewArgs): MachinesOverview {
     };
   });
 
-  // Ordning: i drift först (störst intäkt), sedan planerade, sist avvecklade.
-  const rank: Record<MachineLifecycle, number> = { active: 0, planned: 1, decommissioned: 2 };
+  // Ordning: i drift först (störst intäkt), sedan planerade och testmaskiner, sist avvecklade.
+  const rank: Record<MachineLifecycle, number> = {
+    active: 0,
+    planned: 1,
+    test: 2,
+    decommissioned: 3,
+  };
   rows.sort(
     (a, b) =>
       rank[a.lifecycle] - rank[b.lifecycle] ||

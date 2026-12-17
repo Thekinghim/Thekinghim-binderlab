@@ -48,7 +48,9 @@ export default async function AutomaterPage({
   ]);
   const need = data.machines.filter(needsFill).length;
   const offline = data.machines.filter((m) => m.status === "offline").length;
-  const n = data.machines.length;
+  // Testmaskiner syns i listan men räknas inte bland automaterna i drift.
+  const tests = data.machines.filter((m) => m.status === "test").length;
+  const n = data.machines.length - tests;
 
   return (
     <V2Page
@@ -68,7 +70,7 @@ export default async function AutomaterPage({
         ) : undefined
       }
       sub={
-        n === 0 ? (
+        n + tests === 0 ? (
           <span>Det finns inga automater ännu.</span>
         ) : (
           <span>
@@ -85,6 +87,12 @@ export default async function AutomaterPage({
                 <b>{formatInt(offline)}</b> offline
               </>
             ) : null}
+            {tests > 0 ? (
+              <>
+                {" · "}
+                <b>{formatInt(tests)}</b> {tests === 1 ? "testmaskin" : "testmaskiner"}
+              </>
+            ) : null}
           </span>
         )
       }
@@ -93,7 +101,7 @@ export default async function AutomaterPage({
           (klistrad och högst en skärm hög), så att ingen tom yta blir kvar under listan.
           Rutnätet i oversikt.css; telefon och smal skärm som förut. */}
       <div className="ao-page">
-        {n === 0 ? null : (
+        {n + tests === 0 ? null : (
           <AutomaterView
             data={data}
             initialFilter={filterOf(first(sp.f), data.economy)}

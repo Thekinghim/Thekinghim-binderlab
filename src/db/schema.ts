@@ -354,6 +354,8 @@ export const machines = pgTable("machines", {
   appearance: text("appearance").default("stjarnor"),
   /** Kortsystemet i automaten (20270109000000_kortsystem.sql): 'nayax' (standard) eller 'loomis'. */
   paymentProvider: text("payment_provider").notNull().default("nayax"),
+  /** Testmaskin (20270113000000_testmaskin.sql): larmar inte, räknas inte i drift eller påfyllning. */
+  isTest: boolean("is_test").notNull().default(false),
   ...stamps(),
 });
 

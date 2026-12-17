@@ -194,7 +194,8 @@ export async function loadAutomaterV2(
     ctx.canSeeEconomy ? loadPeriodMoney(sp, ctx.timeZone) : Promise.resolve(null),
     loadKioskMachines(ctx.organization.id),
   ]);
-  const machines: AutoMachine[] = fleet.machines.map((m) => {
+  // Testmaskinerna sist, med den grå etiketten "Testmaskin" och utan belopp.
+  const machines: AutoMachine[] = [...fleet.machines, ...(fleet.testMachines ?? [])].map((m) => {
     const p = money?.byId.get(m.id);
     return {
       id: m.id,
@@ -287,7 +288,7 @@ export async function loadMachineScreens(
   try {
     const [fleet, slotData] = await Promise.all([loadFleetStatus(), loadSlots(orgId, machineId)]);
     return new Map(
-      fleet.machines.map((m) => [
+      [...fleet.machines, ...(fleet.testMachines ?? [])].map((m) => [
         m.id,
         {
           id: m.id,

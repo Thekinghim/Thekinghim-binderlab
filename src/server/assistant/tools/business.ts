@@ -850,7 +850,7 @@ export const visitPlanTool = defineTool({
     ]);
     const plan = weeklyVisitPlan({
       orders: data.orders,
-      machines: data.machines.filter((m) => !m.archived),
+      machines: data.machines.filter((m) => !m.archived && !m.isTest),
       titles: data.titles,
       stock: data.stock,
       warehouseStock: warehouse.length > 0 ? warehouse : null,

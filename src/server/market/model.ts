@@ -114,6 +114,7 @@ export function machineRefs(data: MarketData): MachineRef[] {
     activeFrom: m.activeFrom,
     activeTo: m.activeTo,
     archived: m.archived,
+    isTest: m.isTest ?? false,
   }));
 }
 

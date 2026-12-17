@@ -24,6 +24,7 @@ import {
   decommissionMachineFor,
   moveMachineFor,
   reactivateMachineFor,
+  setTestMachineFor,
   updateMachineFor,
 } from "./_lib/service";
 import { currentViewer } from "./_lib/session";
@@ -84,6 +85,14 @@ export async function decommissionMachine(input: {
   activeTo: string;
 }): Promise<ActionResult> {
   return withViewer((v) => decommissionMachineFor(v, input));
+}
+
+/** Testmaskin på eller av. Bara ägare och admin. */
+export async function setTestMachine(input: {
+  machineId: string;
+  isTest: boolean;
+}): Promise<ActionResult<{ code: string; isTest: boolean }>> {
+  return withViewer((v) => setTestMachineFor(v, input));
 }
 
 /** Ångrar en avveckling. */
