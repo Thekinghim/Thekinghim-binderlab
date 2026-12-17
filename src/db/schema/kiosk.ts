@@ -51,7 +51,11 @@ export type KioskActionKind =
   | "review_decision"
   | "theme"
   | "event_conflict"
-  | "orders_from";
+  | "orders_from"
+  | "device_command"
+  | "device_command_cancel"
+  | "app_rollout"
+  | "app_rollout_cancel";
 export type KioskEventKind =
   | "order"
   | "refill"
@@ -64,7 +68,14 @@ export type KioskEventKind =
   | "fault"
   | "review_local"
   | "command_result"
-  | "boot";
+  | "boot"
+  | "price_changed"
+  | "product_changed"
+  | "ota_downloaded"
+  | "ota_installing"
+  | "ota_installed"
+  | "ota_rolled_back"
+  | "ota_failed";
 
 /** En kopplad enhet (Android-appen i automaten). */
 export const kioskDevices = pgTable("kiosk_devices", {
@@ -94,6 +105,25 @@ export const kioskDevices = pgTable("kiosk_devices", {
   outboxLen: integer("outbox_len"),
   lastSeq: bigint("last_seq", { mode: "number" }).notNull().default(0),
   appliedRevision: integer("applied_revision"),
+  /** Synk del B (20270112000000_automat_halsa.sql): livstecknets version och hälsa. */
+  versionCode: integer("version_code"),
+  versionName: text("version_name"),
+  health: jsonb("health").$type<Record<string, unknown>>(),
+  healthAt: ts("health_at"),
+  ...stamps(),
+});
+
+/** Ett stickprov av livstecknet var 5:e minut per enhet (30 dagar). */
+export const kioskHeartbeats = pgTable("kiosk_heartbeats", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").notNull(),
+  deviceId: uuid("device_id").notNull(),
+  machineId: uuid("machine_id").notNull(),
+  at: ts("at").notNull(),
+  versionCode: integer("version_code"),
+  latch: jsonb("latch").$type<{ vend: string | null; payment: string | null }>(),
+  outboxLen: integer("outbox_len"),
+  health: jsonb("health").$type<Record<string, unknown>>(),
   ...stamps(),
 });
 
@@ -119,6 +149,9 @@ export const kioskSlots = pgTable("kiosk_slots", {
   quantityAt: ts("quantity_at"),
   countStatus: text("count_status").$type<KioskCountStatus>(),
   countReason: text("count_reason").$type<KioskCountReason>(),
+  /** Senaste ändringen av namn, dold, kapacitet, kategori, populär eller nyhet, och var. */
+  productChangedAt: ts("product_changed_at"),
+  productSource: text("product_source").$type<"panel" | "device">().notNull().default("panel"),
   ...stamps(),
 });
 
@@ -129,6 +162,12 @@ export const kioskSlotPrices = pgTable("kiosk_slot_prices", {
   machineId: uuid("machine_id").notNull(),
   slotId: uuid("slot_id").notNull(),
   priceOre: bigint("price_ore", { mode: "number" }).notNull(),
+  /** Senaste prisändringen och var (webben eller automaten): senaste ändringen vinner. */
+  priceChangedAt: ts("price_changed_at"),
+  priceSource: text("price_source").$type<"panel" | "device">().notNull().default("panel"),
+  /** Automatens senaste pris när webbens pris var nyare. */
+  devicePriceOre: bigint("device_price_ore", { mode: "number" }),
+  devicePriceAt: ts("device_price_at"),
   ...stamps(),
 });
 
@@ -323,5 +362,101 @@ export const kioskMedia = pgTable("kiosk_media", {
   sha256: text("sha256").notNull(),
   storagePath: text("storage_path").notNull(),
   archivedAt: ts("archived_at"),
+  ...stamps(),
+});
+
+export type KioskDeviceCommandKind =
+  | "sync_now"
+  | "restart_app"
+  | "reboot"
+  | "test_vend"
+  | "resume_after_fault"
+  | "read_diagnostics"
+  | "upload_logs"
+  | "screenshot";
+export type KioskDeviceCommandStatus =
+  | "queued"
+  | "delivered"
+  | "deferred"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "unsupported"
+  | "expired"
+  | "cancelled";
+
+/** Fjärrkommandon till automaten (20270112000100_automat_kommandon.sql). Bara servern skriver. */
+export const kioskDeviceCommands = pgTable("kiosk_device_commands", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").notNull(),
+  machineId: uuid("machine_id").notNull(),
+  deviceId: uuid("device_id").notNull(),
+  kind: text("kind").$type<KioskDeviceCommandKind>().notNull(),
+  args: jsonb("args").$type<Record<string, unknown>>().notNull().default({}),
+  slotCode: text("slot_code"),
+  status: text("status").$type<KioskDeviceCommandStatus>().notNull().default("queued"),
+  expiresAt: ts("expires_at").notNull(),
+  deliveredAt: ts("delivered_at"),
+  startedAt: ts("started_at"),
+  doneAt: ts("done_at"),
+  cancelledAt: ts("cancelled_at"),
+  result: jsonb("result").$type<Record<string, unknown>>(),
+  reasonCode: text("reason_code"),
+  detail: text("detail"),
+  uploadPath: text("upload_path"),
+  idempotencyKey: text("idempotency_key").notNull(),
+  actorId: uuid("actor_id"),
+  ...stamps(),
+});
+
+/** Uppladdade appversioner (20270112000200_automat_appversioner.sql). Bara servern skriver. */
+export const kioskAppReleases = pgTable("kiosk_app_releases", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").notNull(),
+  versionCode: integer("version_code").notNull(),
+  versionName: text("version_name").notNull(),
+  packageName: text("package_name").notNull(),
+  sha256: text("sha256").notNull(),
+  sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),
+  signerSha256: text("signer_sha256").notNull(),
+  storagePath: text("storage_path").notNull(),
+  notes: text("notes"),
+  signerChangeConfirmed: boolean("signer_change_confirmed").notNull().default(false),
+  uploadedBy: uuid("uploaded_by"),
+  pausedAt: ts("paused_at"),
+  pausedReason: text("paused_reason"),
+  yankedAt: ts("yanked_at"),
+  ...stamps(),
+});
+
+export type KioskRolloutStatus =
+  | "approved"
+  | "downloaded"
+  | "installing"
+  | "installed"
+  | "rolled_back"
+  | "failed"
+  | "cancelled";
+
+/** En godkänd appversion per automat och läget (ota_*-händelser). Bara servern skriver. */
+export const kioskAppRollouts = pgTable("kiosk_app_rollouts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").notNull(),
+  releaseId: uuid("release_id").notNull(),
+  machineId: uuid("machine_id").notNull(),
+  status: text("status").$type<KioskRolloutStatus>().notNull().default("approved"),
+  approvedAt: ts("approved_at").notNull().defaultNow(),
+  approvedBy: uuid("approved_by"),
+  downloadedAt: ts("downloaded_at"),
+  installingAt: ts("installing_at"),
+  installedAt: ts("installed_at"),
+  failedAt: ts("failed_at"),
+  cancelledAt: ts("cancelled_at"),
+  cancelledBy: uuid("cancelled_by"),
+  fromVersionCode: integer("from_version_code"),
+  reason: text("reason"),
+  stage: text("stage"),
+  detail: text("detail"),
+  idempotencyKey: text("idempotency_key").notNull(),
   ...stamps(),
 });
