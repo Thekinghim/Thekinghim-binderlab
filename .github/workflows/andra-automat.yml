@@ -1,4 +1,4 @@
-# Ändrar namn och/eller utseende på en automat (machines) direkt i databasen, via koden.
+# Ändrar namn, utseende och/eller kortsystem på en automat (machines) direkt i databasen, via koden.
 # Startas för hand: Actions → "Ändra automat" → Run workflow. Samma sak som Redigera på
 # automatens sida, för när ingen kan logga in. Inget hårdkodat: organisation, kod och nya
 # värden anges vid körningen. Rör exakt en automat, annars ändras ingenting.
@@ -35,6 +35,15 @@ on:
           - stjarnor
           - gul
           - vndy
+      payment_provider:
+        description: Kortsystem (tomt = oförändrat)
+        type: choice
+        required: false
+        default: ""
+        options:
+          - ""
+          - nayax
+          - loomis
 
 permissions:
   contents: read
@@ -62,27 +71,29 @@ jobs:
           CODE: ${{ inputs.code }}
           NEW_NAME: ${{ inputs.name }}
           LOOK: ${{ inputs.appearance }}
+          PAY: ${{ inputs.payment_provider }}
         run: |
           if [ -z "${DATABASE_URL}" ]; then
             echo "::error::Hemligheten DATABASE_URL saknas."
             exit 1
           fi
           psql "${DATABASE_URL}" -v ON_ERROR_STOP=1 -X -q \
-            -v org="${ORG}" -v code="${CODE}" -v new_name="${NEW_NAME}" -v look="${LOOK}" <<'SQL'
+            -v org="${ORG}" -v code="${CODE}" -v new_name="${NEW_NAME}" -v look="${LOOK}" -v pay="${PAY}" <<'SQL'
           begin;
           create temp table changed on commit drop as
           with u as (
             update public.machines
                set name = coalesce(nullif(btrim(:'new_name'), ''), name),
-                   appearance = coalesce(nullif(:'look', ''), appearance)
+                   appearance = coalesce(nullif(:'look', ''), appearance),
+                   payment_provider = coalesce(nullif(:'pay', ''), payment_provider)
              where organization_id = :'org'::uuid and code = :'code'
-            returning code, name, appearance
+            returning code, name, appearance, payment_provider
           ) select * from u;
           do $$ begin
             if (select count(*) from changed) <> 1 then
               raise exception 'Hittade % automater med den koden, inget ändrat.', (select count(*) from changed);
             end if;
           end $$;
-          select code, name, appearance from changed;
+          select code, name, appearance, payment_provider from changed;
           commit;
           SQL
