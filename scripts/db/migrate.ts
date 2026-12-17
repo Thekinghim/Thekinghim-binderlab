@@ -50,8 +50,12 @@ function describe(url: string): string {
     `längd ${url.length}`,
     scheme === "ingen" ? "saknar postgresql:// i början" : `början "${scheme}://"`,
     /\s/.test(url) ? "innehåller mellanslag/radbrytning" : null,
-    url.includes("•") || url.includes("*") ? "ser maskerat ut (kopierad med punkter/stjärnor?)" : null,
-    (url.match(/@/g) ?? []).length > 1 ? "flera @ (lösenordet har specialtecken som måste kodas)" : null,
+    url.includes("•") || url.includes("*")
+      ? "ser maskerat ut (kopierad med punkter/stjärnor?)"
+      : null,
+    (url.match(/@/g) ?? []).length > 1
+      ? "flera @ (lösenordet har specialtecken som måste kodas)"
+      : null,
   ].filter(Boolean);
   return notes.join(", ");
 }
