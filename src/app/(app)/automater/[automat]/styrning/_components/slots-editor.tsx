@@ -71,6 +71,21 @@ export interface PriceWarningView {
   severity: "critical" | "warning";
 }
 
+/** "12 jan. 14:05" i organisationens tidszon. */
+export function deviceEditTime(iso: string, timeZone: string): string {
+  try {
+    return new Intl.DateTimeFormat("sv-SE", {
+      timeZone,
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(new Date(iso));
+  } catch {
+    return iso.slice(0, 16).replace("T", " ");
+  }
+}
+
 export function SlotsEditor({
   machineId,
   code,
@@ -80,6 +95,7 @@ export function SlotsEditor({
   showPrices,
   canCommand,
   priceWarnings,
+  timeZone = "Europe/Stockholm",
 }: {
   machineId: string;
   code: string;
@@ -90,8 +106,11 @@ export function SlotsEditor({
   /** Får skicka antal (ägare, admin; påfyllaren gör det under Fyll på). */
   canCommand: boolean;
   priceWarnings: readonly PriceWarningView[];
+  /** Organisationens tidszon (för "Ändrat på automaten <tid>"). */
+  timeZone?: string;
 }) {
   const router = useRouter();
+  const at = (iso: string) => deviceEditTime(iso, timeZone);
   const [drafts, setDrafts] = useState<Record<string, SlotDraft>>(() =>
     Object.fromEntries(slots.map((s) => [s.id, initialDraft(s)])),
   );
@@ -232,6 +251,9 @@ export function SlotsEditor({
                         ) : (
                           (s.titleName ?? s.displayName ?? <span className="text-v2-mute">Ingen titel</span>)
                         )}
+                        {s.productFromDeviceAt ? (
+                          <span className="block text-v2-xs text-v2-mute">Ändrat på automaten {at(s.productFromDeviceAt)}</span>
+                        ) : null}
                       </td>
                       {showPrices ? (
                         <td className="k-price tnum text-right max-[700px]:text-left" data-label="Pris">
@@ -252,6 +274,16 @@ export function SlotsEditor({
                           ) : (
                             formatSek(s.priceOre / 100)
                           )}
+                          {s.priceFromDeviceAt ? (
+                            <span className="block text-v2-xs text-v2-mute" data-testid="kiosk-price-device">
+                              Ändrat på automaten {at(s.priceFromDeviceAt)}
+                            </span>
+                          ) : s.olderDevicePrice ? (
+                            <span className="block text-v2-xs text-v2-mute">
+                              Automaten satte {formatSek(s.olderDevicePrice.priceOre / 100)} {at(s.olderDevicePrice.at)}.
+                              Binderlabs pris är nyare.
+                            </span>
+                          ) : null}
                         </td>
                       ) : null}
                       <td className="k-cap" data-label="Kapacitet">

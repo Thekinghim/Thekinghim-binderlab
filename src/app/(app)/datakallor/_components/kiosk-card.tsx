@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 
@@ -289,6 +290,15 @@ export function KioskCard({
         ) : (
           <p className="st-p">Ingen automat har appen kopplad än.</p>
         )}
+
+        {panel.devices.some((d) => d.confirmedAt !== null) ? (
+          <p className="text-v2-sm">
+            <Link className="ops-link" href="/automater/appversioner">
+              Appversioner
+            </Link>{" "}
+            <span className="text-v2-mute">– ladda upp en ny version och skicka den till automaterna.</span>
+          </p>
+        ) : null}
 
         {panel.machines.length > 0 ? (
           <div className="flex flex-wrap items-end gap-2">

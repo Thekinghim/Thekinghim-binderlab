@@ -71,6 +71,7 @@ const nextConfig: NextConfig = {
     return securityHeaderRules({
       dev: process.env.NODE_ENV === "development",
       sentryDsn: process.env.NEXT_PUBLIC_SENTRY_DSN,
+      storageUrl: process.env.SUPABASE_URL,
     });
   },
   // Adresser som bara pekar vidare (/kontrakt → /avtal), utan att rendera en sida.

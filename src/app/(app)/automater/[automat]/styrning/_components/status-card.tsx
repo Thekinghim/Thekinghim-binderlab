@@ -4,7 +4,10 @@ import { KeyValues } from "@/components/v2/key-values";
 import { Notice } from "@/components/v2/notice";
 import { StatusDot } from "@/components/v2/status-dot";
 import { formatDateTime, formatInt, formatTime } from "@/lib/format";
+import { REASON_TEXT } from "@/server/kiosk/device-commands-model";
+import { SCREEN_TEXT, type DeviceHealth } from "@/server/kiosk/heartbeat-model";
 import type { KioskConfigView, KioskDeviceView } from "@/server/kiosk/load";
+import { OTA_REASON_TEXT, rolloutStatusText, type RolloutView } from "@/server/kiosk/releases-model";
 
 /** Efter så lång tid utan kvittens är "väntar på automaten" en varning. */
 export const ACK_WARN_MS = 30 * 60_000;
@@ -29,16 +32,45 @@ export function configStatusText(
   return { text: `${sent} · väntar på automaten`, waiting: true };
 }
 
+/** Livstecknets hälsa som rader (bara fälten som kom från appen). */
+export function healthItems(h: DeviceHealth | null): { label: string; value: string }[] {
+  if (!h) return [];
+  const out: { label: string; value: string }[] = [];
+  if (h.screen) {
+    const busy = h.idle === false && h.busyReason ? ` · upptagen: ${REASON_TEXT[h.busyReason] ?? h.busyReason}` : "";
+    out.push({ label: "Skärmen", value: `${SCREEN_TEXT[h.screen] ?? h.screen}${h.idle === true ? " · ledig" : busy}` });
+  }
+  if (h.safeMode) out.push({ label: "Felsäkert läge", value: "På (appen kraschade upprepade gånger)" });
+  if (h.temperatureC !== null && h.temperatureC !== undefined) {
+    out.push({ label: "Temperatur", value: `${h.temperatureC.toFixed(1).replace(".", ",")} °C` });
+  }
+  if (h.wifiRssi !== null && h.wifiRssi !== undefined) {
+    const q = h.wifiRssi >= -60 ? "bra" : h.wifiRssi >= -72 ? "godkänd" : "svag";
+    out.push({ label: "Wi-Fi", value: `${q} (${h.wifiRssi} dBm${h.wifiLinkMbps ? `, ${h.wifiLinkMbps} Mbit/s` : ""})` });
+  }
+  if (h.freeStorageMb !== null && h.freeStorageMb !== undefined) {
+    out.push({ label: "Ledigt minne", value: `${formatInt(h.freeStorageMb)} MB` });
+  }
+  if (h.clockTrusted === false) out.push({ label: "Klockan", value: "Inte ställd än" });
+  else if (h.clockOffsetMs !== null && h.clockOffsetMs !== undefined && Math.abs(h.clockOffsetMs) > 5 * 60_000) {
+    out.push({ label: "Klockan", value: `Går fel med ${Math.round(Math.abs(h.clockOffsetMs) / 60_000)} min` });
+  }
+  if (h.readerState) out.push({ label: "Kortläsaren", value: h.readerState });
+  return out;
+}
+
 export function StatusCard({
   device,
   config,
   stopped,
+  rollout = null,
   timeZone,
   now,
 }: {
   device: KioskDeviceView | null;
   config: KioskConfigView | null;
   stopped: { at: string; reason: string | null } | null;
+  rollout?: RolloutView | null;
   timeZone: string;
   now: Date;
 }) {
@@ -98,7 +130,24 @@ export function StatusCard({
                   />
                 ),
               },
-              { label: "Appversion", value: device.appVersion ?? "–" },
+              {
+                label: "Appversion",
+                value:
+                  device.versionName && device.versionCode !== null
+                    ? `${device.versionName} (${device.versionCode})`
+                    : (device.appVersion ?? "–"),
+              },
+              ...(rollout && rollout.status !== "cancelled"
+                ? [
+                    {
+                      label: "Appbyte",
+                      value: `${rolloutStatusText(rollout)}${
+                        rollout.reason ? ` (${OTA_REASON_TEXT[rollout.reason] ?? rollout.reason})` : ""
+                      }`,
+                    },
+                  ]
+                : []),
+              ...healthItems(device.health),
               {
                 label: "Väntande händelser",
                 value: device.outboxLen === null ? "–" : formatInt(device.outboxLen),

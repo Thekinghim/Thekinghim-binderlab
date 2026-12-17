@@ -21,6 +21,11 @@ export type SecurityHeaderOptions = {
   dev: boolean;
   /** NEXT_PUBLIC_SENTRY_DSN: webbläsaren skickar fel dit. */
   sentryDsn?: string;
+  /**
+   * SUPABASE_URL: webbläsaren laddar upp automatens APK direkt till lagringen med en
+   * signerad adress (Appversioner), aldrig genom en route.
+   */
+  storageUrl?: string;
 };
 
 function origin(url: string | undefined): string | null {
@@ -34,15 +39,19 @@ function origin(url: string | undefined): string | null {
 }
 
 /** Content-Security-Policy för appens sidor. */
-export function contentSecurityPolicy({ dev, sentryDsn }: SecurityHeaderOptions): string {
+export function contentSecurityPolicy({ dev, sentryDsn, storageUrl }: SecurityHeaderOptions): string {
   const sentry = origin(sentryDsn);
+  const storage = origin(storageUrl);
   const directives: Array<[string, string[]]> = [
     ["default-src", ["'self'"]],
     ["script-src", ["'self'", "'unsafe-inline'", ...(dev ? ["'unsafe-eval'"] : [])]],
     ["style-src", ["'self'", "'unsafe-inline'"]],
     ["img-src", ["'self'", "data:", "blob:"]],
     ["font-src", ["'self'", "data:"]],
-    ["connect-src", ["'self'", ...(sentry ? [sentry] : []), ...(dev ? ["ws:"] : [])]],
+    [
+      "connect-src",
+      ["'self'", ...(sentry ? [sentry] : []), ...(storage ? [storage] : []), ...(dev ? ["ws:"] : [])],
+    ],
     ["worker-src", ["'self'", "blob:"]],
     ["manifest-src", ["'self'"]],
     ["frame-src", ["'self'"]],

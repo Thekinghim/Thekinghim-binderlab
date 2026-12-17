@@ -16,6 +16,7 @@ import { requireContextRole, requireViewer, revalidateAppData } from "@/server/d
 import { dbErrorMessage, safeErrorForLog } from "@/server/errors";
 import { createStockCommandFor } from "@/server/kiosk/commands";
 import { setSlotStoppedFor, startMachineFor, stopMachineFor } from "@/server/kiosk/controls";
+import { cancelDeviceCommandFor, createDeviceCommandFor } from "@/server/kiosk/device-commands";
 import {
   KIOSK_COMMAND_ROLES,
   KIOSK_FORBIDDEN,
@@ -185,6 +186,31 @@ export async function startKioskOrdersAction(raw: unknown): Promise<KioskActionR
 export async function retryParkedEventsAction(raw: unknown): Promise<KioskActionResult<{ message: string }>> {
   try {
     const r = await retryParkedKioskEventsFor(await operator(), raw);
+    return await refreshed({ message: r.message });
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/**
+ * Fjärrstyrning: ett kommando till automaten (synka, starta om, testa fack, diagnostik, loggar,
+ * skärmbild, återuppta efter fel). Ägare och admin, kontrollerat mot databasen i tjänsten.
+ */
+export async function deviceCommandAction(
+  raw: unknown,
+): Promise<KioskActionResult<{ message: string; id: string }>> {
+  try {
+    const r = await createDeviceCommandFor(await operator(), raw);
+    return await refreshed({ message: r.message, id: r.id });
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/** Avbryt ett fjärrkommando som automaten inte har börjat på (ägare och admin). */
+export async function cancelDeviceCommandAction(raw: unknown): Promise<KioskActionResult<{ message: string }>> {
+  try {
+    const r = await cancelDeviceCommandFor(await operator(), raw);
     return await refreshed({ message: r.message });
   } catch (error) {
     return failure(error);

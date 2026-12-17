@@ -116,4 +116,33 @@
       width: 100%;
     }
   }
+  /* Fjärrstyrning: kommandona och svaren. */
+  .styr-remote-log > li {
+    padding-top: 8px;
+    border-top: 1px solid var(--v2-line2);
+  }
+  .styr-remote-pre {
+    max-height: 320px;
+    overflow: auto;
+    margin-top: 6px;
+    padding: 8px;
+    font-size: 12px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    background: var(--v2-hover);
+    border-radius: 6px;
+  }
+  .styr-remote-shot {
+    max-width: min(100%, 360px);
+    height: auto;
+    border: 1px solid var(--v2-line2);
+    border-radius: 6px;
+  }
+  .kiosk-faults li {
+    padding: 6px 0;
+    border-top: 1px solid var(--v2-line2);
+  }
+  .kiosk-faults li:first-child {
+    border-top: 0;
+  }
 }

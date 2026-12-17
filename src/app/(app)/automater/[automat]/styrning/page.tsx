@@ -13,6 +13,7 @@ import { loadStyrningPage, type KioskLogRow } from "@/server/kiosk/load";
 
 import { currentViewer } from "../../_lib/session";
 import { MachineStopCard } from "./_components/machine-stop-card";
+import { RemoteCard } from "./_components/remote-card";
 import { RetryParkedButton } from "./_components/retry-parked";
 import { SalesCard } from "./_components/sales-card";
 import { SlotsEditor } from "./_components/slots-editor";
@@ -32,6 +33,13 @@ const STATUS_TEXT: Record<KioskLogRow["status"], string> = {
   unknown: "Okänt",
   pending: "Väntar",
   blocked: "Stoppad",
+};
+
+const FAULT_SEVERITY: Record<string, string> = {
+  info: "Info",
+  warning: "Varning",
+  error: "Fel",
+  critical: "Allvarligt",
 };
 
 const COMMAND_STATUS: Record<string, string> = {
@@ -112,6 +120,7 @@ export default async function StyrningPage({ params }: { params: Params }) {
           device={data.device}
           config={data.config}
           stopped={data.stopped}
+          rollout={data.rollout}
           timeZone={tz}
           now={nowDate}
         />
@@ -131,6 +140,38 @@ export default async function StyrningPage({ params }: { params: Params }) {
         {data.canEdit ? (
           <MachineStopCard machineId={machine.id} code={machine.code} stopped={data.stopped !== null} />
         ) : null}
+        {data.device?.confirmed ? (
+          <RemoteCard
+            machineId={machine.id}
+            code={machine.code}
+            canEdit={data.canEdit}
+            online={data.device.online}
+            slots={data.slots.map((s) => s.code)}
+            vendLatch={data.device.latch?.vend ?? null}
+            paymentLatch={data.device.latch?.payment ?? null}
+            commands={data.remote}
+            fileBase={`${back}/styrning/fil`}
+          />
+        ) : null}
+        {data.faults.length > 0 ? (
+          <Card title="Fel från automaten" id="fel">
+            <ul className="kiosk-faults px-[18px] pt-2 pb-3 text-v2-sm max-[900px]:px-4">
+              {data.faults.map((f) => (
+                <li key={f.id} className="flex flex-wrap items-baseline gap-x-2">
+                  <span className="tnum text-v2-mute">
+                    {formatDateTime(wallClockIn(new Date(f.at), tz), { now })}
+                  </span>
+                  <b>{f.message ?? f.code}</b>
+                  {f.slot ? <span>Fack {f.slot}</span> : null}
+                  <span className={`styr-st ${f.cleared ? "ok" : f.active ? "failed" : "pending"}`}>
+                    {f.cleared ? "Löst" : f.active ? FAULT_SEVERITY[f.severity] : "Tidigare"}
+                  </span>
+                  {f.message ? <span className="text-v2-mute">{f.code}</span> : null}
+                </li>
+              ))}
+            </ul>
+          </Card>
+        ) : null}
         <SlotsEditor
           machineId={machine.id}
           code={machine.code}
@@ -140,6 +181,7 @@ export default async function StyrningPage({ params }: { params: Params }) {
           showPrices={data.showPrices}
           canCommand={data.canEdit && data.device?.confirmed === true}
           priceWarnings={data.priceWarnings}
+          timeZone={tz}
         />
 
         <Card title="Antal till automaten" id="antal">
