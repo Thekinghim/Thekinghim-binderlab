@@ -120,8 +120,17 @@ export async function uploadSlotImageAction(
     const r = await uploadKioskPackImageFor(viewer, { titleId }, bytes);
     return await refreshed({ titleId: String(titleId), imageSrc: r.imageSrc });
   } catch (error) {
-    return failure(error);
+    return slotImageFailure(error);
   }
+}
+
+/** Tema säger "pack"; i facket heter produkten titel. Samma fel, fackets ord. */
+function slotImageFailure(error: unknown): { ok: false; error: string } {
+  const r = failure(error);
+  if (r.error === "Välj ett pack.") return { ok: false, error: "Välj en titel först." };
+  if (r.error === "Okänt pack.")
+    return { ok: false, error: "Titeln finns inte längre. Välj en annan titel." };
+  return r;
 }
 
 export async function previewPublishAction(
