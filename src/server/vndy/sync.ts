@@ -50,6 +50,7 @@ import {
 import { checkVndyPrices, resolveOrphanPriceGuards } from "./price-guard";
 import { applyVndyStock, type VndyStockResult } from "./stock";
 import { vndyPushEnabled } from "./push-flag";
+import { vndyMachinesOldestFirst } from "./turordning";
 
 export interface VndyPollDeps {
   readonly db: Db;
@@ -295,7 +296,8 @@ export async function pollVndySource(
     let fetched = 0;
     let complete = true;
     let done = 0;
-    for (const m of machines) {
+    // Den automat som lästes längst sedan först: tar tiden slut får nästa körning de andra.
+    for (const m of vndyMachinesOldestFirst(machines, source.config)) {
       // Minst en automat per körning, även när tiden redan är slut (annars blir det aldrig klart).
       if (done > 0 && deps.deadlineAt !== undefined && now().getTime() > deps.deadlineAt) {
         complete = false;
