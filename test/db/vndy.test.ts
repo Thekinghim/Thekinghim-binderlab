@@ -1810,3 +1810,111 @@ describe("Vndy i en demo", () => {
     expect(forged.code).toBe("BL092");
   });
 });
+
+describe("två automater och tiden slut: de turas om och källan räknas som hämtad", () => {
+  let st: Setup;
+  let base = 0;
+  const nowS = sec(new Date());
+  const item = { slotNo: 1, productId: "p_a", name: "Vara A", price: 7900 };
+  const tx = (tradeNo: string, at: number) => ({
+    tradeNo,
+    status: "DISPENSED",
+    createdAt: at,
+    completedAt: at + 5,
+    totalAmount: 7900,
+    items: [item],
+  });
+
+  beforeAll(async () => {
+    st = await setup({ code: "BL-007" });
+    st.fake.machines.push(
+      { id: "vm_first", vmNumber: "4001" },
+      { id: "vm_second", vmNumber: "4002" },
+    );
+    st.fake.transactions.set("vm_first", [tx("quote_turn_a1", nowS - 900)]);
+    st.fake.transactions.set("vm_second", [tx("quote_turn_b1", nowS - 800)]);
+    const { dataSourceId } = await saveVndyTokenFor(
+      await st.viewer(),
+      { token: TOKEN },
+      { serviceDb: db() },
+    );
+    st.sourceId = dataSourceId;
+    base = st.fake.calls.length;
+  });
+  afterAll(async () => {
+    await st.fake.close();
+  });
+
+  // Tiden är redan slut: varje körning hinner bara en automat (minst en per körning).
+  const pollAt = (at: Date) =>
+    pollVndySource(
+      { db: db(), connect: st.connect, env: {}, now: () => at, deadlineAt: 0 },
+      st.sourceId,
+      { force: true },
+    );
+  const txMachines = () =>
+    st.fake.calls
+      .slice(base)
+      .filter((c) => c.path.endsWith("/transactions"))
+      .map((c) => c.path.split("/").at(-2));
+  const state = async () =>
+    one<{ ok: string | null; synced: string | null }>(
+      db(),
+      sql`select config #>> '{vndy,lastOkAt}' as ok,
+                 to_char(last_synced_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as synced
+          from public.data_sources where id = ${st.sourceId}::uuid`,
+    );
+  const turnOrders = async () =>
+    (await ordersOf(st.orgId))
+      .map((o) => o.external_id)
+      .filter((id) => id.startsWith("quote_turn"));
+
+  it("ingen automat blir bortglömd, och senast hämtat följer den äldsta automaten", async () => {
+    const t1 = new Date(Date.now() + 60_000);
+    const t2 = new Date(Date.now() + 120_000);
+    const t3 = new Date(Date.now() + 180_000);
+    const t4 = new Date(Date.now() + 240_000);
+
+    await pollAt(t1);
+    expect(txMachines()).toEqual(["vm_first"]);
+    // Bara den ena automaten är läst: källan är inte hämtad än.
+    expect(await state()).toEqual({ ok: null, synced: null });
+
+    await pollAt(t2);
+    expect(txMachines()).toEqual(["vm_first", "vm_second"]);
+    expect(await turnOrders()).toEqual(["quote_turn_a1:1:1", "quote_turn_b1:1:1"]);
+    // Båda lästa: OK fram till den äldsta (t1), inte t2.
+    let s = await state();
+    expect(s.ok).toBe(t1.toISOString());
+    expect(s.synced).toBe(t1.toISOString());
+
+    // Ett nytt köp i den första automaten kommer in vid nästa körning (dess tur).
+    st.fake.transactions.get("vm_first")!.push(tx("quote_turn_a2", nowS - 60));
+    await pollAt(t3);
+    expect(txMachines().at(-1)).toBe("vm_first");
+    expect(await turnOrders()).toContain("quote_turn_a2:1:1");
+    s = await state();
+    expect(s.ok).toBe(t2.toISOString());
+
+    await pollAt(t4);
+    expect(txMachines().at(-1)).toBe("vm_second");
+    s = await state();
+    expect(s.ok).toBe(t3.toISOString());
+    expect(s.synced).toBe(t3.toISOString());
+
+    // Vndy svarar med fel: "senast hämtat" går inte förbi felet förrän båda lästs efter det.
+    const t5 = new Date(Date.now() + 300_000);
+    const t6 = new Date(Date.now() + 360_000);
+    const t7 = new Date(Date.now() + 420_000);
+    st.fake.failWith = 500;
+    expect((await pollAt(t5)).ok).toBe(false);
+    st.fake.failWith = null;
+    await pollAt(t6);
+    expect(txMachines().at(-1)).toBe("vm_first");
+    // vm_second lästes senast t4, före felet: fortfarande t3 (vakten larmar om felet).
+    expect((await state()).ok).toBe(t3.toISOString());
+    await pollAt(t7);
+    expect(txMachines().at(-1)).toBe("vm_second");
+    expect((await state()).ok).toBe(t6.toISOString());
+  });
+});

@@ -50,7 +50,7 @@ import {
 import { checkVndyPrices, resolveOrphanPriceGuards } from "./price-guard";
 import { applyVndyStock, type VndyStockResult } from "./stock";
 import { vndyPushEnabled } from "./push-flag";
-import { vndyMachinesOldestFirst } from "./turordning";
+import { vndyCaughtUpAt, vndyMachinesOldestFirst } from "./turordning";
 
 export interface VndyPollDeps {
   readonly db: Db;
@@ -207,6 +207,8 @@ export async function syncVndyMachineTransactions(
           txWatermark: maxSeen > 0 ? maxSeen : watermark,
           txResume: null,
           txReadAt: now().toISOString(),
+          // Alla köp lästa (inte bara en del): källan är OK fram till den äldsta automatens tid.
+          txOkAt: now().toISOString(),
           ...(refundCheck ? { txRefundCheckAt: now().toISOString() } : {}),
         }
       : {
@@ -311,6 +313,9 @@ export async function pollVndySource(
       // Falskt: köp kan saknas, så historiken per fack sparar inga hopp i antalet den här gången.
       let salesComplete = true;
       if (!m.isSimulated) {
+        // Försöket sparas först: fallerar automaten hamnar den sist i turen nästa gång och
+        // stoppar inte de andra automaterna.
+        await writeVndyMachineState(deps.db, source.id, m.id, { txTriedAt: now().toISOString() });
         const tx = await syncVndyMachineTransactions(deps, source, sm, api);
         fetched += tx.fetched;
         salesComplete = tx.complete;
@@ -365,6 +370,22 @@ export async function pollVndySource(
     }
     // Prislarm för automater som inte längre läses (okopplade eller arkiverade) stängs.
     await resolveOrphanPriceGuards(deps.db, source.organization_id, now());
+    // Hann inte alla automater läsas den här gången (de turas om) är källan ändå OK fram till
+    // den automat vars köp lästes klart längst sedan, så att "senast hämtat" och vakten stämmer.
+    let partialOkAt: string | null = null;
+    if (!complete) {
+      const fresh = await loadVndySource(deps.db, source.id);
+      const caughtUp = vndyCaughtUpAt(
+        fresh?.config,
+        machines.filter((m) => !m.isSimulated && sms.has(m.id)).map((m) => m.id),
+      );
+      const v = vndyState(fresh?.config);
+      const prev = typeof v.lastOkAt === "string" ? Date.parse(v.lastOkAt) : NaN;
+      const errAt = typeof v.lastErrorAt === "string" ? Date.parse(v.lastErrorAt) : NaN;
+      const at = caughtUp ? Date.parse(caughtUp) : NaN;
+      // Bara framåt, och inte förbi ett fel som kom efteråt (då ska vakten larma om felet).
+      if (caughtUp && !(at <= prev) && !(errAt >= at)) partialOkAt = caughtUp;
+    }
     await writeVndyState(
       deps.db,
       source.id,
@@ -376,12 +397,17 @@ export async function pollVndySource(
             lastErrorKind: null,
             machineCount: machines.length,
           }
-        : { lastPartialAt: now().toISOString(), machineCount: machines.length },
+        : {
+            lastPartialAt: now().toISOString(),
+            machineCount: machines.length,
+            ...(partialOkAt ? { lastOkAt: partialOkAt } : {}),
+          },
     );
-    if (complete) {
+    const okAt = complete ? now().toISOString() : partialOkAt;
+    if (okAt) {
       await deps.db.execute(
         sql`update public.data_sources
-            set last_synced_at = ${now().toISOString()}::timestamptz,
+            set last_synced_at = ${okAt}::timestamptz,
                 status = case when status = 'error' then 'active'::public.data_source_status else status end
             where id = ${source.id}::uuid`,
       );
