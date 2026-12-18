@@ -5,7 +5,8 @@
  * 1. Ägaren (1440 px) öppnar Styrning: statuskortet, fackstabellen och "Skicka till
  *    automaten". Skickar version 1, ändrar priset i A1, sparar utkastet, förhandsvisningen
  *    visar prisraden och "Skicka version 2" skapar versionen; statusen säger "väntar på
- *    automaten".
+ *    automaten". Laddar sedan upp en bild (en liten testbild) direkt i facket A1: den lilla
+ *    bilden syns, förhandsvisningen säger "A1: ny bild." och version 3 har bildens adress.
  * 2. Ändra antal i A1 (inventering 6): kommandot hamnar i "Antal till automaten" och i
  *    databasen, och lagret ändras inte förrän automaten kvitterat.
  * 3. Påfyllaren öppnar Fyll på → Fack för automaten: antalen syns, inga kronor.
@@ -14,6 +15,10 @@
  */
 
 import { createHash, generateKeyPairSync } from "node:crypto";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { deflateSync } from "node:zlib";
 
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -51,6 +56,40 @@ async function page(viewport: { width: number; height: number }, mobile = false)
   contexts.push(opened.context);
   errors.push(opened.errors);
   return opened.page;
+}
+
+/** En liten PNG (2 × 2, en färg): testbild, ingen riktig produktbild. */
+function testPng(): Buffer {
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (buf: Buffer) => {
+    let c = 0xffffffff;
+    for (const b of buf) c = crcTable[(c ^ b) & 0xff]! ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type, "ascii"), data]);
+    const c = Buffer.alloc(4);
+    c.writeUInt32BE(crc(td));
+    return Buffer.concat([len, td, c]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(2, 0);
+  ihdr.writeUInt32BE(2, 4);
+  ihdr[8] = 8; // bitdjup
+  ihdr[9] = 2; // RGB
+  const row = Buffer.from([0, 40, 120, 200, 40, 120, 200]);
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", deflateSync(Buffer.concat([row, row]))),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
 }
 
 async function shot(p: Page, name: string): Promise<void> {
@@ -140,6 +179,30 @@ describe.skipIf(!enabled)("Styrning för Egen app", () => {
     const [cfg] = await sql<{ n: number }[]>`
       select count(*)::int as n from public.kiosk_configs where machine_id = ${machine.id}::uuid`;
     expect(cfg!.n).toBe(2);
+
+    // Bilden direkt i facket: den hör till titeln och automaten får den med nästa version.
+    const cell = p.locator('[data-testid="bild-A1"]');
+    await cell.getByText("Ingen bild").waitFor();
+    const file = path.join(mkdtempSync(path.join(tmpdir(), "fack-bild-")), "testbild.png");
+    writeFileSync(file, testPng());
+    await cell.locator('input[type="file"]').setInputFiles(file);
+    await cell.getByRole("img", { name: "Bild i A1" }).waitFor();
+    // Bilden visas via webbens egen bildväg (inte bara en tom ruta).
+    await until(
+      () => cell.locator("img").evaluate((el) => (el as HTMLImageElement).naturalWidth > 0),
+      "Bilden visades inte",
+    );
+    await p.getByText(/Bilden är uppladdad/).waitFor();
+    await cell.getByRole("button", { name: "Byt bild i A1" }).waitFor();
+    await shot(p, "styrning-2b-bild-1440");
+    await p.getByRole("button", { name: "Skicka till automaten" }).click();
+    await p.getByText("A1: ny bild.").waitFor();
+    await p.getByRole("button", { name: "Skicka version 3" }).click();
+    await p.getByText(/Version 3 skickad .* väntar på automaten/).waitFor();
+    const [v3] = await sql<{ url: string | null }[]>`
+      select body->'slots'->0->>'imageUrl' as url from public.kiosk_configs
+      where machine_id = ${machine.id}::uuid order by revision desc limit 1`;
+    expect(v3!.url).toMatch(/\/automater\/tema\/bild\/[0-9a-f-]{36}$/);
     expectNoPageErrors(errors.at(-1)!);
   });
 

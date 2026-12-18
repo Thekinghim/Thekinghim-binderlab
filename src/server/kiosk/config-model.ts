@@ -175,7 +175,15 @@ export function carryOverBody(prev: ConfigBody | null, next: ConfigBody): Config
 
 /** Det som ändrats i ett fack i en version som automaten inte kvitterat än. */
 export type PendingSlotChange =
-  "nytt" | "titel" | "pris" | "kapacitet" | "dold" | "visas" | "stopp" | "start";
+  "nytt" | "titel" | "pris" | "kapacitet" | "bild" | "dold" | "visas" | "stopp" | "start";
+
+/**
+ * Fackets bild som jämförs mellan versioner: bildens sha256 (samma bild på en ny adress är
+ * ingen ändring), annars adressen, annars null (ingen bild).
+ */
+export function slotImageKey(s: Pick<ConfigSlot, "imageUrl" | "imageSha256">): string | null {
+  return s.imageSha256 ?? s.imageUrl ?? null;
+}
 
 /** Facken i en sparad versions kropp (tål en ofullständig eller gammal kropp). */
 export function slotsOfBody(body: unknown): ConfigSlot[] {
@@ -207,6 +215,7 @@ export function pendingSlotChanges(
       if (a.titleId !== s.titleId || a.name !== s.name) changes.push("titel");
       if (a.priceOre !== s.priceOre) changes.push("pris");
       if (a.capacity !== s.capacity) changes.push("kapacitet");
+      if (slotImageKey(a) !== slotImageKey(s)) changes.push("bild");
       if (a.hidden !== s.hidden) changes.push(s.hidden ? "dold" : "visas");
       if (a.stopped !== s.stopped) changes.push(s.stopped ? "stopp" : "start");
     }

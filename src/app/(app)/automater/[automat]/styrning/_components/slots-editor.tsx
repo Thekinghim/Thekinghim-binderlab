@@ -5,7 +5,8 @@
  * kapacitet och dold (utkastet), stoppar och startar fack och skickar utkastet till automaten
  * efter en förhandsvisning (skillnaden mot senaste versionen och prisvaktens varningar).
  * Antalet kommer från automaten; "Ändra antal…" skickar en typad påfyllning, inventering eller
- * svinn. Läsaren ser tabellen utan knappar.
+ * svinn. Produktens bild laddas upp direkt i facket (./slot-image.tsx); den hör till titeln.
+ * Läsaren ser tabellen utan knappar.
  */
 
 import { useRouter } from "next/navigation";
@@ -18,7 +19,7 @@ import { Input, Select } from "@/components/v2/field";
 import { Notice } from "@/components/v2/notice";
 import { toastV2 } from "@/components/v2/toast";
 import { formatInt, formatSek } from "@/lib/format";
-import type { KioskCountStatus, KioskSlotView } from "@/server/kiosk/load";
+import type { KioskCountStatus, KioskSlotView, KioskTitleOption } from "@/server/kiosk/load";
 import type { KioskPublishPreview } from "@/server/kiosk/publish";
 
 import { ConfirmSheet, type PreviewView } from "../../styr/_components/confirm";
@@ -44,6 +45,7 @@ import {
   type SlotDraft,
   type SlotState,
 } from "./slots-model";
+import { SlotImage } from "./slot-image";
 import { StockSheet, type StockSlot } from "./stock-sheet";
 import { newKey, useKioskFlow } from "./use-kiosk-flow";
 
@@ -100,7 +102,7 @@ export function SlotsEditor({
   machineId: string;
   code: string;
   slots: readonly KioskSlotView[];
-  titles: readonly { id: string; name: string }[];
+  titles: readonly KioskTitleOption[];
   canEdit: boolean;
   showPrices: boolean;
   /** Får skicka antal (ägare, admin; påfyllaren gör det under Fyll på). */
@@ -120,6 +122,8 @@ export function SlotsEditor({
   );
   const [stockSlot, setStockSlot] = useState<StockSlot | null>(null);
   const [adding, setAdding] = useState({ code: "", addr: "", slot: "" });
+  // Nyss uppladdade bilder (titel → bildväg) tills sidan har laddats om.
+  const [uploaded, setUploaded] = useState<Record<string, string>>({});
   const publish = useKioskFlow<KioskPublishPreview>();
   const slotFlow = useKioskFlow<SlotPlan>();
   const archive = useKioskFlow<ArchivePlan>();
@@ -184,6 +188,17 @@ export function SlotsEditor({
 
   const titleName = (id: string | null) =>
     id ? (titles.find((t) => t.id === id)?.name ?? null) : null;
+  const titleImage = (id: string | null) =>
+    id ? (uploaded[id] ?? titles.find((t) => t.id === id)?.imageSrc ?? null) : null;
+
+  const imageUploaded = (titleId: string, imageSrc: string) => {
+    setUploaded((u) => ({ ...u, [titleId]: imageSrc }));
+    setMessage({
+      tone: "success",
+      text: "Bilden är uppladdad. Den följer produkten till alla fack. Skicka till automaten så syns den där.",
+    });
+    router.refresh();
+  };
 
   return (
     <Card title="Fack" count={slots.length} id="fack">
@@ -274,10 +289,33 @@ export function SlotsEditor({
                               />
                               Dölj på skärmen
                             </label>
+                            <SlotImage
+                              slotCode={s.code}
+                              titleId={d.titleId || null}
+                              imageSrc={titleImage(d.titleId || null)}
+                              canEdit
+                              onUploaded={imageUploaded}
+                              onError={(text) => setMessage({ tone: "critical", text })}
+                            />
                           </div>
                         ) : (
-                          (s.titleName ??
-                          s.displayName ?? <span className="text-v2-mute">Ingen titel</span>)
+                          <div className="flex flex-col gap-1">
+                            <span>
+                              {s.titleName ?? s.displayName ?? (
+                                <span className="text-v2-mute">Ingen titel</span>
+                              )}
+                            </span>
+                            {s.titleId ? (
+                              <SlotImage
+                                slotCode={s.code}
+                                titleId={s.titleId}
+                                imageSrc={titleImage(s.titleId)}
+                                canEdit={false}
+                                onUploaded={imageUploaded}
+                                onError={(text) => setMessage({ tone: "critical", text })}
+                              />
+                            ) : null}
+                          </div>
                         )}
                         {s.productFromDeviceAt ? (
                           <span className="block text-v2-xs text-v2-mute">

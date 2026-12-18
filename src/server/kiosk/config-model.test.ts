@@ -198,6 +198,20 @@ describe("pendingSlotChanges", () => {
     expect(p.get("B1")).toEqual(["nytt"]);
   });
 
+  it("en ny bild på titeln väntar tills automaten kvitterat", () => {
+    const latest = buildConfigBody(
+      draft([
+        slot("A1", { image: { url: "https://bilder.example.test/a.png", sha256: "a".repeat(64) } }),
+        slot("A2"),
+        slot("A3"),
+      ]),
+      { ...meta, revision: 2 },
+    ).slots;
+    const p = pendingSlotChanges(latest, applied);
+    expect(p.get("A1")).toEqual(["bild"]);
+    expect(p.get("A2")).toBeUndefined();
+  });
+
   it("allt är nytt när ingen version tillämpats, inget när versionen är densamma", () => {
     expect([...pendingSlotChanges(applied, null).keys()]).toEqual(["A1", "A2", "A3"]);
     expect(pendingSlotChanges(applied, applied).size).toBe(0);

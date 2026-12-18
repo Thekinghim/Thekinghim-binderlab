@@ -12,6 +12,7 @@ import { unstable_rethrow } from "next/navigation";
 import { ZodError } from "zod";
 
 import { AuthorizationError } from "@/server/access";
+import { CAMPAIGN_IMAGE_MAX_BYTES } from "@/server/campaigns/model";
 import { requireContextRole, requireViewer, revalidateAppData } from "@/server/data/core";
 import { dbErrorMessage, safeErrorForLog } from "@/server/errors";
 import { createStockCommandFor } from "@/server/kiosk/commands";
@@ -33,6 +34,7 @@ import {
 import { retryParkedKioskEventsFor } from "@/server/kiosk/retry";
 import { startKioskOrdersFor } from "@/server/kiosk/review";
 import { addKioskSlotFor, archiveKioskSlotFor, saveKioskSlotsFor } from "@/server/kiosk/slots";
+import { uploadKioskPackImageFor } from "@/server/kiosk/theme";
 
 export type KioskActionResult<T = undefined> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -64,6 +66,7 @@ async function operator() {
 
 async function refreshed<T>(data: T): Promise<{ ok: true; data: T }> {
   revalidatePath("/automater/[automat]/styrning", "page");
+  revalidatePath("/automater/[automat]/tema", "page");
   revalidatePath("/fyll-pa/[machineId]/fack", "page");
   await revalidateAppData();
   return { ok: true, data };
@@ -93,6 +96,29 @@ export async function archiveKioskSlotAction(raw: unknown): Promise<KioskActionR
   try {
     await archiveKioskSlotFor(await operator(), raw);
     return await refreshed(undefined);
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/**
+ * Produktbilden direkt i facket. FormData: `titleId` och `image` (PNG, JPG eller WebP, högst
+ * 3 MB). Bilden hör till titeln (samma uppladdning som Tema), så den följer produkten till alla
+ * fack och automater. Automaten får den med nästa version. Ägare och admin.
+ */
+export async function uploadSlotImageAction(
+  form: FormData,
+): Promise<KioskActionResult<{ titleId: string; imageSrc: string }>> {
+  try {
+    const viewer = await operator();
+    const titleId = form.get("titleId");
+    const file = form.get("image");
+    if (!(file instanceof File) || file.size === 0) return { ok: false, error: "Välj en bild." };
+    if (file.size > CAMPAIGN_IMAGE_MAX_BYTES)
+      return { ok: false, error: "Bilden är för stor (högst 3 MB)." };
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const r = await uploadKioskPackImageFor(viewer, { titleId }, bytes);
+    return await refreshed({ titleId: String(titleId), imageSrc: r.imageSrc });
   } catch (error) {
     return failure(error);
   }

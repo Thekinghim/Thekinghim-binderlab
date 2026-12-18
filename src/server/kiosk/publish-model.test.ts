@@ -93,6 +93,31 @@ describe("publishDiff", () => {
     );
   });
 
+  it("en ny, bytt eller borttagen bild är en ändring (och ändrar fingeravtrycket)", () => {
+    const img = (sha: string) => ({
+      imageUrl: `https://bilder.example.test/${sha}.png`,
+      imageSha256: sha.repeat(64).slice(0, 64),
+    });
+    const withImage = body({ slots: [slot("A1", img("a")), slot("A2")] });
+    const prev = body({ slots: [slot("A1"), slot("A2")] });
+    expect(publishDiff(prev, withImage)).toEqual(["A1: ny bild."]);
+    expect(configFingerprint(withImage)).not.toBe(configFingerprint(prev));
+    expect(publishDiff(withImage, body({ slots: [slot("A1", img("b")), slot("A2")] }))).toEqual([
+      "A1: bytt bild.",
+    ]);
+    expect(publishDiff(withImage, prev)).toEqual(["A1: bilden tas bort."]);
+    // Samma bild (samma sha256) på en ny adress är ingen ändring att visa.
+    const moved = body({
+      slots: [
+        slot("A1", { ...img("a"), imageUrl: "https://annan.example.test/a.png" }),
+        slot("A2"),
+      ],
+    });
+    expect(publishDiff(withImage, moved)).toEqual([]);
+    // Första versionen räknar fortfarande bara facken.
+    expect(publishDiff(null, withImage)).toEqual(["Facken skickas till automaten (2 st)."]);
+  });
+
   it("skärmens tema: skickas, uppdateras och tas bort", () => {
     const theme = resolveConfigTheme(DEFAULT_THEME, {
       themeId: "tema-1",
