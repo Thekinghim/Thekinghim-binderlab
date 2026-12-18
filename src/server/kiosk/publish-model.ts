@@ -8,7 +8,13 @@
 import { formatSek } from "@/lib/format";
 
 import { COMMAND_KIND_LABEL } from "./commands-model";
-import { canonicalJson, compareSlotCodes, type ConfigBody, type ConfigSlot } from "./config-model";
+import {
+  canonicalJson,
+  compareSlotCodes,
+  slotImageKey,
+  type ConfigBody,
+  type ConfigSlot,
+} from "./config-model";
 
 const kr = (ore: number): string => (ore === 0 ? "ej i försäljning" : formatSek(ore / 100));
 
@@ -59,6 +65,18 @@ export function publishDiff(
       }
       if (a.capacity !== b.capacity) {
         lines.push(`${code}: kapacitet ${a.capacity ?? "okänd"} → ${b.capacity ?? "okänd"}.`);
+      }
+      // Titelns bild (kiosk_media): en ny eller bytt bild ändrar fingeravtrycket, så den syns här.
+      const imageBefore = slotImageKey(a);
+      const imageAfter = slotImageKey(b);
+      if (imageBefore !== imageAfter) {
+        lines.push(
+          imageAfter === null
+            ? `${code}: bilden tas bort.`
+            : imageBefore === null
+              ? `${code}: ny bild.`
+              : `${code}: bytt bild.`,
+        );
       }
       if (a.stopped !== b.stopped)
         lines.push(b.stopped ? `${code} stoppas.` : `${code} startas igen.`);

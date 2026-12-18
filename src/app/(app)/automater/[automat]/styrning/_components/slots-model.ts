@@ -150,6 +150,7 @@ const PENDING_TEXT: Record<PendingSlotChange, string> = {
   titel: "ny titel",
   pris: "nytt pris",
   kapacitet: "ny kapacitet",
+  bild: "ny bild",
   dold: "döljs",
   visas: "visas",
   stopp: "stopp",

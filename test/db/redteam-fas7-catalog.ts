@@ -818,6 +818,24 @@ export const ACTIONS: ActionSpec[] = [
   },
   {
     module: "@/app/(app)/automater/[automat]/styrning/actions",
+    name: "uploadSlotImageAction",
+    allowed: OP,
+    args: (c) => {
+      const form = new FormData();
+      form.set("titleId", c.A.titleId);
+      form.set(
+        "image",
+        new File(
+          [new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1])],
+          "fack.png",
+          { type: "image/png" },
+        ),
+      );
+      return [form];
+    },
+  },
+  {
+    module: "@/app/(app)/automater/[automat]/styrning/actions",
     name: "addKioskSlotAction",
     allowed: OP,
     args: (c) => [{ machineId: c.A.machineId, code: "Z9", motorAddr: 9, motorSlot: 9 }],

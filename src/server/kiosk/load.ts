@@ -31,6 +31,7 @@ import { loadDeviceCommands, type DeviceCommandView } from "./device-commands";
 import { faultPayload } from "./device-edits";
 import type { DeviceHealth } from "./heartbeat-model";
 import { MAX_PROJECTION_ATTEMPTS } from "./limits";
+import { kioskMediaPreviewPath } from "./media";
 import { kioskPriceWarning, loadKioskPriceGuard } from "./price-guard";
 import type { RolloutView } from "./releases";
 
@@ -44,6 +45,13 @@ function iso(value: unknown): string | null {
   if (value === null || value === undefined) return null;
   const d = value instanceof Date ? value : new Date(String(value));
   return Number.isFinite(d.getTime()) ? d.toISOString() : null;
+}
+
+/** En titel att välja i ett fack, med titelns bild för webben (eller null). */
+export interface KioskTitleOption {
+  readonly id: string;
+  readonly name: string;
+  readonly imageSrc: string | null;
 }
 
 export type KioskCountStatus = "raknat" | "uppskattat" | "behover_raknas";
@@ -155,7 +163,8 @@ export type StyrningPageData =
       stopped: { at: string; reason: string | null } | null;
       config: KioskConfigView | null;
       slots: KioskSlotView[];
-      titles: { id: string; name: string }[];
+      /** Titlarna att välja i facken, med titelns uppladdade bild (webbens bildväg) eller null. */
+      titles: KioskTitleOption[];
       commands: KioskCommandView[];
       log: KioskLogRow[];
       /** Händelser som inte gick att räkna in (parkerade). */
@@ -458,14 +467,24 @@ export async function loadStyrningPage(
         }))
         .sort((a, b) => compareSlotCodes(a.code, b.code));
     }),
-    keep("Titlarna", [] as { id: string; name: string }[], (tx) =>
-      rows<{ id: string; name: string }>(
+    keep("Titlarna", [] as KioskTitleOption[], async (tx) => {
+      // Bilden hör till titeln (kiosk_media, en per titel), så den följer produkten till alla fack.
+      const list = await rows<{ id: string; name: string; media_id: string | null }>(
         tx,
-        sql`select id::text as id, name from public.titles
-            where organization_id = ${orgId}::uuid and archived_at is null and merged_into_id is null
-            order by name limit 3000`,
-      ),
-    ),
+        sql`select t.id::text as id, t.name, m.id::text as media_id
+            from public.titles t
+            left join public.kiosk_media m
+              on m.organization_id = t.organization_id and m.title_id = t.id and m.archived_at is null
+            where t.organization_id = ${orgId}::uuid and t.archived_at is null
+              and t.merged_into_id is null
+            order by t.name limit 3000`,
+      );
+      return list.map((t) => ({
+        id: t.id,
+        name: t.name,
+        imageSrc: t.media_id ? kioskMediaPreviewPath(t.media_id) : null,
+      }));
+    }),
     keep("Antalen", [] as KioskCommandView[], async (tx) => {
       const list = await rows<Row>(
         tx,

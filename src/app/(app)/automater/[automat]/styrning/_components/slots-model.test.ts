@@ -152,5 +152,6 @@ describe("tomt fack och väntande ändringar", () => {
   it("säger vad som väntar på automaten", () => {
     expect(pendingText([])).toBeNull();
     expect(pendingText(["pris", "stopp"])).toBe("Väntar på automaten: nytt pris, stopp");
+    expect(pendingText(["bild"])).toBe("Väntar på automaten: ny bild");
   });
 });
