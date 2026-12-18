@@ -1,0 +1,511 @@
+# Nyckeltal för värdering av bolaget: försäljning, inköp, butikernas andel, vinst, lager,
+# automater, fasta kostnader och utbetalningar, per månad och per automat.
+#
+# LÄSER BARA. Psql körs i en skrivskyddad transaktion (default_transaction_read_only=on),
+# så ingenting kan ändras i databasen. Bara summerade siffror skrivs ut: inga namn på
+# personer, butiker, partner eller bolag, inga adresser, e-post, kunduppgifter eller
+# betalnings-id. Automater visas bara med kod (t.ex. BL-005) och om de är testmaskiner.
+#
+# Reglerna är appens egna (docs/berakningar.md): testköp (orders.test_purchase_at, även köp
+# på testmaskiner och ersatta preliminära köp) räknas aldrig, köp utan titel står inte i
+# vinsten, inköpspriset som gällde köpets dag, provision, hyra och vinstdelning enligt
+# butikens avtal den dagen (src/domain/ledger.ts, profit-split.ts, rent.ts) och VMB-moms
+# per månad med underskott framåt (src/domain/vmb.ts, bara när momssatsen är 0).
+name: Nyckeltal för värdering (läser bara)
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Miljö
+        type: choice
+        required: true
+        default: production
+        options:
+          - development
+          - production
+      organization_id:
+        description: Organisationens id
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  nyckeltal:
+    name: Nyckeltal (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Läs nyckeltal
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          ORG: ${{ inputs.organization_id }}
+        run: |
+          if [ -z "${DATABASE_URL}" ]; then echo "::error::DATABASE_URL saknas"; exit 1; fi
+          PGOPTIONS="-c default_transaction_read_only=on" psql "${DATABASE_URL}" -X -P pager=off \
+            -v ON_ERROR_STOP=1 -v org="${ORG}" <<'SQL'
+          -- Organisationens tidszon för current_date och datum (SET skriver inget i databasen).
+          select set_config('TimeZone', o.timezone, false) as tz from public.organizations o where o.id = :'org' \gset
+          \echo '== Försäljning och vinst per månad, per automat (kod) och totalt. Belopp i kr.'
+          \echo '   12 mån = de 12 senaste HELA kalendermånaderna (innevarande månad ingår inte). Testköp räknas inte.'
+          with recursive
+          params as (
+            select o.id as org,
+                   coalesce(os.vat_rate_bp, 0) as vat_bp,
+                   coalesce(os.card_fee_bp, 0) as fee_bp,
+                   case when jsonb_typeof(os.card_fee_history) = 'array' then os.card_fee_history else '[]'::jsonb end as hist,
+                   (now() at time zone o.timezone)::date as today
+              from public.organizations o
+              left join public.organization_settings os on os.organization_id = o.id
+             where o.id = :'org'
+          ),
+          fee_rates as (
+            select (e ->> 'from')::date as f, (e ->> 'bp')::int as bp
+              from params p, jsonb_array_elements(p.hist) e
+             where e ->> 'from' ~ '^\d{4}-\d{2}-\d{2}$' and jsonb_typeof(e -> 'bp') = 'number'
+               and (e ->> 'bp') ~ '^\d+$' and (e ->> 'bp')::int <= 10000
+          ),
+          ord as (
+            select o.id, o.title_id, o.machine_id, o.business_date as d, o.amount_ore as g
+              from public.orders o, params p
+             where o.organization_id = p.org and o.test_purchase_at is null and o.title_id is not null
+          ),
+          first_sale as (
+            select o.machine_id, min(o.business_date) as f
+              from public.orders o, params p
+             where o.organization_id = p.org and o.machine_id is not null and o.test_purchase_at is null
+             group by o.machine_id
+          ),
+          pl as (
+            select mp.machine_id, mp.store_id, mp.valid_to as vt,
+                   case when mp.valid_from = min(mp.valid_from) over (partition by mp.machine_id)
+                        then least(mp.valid_from, coalesce(fs.f, mp.valid_from)) else mp.valid_from end as vf
+              from public.machine_placements mp
+              join params p on mp.organization_id = p.org
+              left join first_sale fs on fs.machine_id = mp.machine_id
+          ),
+          ag as (
+            select a.store_id, a.valid_from as vf, a.valid_to as vt, coalesce(a.commission_bp, 0) as bp,
+                   coalesce(a.monthly_rent_ore, 0) as rent, a.commission_base::text as base,
+                   a.loss_treatment::text as loss, a.vmb_before_split as vmb_split
+              from public.store_agreements a join params p on a.organization_id = p.org
+          ),
+          period as (
+            select coalesce(least((select min(d) from ord), p.today), p.today) as ps, p.today as pe from params p
+          ),
+          months as (
+            select to_char(m, 'YYYY-MM') as mon, m::date as ms, (m + interval '1 month - 1 day')::date as me
+              from period, generate_series(date_trunc('month', period.ps), date_trunc('month', period.pe), interval '1 month') m
+          ),
+          -- Varje order: butik och avtal den dagen, inköpspris den dagen, kortavgift, provision.
+          led as (
+            select o.*, to_char(o.d, 'YYYY-MM') as mon, st.store_id, a.vf as ag_vf, a.bp as ag_bp,
+                   a.rent as ag_rent, a.base as ag_base,
+                   pr.unit_cost_ore as cost,
+                   case when pr.unit_cost_ore is null then null
+                        when o.d >= date '2026-11-01' and pr.customer_price_ore is not null then pr.customer_price_ore
+                        else pr.unit_cost_ore end as share_cost,
+                   round(o.g::numeric * p.vat_bp / (10000 + p.vat_bp))::bigint as vat,
+                   round(o.g::numeric * coalesce(
+                     (select r.bp from fee_rates r where r.f <= o.d order by r.f desc limit 1),
+                     (select r.bp from fee_rates r order by r.f limit 1), p.fee_bp) / 10000)::bigint as fee
+              from ord o
+              cross join params p
+              left join lateral (
+                select case when x.vt is null or o.d <= x.vt then x.store_id end as store_id
+                  from pl x where x.machine_id = o.machine_id and x.vf <= o.d order by x.vf desc limit 1
+              ) st on true
+              left join lateral (
+                select y.* from ag y where y.store_id = st.store_id and y.vf <= o.d
+                   and (y.vt is null or o.d <= y.vt) order by y.vf desc limit 1
+              ) a on true
+              left join lateral (
+                select q.unit_cost_ore, q.customer_price_ore from public.purchase_prices q
+                 where q.organization_id = p.org and q.title_id = o.title_id and q.valid_from <= o.d
+                 order by q.valid_from desc limit 1
+              ) pr on true
+          ),
+          led2 as (
+            select l.*, l.g - l.vat as net,
+                   case when l.ag_base = 'net_excl_vat' and l.ag_bp > 0
+                        then round((l.g - l.vat)::numeric * l.ag_bp / 10000)::bigint else 0 end as comm
+              from led l
+          ),
+          -- Hyra per butik och månad (rent.ts), fördelad på automaterna efter nettointäkt × hyra.
+          rent_sm as (
+            select a.store_id, mo.mon,
+                   round(sum(a.rent::numeric * ((least(coalesce(a.vt, pe.pe), pe.pe, mo.me) - greatest(a.vf, pe.ps, mo.ms)) + 1))
+                         / (mo.me - mo.ms + 1))::bigint as rent
+              from ag a cross join period pe join months mo
+                on mo.ms <= least(coalesce(a.vt, pe.pe), pe.pe) and mo.me >= greatest(a.vf, pe.ps)
+             where a.rent > 0
+             group by a.store_id, mo.mon, mo.me, mo.ms
+          ),
+          rent_w as (
+            -- Hyran på order utan inköpspris är "ej fördelad" (profitability.ts), inte automatens.
+            select store_id, mon, case when cost is null then null else machine_id end as machine_id,
+                   sum(net::numeric * ag_rent) as w
+              from led2 where store_id is not null and ag_rent > 0 group by 1, 2, 3
+          ),
+          rent_alloc as (
+            select r.store_id, r.mon, w.machine_id,
+                   round(r.rent * w.w / sum(w.w) over (partition by r.store_id, r.mon))::bigint as rent
+              from rent_sm r join rent_w w on w.store_id = r.store_id and w.mon = r.mon
+             where w.w > 0
+          ),
+          rent_rest as (
+            select r.mon, r.rent - coalesce(sum(x.rent), 0) as rent
+              from rent_sm r left join rent_alloc x on x.store_id = r.store_id and x.mon = r.mon
+             group by r.store_id, r.mon, r.rent
+          ),
+          -- Vinstdelning per butik, månad och avtal (profit-split.ts, ledger.ts).
+          refunds as (
+            select i.machine_id, i.refunded_on as d, i.refunded_ore as amt
+              from public.incidents i join params p on i.organization_id = p.org
+             where i.refunded_ore > 0 and i.refunded_on is not null
+          ),
+          split_ref as (
+            select st.store_id, to_char(r.d, 'YYYY-MM') as mon, a.vf as ag_vf, sum(r.amt) as amt
+              from refunds r
+              join lateral (
+                select case when x.vt is null or r.d <= x.vt then x.store_id end as store_id
+                  from pl x where x.machine_id = r.machine_id and x.vf <= r.d order by x.vf desc limit 1
+              ) st on true
+              join lateral (
+                select y.* from ag y where y.store_id = st.store_id and y.vf <= r.d
+                   and (y.vt is null or r.d <= y.vt) order by y.vf desc limit 1
+              ) a on true
+             where a.base = 'profit_after_costs'
+             group by 1, 2, 3
+          ),
+          split_g as (
+            select l.store_id, l.mon, l.ag_vf, max(a.bp) as bp, max(a.loss) as loss, bool_or(a.vmb_split) as vmb_split,
+                   sum(l.g) as sales, sum(l.share_cost) as purch, sum(l.fee) as fees
+              from led2 l join ag a on a.store_id = l.store_id and a.vf = l.ag_vf
+             where l.ag_base = 'profit_after_costs' and l.cost is not null
+             group by 1, 2, 3
+          ),
+          split_calc as (
+            select s.*, coalesce(r.amt, 0) as refunds,
+                   case when s.vmb_split and s.sales - coalesce(r.amt, 0) - s.purch > 0
+                        then round((s.sales - coalesce(r.amt, 0) - s.purch)::numeric * 20 / 100)::bigint else 0 end as vmb
+              from split_g s
+              left join split_ref r on r.store_id = s.store_id and r.mon = s.mon and r.ag_vf = s.ag_vf
+          ),
+          split_share as (
+            select c.*, c.sales - c.refunds - c.vmb - c.purch - c.fees as profit,
+                   case when c.sales - c.refunds - c.vmb - c.purch - c.fees >= 0 or c.loss = 'proportional'
+                        then round((c.sales - c.refunds - c.vmb - c.purch - c.fees)::numeric * c.bp / 10000)::bigint
+                        else 0 end as share
+              from split_calc c
+          ),
+          split_w as (
+            select l.store_id, l.mon, l.ag_vf, l.machine_id, sum(l.g - l.share_cost - l.fee) as w, sum(l.g) as gw
+              from led2 l where l.ag_base = 'profit_after_costs' and l.cost is not null group by 1, 2, 3, 4
+          ),
+          split_alloc as (
+            select s.mon, w.machine_id, s.share, s.store_id, s.ag_vf,
+                   case when sum(w.w) over (partition by s.store_id, s.mon, s.ag_vf) <> 0
+                        then round(s.share * w.w::numeric / sum(w.w) over (partition by s.store_id, s.mon, s.ag_vf))
+                        else round(s.share * w.gw::numeric / nullif(sum(w.gw) over (partition by s.store_id, s.mon, s.ag_vf), 0)) end::bigint as amt
+              from split_share s join split_w w on w.store_id = s.store_id and w.mon = s.mon and w.ag_vf = s.ag_vf
+             where s.share <> 0
+          ),
+          split_rest as (
+            select mon, max(share) - sum(amt) as amt from split_alloc group by store_id, mon, ag_vf
+          ),
+          -- VMB-moms på vår vinst (vmb.ts/ledger.ts): bara när momssatsen är 0. Underskott förs vidare.
+          vmb_base as (
+            select mo.mon, row_number() over (order by mo.mon) as n,
+                   coalesce((select sum(l.g) from led2 l where l.mon = mo.mon and l.cost is not null), 0)
+                   - coalesce((select sum(r.amt) from refunds r, period pe where to_char(r.d, 'YYYY-MM') = mo.mon and r.d between pe.ps and pe.pe), 0)
+                   - coalesce((select sum(l.cost) from led2 l where l.mon = mo.mon and l.cost is not null), 0) as m
+              from months mo
+          ),
+          vmb_chain (n, mon, margin, vat, carry) as (
+            select b.n, b.mon, b.m, case when b.m > 0 then round(b.m::numeric * 20 / 100)::bigint else 0 end,
+                   case when b.m > 0 then 0 else -b.m end
+              from vmb_base b where b.n = 1
+            union all
+            select b.n, b.mon, b.m - c.carry,
+                   case when b.m - c.carry > 0 then round((b.m - c.carry)::numeric * 20 / 100)::bigint else 0 end,
+                   case when b.m - c.carry > 0 then 0 else -(b.m - c.carry) end
+              from vmb_chain c join vmb_base b on b.n = c.n + 1
+          ),
+          vmb_w as (
+            select mon, machine_id, sum(greatest(0, g - cost)) as w from led2 where cost is not null group by 1, 2
+          ),
+          vmb_alloc as (
+            select c.mon, w.machine_id,
+                   round(c.vat * w.w::numeric / nullif(sum(w.w) over (partition by c.mon), 0))::bigint as amt
+              from vmb_chain c join vmb_w w on w.mon = c.mon, params p
+             where p.vat_bp = 0 and c.vat > 0
+          ),
+          vmb_rest as (
+            select c.mon, c.vat - coalesce((select sum(a.amt) from vmb_alloc a where a.mon = c.mon), 0) as amt
+              from vmb_chain c, params p where p.vat_bp = 0
+          ),
+          -- Fakta per månad och automat (null = ej fördelat på någon automat).
+          facts as (
+            select mon, machine_id, count(*) as kop, count(*) filter (where cost is null) as utan_pris,
+                   sum(g) as brutto, sum(g) filter (where cost is null) as utan_pris_brutto,
+                   sum(net) filter (where cost is not null) as netto, sum(cost) as inkop,
+                   sum(fee) filter (where cost is not null) as kortavg,
+                   sum(comm) filter (where cost is not null) as provision,
+                   0::bigint as vinstdeln, 0::bigint as hyra, 0::bigint as vmb
+              from led2 group by 1, 2
+            union all select mon, machine_id, 0, 0, 0, 0, 0, 0, 0, 0, 0, rent, 0 from rent_alloc
+            union all select mon, null, 0, 0, 0, 0, 0, 0, 0, 0, 0, rent, 0 from rent_rest where rent <> 0
+            union all select mon, machine_id, 0, 0, 0, 0, 0, 0, 0, 0, amt, 0, 0 from split_alloc
+            union all select mon, null, 0, 0, 0, 0, 0, 0, 0, 0, amt, 0, 0 from split_rest where amt <> 0
+            union all select mon, machine_id, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, amt from vmb_alloc
+            union all select mon, null, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, amt from vmb_rest where amt <> 0
+          ),
+          partner_bp as (
+            select mo.mon, coalesce((select pa.profit_share_bp from public.partner_agreements pa, params p
+               where pa.organization_id = p.org and pa.archived_at is null and pa.valid_from <= mo.me
+               order by pa.valid_from desc limit 1), 0) as bp
+              from months mo
+          ),
+          f2 as (
+            select f.mon, coalesce(m.code, '(ej fördelat)') as code,
+                   f.mon between to_char(date_trunc('month', pe.pe) - interval '12 months', 'YYYY-MM')
+                     and to_char(date_trunc('month', pe.pe) - interval '1 month', 'YYYY-MM') as last12,
+                   f.kop, f.utan_pris, f.brutto, coalesce(f.utan_pris_brutto, 0) as utan_pris_brutto,
+                   coalesce(f.netto, 0) as netto, coalesce(f.inkop, 0) as inkop, coalesce(f.kortavg, 0) as kortavg,
+                   coalesce(f.provision, 0) as provision, f.vinstdeln, f.hyra, f.vmb, pb.bp as partner_bp
+              from facts f
+              cross join period pe
+              left join public.machines m on m.id = f.machine_id
+              left join partner_bp pb on pb.mon = f.mon
+          ),
+          g as (
+            select case when grouping(mon) = 0 then 1 when grouping(code) = 0 and grouping(last12) = 0 then 3
+                        when grouping(code) = 0 then 2 when grouping(last12) = 0 then 5 else 4 end as ord,
+                   mon, code, last12,
+                   sum(kop) as kop, sum(utan_pris) as utan_pris, sum(brutto) as brutto, sum(utan_pris_brutto) as upb,
+                   sum(netto) as netto, sum(inkop) as inkop, sum(kortavg) as kortavg,
+                   sum(provision) as provision, sum(vinstdeln) as vinstdeln, sum(hyra) as hyra, sum(vmb) as vmb,
+                   sum(netto - inkop - kortavg) as vinst_fore,
+                   sum(netto - inkop - kortavg - provision - vinstdeln - hyra) as var_del,
+                   sum(trunc((netto - inkop - kortavg - provision - vinstdeln - hyra - vmb)::numeric * partner_bp / 10000)) as partner_est
+              from f2
+             group by grouping sets ((mon), (code), (code, last12), (), (last12))
+          )
+          select case ord when 1 then 'Månad' when 2 then 'Automat, allt' when 3 then 'Automat, 12 mån'
+                          when 4 then 'Totalt, allt' else 'Totalt, 12 mån' end as grupp,
+                 coalesce(mon, code, '') as nyckel,
+                 kop as köp, utan_pris,
+                 round(brutto / 100.0) as brutto_kr, round(upb / 100.0) as utan_pris_kr,
+                 round(netto / 100.0) as netto_kr, round(inkop / 100.0) as inkop_kr,
+                 round(kortavg / 100.0) as kortavg_kr, round(vinst_fore / 100.0) as vinst_fore_andel_kr,
+                 round(provision / 100.0) as provision_kr, round(vinstdeln / 100.0) as vinstdeln_kr,
+                 round(hyra / 100.0) as hyra_kr, round(var_del / 100.0) as var_del_kr,
+                 round(vmb / 100.0) as vmb_kr, round((var_del - vmb) / 100.0) as var_del_efter_vmb_kr,
+                 case when netto > 0 then round(100.0 * (var_del - vmb) / netto, 1) end as marg_pct,
+                 round(partner_est / 100.0) as partner_est_kr
+            from g
+           where (ord <> 3 or last12) and (ord <> 5 or last12)
+           order by ord, nyckel;
+
+          \echo '== Underlag (inställningar som påverkar siffrorna)'
+          select (now() at time zone o.timezone)::date as idag, o.timezone, o.currency,
+                 os.vat_rate_bp as momssats_bp, os.card_fee_bp as kortavgift_bp,
+                 jsonb_array_length(coalesce(os.card_fee_history, '[]'::jsonb)) as kortavgift_historik,
+                 os.report_vmb as vmb_i_rapporter, os.report_vat_mode, os.vat_reserve_mode,
+                 os.refunds_paid_via, os.report_owns_machines as vi_ager_automaterna
+            from public.organizations o
+            left join public.organization_settings os on os.organization_id = o.id
+           where o.id = :'org';
+
+          \echo '== Automater (bara kod, inga namn)'
+          with s as (
+            select o.machine_id, min(o.business_date) as forsta, max(o.business_date) as senaste,
+                   count(*) filter (where o.test_purchase_at is null) as kop,
+                   count(*) filter (where o.test_purchase_at is not null) as testkop
+              from public.orders o where o.organization_id = :'org' and o.machine_id is not null group by 1
+          ), inv as (
+            select machine_id, sum(amount_ore) as ore, string_agg(distinct kind::text, ',') as slag,
+                   min(invested_on) as forsta_inv
+              from public.machine_investments where organization_id = :'org' group by 1
+          ), ag_now as (
+            select distinct on (p.machine_id) p.machine_id, a.commission_base::text as avtal,
+                   a.commission_bp, a.monthly_rent_ore
+              from public.machine_placements p
+              join public.store_agreements a on a.organization_id = p.organization_id and a.store_id = p.store_id
+               and a.valid_from <= current_date and (a.valid_to is null or a.valid_to >= current_date)
+             where p.organization_id = :'org' and p.valid_from <= current_date
+               and (p.valid_to is null or p.valid_to >= current_date)
+             order by p.machine_id, p.valid_from desc, a.valid_from desc
+          )
+          select m.code, m.is_test, m.is_example as exempel, m.archived_at is not null as arkiverad, m.payment_provider as betalning,
+                 m.active_from, m.active_to, m.created_at::date as skapad, s.forsta as forsta_kop, s.senaste as senaste_kop,
+                 coalesce(s.kop, 0) as kop, coalesce(s.testkop, 0) as testkop,
+                 round(coalesce(inv.ore, 0) / 100.0) as investering_kr, inv.slag as inv_slag, inv.forsta_inv,
+                 ag.avtal as avtal_nu, ag.commission_bp as andel_bp, round(ag.monthly_rent_ore / 100.0) as hyra_kr_man
+            from public.machines m
+            left join s on s.machine_id = m.id
+            left join inv on inv.machine_id = m.id
+            left join ag_now ag on ag.machine_id = m.id
+           where m.organization_id = :'org'
+           order by m.is_test, m.code;
+
+          \echo '== Försäljning per datakälla (räknade köp, inkl. köp utan titel; 12 mån = 12 hela månader)'
+          with t as (
+            select date_trunc('month', (now() at time zone o.timezone))::date as m0
+              from public.organizations o where o.id = :'org'
+          )
+          select d.provider::text as kalla, count(*) as kop, round(sum(o.amount_ore) / 100.0) as brutto_kr,
+                 count(*) filter (where o.business_date >= t.m0 - interval '12 months' and o.business_date < t.m0) as kop_12m,
+                 round(coalesce(sum(o.amount_ore) filter (where o.business_date >= t.m0 - interval '12 months'
+                   and o.business_date < t.m0), 0) / 100.0) as brutto_12m_kr,
+                 min(o.business_date) as forsta, max(o.business_date) as senaste
+            from public.orders o
+            join public.data_sources d on d.organization_id = o.organization_id and d.id = o.data_source_id
+            cross join t
+           where o.organization_id = :'org' and o.test_purchase_at is null
+           group by 1 order by 1;
+
+          \echo '== Utanför försäljningen ovan, och särskilda köp'
+          select 'testköp på testmaskin' as slag, count(*) as antal, round(coalesce(sum(o.amount_ore), 0) / 100.0) as kr
+            from public.orders o join public.machines m on m.organization_id = o.organization_id and m.id = o.machine_id
+           where o.organization_id = :'org' and o.test_purchase_at is not null and m.is_test
+          union all
+          select 'testköp, markerade (ej testmaskin, ej ersatta)', count(*), round(coalesce(sum(o.amount_ore), 0) / 100.0)
+            from public.orders o left join public.machines m on m.organization_id = o.organization_id and m.id = o.machine_id
+           where o.organization_id = :'org' and o.test_purchase_at is not null and o.replaced_by_order_id is null
+             and not coalesce(m.is_test, false)
+          union all
+          select 'preliminära köp ersatta av riktig order (räknas ej)', count(*), round(coalesce(sum(o.amount_ore), 0) / 100.0)
+            from public.orders o where o.organization_id = :'org' and o.replaced_by_order_id is not null
+          union all
+          select 'preliminära köp från saldot, ej ersatta (räknas)', count(*), round(coalesce(sum(o.amount_ore), 0) / 100.0)
+            from public.orders o where o.organization_id = :'org' and o.stock_gap_from is not null
+             and o.replaced_by_order_id is null and o.test_purchase_at is null
+          union all
+          select 'köp utan titel (räknas inte i lönsamheten)', count(*), round(coalesce(sum(o.amount_ore), 0) / 100.0)
+            from public.orders o where o.organization_id = :'org' and o.test_purchase_at is null and o.title_id is null
+          union all
+          select 'köp utan automat (räknas)', count(*), round(coalesce(sum(o.amount_ore), 0) / 100.0)
+            from public.orders o where o.organization_id = :'org' and o.test_purchase_at is null and o.machine_id is null
+          union all
+          select 'köp om högst 1 kr (provköp, räknas)', count(*), round(coalesce(sum(o.amount_ore), 0) / 100.0)
+            from public.orders o where o.organization_id = :'org' and o.test_purchase_at is null and o.amount_ore <= 100;
+
+          \echo '== Återbetalningar till kunder per månad (kundärenden)'
+          select case when grouping(to_char(i.refunded_on, 'YYYY-MM')) = 1 then 'TOTALT'
+                      else to_char(i.refunded_on, 'YYYY-MM') end as manad,
+                 case when grouping(coalesce(m.code, '(ingen automat)')) = 1 then 'summa'
+                      else coalesce(m.code, '(ingen automat)') end as code,
+                 count(*) as antal, round(sum(i.refunded_ore) / 100.0) as kr
+            from public.incidents i left join public.machines m on m.organization_id = i.organization_id and m.id = i.machine_id
+           where i.organization_id = :'org' and i.refunded_ore > 0 and i.refunded_on is not null
+           group by rollup (to_char(i.refunded_on, 'YYYY-MM'), coalesce(m.code, '(ingen automat)'))
+           order by grouping(to_char(i.refunded_on, 'YYYY-MM')), 1, grouping(coalesce(m.code, '(ingen automat)')), 2;
+
+          \echo '== Fasta kostnader per månad och kategori (förfallodagar, som kassaflödet)'
+          with c as (
+            select f.category, f.amount_ore, f.starts_on, f.ends_on, f.machine_id is not null as per_automat,
+                   case f.interval when 'month' then 1 when 'quarter' then 3 else 12 end as step
+              from public.fixed_costs f where f.organization_id = :'org' and f.archived_at is null
+          ), occ as (
+            select c.category, c.per_automat, c.amount_ore, (c.starts_on + make_interval(months => k * c.step))::date as d
+              from c, generate_series(0, 600) k
+             where (c.starts_on + make_interval(months => k * c.step))::date <= least(coalesce(c.ends_on, current_date), current_date)
+          )
+          select to_char(d, 'YYYY-MM') as manad, category as kategori, count(*) as poster,
+                 round(sum(amount_ore) / 100.0) as kr
+            from occ group by rollup (1, 2) order by 1 nulls last, 2 nulls last;
+
+          \echo '== Fasta kostnader i dag, omräknat per månad (aktiva)'
+          select category as kategori, count(*) as poster, count(*) filter (where machine_id is not null) as per_automat,
+                 round(sum(amount_ore::numeric / case interval when 'month' then 1 when 'quarter' then 3 else 12 end) / 100.0) as kr_per_manad
+            from public.fixed_costs
+           where organization_id = :'org' and archived_at is null and starts_on <= current_date
+             and (ends_on is null or ends_on >= current_date)
+           group by rollup (1) order by 1 nulls last;
+
+          \echo '== Investeringar i automater per år och slag'
+          select extract(year from invested_on)::int as ar, kind::text as slag, count(*) as poster,
+                 round(sum(amount_ore) / 100.0) as kr
+            from public.machine_investments where organization_id = :'org'
+           group by rollup (1, 2) order by 1 nulls last, 2 nulls last;
+
+          \echo '== Inköp (inköpsorder) per månad: mottaget till radens pris'
+          select to_char(coalesce(po.received_on, po.ordered_on, po.created_at::date), 'YYYY-MM') as manad,
+                 po.status::text as status, count(distinct po.id) as order, sum(l.received_quantity) as mottagna_pack,
+                 round(sum(l.received_quantity * l.unit_cost_ore) / 100.0) as mottaget_kr,
+                 round(sum(l.quantity * l.unit_cost_ore) / 100.0) as bestallt_kr
+            from public.purchase_orders po
+            join public.purchase_order_lines l on l.organization_id = po.organization_id and l.purchase_order_id = po.id
+           where po.organization_id = :'org' and po.status <> 'cancelled'
+           group by rollup (1, 2) order by 1 nulls last, 2 nulls last;
+
+          \echo '== Lager nu till dagens inköpspris (som Lagervärde: egna lager + automater med känt saldo)'
+          with lv as (
+            select l.id as location_id, l.kind::text as kind, l.machine_id, l.held_by, l.is_central,
+                   s.title_id, s.quantity,
+                   (s.last_counted_at is not null or exists (
+                      select 1 from public.stock_events r where r.organization_id = s.organization_id
+                        and r.location_id = s.location_id and r.title_id = s.title_id and r.kind = 'refill')) as known,
+                   (select q.unit_cost_ore from public.purchase_prices q where q.organization_id = s.organization_id
+                       and q.title_id = s.title_id and q.valid_from <= current_date order by q.valid_from desc limit 1) as cost
+              from public.stock_levels s
+              join public.stock_locations l on l.organization_id = s.organization_id and l.id = s.location_id
+             where s.organization_id = :'org' and l.archived_at is null
+          ), home as (
+            select title_id, greatest(0, sum(quantity)) as packs, max(cost) as cost from lv where kind = 'warehouse' group by 1
+          ), loc as (
+            select case when kind = 'warehouse'
+                        then 'eget lager ' || dense_rank() over (partition by kind order by location_id)
+                             || case when held_by = 'partner' then ' (hos partner)' else '' end
+                        else coalesce((select m.code from public.machines m where m.id = lv.machine_id), 'automat ?') end as plats,
+                   kind, quantity, known, cost
+              from lv
+          )
+          select plats, sum(greatest(0, quantity)) filter (where kind = 'warehouse' or known) as pack,
+                 sum(greatest(0, quantity)) filter (where (kind = 'warehouse' or known) and cost is null) as pack_utan_pris,
+                 round(sum(greatest(0, quantity) * cost) filter (where kind = 'warehouse' or known) / 100.0) as varde_kr,
+                 count(*) filter (where kind = 'machine' and not known) as titlar_okant_saldo
+            from loc group by plats
+          union all
+          select 'TOTALT (lager summerat per titel, min 0)',
+                 (select sum(packs) from home) + (select coalesce(sum(greatest(0, quantity)), 0) from lv where kind = 'machine' and known),
+                 (select coalesce(sum(packs), 0) from home where cost is null)
+                   + (select coalesce(sum(greatest(0, quantity)), 0) from lv where kind = 'machine' and known and cost is null),
+                 round(((select coalesce(sum(packs * cost), 0) from home)
+                   + (select coalesce(sum(greatest(0, quantity) * cost), 0) from lv where kind = 'machine' and known)) / 100.0),
+                 null
+           order by 1;
+
+          \echo '== Butikernas avräkningar som sparats i appen, per månad (alla butiker summerade)'
+          select to_char(month, 'YYYY-MM') as manad, count(*) as butiker,
+                 round(sum(amount_ore) / 100.0) as avrakning_kr, round(sum(coalesce(corrected_ore, 0)) / 100.0) as rattat_kr,
+                 round(sum(coalesce(paid_amount_ore, 0)) / 100.0) as betalt_kr, count(*) filter (where paid_on is not null) as betalda
+            from public.store_settlements where organization_id = :'org'
+           group by rollup (1) order by 1 nulls last;
+
+          \echo '== Utbetalningar från betalleverantören och fördelningen per mottagare (bara gällande fördelning)'
+          select to_char(p.period_start, 'YYYY-MM') as manad, coalesce(p.provider, '-') as kalla, count(*) as utbet,
+                 round(sum(p.amount_ore) / 100.0) as belopp_kr, round(sum(coalesce(p.fees_ore, 0)) / 100.0) as avgifter_kr,
+                 round(sum(coalesce(p.refunds_ore, 0)) / 100.0) as aterbet_kr
+            from public.payouts p
+           where p.organization_id = :'org' and p.archived_at is null
+           group by rollup (1, 2) order by 1 nulls last, 2 nulls last;
+
+          select to_char(p.period_start, 'YYYY-MM') as manad, l.recipient_kind as mottagare, a.status,
+                 count(*) as rader, round(sum(l.amount_ore) / 100.0) as kr
+            from public.payout_allocation_lines l
+            join public.payout_allocations a on a.organization_id = l.organization_id and a.id = l.allocation_id
+            join public.payouts p on p.organization_id = l.organization_id and p.id = l.payout_id
+           where l.organization_id = :'org' and a.superseded_at is null and p.archived_at is null
+           group by rollup (1, (2, 3)) order by 1 nulls last, 2, 3;
+
+          \echo '== Partneravtal (villkor, inget namn)'
+          select valid_from as giltigt_fran, profit_share_bp as vinstandel_bp, reimburse_cost as far_inkopet_tillbaka,
+                 archived_at is not null as arkiverat
+            from public.partner_agreements where organization_id = :'org' order by valid_from;
+          SQL
