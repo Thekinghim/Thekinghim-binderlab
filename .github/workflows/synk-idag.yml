@@ -41,6 +41,15 @@ jobs:
           \echo '== Datakällor'
           select provider, status, last_synced_at from public.data_sources
            where organization_id = :'org' and archived_at is null order by provider;
+          \echo '== Vndy-synkens läge (inga hemligheter)'
+          select v->>'lastOkAt' as ok, v->>'lastPartialAt' as delvis, v->>'lastErrorAt' as fel_tid,
+                 left(v->>'lastError', 200) as fel, v->>'lastErrorKind' as fel_slag
+            from (select ds.config->'vndy' as v from public.data_sources ds
+                   where ds.organization_id = :'org' and ds.provider = 'vndy' and ds.archived_at is null) x;
+          select k as vndy_automat, e->>'txReadAt' as kop_last, e->>'stockReadAt' as fack_last,
+                 e->'txResume' as resume, e->>'txWatermark' as watermark
+            from public.data_sources ds, jsonb_each(ds.config->'vndy'->'machines') as m(k, e)
+           where ds.organization_id = :'org' and ds.provider = 'vndy' and ds.archived_at is null;
           \echo '== Köp i dag per automat och källa (räknade, ej testköp, ej ersatta)'
           select m.code, ds.provider, count(*) as kop, sum(o.amount_ore) / 100 as kr, max(o.ordered_at) as senaste
             from public.orders o
