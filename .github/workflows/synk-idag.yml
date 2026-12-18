@@ -1,0 +1,60 @@
+# Visar synkens läge och dagens köp per automat och källa. Läser bara (skrivskyddad transaktion).
+# Inga kund- eller personuppgifter skrivs ut, bara automatens kod, produktnamn och tid.
+name: Synk i dag (läser bara)
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Miljö
+        type: choice
+        required: true
+        default: production
+        options:
+          - development
+          - production
+      organization_id:
+        description: Organisationens id
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  status:
+    name: Synk i dag (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Läs synk
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          ORG: ${{ inputs.organization_id }}
+        run: |
+          if [ -z "${DATABASE_URL}" ]; then echo "::error::DATABASE_URL saknas"; exit 1; fi
+          PGOPTIONS="-c default_transaction_read_only=on -c TimeZone=Europe/Stockholm" psql "${DATABASE_URL}" -X -P pager=off \
+            -v ON_ERROR_STOP=1 -v org="${ORG}" <<'SQL'
+          \echo '== Klockan nu'
+          select now();
+          \echo '== Datakällor'
+          select provider, status, last_synced_at from public.data_sources
+           where organization_id = :'org' and archived_at is null order by provider;
+          \echo '== Köp i dag per automat och källa (räknade, ej testköp, ej ersatta)'
+          select m.code, ds.provider, count(*) as kop, sum(o.amount_ore) / 100 as kr, max(o.ordered_at) as senaste
+            from public.orders o
+            join public.data_sources ds on ds.id = o.data_source_id
+            left join public.machines m on m.id = o.machine_id
+           where o.organization_id = :'org' and o.ordered_at >= date_trunc('day', now())
+             and o.test_purchase_at is null and o.replaced_by_order_id is null
+           group by rollup ((m.code, ds.provider)) order by 1 nulls last, 2;
+          \echo '== Vndy-köp i dag (tid, automat, produkt, kr)'
+          select to_char(o.ordered_at, 'HH24:MI') as tid, m.code, left(o.raw_title, 50) as produkt,
+                 o.amount_ore / 100 as kr, split_part(o.external_id, ':', 1) as kop_id
+            from public.orders o
+            join public.data_sources ds on ds.id = o.data_source_id and ds.provider = 'vndy'
+            left join public.machines m on m.id = o.machine_id
+           where o.organization_id = :'org' and o.ordered_at >= date_trunc('day', now())
+           order by o.ordered_at;
+          SQL
