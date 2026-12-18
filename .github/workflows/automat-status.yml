@@ -1,0 +1,68 @@
+# Visar läget för en automat med Egen app: koppling, versioner, fack och senaste händelser.
+# Läser bara (skrivskyddad transaktion). Inga kund- eller personuppgifter skrivs ut.
+name: Automatstatus (läser bara)
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Miljö
+        type: choice
+        required: true
+        default: production
+        options:
+          - development
+          - production
+      organization_id:
+        description: Organisationens id
+        type: string
+        required: true
+      code:
+        description: Automatens kod (t.ex. BL-001)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  status:
+    name: Status ${{ inputs.code }} (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Läs status
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          ORG: ${{ inputs.organization_id }}
+          MACHINE_CODE: ${{ inputs.code }}
+        run: |
+          if [ -z "${DATABASE_URL}" ]; then echo "::error::DATABASE_URL saknas"; exit 1; fi
+          PGOPTIONS="-c default_transaction_read_only=on" psql "${DATABASE_URL}" -X -P pager=off \
+            -v org="${ORG}" -v code="${MACHINE_CODE}" <<'SQL'
+          \echo '== Automaten'
+          select id, code, name, is_test from public.machines
+           where organization_id = :'org' and code = :'code';
+          \echo '== Alla enheter med Egen app i organisationen'
+          select m.code, d.label, d.paired_at, d.confirmed_at, d.revoked_at, d.last_seen_at,
+                 d.version_name, d.version_code, d.mode, d.applied_revision, d.outbox_len, d.last_fault
+            from public.kiosk_devices d left join public.machines m on m.id = d.machine_id
+           where d.organization_id = :'org' order by d.paired_at desc;
+          \echo '== Versioner (senaste 6)'
+          select c.revision, c.published_at, c.acked_at, c.ack_status, left(c.ack_detail::text, 300) as ack_detail, c.reason
+            from public.kiosk_configs c join public.machines m on m.id = c.machine_id
+           where c.organization_id = :'org' and m.code = :'code' order by c.revision desc limit 6;
+          \echo '== Fack'
+          select s.slot_code, s.display_name, s.hidden, s.quantity, s.archived_at, s.updated_at
+            from public.kiosk_slots s join public.machines m on m.id = s.machine_id
+           where s.organization_id = :'org' and m.code = :'code' order by s.updated_at desc limit 30;
+          \echo '== Senaste händelser'
+          select e.kind, e.occurred_at, e.received_at, e.projection_error
+            from public.kiosk_events e join public.machines m on m.id = e.machine_id
+           where e.organization_id = :'org' and m.code = :'code' order by e.received_at desc limit 15;
+          \echo '== Senaste hjärtslag'
+          select h.at, h.version_code, h.outbox_len, left(h.health::text, 400) as health
+            from public.kiosk_heartbeats h join public.machines m on m.id = h.machine_id
+           where h.organization_id = :'org' and m.code = :'code' order by h.at desc limit 3;
+          SQL
