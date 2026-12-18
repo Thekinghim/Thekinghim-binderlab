@@ -57,6 +57,15 @@ jobs:
           select s.slot_code, s.display_name, s.hidden, s.quantity, s.archived_at, s.updated_at
             from public.kiosk_slots s join public.machines m on m.id = s.machine_id
            where s.organization_id = :'org' and m.code = :'code' order by s.updated_at desc limit 30;
+          \echo '== Fack med titel och pris'
+          select s.slot_code, s.title_id, s.display_name, s.quantity, s.count_status, p.price_ore
+            from public.kiosk_slots s join public.machines m on m.id = s.machine_id
+            left join public.kiosk_slot_prices p on p.slot_id = s.id
+           where s.organization_id = :'org' and m.code = :'code' order by s.slot_code;
+          \echo '== Senaste versionens innehåll (början)'
+          select left(c.body::text, 4000) as body
+            from public.kiosk_configs c join public.machines m on m.id = c.machine_id
+           where c.organization_id = :'org' and m.code = :'code' order by c.revision desc limit 1;
           \echo '== Senaste händelser'
           select e.kind, e.occurred_at, e.received_at, e.projection_error
             from public.kiosk_events e join public.machines m on m.id = e.machine_id
