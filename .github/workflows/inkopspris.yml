@@ -1,0 +1,118 @@
+# Lägger in ett inköpspris för en produkt (titel) från i dag, som "Lägg till inköpspris" på
+# sidan Inköpspriser. Läget "kolla" läser bara. Läget "spara" skapar titeln om den saknas
+# (och kopplar automatens vara med samma namn till den), och sparar priset om titeln inte
+# redan har något inköpspris. Rör inte pris mot kund. Inga hemligheter skrivs ut.
+name: Inköpspris (en produkt)
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Miljö
+        type: choice
+        required: true
+        default: production
+        options:
+          - development
+          - production
+      organization_id:
+        description: Organisationens id
+        type: string
+        required: true
+      title_name:
+        description: Produktens namn (exakt, som i automaten)
+        type: string
+        required: true
+      unit_cost_kr:
+        description: Inköpspris per styck i hela kronor
+        type: number
+        required: true
+      mode:
+        description: kolla = läser bara, spara = sparar
+        type: choice
+        required: true
+        default: kolla
+        options:
+          - kolla
+          - spara
+
+permissions:
+  contents: read
+
+jobs:
+  pris:
+    name: Inköpspris (${{ inputs.environment }}, ${{ inputs.mode }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Inköpspris
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          ORG: ${{ inputs.organization_id }}
+          NAME: ${{ inputs.title_name }}
+          COST: ${{ inputs.unit_cost_kr }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          if [ -z "${DATABASE_URL}" ]; then echo "::error::DATABASE_URL saknas"; exit 1; fi
+          case "${COST}" in ''|*[!0-9]*) echo "::error::Priset ska vara hela kronor"; exit 1;; esac
+          if [ "${COST}" -lt 1 ] || [ "${COST}" -gt 100000 ]; then echo "::error::Orimligt pris"; exit 1; fi
+          RO="on"; [ "${MODE}" = "spara" ] && RO="off"
+          PGOPTIONS="-c default_transaction_read_only=${RO}" psql "${DATABASE_URL}" -X -P pager=off \
+            -v ON_ERROR_STOP=1 -v org="${ORG}" -v name="${NAME}" -v cost="${COST}" -v mode="${MODE}" <<'SQL'
+          begin;
+          select set_config('bl.org', :'org', true), set_config('bl.name', :'name', true),
+                 set_config('bl.cost', :'cost', true), set_config('bl.mode', :'mode', true);
+          \echo '== Före'
+          select t.id, t.name, t.archived_at is not null as arkiverad,
+                 (select count(*) from public.purchase_prices pp
+                   where pp.organization_id = t.organization_id and pp.title_id = t.id) as priser
+            from public.titles t
+           where t.organization_id = :'org' and lower(t.name) = lower(btrim(:'name'));
+          select vp.product_id, vp.name, vp.price_ore / 100 as pris_kr, vp.title_id, vp.match
+            from public.vndy_products vp
+           where vp.organization_id = :'org' and lower(vp.name) = lower(btrim(:'name'));
+          do $$
+          declare
+            v_org uuid := current_setting('bl.org')::uuid;
+            v_name text := btrim(current_setting('bl.name'));
+            v_cost bigint := current_setting('bl.cost')::bigint * 100;
+            v_tz text;
+            v_today date;
+            v_title uuid;
+            v_n int;
+          begin
+            if current_setting('bl.mode') <> 'spara' then
+              raise notice 'Läget kolla: inget sparas.';
+              return;
+            end if;
+            select timezone into v_tz from public.organizations where id = v_org;
+            v_today := (now() at time zone coalesce(v_tz, 'Europe/Stockholm'))::date;
+            select id into v_title from public.titles
+             where organization_id = v_org and lower(name) = lower(v_name)
+               and archived_at is null and merged_into_id is null
+             order by created_at limit 1;
+            if v_title is null then
+              insert into public.titles (organization_id, name) values (v_org, v_name)
+              returning id into v_title;
+              raise notice 'Skapade titeln %', v_name;
+            end if;
+            update public.vndy_products set title_id = v_title, match = 'manual'
+             where organization_id = v_org and lower(name) = lower(v_name) and title_id is null;
+            get diagnostics v_n = row_count;
+            raise notice 'Kopplade % vara/varor i automaterna till titeln', v_n;
+            if exists (select 1 from public.purchase_prices
+                        where organization_id = v_org and title_id = v_title) then
+              raise exception 'Titeln har redan ett inköpspris. Ändra det på sidan Inköpspriser.';
+            end if;
+            insert into public.purchase_prices (organization_id, title_id, unit_cost_ore, valid_from, note)
+            values (v_org, v_title, v_cost, v_today, 'Inlagt på begäran');
+            raise notice 'Sparade inköpspris % kr från %', v_cost / 100, v_today;
+          end $$;
+          \echo '== Efter'
+          select t.name, pp.unit_cost_ore / 100 as inkop_kr, pp.valid_from
+            from public.purchase_prices pp
+            join public.titles t on t.id = pp.title_id
+           where pp.organization_id = :'org' and lower(t.name) = lower(btrim(:'name'));
+          commit;
+          SQL
