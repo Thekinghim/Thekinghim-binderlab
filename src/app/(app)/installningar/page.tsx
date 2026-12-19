@@ -381,6 +381,11 @@ export default async function SettingsPage() {
                     label: "Kontroll",
                     sub: "Stämmer siffrorna?",
                   },
+                  {
+                    href: "/installningar/widget",
+                    label: "Widget",
+                    sub: "Dagens försäljning på iPhone",
+                  },
                   { href: "/installningar/awish", label: "Awish", sub: "Kontot, tidszon, valutor" },
                   {
                     href: "/installningar/medlemmar",

@@ -10,6 +10,7 @@ import { activeSubTab, activeV2NavId, routeById, shellRoutes } from "@/component
 const SUBPAGES: ReadonlyArray<readonly [pattern: string, label: string]> = [
   ["/installningar/anvandare", "Användare"],
   ["/installningar/kontroll", "Kontroll"],
+  ["/installningar/widget", "Widget"],
   ["/automater/enhetsekonomi", "Enhetsekonomi"],
   ["/automater/*", "Automat"],
   ["/butiker/ny", "Ny butik"],
