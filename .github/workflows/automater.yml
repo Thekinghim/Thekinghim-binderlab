@@ -1,0 +1,55 @@
+# Listar automaterna: kod, namn, butik (aktuell placering) och kopplingen i datakällorna
+# (t.ex. Awish maskinnummer). Läser bara (skrivskyddad transaktion). Inga hemligheter.
+name: Automater (läser bara)
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Miljö
+        type: choice
+        required: true
+        default: production
+        options:
+          - development
+          - production
+      organization_id:
+        description: Organisationens id
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  lista:
+    name: Automater (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Lista automaterna
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          ORG: ${{ inputs.organization_id }}
+        run: |
+          if [ -z "${DATABASE_URL}" ]; then echo "::error::DATABASE_URL saknas"; exit 1; fi
+          PGOPTIONS="-c default_transaction_read_only=on" psql "${DATABASE_URL}" -X -P pager=off \
+            -v ON_ERROR_STOP=1 -v org="${ORG}" <<'SQL'
+          \echo '== Automater och butik i dag'
+          select m.code, m.name, m.is_test, s.name as butik, s.city as ort
+            from public.machines m
+            left join public.machine_placements p on p.machine_id = m.id
+             and p.valid_from <= current_date and (p.valid_to is null or p.valid_to >= current_date)
+            left join public.stores s on s.id = p.store_id
+           where m.organization_id = :'org'
+           order by m.code;
+          \echo '== Kopplingar i datakällorna (maskinnummer)'
+          select ds.provider, sm.external_device_no as maskinnr, sm.external_id, sm.external_name,
+                 m.code as automat
+            from public.source_machines sm
+            join public.data_sources ds on ds.id = sm.data_source_id
+            left join public.machines m on m.id = sm.machine_id
+           where sm.organization_id = :'org'
+           order by ds.provider, sm.external_device_no nulls last, sm.external_id;
+          SQL
