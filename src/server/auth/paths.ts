@@ -34,6 +34,8 @@ export function isPublicPath(pathname: string): boolean {
     pathname.startsWith("/api/automat/v1/") ||
     // Widgeten på telefonens hemskärm: varje anrop kräver en widgetnyckel (src/server/widget/auth.ts).
     pathname.startsWith("/api/widget/v1/") ||
+    // Genvägar (iPhone) skickar platsen: varje anrop kräver en nyckel (src/server/plats/shortcut.ts).
+    pathname === "/api/plats/v1/genvag" ||
     // Byggets id (för "Ny version av appen finns"): inga uppgifter, fungerar utloggad.
     pathname === "/api/version" ||
     // QR-koden på automaten (/m/<nyckel>) och den korta länken /m → /logga-in/mobil.

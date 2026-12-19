@@ -103,6 +103,11 @@ export async function stopSharingFor(viewer: Viewer, db: Db = getServiceDb()): P
            where organization_id = ${viewer.organization.id}::uuid
              and user_id = ${viewer.user.userId}::uuid`,
     );
+    await tx.execute(
+      sql`update private.location_shortcut_keys set revoked_at = now()
+           where organization_id = ${viewer.organization.id}::uuid
+             and user_id = ${viewer.user.userId}::uuid and revoked_at is null`,
+    );
   });
 }
 
@@ -128,6 +133,21 @@ export async function reportLocationFor(
              and o.archived_at is null and not o.is_demo) as ok`,
   );
   if (!sharing?.ok) return { sharing: false };
+  await saveFix(db, org, user, fix, now);
+  return { sharing: true };
+}
+
+/**
+ * Sparar platsen för personen, bara om personen delar (i samma sats) och den är nyare än
+ * den sparade (och inte tätare än var 3:e sekund).
+ */
+export async function saveFix(
+  db: Db,
+  org: string,
+  user: string,
+  fix: LocationFix,
+  now: Date,
+): Promise<void> {
   await db.execute(
     sql`insert into private.member_locations
           (organization_id, user_id, latitude, longitude, accuracy_m, heading_deg, speed_kmh,
@@ -146,7 +166,6 @@ export async function reportLocationFor(
             and private.member_locations.received_at
                 <= excluded.received_at - make_interval(secs => ${MIN_INTERVAL_S})`,
   );
-  return { sharing: true };
 }
 
 export interface PlatsPerson extends SharedPerson {
@@ -176,6 +195,8 @@ export interface PlatsView {
   readonly stores: PlatsStore[];
   /** Texten man godkänner. */
   readonly consent: string;
+  /** Genvägar (iPhone): finns en nyckel, och när skickade den senast? */
+  readonly shortcut: { readonly hasKey: boolean; readonly lastSeenAt: string | null };
 }
 
 /** Alla som delar, i organisationen, och som fortfarande är ägare eller admin. */
@@ -255,11 +276,18 @@ export async function loadPlatsFor(viewer: Viewer, db: Db = getServiceDb()): Pro
     const city = CITY_POINTS[(s.city ?? "").trim().toLocaleLowerCase("sv-SE")];
     return city ? [{ lat: city[1], lng: city[0], name: s.name }] : [];
   });
+  const [key] = await rows<{ last_seen_at: string | Date | null }>(
+    db,
+    sql`select last_seen_at from private.location_shortcut_keys
+         where organization_id = ${org}::uuid and user_id = ${viewer.user.userId}::uuid
+           and revoked_at is null`,
+  );
   return {
     sharing,
     others,
     people,
     stores,
     consent: consentText(others.map((o) => o.name)),
+    shortcut: { hasKey: key !== undefined, lastSeenAt: iso(key?.last_seen_at ?? null) },
   };
 }

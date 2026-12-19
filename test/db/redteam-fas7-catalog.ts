@@ -654,6 +654,12 @@ export const ACTIONS: ActionSpec[] = [
     ],
   },
   {
+    module: "@/app/(app)/plats/actions",
+    name: "createShortcutKey",
+    allowed: OP,
+    args: () => [],
+  },
+  {
     module: "@/app/(app)/datakallor/kiosk-actions",
     name: "createPairingCode",
     allowed: OP,

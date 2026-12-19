@@ -6,12 +6,16 @@
  * organisationen och personen läses på servern (src/server/plats/store.ts).
  */
 
+import { headers } from "next/headers";
 import { unstable_rethrow } from "next/navigation";
+
+import { getServerEnv } from "@/lib/env";
 
 import { AuthorizationError } from "@/server/access";
 import { OPERATOR_ROLES, requireContextRole, requireViewer } from "@/server/data/core";
 import { dbErrorMessage, safeErrorForLog } from "@/server/errors";
 import { parseReport } from "@/server/plats/model";
+import { createShortcutKeyFor } from "@/server/plats/shortcut";
 import {
   loadPlatsFor,
   PlatsSetupError,
@@ -20,6 +24,7 @@ import {
   stopSharingFor,
   type PlatsView,
 } from "@/server/plats/store";
+import { resolveAppBaseUrl } from "@/server/request-info";
 
 type Result<T> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -77,6 +82,23 @@ export async function reportLocation(raw: unknown): Promise<Result<{ sharing: bo
     const fix = parseReport(raw, now);
     if (!fix) return { ok: false, error: "Ogiltig plats." };
     return { ok: true, data: await reportLocationFor(viewer, fix, now) };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/** Ny nyckel för Genvägar (visas en gång; den gamla spärras). */
+export async function createShortcutKey(): Promise<Result<{ key: string; url: string }>> {
+  try {
+    const viewer = await operator();
+    let base: string;
+    try {
+      base = resolveAppBaseUrl(getServerEnv(), await headers()).replace(/\/+$/, "");
+    } catch {
+      return { ok: false, error: "Appens adress saknas. Försök igen senare." };
+    }
+    const { key } = await createShortcutKeyFor(viewer);
+    return { ok: true, data: { key, url: `${base}/api/plats/v1/genvag` } };
   } catch (error) {
     return failure(error);
   }

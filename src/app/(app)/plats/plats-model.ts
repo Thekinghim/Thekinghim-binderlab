@@ -9,6 +9,14 @@ export interface LatLng {
 }
 
 /** Nyckeln i localStorage: den här telefonen delar (per organisation och person). */
+/** Händelse på window när man börjar dela på /plats (LocationReporter startar då). */
+export const SHARING_EVENT = "binderlab:plats-start";
+
+/** localStorage: har personen redan svarat på frågan om att dela (på alla sidor)? */
+export function askedKey(scope: string): string {
+  return `binderlab:plats-fragad:${scope}`;
+}
+
 export function sharingKey(scope: string): string {
   return `binderlab:plats:${scope}`;
 }

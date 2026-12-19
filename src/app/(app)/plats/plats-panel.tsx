@@ -9,7 +9,8 @@ import type { PlatsView } from "@/server/plats/store";
 
 import { loadPlatsAction, reportLocation, startSharing, stopSharing } from "./actions";
 import { PlatsMap } from "./plats-map";
-import { agoText, LIVE_MS, motionText, sharingKey } from "./plats-model";
+import { agoText, LIVE_MS, motionText, SHARING_EVENT, sharingKey } from "./plats-model";
+import { ShortcutCard } from "./shortcut-card";
 
 const OFFLINE = { ok: false as const, error: "Ingen kontakt med servern. Försök igen." };
 const REFRESH_MS = 5_000;
@@ -86,7 +87,7 @@ export function PlatsPanel({ initial, scope }: { initial: PlatsView; scope: stri
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- läser webbläsarens lagring efter hydrering
-    setDevice(readFlag(scope));
+    setDevice(readFlag(scope) || initial.sharing);
     setNow(Date.now());
     const id = window.setInterval(refresh, REFRESH_MS);
     const onVisible = () => void refresh();
@@ -95,7 +96,7 @@ export function PlatsPanel({ initial, scope }: { initial: PlatsView; scope: stri
       window.clearInterval(id);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [refresh, scope]);
+  }, [refresh, scope, initial.sharing]);
 
   // Skärmen tänd (t.ex. i bilhållaren): låset släpps när sidan döljs, tas igen när den visas.
   useEffect(() => {
@@ -136,6 +137,7 @@ export function PlatsPanel({ initial, scope }: { initial: PlatsView; scope: stri
         if (!r.ok) return setError(r.error);
       }
       writeFlag(scope, true);
+      window.dispatchEvent(new Event(SHARING_EVENT));
       setDevice(true);
       await sendNow(pos);
       await refresh();
@@ -228,9 +230,9 @@ export function PlatsPanel({ initial, scope }: { initial: PlatsView; scope: stri
             <div className="flex flex-col gap-3">
               {device ? (
                 <p>
-                  Den här telefonen skickar din plats medan Binderlab är öppet, på alla sidor. För
-                  plats hela tiden (t.ex. i bilen): lägg Binderlab på hemskärmen, ha den öppen och
-                  tryck på <b>Håll skärmen tänd</b>.
+                  Klart. Din plats skickas automatiskt varje gång Binderlab är öppet, på alla sidor
+                  och på alla dina telefoner. Vill du synas även när Binderlab är stängt: se kortet
+                  nedan (iPhone, en gång).
                 </p>
               ) : (
                 <p>
@@ -295,6 +297,7 @@ export function PlatsPanel({ initial, scope }: { initial: PlatsView; scope: stri
           ) : null}
         </CardBody>
       </Card>
+      {view.sharing ? <ShortcutCard status={view.shortcut} now={now} /> : null}
     </div>
   );
 }
