@@ -1,0 +1,86 @@
+# "Var är vi": slår på platsdelning för namngivna ägare/admin som redan har godkänt muntligt
+# (sparar godkännandet med en text om hur det gavs). Den som slås på får en gång en notis i
+# Binderlab och kan sluta dela när som helst. Läge "kolla" ändrar inget.
+name: Platsdelning (slå på)
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Miljö
+        type: choice
+        required: true
+        default: production
+        options:
+          - development
+          - production
+      organization_id:
+        description: Organisationens id
+        type: string
+        required: true
+      names:
+        description: Visningsnamn, kommaseparerade
+        type: string
+        required: true
+      how:
+        description: Hur godkännandet gavs (sparas)
+        type: string
+        required: true
+      mode:
+        description: kolla eller spara
+        type: choice
+        required: true
+        default: kolla
+        options:
+          - kolla
+          - spara
+
+permissions:
+  contents: read
+
+jobs:
+  dela:
+    name: Platsdelning (${{ inputs.environment }}, ${{ inputs.mode }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Slå på
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          ORG: ${{ inputs.organization_id }}
+          NAMES: ${{ inputs.names }}
+          HOW: ${{ inputs.how }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          if [ -z "${DATABASE_URL}" ]; then echo "::error::DATABASE_URL saknas"; exit 1; fi
+          psql "${DATABASE_URL}" -X -P pager=off -v ON_ERROR_STOP=1 \
+            -v org="${ORG}" -v names="${NAMES}" -v how="${HOW}" -v mode="${MODE}" <<'SQL'
+          begin;
+          create temp table wanted on commit drop as
+            select m.user_id, coalesce(p.display_name, '') as namn, m.role
+              from public.memberships m
+              join public.profiles p
+                on p.organization_id = m.organization_id and p.user_id = m.user_id
+             where m.organization_id = :'org'
+               and p.display_name = any (string_to_array(:'names', ','));
+          select namn, role as roll,
+                 exists (select 1 from private.location_sharing s
+                          where s.organization_id = :'org' and s.user_id = w.user_id) as delar_redan
+            from wanted w order by namn;
+          insert into private.location_sharing (organization_id, user_id, consent_text)
+          select :'org'::uuid, w.user_id,
+                 left('Godkänt muntligt (' || :'how' || '), sparat ' || current_date::text
+                      || '. Bara den senaste platsen sparas, och man kan sluta dela när som helst.', 1000)
+            from wanted w
+           where w.role in ('owner', 'admin')
+          on conflict (organization_id, user_id) do nothing;
+          select count(*) as delar_nu from private.location_sharing where organization_id = :'org';
+          select (:'mode' = 'spara') as spara \gset
+          \if :spara
+            commit;
+          \else
+            rollback;
+          \endif
+          SQL
+          echo "klart"
