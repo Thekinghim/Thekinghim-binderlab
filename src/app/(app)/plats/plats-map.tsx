@@ -133,6 +133,10 @@ export function PlatsMap({
             source: "pl-acc",
             paint: { "line-color": ["get", "color"], "line-opacity": 0.35, "line-width": 1 },
           });
+          // Liten "i"-knapp för källorna i stället för en stor ruta över kartan.
+          box.current
+            ?.querySelector(".maplibregl-ctrl-attrib")
+            ?.classList.remove("maplibregl-compact-show");
           map.current = instance;
           setReady(true);
         });
@@ -260,7 +264,8 @@ export function PlatsMap({
 
   return (
     <div className="pl-map" data-testid="plats-map">
-      <div ref={box} className="absolute inset-0" />
+      {/* Inline: maplibre-gl.css sätter position: relative på kartan och vinner över klasser. */}
+      <div ref={box} style={{ position: "absolute", inset: 0 }} />
       {ready ? (
         <button type="button" className="pl-fit" onClick={fitAll}>
           Visa alla
