@@ -14,16 +14,17 @@ import { PlatsPanel } from "./plats-panel";
 export const metadata: Metadata = { title: "Var är vi" };
 
 /**
- * "Var är vi": ägare och admin ser varandras plats i realtid på en karta. Telefonen skickar
- * platsen med den fria appen OwnTracks, även när den är låst (src/server/plats).
+ * "Var är vi": ägare och admin ser varandras plats på en karta, direkt i Binderlab (ingen
+ * annan app). Båda måste godkänna (src/server/plats/store.ts).
  */
 export default async function PlatsPage() {
-  await requireRoute("installningar");
+  const ctx = await requireRoute("installningar");
   await requireContextRole(OPERATOR_ROLES);
-  const view = await loadPlatsFor(await requireViewer());
+  const viewer = await requireViewer();
+  const view = await loadPlatsFor(viewer);
   return (
     <V2Page title="Var är vi" sub="Se var ni är just nu, på en karta.">
-      <PlatsPanel initial={view} />
+      <PlatsPanel initial={view} scope={`${ctx.organization.id}:${viewer.user.email}`} />
     </V2Page>
   );
 }

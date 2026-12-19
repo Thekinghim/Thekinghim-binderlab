@@ -2,29 +2,74 @@
 
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 
-import { useToast } from "@/components/ui/toast";
 import { Button } from "@/components/v2/button";
 import { Card, CardBody } from "@/components/v2/card";
+import { useToast } from "@/components/ui/toast";
 import type { PlatsView } from "@/server/plats/store";
 
-import { loadPlatsAction, startSharing, stopSharing } from "./actions";
+import { loadPlatsAction, reportLocation, startSharing, stopSharing } from "./actions";
 import { PlatsMap } from "./plats-map";
-import { agoText } from "./plats-model";
+import { agoText, LIVE_MS, motionText, sharingKey } from "./plats-model";
 
 const OFFLINE = { ok: false as const, error: "Ingen kontakt med servern. Försök igen." };
-const REFRESH_MS = 15_000;
+const REFRESH_MS = 5_000;
 
-const IOS_APP = "https://apps.apple.com/app/owntracks/id692424691";
-const ANDROID_APP = "https://play.google.com/store/apps/details?id=org.owntracks.android";
+const DENIED =
+  "Binderlab fick inte läsa platsen. På iPhone: Inställningar → Integritet och säkerhet → " +
+  "Platstjänster → Safari-webbplatser → Vid användning av appen. Ladda sedan om sidan.";
 
-/** Kartan, listan och knapparna för att börja och sluta dela. Läser om var 15:e sekund. */
-export function PlatsPanel({ initial }: { initial: PlatsView }) {
+function readFlag(scope: string): boolean {
+  try {
+    return window.localStorage.getItem(sharingKey(scope)) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeFlag(scope: string, on: boolean): void {
+  try {
+    if (on) window.localStorage.setItem(sharingKey(scope), "1");
+    else window.localStorage.removeItem(sharingKey(scope));
+  } catch {}
+}
+
+function position(): Promise<GeolocationPosition> {
+  return new Promise((resolve, reject) => {
+    if (!("geolocation" in navigator)) return reject(new Error("no-geo"));
+    navigator.geolocation.getCurrentPosition(resolve, reject, {
+      enableHighAccuracy: true,
+      maximumAge: 0,
+      timeout: 20_000,
+    });
+  });
+}
+
+async function sendNow(pos: GeolocationPosition) {
+  return reportLocation({
+    lat: pos.coords.latitude,
+    lng: pos.coords.longitude,
+    accuracy: pos.coords.accuracy,
+    heading: pos.coords.heading,
+    speed: pos.coords.speed,
+    at: pos.timestamp,
+  }).catch(() => OFFLINE);
+}
+
+/**
+ * "Var är vi": karta, lista och delningen. Båda måste godkänna: man ser de andra bara när man
+ * själv har godkänt att dela. Läser om var 5:e sekund medan sidan visas.
+ */
+export function PlatsPanel({ initial, scope }: { initial: PlatsView; scope: string }) {
   const toast = useToast();
   const [view, setView] = useState(initial);
-  const [link, setLink] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState(() => Date.parse(initial.people[0]?.recordedAt ?? "") || 0);
+  const [agreed, setAgreed] = useState(false);
+  const [device, setDevice] = useState(false);
+  const [follow, setFollow] = useState<string | null>(null);
+  const [awake, setAwake] = useState(false);
+  const lock = useRef<WakeLockSentinel | null>(null);
   const busy = useRef(false);
 
   const refresh = useCallback(async () => {
@@ -40,6 +85,9 @@ export function PlatsPanel({ initial }: { initial: PlatsView }) {
   }, []);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- läser webbläsarens lagring efter hydrering
+    setDevice(readFlag(scope));
+    setNow(Date.now());
     const id = window.setInterval(refresh, REFRESH_MS);
     const onVisible = () => void refresh();
     document.addEventListener("visibilitychange", onVisible);
@@ -47,15 +95,51 @@ export function PlatsPanel({ initial }: { initial: PlatsView }) {
       window.clearInterval(id);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [refresh]);
+  }, [refresh, scope]);
 
+  // Skärmen tänd (t.ex. i bilhållaren): låset släpps när sidan döljs, tas igen när den visas.
+  useEffect(() => {
+    if (!awake) return;
+    let alive = true;
+    const take = async () => {
+      try {
+        if (alive && document.visibilityState === "visible" && "wakeLock" in navigator) {
+          lock.current = await navigator.wakeLock.request("screen");
+        }
+      } catch {
+        // Webbläsaren tillåter det inte just nu.
+      }
+    };
+    void take();
+    const onVisible = () => void take();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      alive = false;
+      document.removeEventListener("visibilitychange", onVisible);
+      void lock.current?.release().catch(() => {});
+      lock.current = null;
+    };
+  }, [awake]);
+
+  /** Godkänn och dela: först webbläsarens fråga om platsen, sedan godkännandet. */
   const start = () =>
     startTransition(async () => {
       setError(null);
-      const r = await startSharing().catch(() => OFFLINE);
-      if (!r.ok) return setError(r.error);
-      setLink(r.data.link);
-      setView(r.data.view);
+      let pos: GeolocationPosition;
+      try {
+        pos = await position();
+      } catch {
+        return setError(DENIED);
+      }
+      if (!view.sharing) {
+        const r = await startSharing({ consent: true }).catch(() => OFFLINE);
+        if (!r.ok) return setError(r.error);
+      }
+      writeFlag(scope, true);
+      setDevice(true);
+      await sendNow(pos);
+      await refresh();
+      toast({ title: "Du delar din plats", tone: "ok" });
     });
 
   const stop = () =>
@@ -63,111 +147,145 @@ export function PlatsPanel({ initial }: { initial: PlatsView }) {
       setError(null);
       const r = await stopSharing().catch(() => OFFLINE);
       if (!r.ok) return setError(r.error);
-      setLink(null);
+      writeFlag(scope, false);
+      setDevice(false);
+      setAwake(false);
       setView(r.data);
       toast({ title: "Du delar inte längre din plats", tone: "ok" });
     });
 
   const others = view.people.filter((p) => !p.me);
   const me = view.people.find((p) => p.me) ?? null;
+  const waiting = view.others.filter((o) => !o.sharing);
 
   return (
     <div className="v2-stack">
-      <Card>
-        <CardBody>
-          <PlatsMap people={view.people} stores={view.stores} now={now} />
-          <ul className="mt-3 flex flex-col gap-2" data-testid="plats-people">
-            {view.people.length === 0 ? (
-              <li className="text-v2-mute">Ingen delar sin plats än.</li>
-            ) : null}
-            {[...(me ? [me] : []), ...others].map((p) => (
-              <li key={p.userId} className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
+      {view.sharing ? (
+        <Card>
+          <CardBody>
+            <PlatsMap
+              people={view.people}
+              stores={view.stores}
+              now={now}
+              follow={follow}
+              onUnfollow={() => setFollow(null)}
+            />
+            <ul className="divide-black/5 mt-3 flex flex-col divide-y" data-testid="plats-people">
+              {[...others, ...(me ? [me] : [])].map((p) => {
+                const live = now - Date.parse(p.recordedAt) <= LIVE_MS;
+                const motion = live ? motionText(p.speedKmh) : null;
+                return (
+                  <li key={p.userId} className="flex items-center justify-between gap-3 py-2.5">
+                    <button
+                      type="button"
+                      className="min-w-0 text-left"
+                      onClick={() => setFollow(p.userId)}
+                    >
+                      <div className="font-semibold">
+                        <span className={live ? "pl-live-dot" : "pl-off-dot"} aria-hidden />
+                        {p.me ? "Du" : p.name}
+                        {follow === p.userId ? " · följer" : ""}
+                      </div>
+                      <div className="text-sm text-v2-mute">
+                        {live ? "Live" : agoText(p.recordedAt, now)}
+                        {motion ? ` · ${motion}` : ""}
+                        {p.accuracyM !== null ? ` · ±${p.accuracyM} m` : ""}
+                      </div>
+                    </button>
+                    {!p.me ? (
+                      <a
+                        className="shrink-0 text-sm font-semibold underline"
+                        href={`https://maps.apple.com/?daddr=${p.latitude},${p.longitude}`}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Åk dit
+                      </a>
+                    ) : null}
+                  </li>
+                );
+              })}
+              {waiting.map((o) => (
+                <li key={o.userId} className="py-2.5">
                   <div className="font-semibold">
-                    {p.name}
-                    {p.me ? " (du)" : ""}
+                    <span className="pl-off-dot" aria-hidden />
+                    {o.name}
                   </div>
                   <div className="text-sm text-v2-mute">
-                    {agoText(p.recordedAt, now)}
-                    {p.batteryPct !== null ? ` · batteri ${p.batteryPct} %` : ""}
+                    Har inte godkänt än. Du ser {o.name.split(/\s+/)[0]} när hen har godkänt på sin
+                    telefon.
                   </div>
-                </div>
-                <a
-                  className="shrink-0 text-sm font-semibold underline"
-                  href={`https://maps.apple.com/?daddr=${p.latitude},${p.longitude}`}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Vägbeskrivning
-                </a>
-              </li>
-            ))}
-          </ul>
-        </CardBody>
-      </Card>
+                </li>
+              ))}
+            </ul>
+          </CardBody>
+        </Card>
+      ) : null}
 
-      <Card title={view.sharing ? "Du delar din plats" : "Dela din plats"}>
+      <Card title={view.sharing ? "Du delar din plats" : "Dela er plats med varandra"}>
         <CardBody>
-          {link ? (
-            <div className="flex flex-col gap-3" data-testid="plats-setup">
-              <ol className="flex list-decimal flex-col gap-1.5 pl-5">
-                <li>
-                  Hämta den gratis appen <b>OwnTracks</b>:{" "}
-                  <a className="underline" href={IOS_APP} target="_blank" rel="noreferrer">
-                    iPhone
-                  </a>{" "}
-                  eller{" "}
-                  <a className="underline" href={ANDROID_APP} target="_blank" rel="noreferrer">
-                    Android
-                  </a>
-                  .
-                </li>
-                <li>
-                  Öppna den en gång och svara <b>Tillåt</b> på frågorna. Välj <b>Tillåt alltid</b>{" "}
-                  för plats (iPhone: Inställningar → OwnTracks → Plats → Alltid).
-                </li>
-                <li>
-                  Kom tillbaka hit på telefonen och tryck på knappen nedan. Svara <b>Importera</b> i
-                  OwnTracks.
-                </li>
-              </ol>
-              <div>
-                <a href={link} className="v2-btn act lg touch" data-testid="plats-link">
-                  Ställ in OwnTracks
-                </a>
-              </div>
-              <p className="text-sm text-v2-mute">
-                Knappen innehåller din personliga nyckel och visas bara nu. Tryck på den på
-                telefonen som ska dela platsen.
-              </p>
-            </div>
-          ) : view.sharing ? (
+          {view.sharing ? (
             <div className="flex flex-col gap-3">
-              <p>
-                {view.lastSeenAt
-                  ? `Telefonen skickade din plats ${agoText(view.lastSeenAt, now)}.`
-                  : "Väntar på att telefonen skickar din plats. Öppna OwnTracks en gång."}
-              </p>
+              {device ? (
+                <p>
+                  Den här telefonen skickar din plats medan Binderlab är öppet, på alla sidor. För
+                  plats hela tiden (t.ex. i bilen): lägg Binderlab på hemskärmen, ha den öppen och
+                  tryck på <b>Håll skärmen tänd</b>.
+                </p>
+              ) : (
+                <p>
+                  Du har godkänt, men den här telefonen skickar inte din plats än. Tryck på{" "}
+                  <b>Dela från den här telefonen</b>.
+                </p>
+              )}
               <div className="flex flex-wrap gap-2">
-                <Button touch onClick={start} pending={pending}>
-                  Ställ in en ny telefon
-                </Button>
+                {device ? (
+                  <Button touch onClick={() => setAwake((a) => !a)}>
+                    {awake ? "Skärmen hålls tänd ✓" : "Håll skärmen tänd"}
+                  </Button>
+                ) : (
+                  <Button variant="act" touch onClick={start} pending={pending}>
+                    Dela från den här telefonen
+                  </Button>
+                )}
                 <Button touch onClick={stop} pending={pending}>
                   Sluta dela
                 </Button>
               </div>
             </div>
           ) : (
-            <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-3" data-testid="plats-consent">
               <p>
-                Telefonen skickar din plats med den gratis appen OwnTracks, även när den är låst.
-                Bara ni som är ägare eller admin ser den, och bara den senaste platsen sparas.
+                Ni ser varandra på en karta, direkt i Binderlab. Ingen annan app behövs. Båda måste
+                godkänna: du ser de andra först när du själv delar.
               </p>
+              {view.others.length > 0 ? (
+                <ul className="text-sm">
+                  {view.others.map((o) => (
+                    <li key={o.userId}>
+                      <span className={o.sharing ? "pl-live-dot" : "pl-off-dot"} aria-hidden />
+                      {o.name}: {o.sharing ? "har godkänt" : "har inte godkänt än"}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              <label className="rounded-xl border-black/10 flex items-start gap-3 border p-3">
+                <input
+                  type="checkbox"
+                  className="mt-1 size-5 shrink-0"
+                  checked={agreed}
+                  onChange={(e) => setAgreed(e.target.checked)}
+                />
+                <span>{view.consent}</span>
+              </label>
               <div>
-                <Button variant="act" touch onClick={start} pending={pending}>
-                  Börja dela min plats
+                <Button variant="act" touch onClick={start} pending={pending} disabled={!agreed}>
+                  Godkänn och dela min plats
                 </Button>
               </div>
+              <p className="text-sm text-v2-mute">
+                Telefonen frågar om Binderlab får använda platsen: svara Tillåt.
+              </p>
             </div>
           )}
           {error ? (

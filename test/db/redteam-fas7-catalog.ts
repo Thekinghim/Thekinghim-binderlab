@@ -630,7 +630,7 @@ export const ACTIONS: ActionSpec[] = [
     module: "@/app/(app)/plats/actions",
     name: "startSharing",
     allowed: OP,
-    args: () => [],
+    args: () => [{ consent: true }],
   },
   {
     module: "@/app/(app)/plats/actions",
@@ -644,6 +644,14 @@ export const ACTIONS: ActionSpec[] = [
     allowed: OP,
     readOnly: true,
     args: () => [],
+  },
+  {
+    module: "@/app/(app)/plats/actions",
+    name: "reportLocation",
+    allowed: OP,
+    args: () => [
+      { lat: 57.7, lng: 11.97, accuracy: 10, heading: null, speed: null, at: Date.now() },
+    ],
   },
   {
     module: "@/app/(app)/datakallor/kiosk-actions",

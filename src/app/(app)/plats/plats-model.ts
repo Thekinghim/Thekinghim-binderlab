@@ -1,50 +1,40 @@
 /**
- * "Var är vi" (/plats): rena funktioner för kartan och texterna. Testas i plats-model.test.ts.
- * Kartan använder OpenStreetMaps rutor (256 px, Web Mercator).
+ * "Var är vi" (/plats): rena funktioner för kartan, spårningen och texterna. Testas i
+ * plats-model.test.ts.
  */
 
-export const TILE = 256;
-export const MIN_ZOOM = 3;
-export const MAX_ZOOM = 17;
-
-export interface MapPoint {
+export interface LatLng {
   readonly lat: number;
   readonly lng: number;
 }
 
-/** Punkten i "världspixlar" vid en zoomnivå. */
-export function project(p: MapPoint, zoom: number): { x: number; y: number } {
-  const scale = TILE * 2 ** zoom;
-  const lat = Math.max(-85.05112878, Math.min(85.05112878, p.lat));
-  const s = Math.sin((lat * Math.PI) / 180);
-  return {
-    x: ((p.lng + 180) / 360) * scale,
-    y: (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * scale,
-  };
+/** Nyckeln i localStorage: den här telefonen delar (per organisation och person). */
+export function sharingKey(scope: string): string {
+  return `binderlab:plats:${scope}`;
 }
 
-/** Den största zoomen där alla punkter ryms med marginal; mitten är mitt i punkterna. */
-export function fitView(
-  points: readonly MapPoint[],
-  width: number,
-  height: number,
-  margin = 48,
-): { zoom: number; center: MapPoint } {
-  if (points.length === 0) return { zoom: 9, center: { lat: 57.75, lng: 12.1 } };
-  const lats = points.map((p) => p.lat);
-  const lngs = points.map((p) => p.lng);
-  const center = {
-    lat: (Math.min(...lats) + Math.max(...lats)) / 2,
-    lng: (Math.min(...lngs) + Math.max(...lngs)) / 2,
-  };
-  if (points.length === 1) return { zoom: 14, center };
-  for (let z = 15; z > MIN_ZOOM; z--) {
-    const xy = points.map((p) => project(p, z));
-    const w = Math.max(...xy.map((q) => q.x)) - Math.min(...xy.map((q) => q.x));
-    const h = Math.max(...xy.map((q) => q.y)) - Math.min(...xy.map((q) => q.y));
-    if (w <= width - 2 * margin && h <= height - 2 * margin) return { zoom: z, center };
-  }
-  return { zoom: MIN_ZOOM, center };
+/** Avstånd i meter (haversine). */
+export function distanceM(a: LatLng, b: LatLng): number {
+  const r = 6_371_000;
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * r * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+/**
+ * Ska platsen skickas nu? Oftare när man rör sig: i rörelse var 5:e sekund (minst 15 m),
+ * annars när man flyttat 25 m, och alltid minst var 30:e sekund (så att "nyss" stämmer).
+ */
+export function shouldSend(sinceMs: number, movedM: number, speedMs: number | null): boolean {
+  if (sinceMs < 4_000) return false;
+  if (sinceMs >= 30_000) return true;
+  const moving = speedMs !== null && speedMs >= 1;
+  if (moving) return sinceMs >= 5_000 && movedM >= 15;
+  return movedM >= 25;
 }
 
 /** "nyss", "för 4 min sedan", "för 2 tim sedan", "för 3 dagar sedan". */
@@ -59,5 +49,26 @@ export function agoText(iso: string, nowMs: number): string {
   return d === 1 ? "för 1 dag sedan" : `för ${d} dagar sedan`;
 }
 
-/** Äldre än så visas platsen blekt på kartan (telefonen har inte hörts av på länge). */
+/** Live (grön prick) om platsen är högst 2 minuter gammal. */
+export const LIVE_MS = 2 * 60_000;
+/** Äldre än så visas platsen blekt (Binderlab har inte varit öppet på telefonen på länge). */
 export const STALE_MS = 30 * 60_000;
+
+/** "Kör · 54 km/h", "Går", "Står still" eller null (okänt). */
+export function motionText(speedKmh: number | null): string | null {
+  if (speedKmh === null) return null;
+  if (speedKmh >= 12) return `Kör · ${speedKmh} km/h`;
+  if (speedKmh >= 3) return "Går";
+  return "Står still";
+}
+
+/** Gränserna runt punkterna, för att passa in kartan. */
+export function bounds(points: readonly LatLng[]): [[number, number], [number, number]] | null {
+  if (points.length === 0) return null;
+  const lats = points.map((p) => p.lat);
+  const lngs = points.map((p) => p.lng);
+  return [
+    [Math.min(...lngs), Math.min(...lats)],
+    [Math.max(...lngs), Math.max(...lats)],
+  ];
+}

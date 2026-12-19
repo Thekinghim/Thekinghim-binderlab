@@ -14,6 +14,9 @@
  * - HSTS skickas alltid; webbläsare ignorerar den över http (lokalt).
  */
 
+/** Kartan på "Var är vi" (/plats). */
+const MAP_TILES = "https://tiles.openfreemap.org";
+
 export type HeaderRule = { source: string; headers: Array<{ key: string; value: string }> };
 
 export type SecurityHeaderOptions = {
@@ -50,13 +53,14 @@ export function contentSecurityPolicy({
     ["default-src", ["'self'"]],
     ["script-src", ["'self'", "'unsafe-inline'", ...(dev ? ["'unsafe-eval'"] : [])]],
     ["style-src", ["'self'", "'unsafe-inline'"]],
-    // Kartbilderna på "Var är vi" (/plats) kommer från OpenStreetMap.
-    ["img-src", ["'self'", "data:", "blob:", "https://tile.openstreetmap.org"]],
+    // Kartan på "Var är vi" (/plats): OpenFreeMap (stil, rutor, typsnitt och ikoner).
+    ["img-src", ["'self'", "data:", "blob:", MAP_TILES]],
     ["font-src", ["'self'", "data:"]],
     [
       "connect-src",
       [
         "'self'",
+        MAP_TILES,
         ...(sentry ? [sentry] : []),
         ...(storage ? [storage] : []),
         ...(dev ? ["ws:"] : []),

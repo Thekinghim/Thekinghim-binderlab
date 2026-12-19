@@ -1,11 +1,11 @@
 /**
- * Platsdelning ("Var är vi", POST /api/plats/v1/owntracks och /plats) mot testdatabasen:
+ * Platsdelning direkt i Binderlab ("Var är vi", /plats) mot testdatabasen:
  *
- * - Bara ägare och admin börjar dela, aldrig i en demo; bara hashen sparas; en ny telefon
- *   spärrar den gamla nyckeln; okänd, spärrad och felformad nyckel ger samma 401.
- * - Platsen sparas (bara den senaste, äldre ignoreras) och svaret är de ANDRAS plats.
- * - En person som inte längre är ägare/admin slutar synas och kan inte skicka.
- * - Sluta dela raderar platsen. Aldrig en annan organisations platser.
+ * - Ömsesidigt godkännande: platsen sparas bara efter att personen godkänt (texten sparas),
+ *   och man ser andras platser bara medan man själv delar.
+ * - Bara ägare och admin, aldrig i en demo; en nedgraderad person syns inte.
+ * - Bara den senaste platsen; en äldre skriver inte över en nyare.
+ * - Sluta dela raderar godkännandet och platsen. Aldrig en annan organisations platser.
  */
 
 import { sql } from "drizzle-orm";
@@ -13,15 +13,14 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { listOrganizationsFor } from "../../src/server/access";
 import type { Viewer } from "../../src/server/data/core/loaders";
-import { handleOwnTracks } from "../../src/server/plats/http";
-import { hashLocationToken } from "../../src/server/plats/model";
+import { parseReport } from "../../src/server/plats/model";
 import {
   loadPlatsFor,
   PlatsSetupError,
+  reportLocationFor,
   startSharingFor,
   stopSharingFor,
 } from "../../src/server/plats/store";
-import type { RateLimiter } from "../../src/server/rate-limit";
 
 import {
   asPostgres,
@@ -36,12 +35,7 @@ import {
 vi.mock("server-only", () => ({}));
 
 const NOW = new Date("2026-06-10T12:00:00Z");
-const tst = (d: Date) => Math.floor(d.getTime() / 1000);
-
-const open: RateLimiter = {
-  consume: async () => ({ allowed: true, retryAfterMs: 0 }),
-  reset: async () => {},
-};
+const later = (s: number) => new Date(NOW.getTime() + s * 1000);
 
 async function viewerFor(u: TestUser, orgId: string): Promise<Viewer> {
   const user = { userId: u.id, email: u.email };
@@ -50,142 +44,108 @@ async function viewerFor(u: TestUser, orgId: string): Promise<Viewer> {
   return { user, organization };
 }
 
-const basic = (token: string) => `Basic ${Buffer.from(`binderlab:${token}`).toString("base64")}`;
-
-function post(auth: string | null, body: unknown, now = NOW) {
-  const headers = new Headers({
-    "x-forwarded-for": "203.0.113.9",
-    "content-type": "application/json",
-  });
-  if (auth !== null) headers.set("authorization", auth);
-  return handleOwnTracks(
-    new Request("https://app.test/api/plats/v1/owntracks", {
-      method: "POST",
-      headers,
-      body: body === undefined ? "" : JSON.stringify(body),
-    }),
-    { db: async () => db(), limiter: open, badLimiter: open, now: () => now },
-  );
+function fix(lat: number, lng: number, when: Date, speed: number | null = null) {
+  const f = parseReport({ lat, lng, accuracy: 10, heading: 90, speed, at: when.getTime() }, when);
+  if (!f) throw new Error("ogiltig");
+  return f;
 }
 
-const loc = (lat: number, lon: number, at: Date, extra: object = {}) => ({
-  _type: "location",
-  tid: "XX",
-  lat,
-  lon,
-  tst: tst(at),
-  acc: 12,
-  batt: 80,
-  ...extra,
-});
-
-describe("platsdelning: OwnTracks och Var är vi", () => {
+describe("platsdelning i Binderlab: båda godkänner", () => {
   let owner: TestUser;
-  let admin: TestUser;
+  let mike: TestUser;
   let orgId: string;
-  let otherOrg: string;
-  let tOwner: string;
-  let tAdmin: string;
 
   beforeAll(async () => {
     owner = await createUser();
     orgId = await createOrg(owner, "Plats A");
-    admin = await createMember(orgId, "admin");
-    const outsider = await createUser();
-    otherOrg = await createOrg(outsider, "Plats B");
+    mike = await createMember(orgId, "owner");
     await asPostgres((tx) =>
       tx.execute(
         sql`update public.profiles set display_name = 'Mike Larsson'
-             where organization_id = ${orgId}::uuid and user_id = ${admin.id}::uuid`,
+             where organization_id = ${orgId}::uuid and user_id = ${mike.id}::uuid`,
       ),
     );
-    tOwner = (await startSharingFor(await viewerFor(owner, orgId))).token;
-    tAdmin = (await startSharingFor(await viewerFor(admin, orgId))).token;
-    const tOut = (await startSharingFor(await viewerFor(outsider, otherOrg))).token;
-    expect((await post(basic(tOut), loc(59.33, 18.06, NOW))).status).toBe(200);
+    // En annan organisation där någon delar: syns aldrig här.
+    const outsider = await createUser();
+    const other = await createOrg(outsider, "Plats B");
+    const vo = await viewerFor(outsider, other);
+    await startSharingFor(vo, { consent: true });
+    await reportLocationFor(vo, fix(59.3, 18.0, NOW), NOW);
   });
 
-  it("bara hashen sparas", async () => {
-    const stored = await rows<{ token_hash: string }>(
-      db(),
-      sql`select token_hash from private.location_tokens where organization_id = ${orgId}::uuid
-           and revoked_at is null order by created_at`,
-    );
-    expect(stored.map((r) => r.token_hash).sort()).toEqual(
-      [hashLocationToken(tOwner), hashLocationToken(tAdmin)].sort(),
-    );
+  it("utan godkännande sparas ingen plats, och man ser inga andra", async () => {
+    const v = await viewerFor(owner, orgId);
+    expect(await reportLocationFor(v, fix(57.7, 11.9, NOW), NOW)).toEqual({ sharing: false });
+    await expect(startSharingFor(v, { consent: false })).rejects.toBeInstanceOf(PlatsSetupError);
+    const view = await loadPlatsFor(v);
+    expect(view.sharing).toBe(false);
+    expect(view.people).toEqual([]);
+    expect(view.others).toEqual([{ userId: mike.id, name: "Mike Larsson", sharing: false }]);
+    expect(view.consent).toContain("Mike Larsson");
   });
 
-  it("sparar platsen och svarar med de andras plats (inte min egen, inte andra organisationer)", async () => {
-    const r1 = await post(basic(tAdmin), loc(57.71, 11.97, NOW));
-    expect(r1.status).toBe(200);
-    expect(await r1.json()).toEqual([]);
+  it("när bara jag delar ser jag mig själv; Mike syns först när han godkänt", async () => {
+    const vw = await viewerFor(owner, orgId);
+    await startSharingFor(vw, { consent: true });
+    expect(await reportLocationFor(vw, fix(57.87, 11.98, NOW, 15), NOW)).toEqual({ sharing: true });
+    let view = await loadPlatsFor(vw);
+    expect(view.people.map((p) => [p.me, p.speedKmh, p.headingDeg])).toEqual([[true, 54, 90]]);
 
-    const r2 = await post(basic(tOwner), loc(57.87, 11.98, NOW));
-    expect(r2.status).toBe(200);
-    const body = (await r2.json()) as Record<string, unknown>[];
-    expect(body).toEqual([
-      expect.objectContaining({ _type: "card", tid: "ML", name: "Mike Larsson" }),
-      expect.objectContaining({ _type: "location", tid: "ML", lat: 57.71, lon: 11.97, batt: 80 }),
-    ]);
+    // Mike har inte godkänt: hans plats sparas inte, och han ser inte mig.
+    const vm = await viewerFor(mike, orgId);
+    expect(await reportLocationFor(vm, fix(57.7, 11.97, NOW), NOW)).toEqual({ sharing: false });
+    expect((await loadPlatsFor(vm)).people).toEqual([]);
 
-    const view = await loadPlatsFor(await viewerFor(owner, orgId));
-    expect(view.sharing).toBe(true);
-    expect(view.people.map((p) => [p.me, p.latitude])).toEqual(
+    await startSharingFor(vm, { consent: true });
+    await reportLocationFor(vm, fix(57.7, 11.97, NOW), NOW);
+    view = await loadPlatsFor(vw);
+    expect(view.people.map((p) => [p.name, p.me])).toEqual(
       expect.arrayContaining([
-        [true, 57.87],
-        [false, 57.71],
+        ["Mike Larsson", false],
+        [expect.any(String), true],
       ]),
     );
     expect(view.people).toHaveLength(2);
+    expect((await loadPlatsFor(vm)).people).toHaveLength(2);
+
+    const [consent] = await rows<{ consent_text: string }>(
+      db(),
+      sql`select consent_text from private.location_sharing where user_id = ${mike.id}::uuid`,
+    );
+    expect(consent!.consent_text).toContain("Jag godkänner att");
   });
 
-  it("en äldre plats skriver inte över en nyare; skräp och tom kropp sparas inte", async () => {
-    const before = new Date(NOW.getTime() - 60_000);
-    expect((await post(basic(tAdmin), loc(1, 1, before))).status).toBe(200);
-    expect((await post(basic(tAdmin), { _type: "location", lat: "x" })).status).toBe(200);
-    expect((await post(basic(tAdmin), undefined)).status).toBe(200);
+  it("en äldre plats skriver inte över en nyare; för täta platser sparas inte", async () => {
+    const vm = await viewerFor(mike, orgId);
+    await reportLocationFor(vm, fix(1, 1, later(-60)), later(10));
+    await reportLocationFor(vm, fix(2, 2, later(1)), later(1));
+    await reportLocationFor(vm, fix(57.71, 11.98, later(20)), later(20));
     const [row] = await rows<{ latitude: number }>(
       db(),
-      sql`select latitude from private.member_locations where user_id = ${admin.id}::uuid`,
+      sql`select latitude from private.member_locations where user_id = ${mike.id}::uuid`,
     );
     expect(Number(row!.latitude)).toBe(57.71);
   });
 
-  it("okänd, felformad och saknad nyckel ger samma 401", async () => {
-    for (const h of [
-      null,
-      basic(`blp_${"Z".repeat(43)}`),
-      `Bearer ${tOwner}x`,
-      `Basic ${tOwner}`,
-      basic(tOwner.slice(0, -1)),
-    ]) {
-      const res = await post(h, loc(1, 1, NOW));
-      expect(res.status).toBe(401);
-      expect(Object.keys((await res.json()) as object)).toEqual(["error"]);
-    }
-  });
-
-  it("läsare och påfyllare kan inte dela; en nedgraderad admin syns inte och får 401", async () => {
+  it("läsare och påfyllare kan inte dela; en nedgraderad syns inte", async () => {
     for (const role of ["viewer", "refiller"] as const) {
       const u = await createMember(orgId, role);
-      await expect(startSharingFor(await viewerFor(u, orgId))).rejects.toThrow();
+      await expect(startSharingFor(await viewerFor(u, orgId), { consent: true })).rejects.toThrow();
     }
     await asPostgres((tx) =>
       tx.execute(
         sql`update public.memberships set role = 'refiller'
-             where organization_id = ${orgId}::uuid and user_id = ${admin.id}::uuid`,
+             where organization_id = ${orgId}::uuid and user_id = ${mike.id}::uuid`,
       ),
     );
     try {
-      expect((await post(basic(tAdmin), loc(2, 2, NOW))).status).toBe(401);
       const view = await loadPlatsFor(await viewerFor(owner, orgId));
       expect(view.people.map((p) => p.me)).toEqual([true]);
     } finally {
       await asPostgres((tx) =>
         tx.execute(
-          sql`update public.memberships set role = 'admin'
-               where organization_id = ${orgId}::uuid and user_id = ${admin.id}::uuid`,
+          sql`update public.memberships set role = 'owner'
+               where organization_id = ${orgId}::uuid and user_id = ${mike.id}::uuid`,
         ),
       );
     }
@@ -196,10 +156,11 @@ describe("platsdelning: OwnTracks och Var är vi", () => {
       tx.execute(sql`update public.organizations set is_demo = true where id = ${orgId}::uuid`),
     );
     try {
-      expect((await post(basic(tOwner), loc(1, 1, NOW))).status).toBe(401);
-      await expect(startSharingFor(await viewerFor(owner, orgId))).rejects.toBeInstanceOf(
-        PlatsSetupError,
-      );
+      const v = await viewerFor(owner, orgId);
+      await expect(startSharingFor(v, { consent: true })).rejects.toBeInstanceOf(PlatsSetupError);
+      expect(await reportLocationFor(v, fix(1, 1, later(60)), later(60))).toEqual({
+        sharing: false,
+      });
     } finally {
       await asPostgres((tx) =>
         tx.execute(sql`update public.organizations set is_demo = false where id = ${orgId}::uuid`),
@@ -207,30 +168,22 @@ describe("platsdelning: OwnTracks och Var är vi", () => {
     }
   });
 
-  it("en ny telefon spärrar den gamla nyckeln; sluta dela raderar platsen", async () => {
-    const v = await viewerFor(admin, orgId);
-    const fresh = (await startSharingFor(v)).token;
-    expect((await post(basic(tAdmin), loc(1, 1, NOW))).status).toBe(401);
-    expect((await post(basic(fresh), loc(57.7, 12, NOW))).status).toBe(200);
-
-    await stopSharingFor(v);
-    expect((await post(basic(fresh), loc(1, 1, NOW))).status).toBe(401);
+  it("sluta dela raderar godkännandet och platsen; då ser man inte heller de andra", async () => {
+    const vm = await viewerFor(mike, orgId);
+    await stopSharingFor(vm);
     const left = await rows<{ n: number }>(
       db(),
-      sql`select count(*)::int as n from private.member_locations where user_id = ${admin.id}::uuid`,
+      sql`select (select count(*) from private.member_locations where user_id = ${mike.id}::uuid)
+               + (select count(*) from private.location_sharing where user_id = ${mike.id}::uuid)
+               as n`,
     );
-    expect(left[0]!.n).toBe(0);
+    expect(Number(left[0]!.n)).toBe(0);
+    expect((await loadPlatsFor(vm)).people).toEqual([]);
+    expect(await reportLocationFor(vm, fix(1, 1, later(90)), later(90))).toEqual({
+      sharing: false,
+    });
     const view = await loadPlatsFor(await viewerFor(owner, orgId));
     expect(view.people.map((p) => p.me)).toEqual([true]);
-    await expect(
-      asPostgres((tx) =>
-        tx.execute(
-          sql`update private.location_tokens set revoked_at = null
-               where user_id = ${admin.id}::uuid`,
-        ),
-      ),
-    ).rejects.toSatisfy((e: unknown) =>
-      /spärrad/.test(String((e as { cause?: Error }).cause?.message ?? (e as Error).message)),
-    );
+    expect(view.others).toEqual([{ userId: mike.id, name: "Mike Larsson", sharing: false }]);
   });
 });

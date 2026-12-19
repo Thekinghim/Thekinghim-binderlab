@@ -22,6 +22,7 @@ import { lazyPart } from "@/lib/lazy-part";
 import { logout, switchOrganization } from "@/server/actions/auth";
 
 import { crumbsFor } from "./crumbs";
+import { LocationReporter } from "./plats/location-reporter";
 
 /**
  * Kommandopaletten laddas först när den öppnas första gången (⌘K, Sök): den är stor (sökning,
@@ -161,6 +162,10 @@ export function AppFrame({
           onOpenCommand={openPalette}
         >
           {children}
+          {/* "Var är vi": skickar platsen medan Binderlab är öppet, om personen delar. */}
+          {(role === "owner" || role === "admin") && activeOrganizationId && user.email ? (
+            <LocationReporter scope={`${activeOrganizationId}:${user.email}`} />
+          ) : null}
         </AppShell>
       </ShellOwnersProvider>
       <Suspense fallback={null}>

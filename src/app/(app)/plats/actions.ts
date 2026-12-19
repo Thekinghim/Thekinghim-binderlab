@@ -1,28 +1,25 @@
 "use server";
 
 /**
- * "Var är vi" (/plats): börja dela (ny nyckel, inställningslänken för OwnTracks visas en
- * gång), sluta dela och läsa platserna igen. Bara ägare och admin; organisationen och
- * personen läses på servern (src/server/plats/store.ts).
+ * "Var är vi" (/plats): godkänn och börja dela, sluta dela, skicka telefonens plats (från
+ * alla sidor medan Binderlab är öppet) och läsa platserna. Bara ägare och admin;
+ * organisationen och personen läses på servern (src/server/plats/store.ts).
  */
 
-import { headers } from "next/headers";
 import { unstable_rethrow } from "next/navigation";
 
-import { getServerEnv } from "@/lib/env";
 import { AuthorizationError } from "@/server/access";
 import { OPERATOR_ROLES, requireContextRole, requireViewer } from "@/server/data/core";
 import { dbErrorMessage, safeErrorForLog } from "@/server/errors";
-import { ownTracksConfigLink } from "@/server/plats/model";
+import { parseReport } from "@/server/plats/model";
 import {
-  displayNameFor,
   loadPlatsFor,
   PlatsSetupError,
+  reportLocationFor,
   startSharingFor,
   stopSharingFor,
   type PlatsView,
 } from "@/server/plats/store";
-import { resolveAppBaseUrl } from "@/server/request-info";
 
 type Result<T> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -41,23 +38,13 @@ async function operator() {
   return requireViewer();
 }
 
-export async function startSharing(): Promise<Result<{ link: string; view: PlatsView }>> {
+export async function startSharing(raw: unknown): Promise<Result<PlatsView>> {
   try {
     const viewer = await operator();
-    let baseUrl: string;
-    const name = await displayNameFor(viewer);
-    try {
-      baseUrl = resolveAppBaseUrl(getServerEnv(), await headers());
-      // Adressen kontrolleras innan nyckeln sparas.
-      ownTracksConfigLink(baseUrl, `blp_${"A".repeat(43)}`, name);
-    } catch {
-      return { ok: false, error: "Appens adress saknas. Försök igen senare." };
-    }
-    const { token } = await startSharingFor(viewer);
-    return {
-      ok: true,
-      data: { link: ownTracksConfigLink(baseUrl, token, name), view: await loadPlatsFor(viewer) },
-    };
+    const consent =
+      typeof raw === "object" && raw !== null && (raw as { consent?: unknown }).consent === true;
+    await startSharingFor(viewer, { consent });
+    return { ok: true, data: await loadPlatsFor(viewer) };
   } catch (error) {
     return failure(error);
   }
@@ -77,6 +64,19 @@ export async function loadPlatsAction(): Promise<Result<PlatsView>> {
   try {
     const viewer = await operator();
     return { ok: true, data: await loadPlatsFor(viewer) };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/** Telefonens plats (Geolocation API). `sharing: false` = sluta skicka. */
+export async function reportLocation(raw: unknown): Promise<Result<{ sharing: boolean }>> {
+  try {
+    const viewer = await operator();
+    const now = new Date();
+    const fix = parseReport(raw, now);
+    if (!fix) return { ok: false, error: "Ogiltig plats." };
+    return { ok: true, data: await reportLocationFor(viewer, fix, now) };
   } catch (error) {
     return failure(error);
   }
