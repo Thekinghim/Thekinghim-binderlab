@@ -605,6 +605,26 @@ export const ACTIONS: ActionSpec[] = [
     args: (c) => [{ machineId: c.A.machineId }],
   },
   // Datakällor → Egen app: kopplingskod, bekräftelse, spärr och kortets data (ägare, admin).
+  // Widgeten (Inställningar → Widget): bara ägare och admin, egna nycklar.
+  {
+    module: "@/app/(app)/installningar/widget/actions",
+    name: "createWidgetToken",
+    allowed: OP,
+    args: () => [{ label: "Test" }],
+  },
+  {
+    module: "@/app/(app)/installningar/widget/actions",
+    name: "revokeWidgetToken",
+    allowed: OP,
+    args: () => [{ id: "00000000-0000-4000-8000-0000000000b1" }],
+  },
+  {
+    module: "@/app/(app)/installningar/widget/actions",
+    name: "loadWidgetTokensAction",
+    allowed: OP,
+    readOnly: true,
+    args: () => [],
+  },
   {
     module: "@/app/(app)/datakallor/kiosk-actions",
     name: "createPairingCode",

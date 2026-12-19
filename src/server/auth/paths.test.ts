@@ -19,6 +19,7 @@ describe("öppna sökvägar", () => {
     "/api/version",
     "/api/automat/v1/pair",
     "/api/automat/v1/config/ack",
+    "/api/widget/v1/idag",
     "/m",
     "/m/abc",
   ])("%s är öppen", (path) => {
@@ -53,6 +54,10 @@ describe("öppna sökvägar", () => {
     "/api/automat",
     "/api/automat/v2/pair",
     "/api/automatv1/pair",
+    // Bara v1 av widgetens API är öppet (kräver en widgetnyckel).
+    "/api/widget",
+    "/api/widget/v2/idag",
+    "/api/widgetv1/idag",
     "/api/ingest",
     // Chrome-tilläggets ingest-API är borttaget (ersatt av Awish gRPC-API).
     "/api/ingest/awish",
