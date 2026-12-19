@@ -50,7 +50,8 @@ export function contentSecurityPolicy({
     ["default-src", ["'self'"]],
     ["script-src", ["'self'", "'unsafe-inline'", ...(dev ? ["'unsafe-eval'"] : [])]],
     ["style-src", ["'self'", "'unsafe-inline'"]],
-    ["img-src", ["'self'", "data:", "blob:"]],
+    // Kartbilderna på "Var är vi" (/plats) kommer från OpenStreetMap.
+    ["img-src", ["'self'", "data:", "blob:", "https://tile.openstreetmap.org"]],
     ["font-src", ["'self'", "data:"]],
     [
       "connect-src",

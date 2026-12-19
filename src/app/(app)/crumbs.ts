@@ -33,6 +33,7 @@ const STANDALONE: Readonly<Record<string, string>> = {
   "/kom-igang": "Kom igång",
   "/sok": "Sök",
   "/veckan": "Veckan",
+  "/plats": "Var är vi",
 };
 
 function matches(pattern: string, path: string): boolean {

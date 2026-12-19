@@ -625,6 +625,26 @@ export const ACTIONS: ActionSpec[] = [
     readOnly: true,
     args: () => [],
   },
+  // "Var är vi" (/plats): bara ägare och admin, egen plats.
+  {
+    module: "@/app/(app)/plats/actions",
+    name: "startSharing",
+    allowed: OP,
+    args: () => [],
+  },
+  {
+    module: "@/app/(app)/plats/actions",
+    name: "stopSharing",
+    allowed: OP,
+    args: () => [],
+  },
+  {
+    module: "@/app/(app)/plats/actions",
+    name: "loadPlatsAction",
+    allowed: OP,
+    readOnly: true,
+    args: () => [],
+  },
   {
     module: "@/app/(app)/datakallor/kiosk-actions",
     name: "createPairingCode",

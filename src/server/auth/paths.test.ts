@@ -20,6 +20,7 @@ describe("öppna sökvägar", () => {
     "/api/automat/v1/pair",
     "/api/automat/v1/config/ack",
     "/api/widget/v1/idag",
+    "/api/plats/v1/owntracks",
     "/m",
     "/m/abc",
   ])("%s är öppen", (path) => {
@@ -58,6 +59,8 @@ describe("öppna sökvägar", () => {
     "/api/widget",
     "/api/widget/v2/idag",
     "/api/widgetv1/idag",
+    "/api/plats",
+    "/api/plats/v1/owntracks/x",
     "/api/ingest",
     // Chrome-tilläggets ingest-API är borttaget (ersatt av Awish gRPC-API).
     "/api/ingest/awish",

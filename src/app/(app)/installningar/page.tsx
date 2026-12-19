@@ -159,6 +159,15 @@ export default async function SettingsPage() {
                 →
               </span>
             </Link>
+            <Link href="/plats" className="st-link" data-testid="plats-link">
+              <span className="min-w-0">
+                Var är vi
+                <small>Se varandras plats i realtid på en karta</small>
+              </span>
+              <span aria-hidden className="arr">
+                →
+              </span>
+            </Link>
           </nav>
         </Card>
 

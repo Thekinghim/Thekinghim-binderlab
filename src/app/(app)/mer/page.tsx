@@ -205,6 +205,12 @@ export default async function MorePage() {
                 />
               ) : null}
               <Row
+                href="/plats"
+                icon={<Icon d={ICON.rutt} />}
+                title="Var är vi"
+                sub="Se var ni är just nu, på en karta."
+              />
+              <Row
                 href="/rutt"
                 icon={<Icon d={ICON.rutt} />}
                 title="Rutt: dagens gräns"
