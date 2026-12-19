@@ -148,6 +148,20 @@ export default async function SettingsPage() {
           <SettingsNotices notices={issues.map((i) => ({ kind: i.kind, text: i.text }))} />
         ) : null}
 
+        <Card>
+          <nav aria-label="Widget" className="flex flex-col">
+            <Link href="/installningar/widget" className="st-link" data-testid="widget-link">
+              <span className="min-w-0">
+                Widget på iPhone
+                <small>Dagens försäljning på hemskärmen</small>
+              </span>
+              <span aria-hidden className="arr">
+                →
+              </span>
+            </Link>
+          </nav>
+        </Card>
+
         <div className="v2-cols">
           <div className="v2-stack">
             <Card
