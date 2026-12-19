@@ -188,6 +188,10 @@ describe("widgeten: dagens försäljning med en personlig nyckel", () => {
       expect.objectContaining({ code: "BL-001", name: "Teststad", kr: 288, count: 3 }),
       expect.objectContaining({ code: "", name: "Utan automat", kr: 69, count: 1 }),
     ]);
+    // Per timme i Stockholms tid (sommartid, UTC+2); testköpet räknas inte.
+    const hours = Array.from({ length: 24 }, () => 0);
+    Object.assign(hours, { 1: 10, 9: 79, 10: 69, 11: 1300, 13: 199 });
+    expect(body.hours).toEqual(hours);
     expect(JSON.stringify(body)).not.toContain("777");
   });
 

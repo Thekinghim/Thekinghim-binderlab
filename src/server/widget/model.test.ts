@@ -32,9 +32,13 @@ describe("svaret till widgeten", () => {
         yesterdayOre: 30_000,
         lastWeekOre: 40_000,
         syncedAt: null,
+        hourOre: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10_049],
       },
       now,
     );
+    expect(r.hours).toHaveLength(24);
+    expect(r.hours[11]).toBe(100);
+    expect(r.hours[12]).toBe(0);
     expect(r.totalKr).toBe(551);
     expect(r.count).toBe(5);
     expect(r.lastAt).toBe("2026-12-19T14:00:00.000Z");

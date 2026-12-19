@@ -105,6 +105,22 @@ export async function loadWidgetToday(
                <= (${nowIso}::timestamptz at time zone ${timeZone})::time`,
   );
 
+  const hourRows = await rows<{ h: string | number; ore: string | number }>(
+    db,
+    sql`select extract(hour from (o.ordered_at at time zone ${timeZone}))::int as h,
+               sum(o.amount_ore)::bigint as ore
+          from public.orders o
+         where o.organization_id = ${organizationId}::uuid
+           and o.business_date = ${today}::date
+           and o.test_purchase_at is null
+         group by 1`,
+  );
+  const hourOre = Array.from({ length: 24 }, () => 0);
+  for (const r of hourRows) {
+    const h = Number(r.h);
+    if (h >= 0 && h < 24) hourOre[h] = (hourOre[h] ?? 0) + Number(r.ore);
+  }
+
   const [sync] = await rows<{ at: string | Date | null }>(
     db,
     sql`select max(last_synced_at) as at from public.data_sources
@@ -128,6 +144,7 @@ export async function loadWidgetToday(
       yesterdayOre: Number(cmp?.y ?? 0),
       lastWeekOre: Number(cmp?.w ?? 0),
       syncedAt: iso(sync?.at ?? null),
+      hourOre,
     },
     now,
   );

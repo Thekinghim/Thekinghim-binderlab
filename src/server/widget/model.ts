@@ -21,6 +21,8 @@ export interface WidgetDayRows {
   readonly yesterdayOre: number;
   readonly lastWeekOre: number;
   readonly syncedAt: string | null;
+  /** Försäljningen i dag per timme 0–23 i organisationens tidszon (öre). */
+  readonly hourOre?: readonly number[];
 }
 
 export interface WidgetMachine {
@@ -44,6 +46,8 @@ export interface WidgetToday {
   /** Ändring mot samma tid förra veckan i procent (null när förra veckan var 0). */
   readonly vsLastWeekPct: number | null;
   readonly syncedAt: string | null;
+  /** Kronor per timme i dag, 24 värden (timme 0–23, organisationens tidszon). */
+  readonly hours: readonly number[];
   readonly machines: readonly WidgetMachine[];
 }
 
@@ -99,6 +103,7 @@ export function buildWidgetToday(rows: WidgetDayRows, now: Date): WidgetToday {
         ? Math.round(((totalOre - rows.lastWeekOre) / rows.lastWeekOre) * 100)
         : null,
     syncedAt: rows.syncedAt,
+    hours: Array.from({ length: 24 }, (_, h) => kr(rows.hourOre?.[h] ?? 0)),
     machines,
   };
 }
