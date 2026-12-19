@@ -1,0 +1,45 @@
+# Listar organisationens medlemmar: namn och roll (inga e-postadresser). Läser bara.
+name: Medlemmar (läser bara)
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Miljö
+        type: choice
+        required: true
+        default: production
+        options:
+          - development
+          - production
+      organization_id:
+        description: Organisationens id
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  lista:
+    name: Medlemmar (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Lista medlemmarna
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          ORG: ${{ inputs.organization_id }}
+        run: |
+          if [ -z "${DATABASE_URL}" ]; then echo "::error::DATABASE_URL saknas"; exit 1; fi
+          PGOPTIONS="-c default_transaction_read_only=on" psql "${DATABASE_URL}" -X -P pager=off \
+            -v ON_ERROR_STOP=1 -v org="${ORG}" <<'SQL'
+          select coalesce(p.display_name, '(inget namn)') as namn, m.role as roll,
+                 m.created_at::date as sedan
+            from public.memberships m
+            left join public.profiles p
+              on p.organization_id = m.organization_id and p.user_id = m.user_id
+           where m.organization_id = :'org'
+           order by m.role, p.display_name;
+          SQL
