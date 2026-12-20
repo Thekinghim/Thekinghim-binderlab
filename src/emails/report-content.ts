@@ -119,7 +119,7 @@ export type StoreBasisBlock = {
    * Uträkningen av ersättningen, rad för rad, med totalraden sist ("Er ersättning totalt,
    * exklusive moms"). Saknas i äldre rapporter.
    */
-  calculation?: Array<{ label: string; amount: number; total?: boolean }>;
+  calculation?: Array<{ label: string; amount: number; total?: boolean; quiet?: boolean }>;
   /** Ersättning exkl. moms, moms och att fakturera, i kronor. Tom = ingen momsrad. */
   amounts: Array<{ label: string; amount: number; total?: boolean }>;
   /** "Inget att fakturera för …" när ersättningen är 0 kr. */

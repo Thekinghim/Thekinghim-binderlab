@@ -14,6 +14,7 @@ import {
   parseCorrections,
   parseStatement,
   payoutDueDate,
+  refundsDueLine,
   settlementFileName,
   settlementHtml,
   settlementMonthFor,
@@ -57,6 +58,68 @@ describe("statementFromReport", () => {
     expect(parseStatement({ ...st, version: 2 })).toBeNull();
     expect(parseStatement({ ...st, totalOre: 1.5 })).toBeNull();
     expect(parseStatement(null)).toBeNull();
+  });
+
+  it("köp som ska betalas tillbaka till kunder: upplysning, inte en del av beloppet", () => {
+    const src = sources({
+      orders: [ord("2026-10-03"), ord("2026-10-04", { amountOre: 5900 })],
+      agreements: [agreement("s-1", "2026-01-01", null, { commissionBp: 1000 })],
+      customerRefundsDue: [
+        {
+          machineId: "m-1",
+          businessDate: "2026-10-05",
+          tradeNo: "quote_a",
+          amountOre: 15_800,
+          packs: 2,
+          refunded: false,
+        },
+      ],
+    });
+    const plainSt = statementFromReport(report());
+    // Utan sådana köp: inga nya fält (samma JSON som förut, så sameComputed inte ändras).
+    expect("customerRefundsDueOre" in plainSt).toBe(false);
+    expect(refundsDueLine(plainSt)).toBeNull();
+    const st = statementFromReport(buildStoreReport(src, "s-1", "2026-10"));
+    expect(st.customerRefundsDueOre).toBe(15_800);
+    expect(st.customerRefundsDueCount).toBe(1);
+    expect(st.totalOre).toBe(
+      statementFromReport(buildStoreReport({ ...src, customerRefundsDue: [] }, "s-1", "2026-10"))
+        .totalOre,
+    );
+    // Läses tillbaka med och utan fälten, i samma ordning (JSON-jämförelsen i sameComputed).
+    const back = parseStatement(JSON.parse(JSON.stringify(st)));
+    expect(back).toEqual(st);
+    expect(JSON.stringify(back)).toBe(JSON.stringify(st));
+    expect(JSON.stringify(parseStatement(JSON.parse(JSON.stringify(plainSt))))).toBe(
+      JSON.stringify(plainSt),
+    );
+    expect(parseStatement({ ...st, customerRefundsDueOre: 1.5 })).toBeNull();
+    const line = plain(refundsDueLine(st)!);
+    expect(line).toBe(
+      "Köp som ska betalas tillbaka till kunder: 158 kr · 1 köp. Ingår inte i försäljningen eller beloppet.",
+    );
+    const html = plain(
+      settlementHtml({
+        organizationName: "Org",
+        statement: st,
+        amountOre: st.totalOre,
+        paidOn: null,
+        reference: "abc",
+      }),
+    );
+    expect(html).toContain("Köp som ska betalas tillbaka till kunder: 158 kr");
+    expect(html).not.toMatch(/vndy/i);
+    expect(
+      plain(
+        settlementHtml({
+          organizationName: "Org",
+          statement: plainSt,
+          amountOre: plainSt.totalOre,
+          paidOn: null,
+          reference: "abc",
+        }),
+      ),
+    ).not.toContain("tillbaka till kunder");
   });
 });
 

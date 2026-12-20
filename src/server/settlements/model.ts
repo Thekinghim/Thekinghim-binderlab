@@ -18,7 +18,7 @@ import { z } from "zod";
 import { settlementDue } from "@/analytics/todos/settlements";
 import { addMonths, monthOf, type IsoDate, type IsoMonth } from "@/domain";
 import { escapeHtml } from "@/reports/contract-pdf";
-import { dateText, krText, monthText, type StoreReport } from "@/reports";
+import { CUSTOMER_REFUNDS_HEADING, dateText, krText, monthText, type StoreReport } from "@/reports";
 
 import { advanceLine, advanceTotal, type AdvancePart } from "./advance";
 
@@ -42,6 +42,13 @@ export interface SettlementStatement {
   readonly salesInclVatOre: number;
   readonly orders: number;
   readonly totalOre: number;
+  /**
+   * Köp som ska betalas tillbaka till kunder (inkl. moms): ingår inte i försäljningen eller
+   * beloppet, står som en upplysning. Saknas utan sådana köp och i äldre avräkningar.
+   */
+  readonly customerRefundsDueOre?: number;
+  /** Antal sådana köp. Saknas när `customerRefundsDueOre` saknas. */
+  readonly customerRefundsDueCount?: number;
 }
 
 /** Uträkningen ur månadens butiksrapport. */
@@ -57,6 +64,13 @@ export function statementFromReport(report: StoreReport): SettlementStatement {
     salesInclVatOre: report.sales.grossOre,
     orders: report.sales.orders,
     totalOre: report.compensation.totalOre,
+    // Bara när det finns sådana köp: annars är uträkningen densamma som förut (sameComputed).
+    ...(report.customerRefundsDue
+      ? {
+          customerRefundsDueOre: report.customerRefundsDue.amountOre,
+          customerRefundsDueCount: report.customerRefundsDue.count,
+        }
+      : {}),
   };
 }
 
@@ -77,6 +91,8 @@ const statementSchema = z.object({
   salesInclVatOre: z.number().int(),
   orders: z.number().int().min(0),
   totalOre: z.number().int(),
+  customerRefundsDueOre: z.number().int().optional(),
+  customerRefundsDueCount: z.number().int().min(0).optional(),
 });
 
 /** Läser en sparad uträkning; null om den inte har rätt form. */
@@ -344,8 +360,24 @@ ${advanceRows}
 ${advanceFact}
 <p class="facts">Avtal: ${escapeHtml(s.modelText)}</p>
 <p class="facts">Försäljning inkl. moms: ${escapeHtml(krText(s.salesInclVatOre))} · ${escapeHtml(String(s.orders))} köp.</p>
+${refundsDueFact(s)}
 </body>
 </html>`;
+}
+
+/**
+ * Upplysningen om köp som ska betalas tillbaka till kunder (ingår inte i beloppet), eller
+ * null utan sådana köp.
+ */
+export function refundsDueLine(s: SettlementStatement): string | null {
+  if (!s.customerRefundsDueOre || s.customerRefundsDueOre <= 0) return null;
+  const n = s.customerRefundsDueCount ?? 0;
+  return `${CUSTOMER_REFUNDS_HEADING}: ${krText(s.customerRefundsDueOre)}${n > 0 ? ` · ${n} köp` : ""}. Ingår inte i försäljningen eller beloppet.`;
+}
+
+function refundsDueFact(s: SettlementStatement): string {
+  const line = refundsDueLine(s);
+  return line ? `<p class="facts">${escapeHtml(line)}</p>` : "";
 }
 
 /** "1–14 november 2026" / "14 oktober–14 november 2026" (en del ligger alltid i en månad). */
