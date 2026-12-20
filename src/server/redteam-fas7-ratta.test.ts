@@ -77,21 +77,25 @@ describe("säkerhetshuvuden: PDF-rutter och produktion", () => {
     });
     expect(prod).not.toMatch(/unsafe-eval/);
     expect(prod).not.toMatch(/\bws:/);
-    expect(prod).toMatch(/connect-src 'self' https:\/\/o1\.ingest\.sentry\.io(;|$)/);
+    expect(prod).toMatch(
+      /connect-src 'self' https:\/\/tiles\.openfreemap\.org https:\/\/o1\.ingest\.sentry\.io(;|$)/,
+    );
     expect(contentSecurityPolicy({ dev: false, sentryDsn: "http://evil.example/1" })).toMatch(
-      /connect-src 'self'(;|$)/,
+      /connect-src 'self' https:\/\/tiles\.openfreemap\.org(;|$)/,
     );
     expect(contentSecurityPolicy({ dev: false, sentryDsn: "inte en adress" })).toMatch(
-      /connect-src 'self'(;|$)/,
+      /connect-src 'self' https:\/\/tiles\.openfreemap\.org(;|$)/,
     );
   });
 
   it("lagringens ursprung (direktuppladdning av APK) bara via https och bara ursprunget", () => {
     expect(
       contentSecurityPolicy({ dev: false, storageUrl: "https://abc.supabase.co/storage/v1/x" }),
-    ).toMatch(/connect-src 'self' https:\/\/abc\.supabase\.co(;|$)/);
+    ).toMatch(
+      /connect-src 'self' https:\/\/tiles\.openfreemap\.org https:\/\/abc\.supabase\.co(;|$)/,
+    );
     expect(contentSecurityPolicy({ dev: false, storageUrl: "http://127.0.0.1:54321" })).toMatch(
-      /connect-src 'self'(;|$)/,
+      /connect-src 'self' https:\/\/tiles\.openfreemap\.org(;|$)/,
     );
   });
 

@@ -46,10 +46,13 @@ import type {
 import type { StoreSnapshot } from "@/server/reports/snapshot";
 
 import {
+  CUSTOMER_REFUNDS_HEADING,
+  CUSTOMER_REFUNDS_TEXT,
   agreementLine,
   agreementText,
   asStoreBasis,
   basisNotes,
+  customerRefundStatus,
   invoiceEmptyText,
   invoiceRows,
   invoiceTitle,
@@ -784,6 +787,42 @@ function storeReportParts({
     </ReportNote>
   );
 
+  // Köp som ska betalas tillbaka till kunder: ett eget block under uträkningen, aldrig en rad
+  // i den (köpen är redan borttagna ur försäljningen, så de ingår inte i ersättningen).
+  const due = r.customerRefundsDue;
+  const refundsDue = due ? (
+    <section
+      aria-label={CUSTOMER_REFUNDS_HEADING}
+      data-customer-refunds
+      className="flex flex-col gap-[1mm] border-t border-line pt-[2mm] text-[11px] leading-[15px]"
+    >
+      <div className="flex items-baseline justify-between gap-[4mm]">
+        <span className="font-medium text-fg">{CUSTOMER_REFUNDS_HEADING}</span>
+        <span className="tnum font-mono text-[10.5px] whitespace-nowrap text-fg">
+          {`${formatInt(due.count)} köp · ${kronor(due.amountOre)}`}
+        </span>
+      </div>
+      <p className="text-muted">{CUSTOMER_REFUNDS_TEXT}</p>
+      <ul className="flex flex-col border-t border-line">
+        {due.items.map((x) => (
+          <li
+            key={`${x.date}-${x.machine.id}-${x.tradeNo}`}
+            className="tnum flex items-baseline justify-between gap-[4mm] border-b border-line py-[0.5mm]"
+          >
+            <span className="text-fg">
+              <span className="whitespace-nowrap">{shortDateText(x.date)}</span>
+              {" · "}
+              {x.machine.name}
+              {" · "}
+              <span className="text-muted">{customerRefundStatus(x)}</span>
+            </span>
+            <span className="font-mono text-[10.5px] whitespace-nowrap">{kronor(x.amountOre)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  ) : null;
+
   // Uträkningen: samma tabell i båda rapporterna (det är så butiken räknar efter sin andel).
   const calculation = (
     <ReportSection
@@ -832,6 +871,7 @@ function storeReportParts({
       {totalInColumn ? null : totalRow}
       {totalInColumn ? null : calculationFormula}
       {basisBeside ? basisNote : null}
+      {refundsDue}
     </ReportSection>
   );
 

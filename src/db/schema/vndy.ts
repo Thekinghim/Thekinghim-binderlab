@@ -59,6 +59,8 @@ export const vndyTransactions = pgTable("vndy_transactions", {
   deliveredUnits: integer("delivered_units"),
   refundedAt: ts("refunded_at"),
   refundOpen: boolean("refund_open").notNull().default(false),
+  /** När köpet senast fick status NEEDS_REFUND (triggern i 20270118000000_kop_att_betala_tillbaka.sql). */
+  needsRefundAt: ts("needs_refund_at"),
   importId: uuid("import_id"),
   ...stamps(),
 });
