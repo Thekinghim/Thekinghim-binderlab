@@ -150,63 +150,6 @@ export async function queryReportOrders(
   }));
 }
 
-/** Ett köp som ska betalas tillbaka till kunden, med orderna det blev. */
-export interface CustomerRefundDue {
-  readonly orderIds: readonly string[];
-  readonly machineId: string | null;
-  readonly businessDate: IsoDate;
-  readonly tradeNo: string;
-  /** Det kunden betalade, inkl. moms (= summan av ordernas belopp). */
-  readonly amountOre: number;
-  readonly packs: number;
-  /** Köpets tid hos Vndy (ISO 8601). */
-  readonly paidAt: string;
-  /** Återbetalt i en stängd månad (orderna räknas kvar). */
-  readonly refunded: boolean;
-}
-
-/**
- * Köp hos Vndy där kunden har betalat men varan inte kom ut (NEEDS_REFUND), och som inte är
- * återbetalda, eller som återbetalats i en stängd månad (orderna räknas kvar). Orderna
- * räknas (inga testköp) och har affärsdag i `range`. Via private.report_customer_refunds_due
- * (20270118000000_kop_att_betala_tillbaka.sql): Vndy-tabellerna kan bara läsas av ägare och
- * admin, men rapporten och avräkningen räknas också av läsaren och av jobben.
- */
-export async function queryCustomerRefundsDue(
-  tx: Tx,
-  orgId: string,
-  range: Period,
-): Promise<CustomerRefundDue[]> {
-  const rows = Array.from(
-    await tx.execute(
-      sql`select order_ids::text[] as "orderIds", machine_id::text as "machineId",
-                 business_date::text as "businessDate", trade_no as "tradeNo",
-                 amount_ore::bigint as "amountOre", packs, paid_at as "paidAt", refunded
-            from private.report_customer_refunds_due(${orgId}::uuid, ${range.start}::date,
-                                                     ${range.end}::date)`,
-    ),
-  ) as Array<{
-    orderIds: string[];
-    machineId: string | null;
-    businessDate: string;
-    tradeNo: string;
-    amountOre: string | number;
-    packs: number;
-    paidAt: string | Date;
-    refunded: boolean;
-  }>;
-  return rows.map((r) => ({
-    orderIds: r.orderIds,
-    machineId: r.machineId,
-    businessDate: r.businessDate,
-    tradeNo: r.tradeNo,
-    amountOre: Number(r.amountOre),
-    packs: Number(r.packs),
-    paidAt: new Date(r.paidAt).toISOString(),
-    refunded: r.refunded === true,
-  }));
-}
-
 /** Ordrarnas fönster för en rapportmånad. */
 export function orderWindow(month: IsoMonth): Period {
   return { start: monthStart(addMonths(month, -12)), end: monthEnd(addMonths(month, 1)) };
@@ -543,39 +486,18 @@ export async function loadSnapshotInput(tx: Tx, args: LoadArgs): Promise<Snapsho
     args.orderWindow ?? (args.period ? rangeOrderWindow(args.period) : orderWindow(args.month));
   const today = args.now.slice(0, 10);
 
-  // Butiksrapporten och avräkningen: köp som ska betalas tillbaka till kunder ger inte
-  // butiken försäljning eller ersättning (alla avtalsformer). Orderna tas bort ur underlaget
-  // här, i det gemensamma `sources`, eftersom avräkningen (src/server/settlements/live.ts)
-  // räknar butikerna direkt på det och aldrig går genom `forStore`. Bokföringen och
-  // delägarrapporten räknar med köpen som vanligt (kunden har betalat).
-  const storeFacing = args.type === "butik" || args.type === "samlad";
-  const [
-    organization,
-    settings,
-    titles,
-    placements,
-    stores,
-    prices,
-    agreements,
-    allOrders,
-    refunds,
-    due,
-  ] = await Promise.all([
-    queryOrganization(tx, orgId),
-    querySettings(tx, orgId),
-    queryTitles(tx, orgId),
-    queryEffectivePlacements(tx, orgId),
-    queryStores(tx, orgId),
-    queryPrices(tx, orgId),
-    queryAgreements(tx, orgId),
-    queryReportOrders(tx, orgId, window),
-    queryPeriodRefunds(tx, orgId, window),
-    storeFacing
-      ? queryCustomerRefundsDue(tx, orgId, window)
-      : Promise.resolve<CustomerRefundDue[]>([]),
-  ]);
-  const held = new Set(due.flatMap((d) => d.orderIds));
-  const orders = held.size === 0 ? allOrders : allOrders.filter((o) => !held.has(o.id));
+  const [organization, settings, titles, placements, stores, prices, agreements, orders, refunds] =
+    await Promise.all([
+      queryOrganization(tx, orgId),
+      querySettings(tx, orgId),
+      queryTitles(tx, orgId),
+      queryEffectivePlacements(tx, orgId),
+      queryStores(tx, orgId),
+      queryPrices(tx, orgId),
+      queryAgreements(tx, orgId),
+      queryReportOrders(tx, orgId, window),
+      queryPeriodRefunds(tx, orgId, window),
+    ]);
   const inPeriod = (o: ReportOrder) =>
     o.businessDate >= period.start && o.businessDate <= period.end;
   const ordersWithoutTitle = orders.filter((o) => inPeriod(o) && o.unlinkedTitle).length;
@@ -618,18 +540,6 @@ export async function loadSnapshotInput(tx: Tx, args: LoadArgs): Promise<Snapsho
         ? [{ id: UNLINKED_TITLE_ID, name: UNLINKED_TITLE_NAME }]
         : []),
     ],
-    ...(due.length > 0
-      ? {
-          customerRefundsDue: due.map((d) => ({
-            machineId: d.machineId,
-            businessDate: d.businessDate,
-            tradeNo: d.tradeNo,
-            amountOre: d.amountOre,
-            packs: d.packs,
-            refunded: d.refunded,
-          })),
-        }
-      : {}),
   };
 
   const input: SnapshotInput = {

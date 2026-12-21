@@ -8,7 +8,6 @@ import { CLOSE_TRIGGER_TEXT } from "@/server/periods/model";
 import { loadPeriodOverviewFor } from "@/server/periods/service";
 import {
   correctionStep,
-  refundsDueLine,
   correctionsTotal,
   paidCompareLine,
   paidDifferenceLine,
@@ -291,9 +290,6 @@ export async function SettlementsView({ viewer, today }: { viewer: Viewer; today
                                 </div>
                               ))}
                             </dl>
-                            {refundsDueLine(r.statement) ? (
-                              <p className="mt-1 text-muted">{refundsDueLine(r.statement)}</p>
-                            ) : null}
                           </details>
                         ) : null}
                       </div>

@@ -24,7 +24,7 @@ import {
 import { ReportDocument, ReportPage, type ReportLayout } from "@/components/report/report-document";
 import { formatInt } from "@/lib/format";
 import type { GroupStoreRow } from "@/reports";
-import { CUSTOMER_REFUNDS_HEADING, ownerLine, storeReportView } from "@/reports";
+import { ownerLine, storeReportView } from "@/reports";
 import type { GroupSnapshot } from "@/server/reports/snapshot";
 
 import {
@@ -216,12 +216,6 @@ export function StoreGroupReportDocument({
 
         {r.invoice.notes.length > 0 ? (
           <p className="text-[10px] leading-[13.5px] text-muted">{r.invoice.notes.join(" ")}</p>
-        ) : null}
-
-        {r.customerRefundsDue ? (
-          <p data-customer-refunds className="text-[11px] leading-[15px] text-fg">
-            {`${CUSTOMER_REFUNDS_HEADING}: ${formatInt(r.customerRefundsDue.count)} köp, ${kronor(r.customerRefundsDue.amountOre)}. De ingår inte i försäljningen eller ersättningen och står i butikens avsnitt.`}
-          </p>
         ) : null}
 
         <ReportNote>

@@ -30,30 +30,6 @@ export interface ReportSources extends EconomicsSources {
   readonly stores: readonly NamedEntity[];
   readonly machines: readonly MachineEntity[];
   readonly titles: readonly NamedEntity[];
-  /**
-   * Köp som ska betalas tillbaka till kunder (bara butiksrapporten och avräkningen). Deras
-   * order är redan borttagna ur `orders`; butiksrapporten visar köpen på en egen rad.
-   * Saknas = inga (bokföringen och delägarrapporten räknar med orderna som vanligt).
-   */
-  readonly customerRefundsDue?: readonly SourceCustomerRefundDue[];
-}
-
-/**
- * Ett köp där kunden har betalat men varan inte kom ut, och som väntar på att pengarna
- * betalas tillbaka till kunden (eller har betalats tillbaka i en stängd månad). Orderna
- * räknas inte i butikens försäljning eller ersättning.
- */
-export interface SourceCustomerRefundDue {
-  readonly machineId: string | null;
-  /** Ordernas affärsdag (köpdagen). */
-  readonly businessDate: IsoDate;
-  /** Köpets nummer i betalsystemet. */
-  readonly tradeNo: string;
-  /** Det kunden betalade, inkl. moms. */
-  readonly amountOre: number;
-  readonly packs: number;
-  /** Redan återbetalt till kunden (i en stängd månad, där orderna står kvar). */
-  readonly refunded: boolean;
 }
 
 /** Vilka order ett resultat bygger på: perioden plus eventuella filter. UI länkar hit. */

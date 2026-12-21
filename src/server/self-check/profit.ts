@@ -41,7 +41,6 @@ import {
 import { withUserDbFor } from "@/server/access";
 import { businessToday, loadDataStartFor, type Viewer } from "@/server/data/core/loaders";
 import { viewerPageLoaders, type PageLoaders } from "@/server/data/page-loaders";
-import { queryCustomerRefundsDue } from "@/server/reports/sources";
 import { computeSettlementsTx } from "@/server/settlements/live";
 import { loadValueFor } from "@/server/varde/load";
 
@@ -173,43 +172,20 @@ export async function gatherProfit(viewer: Viewer, now: Date): Promise<ProfitGat
       },
     ];
     if (spec.settlementMonth && storeIds.length > 0) {
-      const month = spec.settlementMonth;
-      const [live, due] = await withUserDbFor(viewer.user, (tx) =>
-        Promise.all([
-          computeSettlementsTx(tx, {
-            organizationId: viewer.organization.id,
-            month,
-            storeIds,
-            now,
-          }),
-          queryCustomerRefundsDue(tx, viewer.organization.id, {
-            start: monthStart(month),
-            end: monthEnd(month),
-          }),
-        ]),
+      const live = await withUserDbFor(viewer.user, (tx) =>
+        computeSettlementsTx(tx, {
+          organizationId: viewer.organization.id,
+          month: spec.settlementMonth!,
+          storeIds,
+          now,
+        }),
       );
       const all = [...live.values()];
       // En avräkning som inte går att räkna tas upp av kontrollen Avräkningar.
       if (all.every((l) => l.ok)) {
-        // Avräkningen räknar inte köp som ska betalas tillbaka till kunder (orderna står
-        // utanför butikens ersättning, src/server/reports/sources.ts), men sidorna gör det.
-        // Skillnaden räknas med samma motor och läggs till, så att jämförelsen gäller samma
-        // order: annars blir det en skillnad för varje organisation med sådana köp.
-        const held = new Set(due.flatMap((d) => d.orderIds));
-        const heldShare =
-          held.size === 0
-            ? 0
-            : storeCompensation(b.input.current).totalOre -
-              storeCompensation({
-                ...b.input.current,
-                orders: b.input.current.orders.filter((o) => !held.has(o.id)),
-              }).totalOre;
         shares.push({
-          label:
-            heldShare === 0
-              ? `avräkningarna för ${monthName(month)}`
-              : `avräkningarna för ${monthName(month)} (med köpen som ska betalas tillbaka till kunder)`,
-          amountOre: all.reduce((n, l) => n + (l.ok ? l.computed.amountOre : 0), 0) + heldShare,
+          label: `avräkningarna för ${monthName(spec.settlementMonth)}`,
+          amountOre: all.reduce((n, l) => n + (l.ok ? l.computed.amountOre : 0), 0),
         });
       }
     }

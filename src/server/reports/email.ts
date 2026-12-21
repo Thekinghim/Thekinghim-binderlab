@@ -24,7 +24,6 @@ import {
 } from "@/emails/report-content";
 import { formatInt, formatKronor, formatMonth, MINUS } from "@/lib/format";
 import {
-  CUSTOMER_REFUNDS_HEADING,
   asStoreBasis,
   basisNotes,
   invoiceEmptyText,
@@ -163,10 +162,10 @@ function salesKpiNote(r: StoreSnapshot["report"], rev2: boolean): { note?: strin
 function calculationLines(
   r: StoreSnapshot["report"],
   basis: StoreBasis,
-): Array<{ label: string; amount: number; total?: boolean; quiet?: boolean }> {
+): Array<{ label: string; amount: number; total?: boolean }> {
   const c = r.compensation;
   const splits = splitsOf(c);
-  const lines: Array<{ label: string; amount: number; total?: boolean; quiet?: boolean }> = [];
+  const lines: Array<{ label: string; amount: number; total?: boolean }> = [];
   if (splits.length > 0) {
     const many = splits.length > 1;
     for (const x of splits) {
@@ -196,16 +195,6 @@ function calculationLines(
     }
   }
   lines.push({ label: totalLabel(basis), amount: kr(c.totalOre), total: true });
-  // Köp som ska betalas tillbaka till kunder: en upplysning efter totalen, inte ett avdrag.
-  // Köpen är redan borttagna ur försäljningen; ett minus här skulle dra dem två gånger.
-  const due = r.customerRefundsDue;
-  if (due && due.amountOre > 0) {
-    lines.push({
-      label: `${CUSTOMER_REFUNDS_HEADING} (${formatInt(due.count)} st, inkl. moms, ingår inte ovan)`,
-      amount: kr(due.amountOre),
-      quiet: true,
-    });
-  }
   return lines;
 }
 

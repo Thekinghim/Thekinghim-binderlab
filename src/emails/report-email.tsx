@@ -805,7 +805,6 @@ export function ReportEmail(props: ReportEmailProps) {
             label: c.label,
             value: formatKronor(c.amount),
             total: c.total,
-            quiet: c.quiet,
           }))}
         />
       </Row>,

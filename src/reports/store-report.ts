@@ -251,110 +251,6 @@ export interface StoreReport {
    * fanns, och i uträkningar som inte är en sparad rapport (avräkningen, portalens siffror).
    */
   readonly basis?: StoreBasis;
-  /**
-   * Köp som ska betalas tillbaka till kunder: kunden har betalat men varan kom inte ut. De
-   * ingår inte i försäljningen eller ersättningen (orderna är borttagna ur underlaget).
-   * Saknas när det inte finns några sådana köp, och i ögonblicksbilder från före 1.6.0.
-   */
-  readonly customerRefundsDue?: StoreCustomerRefundsDue;
-}
-
-/** Ett köp som ska betalas tillbaka till kunden. */
-export interface StoreCustomerRefundItem {
-  /** Köpdagen (ordernas affärsdag). */
-  readonly date: IsoDate;
-  readonly machine: NamedEntity;
-  /** Köpets nummer i betalsystemet (för att hitta köpet). */
-  readonly tradeNo: string;
-  /** Det kunden betalade, inkl. moms. */
-  readonly amountOre: number;
-  readonly packs: number;
-  /** Återbetalt till kunden (i en stängd månad); annars väntar köpet på återbetalning. */
-  readonly refunded: boolean;
-}
-
-/** Köpen som ska betalas tillbaka till kunder, i rapportens period. */
-export interface StoreCustomerRefundsDue {
-  readonly count: number;
-  readonly packs: number;
-  /** Summan av det kunderna betalade, inkl. moms. Ingår inte i försäljning eller ersättning. */
-  readonly amountOre: number;
-  readonly items: readonly StoreCustomerRefundItem[];
-  readonly evidence: Evidence;
-}
-
-/** Rubriken för köpen som ska betalas tillbaka, i rapporten, PDF:en och mejlet. */
-export const CUSTOMER_REFUNDS_HEADING = "Köp som ska betalas tillbaka till kunder";
-/** Förklaringen under rubriken. */
-export const CUSTOMER_REFUNDS_TEXT =
-  "Kunden har betalat men varan kom inte ut. De här köpen ingår inte i försäljningen eller ersättningen. Kommer varan ut eller godkänns köpet räknas det med i ersättningen för den månad köpet gjordes.";
-
-/**
- * Köpets status i listan: "Väntar på återbetalning" eller "Återbetalt till kund". Beror bara
- * på köpet, inte på när rapporten räknades (ett utkast ska inte bli inaktuellt av att tiden
- * går, sameReport i src/server/reports/snapshot.ts).
- */
-export function customerRefundStatus(item: Pick<StoreCustomerRefundItem, "refunded">): string {
-  return item.refunded ? "Återbetalt till kund" : "Väntar på återbetalning";
-}
-
-/** Regeln för köpen som ska betalas tillbaka (står i underlaget). */
-export const CUSTOMER_REFUNDS_DUE_RULE =
-  "Köp där kunden har betalat men varan inte kom ut, och som ska betalas tillbaka till kunden, ingår inte i försäljningen eller ersättningen.";
-
-/**
- * Butikens köp som ska betalas tillbaka till kunder i perioden: köpen vars automat stod i
- * butiken köpdagen (samma placering som orderna). null när det inte finns några.
- */
-export function customerRefundsDueFor(
-  sources: ReportSources,
-  storeId: string,
-  period: Period,
-  placements: { storeOn(machineId: string, date: IsoDate): string | null },
-  catalog: Catalog,
-): StoreCustomerRefundsDue | null {
-  const items: StoreCustomerRefundItem[] = (sources.customerRefundsDue ?? [])
-    .filter(
-      (x) =>
-        x.machineId !== null &&
-        x.businessDate >= period.start &&
-        x.businessDate <= period.end &&
-        placements.storeOn(x.machineId, x.businessDate) === storeId,
-    )
-    .map((x) => ({
-      date: x.businessDate,
-      machine: { id: x.machineId!, name: catalog.machine(x.machineId!) },
-      tradeNo: x.tradeNo,
-      amountOre: x.amountOre,
-      packs: x.packs,
-      refunded: x.refunded,
-    }))
-    .sort(
-      (a, b) =>
-        a.date.localeCompare(b.date) ||
-        a.machine.name.localeCompare(b.machine.name, "sv") ||
-        a.tradeNo.localeCompare(b.tradeNo),
-    );
-  if (items.length === 0) return null;
-  const amountOre = items.reduce((n, x) => n + x.amountOre, 0);
-  const packs = items.reduce((n, x) => n + x.packs, 0);
-  return {
-    count: items.length,
-    packs,
-    amountOre,
-    items,
-    evidence: evidence({
-      rule: CUSTOMER_REFUNDS_DUE_RULE,
-      scope: { period, storeId },
-      orderCount: packs,
-      figures: [
-        fig("Köp", items.length, "count"),
-        fig("Pack", packs, "count"),
-        fig("Betalt av kunderna inkl. moms", amountOre, "ore"),
-      ],
-      dates: [...new Set(items.map((x) => x.date))],
-    }),
-  };
 }
 
 /** Inställningar för butiksrapporten. */
@@ -549,22 +445,9 @@ export function buildStoreReport(
     machines,
     compensation,
     details,
-    ...refundsDueField(sources, storeId, period, ctx.placements, catalog),
   };
   assertStoreReportSafe(report);
   return report;
-}
-
-/** Fältet `customerRefundsDue` när butiken har sådana köp i perioden (annars inget fält). */
-function refundsDueField(
-  sources: ReportSources,
-  storeId: string,
-  period: Period,
-  placements: { storeOn(machineId: string, date: IsoDate): string | null },
-  catalog: Catalog,
-): { customerRefundsDue?: StoreCustomerRefundsDue } {
-  const due = customerRefundsDueFor(sources, storeId, period, placements, catalog);
-  return due ? { customerRefundsDue: due } : {};
 }
 
 /**
@@ -710,7 +593,6 @@ function buildRangeStoreReport(
     machines,
     compensation,
     details,
-    ...refundsDueField(sources, storeId, period, ctx.placements, catalog),
   };
   assertStoreReportSafe(report);
   return report;

@@ -315,7 +315,7 @@ export function VndyCard({
               ? ` · ${formatInt(source.untitledOrders)} utan titel (koppla varorna nedan)`
               : ""}
             {source.refundOpen > 0
-              ? ` · ${formatInt(source.refundOpen)} återbetalda i en stängd månad (kontrollera i Order; ett köp som väntade på återbetalning räknas redan inte i butikens ersättning, registrera ingen återbetalning för det)`
+              ? ` · ${formatInt(source.refundOpen)} återbetalda i en stängd månad (kontrollera i Order)`
               : ""}
           </Row>
         ) : null}

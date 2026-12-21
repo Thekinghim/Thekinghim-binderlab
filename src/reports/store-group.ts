@@ -90,34 +90,6 @@ export interface StoreGroupReport {
   /** Vårt val "Vi säljer med VMB" (./store-basis `vmbStatement` står i meningarna om momsen). */
   readonly vmb: boolean;
   readonly invoice: GroupInvoice;
-  /**
-   * Köp som ska betalas tillbaka till kunder, summerat för butikerna (varje butiks köp står
-   * i butikens avsnitt). Ingår inte i försäljningen eller ersättningen. Saknas utan sådana köp.
-   */
-  readonly customerRefundsDue?: GroupCustomerRefundsDue;
-}
-
-/** Summan av butikernas köp som ska betalas tillbaka till kunder. */
-export interface GroupCustomerRefundsDue {
-  readonly count: number;
-  readonly packs: number;
-  /** Inkl. moms. */
-  readonly amountOre: number;
-}
-
-/** Butikernas köp som ska betalas tillbaka till kunder, summerat; null utan sådana köp. */
-export function groupCustomerRefundsDue(
-  parts: readonly GroupPart[],
-): GroupCustomerRefundsDue | null {
-  const due = parts.flatMap((p) =>
-    p.report.customerRefundsDue ? [p.report.customerRefundsDue] : [],
-  );
-  if (due.length === 0) return null;
-  return {
-    count: due.reduce((n, d) => n + d.count, 0),
-    packs: due.reduce((n, d) => n + d.packs, 0),
-    amountOre: due.reduce((n, d) => n + d.amountOre, 0),
-  };
 }
 
 /** En butiks del: namnet och den vanliga butiksrapporten (med `basis`). */
@@ -246,7 +218,6 @@ export function buildStoreGroupReport(input: {
       figures: stores.map((s) => ({ label: s.name, value: s.compensationOre, unit: "ore" })),
     },
   };
-  const refundsDue = groupCustomerRefundsDue(parts);
   return {
     kind: "store_group",
     month: input.month,
@@ -259,7 +230,6 @@ export function buildStoreGroupReport(input: {
     exVat,
     vmb: basis?.vmb === true,
     invoice: groupInvoice(parts, period),
-    ...(refundsDue ? { customerRefundsDue: refundsDue } : {}),
   };
 }
 
