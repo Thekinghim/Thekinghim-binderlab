@@ -1,0 +1,43 @@
+# Visar varför en appversion (APK) inte gick att ladda upp: bucketens inställningar, de senaste
+# uppladdade filerna och de sparade versionerna. Läser bara.
+name: APK-kontroll (läser bara)
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Miljö
+        type: choice
+        required: true
+        default: production
+        options:
+          - development
+          - production
+
+permissions:
+  contents: read
+
+jobs:
+  visa:
+    name: APK-kontroll (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Visa
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -z "${DATABASE_URL}" ]; then echo "::error::DATABASE_URL saknas"; exit 1; fi
+          PGOPTIONS="-c default_transaction_read_only=on" psql "${DATABASE_URL}" -X -P pager=off -v ON_ERROR_STOP=1 <<'SQL'
+          \echo '== Bucketen'
+          select id, public, file_size_limit, allowed_mime_types, created_at from storage.buckets where id = 'kiosk-apk';
+          \echo '== Senaste filer i bucketen'
+          select name, created_at, metadata->>'size' as size, metadata->>'mimetype' as mime
+            from storage.objects where bucket_id = 'kiosk-apk' order by created_at desc limit 10;
+          \echo '== Sparade versioner'
+          select version_code, version_name, package_name, size_bytes, left(signer_sha256, 16) as signer, created_at, paused_at
+            from public.kiosk_app_releases order by created_at desc limit 10;
+          \echo '== Projektets globala storleksgräns (om den finns)'
+          select current_setting('storage.file_size_limit', true) as global_limit;
+          SQL
