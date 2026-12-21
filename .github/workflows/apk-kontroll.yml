@@ -38,6 +38,13 @@ jobs:
           \echo '== Sparade versioner'
           select version_code, version_name, package_name, size_bytes, left(signer_sha256, 16) as signer, created_at, paused_at
             from public.kiosk_app_releases order by created_at desc limit 10;
+          \echo '== Byten per automat'
+          select m.code, r.version_name, ro.status, ro.approved_at, ro.installing_at, ro.installed_at, ro.failed_at, ro.reason
+            from public.kiosk_app_rollouts ro join public.kiosk_app_releases r on r.id = ro.release_id
+            left join public.machines m on m.id = ro.machine_id order by ro.approved_at desc limit 10;
+          \echo '== Enheternas version just nu'
+          select m.code, d.version_name, d.version_code, d.last_seen_at
+            from public.kiosk_devices d left join public.machines m on m.id = d.machine_id where d.revoked_at is null;
           \echo '== Projektets globala storleksgräns (om den finns)'
           select current_setting('storage.file_size_limit', true) as global_limit;
           SQL
