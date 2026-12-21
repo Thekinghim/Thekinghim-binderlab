@@ -67,7 +67,7 @@ jobs:
             from public.kiosk_configs c join public.machines m on m.id = c.machine_id
            where c.organization_id = :'org' and m.code = :'code' order by c.revision desc limit 1;
           \echo '== Senaste händelser'
-          select e.kind, e.occurred_at, e.received_at, e.projection_error
+          select e.kind, e.occurred_at, e.received_at, e.projection_error, left(e.payload::text, 600) as payload
             from public.kiosk_events e join public.machines m on m.id = e.machine_id
            where e.organization_id = :'org' and m.code = :'code' order by e.received_at desc limit 15;
           \echo '== Senaste hjärtslag'
