@@ -1,0 +1,61 @@
+# Visar per automat och dag: betalsystemets levererade intäkt och skuld, Binderlabs räknade
+# belopp och avdraget för köp som inte levererades. Läser bara.
+name: Levererat per dag (läser bara)
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Miljö
+        type: choice
+        required: true
+        default: production
+        options:
+          - development
+          - production
+      organization_id:
+        description: Organisationens id
+        type: string
+        required: true
+      from:
+        description: Från (ÅÅÅÅ-MM-DD)
+        type: string
+        required: true
+      to:
+        description: Till (ÅÅÅÅ-MM-DD)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  visa:
+    name: Levererat (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Visa
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          ORG: ${{ inputs.organization_id }}
+          FROM: ${{ inputs.from }}
+          TO: ${{ inputs.to }}
+        run: |
+          if [ -z "${DATABASE_URL}" ]; then echo "::error::DATABASE_URL saknas"; exit 1; fi
+          PGOPTIONS="-c default_transaction_read_only=on" psql "${DATABASE_URL}" -X -P pager=off \
+            -v ON_ERROR_STOP=1 -v org="${ORG}" -v f="${FROM}" -v t="${TO}" <<'SQL'
+          \echo '== Dagssummor per automat'
+          select m.code, d.*
+            from private.vndy_delivery_days_raw(:'org'::uuid, :'f'::date, :'t'::date) d
+            left join public.machines m on m.id = d.machine_id
+           order by m.code, d.day;
+          \echo '== Summa per automat'
+          select m.code, sum(d.delivered_ore)/100.0 as levererat_kr,
+                 sum(d.counted_ore)/100.0 as binderlab_kr, sum(d.owed_ore)/100.0 as skuld_kr,
+                 sum(least(d.needs_refund_ore, greatest(0, d.counted_ore - d.delivered_ore)))/100.0 as avdrag_kr
+            from private.vndy_delivery_days_raw(:'org'::uuid, :'f'::date, :'t'::date) d
+            left join public.machines m on m.id = d.machine_id
+           group by m.code order by m.code;
+          SQL
