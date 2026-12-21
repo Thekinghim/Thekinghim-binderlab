@@ -74,4 +74,10 @@ jobs:
           select h.at, h.version_code, h.outbox_len, left(h.health::text, 400) as health
             from public.kiosk_heartbeats h join public.machines m on m.id = h.machine_id
            where h.organization_id = :'org' and m.code = :'code' order by h.at desc limit 3;
+          \echo '== Upptagen-historik (hjärtslag senaste 3 h)'
+          select h.at, h.health->>'screen' as screen, h.health->>'idle' as idle, h.health->>'busyReason' as busy,
+                 h.health->>'configRevision' as rev, h.health->>'appliedRevision' as applied
+            from public.kiosk_heartbeats h join public.machines m on m.id = h.machine_id
+           where h.organization_id = :'org' and m.code = :'code' and h.at > now() - interval '3 hours'
+           order by h.at desc limit 400;
           SQL
