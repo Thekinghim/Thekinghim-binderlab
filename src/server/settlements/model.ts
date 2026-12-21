@@ -18,7 +18,14 @@ import { z } from "zod";
 import { settlementDue } from "@/analytics/todos/settlements";
 import { addMonths, monthOf, type IsoDate, type IsoMonth } from "@/domain";
 import { escapeHtml } from "@/reports/contract-pdf";
-import { dateText, krText, monthText, type StoreReport } from "@/reports";
+import {
+  UNDELIVERED_HEADING,
+  dateText,
+  krText,
+  monthText,
+  undeliveredNote,
+  type StoreReport,
+} from "@/reports";
 
 import { advanceLine, advanceTotal, type AdvancePart } from "./advance";
 
@@ -42,6 +49,13 @@ export interface SettlementStatement {
   readonly salesInclVatOre: number;
   readonly orders: number;
   readonly totalOre: number;
+  /**
+   * Köp som inte levererades (inkl. moms): räknas inte i beloppet (redan borta ur andelen
+   * eller provisionen). Saknas utan sådana köp och i äldre avräkningar.
+   */
+  readonly undeliveredOre?: number;
+  /** Varav skuld till kunder. Saknas när `undeliveredOre` saknas. */
+  readonly undeliveredOwedOre?: number;
 }
 
 /** Uträkningen ur månadens butiksrapport. */
@@ -57,6 +71,13 @@ export function statementFromReport(report: StoreReport): SettlementStatement {
     salesInclVatOre: report.sales.grossOre,
     orders: report.sales.orders,
     totalOre: report.compensation.totalOre,
+    // Bara när det finns sådana köp: annars är uträkningen densamma som förut (sameComputed).
+    ...(report.compensation.undelivered && report.compensation.undelivered.amountOre > 0
+      ? {
+          undeliveredOre: report.compensation.undelivered.amountOre,
+          undeliveredOwedOre: report.compensation.undelivered.owedOre,
+        }
+      : {}),
   };
 }
 
@@ -77,6 +98,8 @@ const statementSchema = z.object({
   salesInclVatOre: z.number().int(),
   orders: z.number().int().min(0),
   totalOre: z.number().int(),
+  undeliveredOre: z.number().int().min(0).optional(),
+  undeliveredOwedOre: z.number().int().min(0).optional(),
 });
 
 /** Läser en sparad uträkning; null om den inte har rätt form. */
@@ -344,8 +367,23 @@ ${advanceRows}
 ${advanceFact}
 <p class="facts">Avtal: ${escapeHtml(s.modelText)}</p>
 <p class="facts">Försäljning inkl. moms: ${escapeHtml(krText(s.salesInclVatOre))} · ${escapeHtml(String(s.orders))} köp.</p>
+${undeliveredFact(s)}
 </body>
 </html>`;
+}
+
+/**
+ * "Köp som inte levererades: −1 831 kr. Kunden fick inte varan. …", eller null utan sådana
+ * köp (och i äldre avräkningar).
+ */
+export function undeliveredLine(s: SettlementStatement): string | null {
+  if (!s.undeliveredOre || s.undeliveredOre <= 0) return null;
+  return `${UNDELIVERED_HEADING}: ${krText(-s.undeliveredOre)}. ${undeliveredNote(s.undeliveredOwedOre ?? 0)}`;
+}
+
+function undeliveredFact(s: SettlementStatement): string {
+  const line = undeliveredLine(s);
+  return line ? `<p class="facts">${escapeHtml(line)}</p>` : "";
 }
 
 /** "1–14 november 2026" / "14 oktober–14 november 2026" (en del ligger alltid i en månad). */

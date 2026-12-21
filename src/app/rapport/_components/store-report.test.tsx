@@ -942,3 +942,91 @@ describe("eget datum över två månader med vinstdelning (ägarens fall)", () =
     expect(table.notes).toEqual([]);
   });
 });
+
+describe("köp som inte levererades", () => {
+  const DAY = {
+    machineId: "m-1",
+    date: "2026-10-04",
+    // 108 kr räknat, varav 59 kr från ett köp där varan kanske inte kom ut; 79 kr levererades.
+    countedOre: 10_800,
+    needsRefundOre: 5_900,
+    deliveredOre: 7_900,
+    owedOre: 1_500,
+  };
+  function build(split: boolean, withDays = true, basis: StoreBasis | null = BASIS): StoreSnapshot {
+    const snap = buildSnapshot({
+      type: "butik",
+      month: "2026-10",
+      organization: ORG,
+      sources: sources({
+        orders: [ord("2026-10-04", { amountOre: 4900 }), ord("2026-10-04", { amountOre: 5900 })],
+        prices: [price("t-a", 1000, "2026-01-01")],
+        agreements: split
+          ? [
+              {
+                ...agreement("s-1", "2026-01-01", null, { commissionBp: 5000 }),
+                commissionBase: "profit_after_costs",
+                lossTreatment: "zero",
+              },
+            ]
+          : [agreement("s-1", "2026-01-01", null, { commissionBp: 1200 })],
+        ...(withDays ? { deliveryDays: [DAY] } : {}),
+      }),
+      generatedAt: "2026-11-01T05:00:00.000Z",
+      storeId: "s-1",
+      storeBasis: basis,
+    });
+    if (snap.type !== "butik") throw new Error("fel typ");
+    return snap;
+  }
+  const plain = (s: string) => s.replace(/\u00a0|\u202f/g, " ");
+  const NOTE =
+    "Kunden fick inte varan. Beloppet räknas inte i ersättningen. Varav 15 kr ska betalas tillbaka till kunder.";
+
+  it("vinstdelning: raden med minus och texten under, på ett ark, utan betalsystemets namn", () => {
+    const snap = build(true);
+    expect(snap.report.compensation.splits[0]!.undeliveredOre).toBe(2_900);
+    const html = renderToStaticMarkup(<StoreReportDocument snapshot={snap} />);
+    const text = plain(visibleText(html));
+    // Raden, texten under rubriken och beloppet med minus.
+    expect(text).toContain(`Köp som inte levererades ${NOTE} −29,00 kr`);
+    expect(html.match(/data-page=/g)?.length ?? 0).toBe(PAGES_SHORT);
+    expect(html.match(/data-undelivered-note/g)?.length).toBe(1);
+    expect(text).not.toMatch(/vndy/i);
+    // Ingen lista per köp: raden står en gång.
+    expect(text.match(/Köp som inte levererades/g)?.length).toBe(1);
+  });
+
+  it("provision: steget med minus och texten under", () => {
+    const snap = build(false);
+    const text = plain(visibleText(renderToStaticMarkup(<StoreReportDocument snapshot={snap} />)));
+    // 29 kr levererades inte (ingen moms i fixturen): 12 % = 3,48 kr.
+    expect(text).toContain("Köp som inte levererades");
+    expect(text).toContain("12 % av 29,00 kr = −3,48 kr");
+    expect(text).toContain(NOTE);
+    expect(text).not.toMatch(/vndy/i);
+    for (const re of FORBIDDEN) expect(text, String(re)).not.toMatch(re);
+  });
+
+  it("mejlet: raden med texten under, i HTML och text", () => {
+    for (const split of [true, false]) {
+      const email = emailFor(build(split));
+      for (const body of [email.html, email.text]) {
+        const b = plain(body);
+        expect(b).toContain("Köp som inte levererades");
+        expect(b).toContain(NOTE);
+        expect(b).not.toMatch(/vndy/i);
+      }
+    }
+  });
+
+  it("utan sådana köp, och i en äldre rapport: ingen rad", () => {
+    for (const snap of [build(true, false), build(false, false)]) {
+      const text = visibleText(renderToStaticMarkup(<StoreReportDocument snapshot={snap} />));
+      expect(text).not.toContain("inte levererades");
+      expect(splitRows(snap.report.compensation).some((r) => r.label.includes("levererades"))).toBe(
+        false,
+      );
+    }
+  });
+});

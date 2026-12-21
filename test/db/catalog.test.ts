@@ -137,6 +137,9 @@ const RPCS = [
   // Butiksportalen: betalningarna för egna perioder (20261221000000_butiksbetalning_period.sql).
   "portal_store_payments",
   "portal_stores",
+  // Butiksportalen: köp som inte levererades på butikens automater (belopp per automat och dag,
+  // 20270119000000_vndy_dagssummor.sql).
+  "portal_undelivered",
   // TILLFÄLLIGT: Preliminärt saldo medan Awish inte registrerar köp
   // (20270104000500_preliminart_saldo.sql; ägare, admin, påfyllare, läsare).
   "preliminary_stock_gaps",
@@ -383,6 +386,8 @@ describe("tabeller", () => {
         "vndy_products",
         "vndy_pushes",
         "vndy_transactions",
+        // Vndys försäljningsrapport per automat och dag (20270119000000_vndy_dagssummor.sql).
+        "vndy_daily_totals",
         "voucher_deliveries",
         // Veckosammanfattning: det som skickades per person och vecka
         // (20261123000000_veckosammanfattning.sql).
@@ -798,6 +803,7 @@ describe("anon", () => {
       portal_settlements: sql`gen_random_uuid()`,
       portal_stores: sql``,
       portal_store_payments: sql`gen_random_uuid()`,
+      portal_undelivered: sql`gen_random_uuid(), '2025-01-01'::date, '2025-01-31'::date`,
       register_refill: sql`gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 1`,
       register_refill_once: sql`gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 1`,
       rename_warehouse: sql`gen_random_uuid(), gen_random_uuid(), 'x'`,

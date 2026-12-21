@@ -32,6 +32,16 @@ export interface ComputedSettlement {
   readonly calcVersion: string;
   /** Summan av rättelserna i beloppet (0 utan). Butikens andel för månaden = amountOre − den. */
   readonly correctionsOre: number;
+  /**
+   * Det som köp som inte levererades drog från beloppet (src/reports/undelivered.ts), 0 utan.
+   * Panelen räknar med köpen; den dagliga kontrollen lägger tillbaka det för att jämföra.
+   */
+  readonly undeliveredEffectOre?: number;
+  /**
+   * Dagar där betalsystemets dagssumma saknas för köp där varan kanske inte kom ut: avdraget
+   * kan vara för lågt. Bara för ägarens vy (sparas inte i uträkningen). Saknas = inga.
+   */
+  readonly undeliveredMissingDays?: number;
 }
 
 /** Avräkningen för en butik räknad nu, eller varför den inte går att räkna (t.ex. saknat inköpspris). */
@@ -79,6 +89,20 @@ export async function computeSettlementsTx(
       const snapshot = buildSnapshot({ ...base, storeId });
       if (snapshot.type !== "butik") throw new Error("Fel rapporttyp för avräkningen.");
       const statement = statementFromReport(snapshot.report);
+      const missingDays = snapshot.report.compensation.undelivered?.missingDays.length ?? 0;
+      // Köp som inte levererades: vad de drog från beloppet (samma uträkning utan dem).
+      let undeliveredEffectOre = 0;
+      if (snapshot.report.compensation.undelivered && base.sources.deliveryDays) {
+        const without = buildSnapshot({
+          ...base,
+          storeId,
+          sources: { ...base.sources, deliveryDays: undefined },
+        });
+        if (without.type === "butik") {
+          undeliveredEffectOre =
+            without.report.compensation.totalOre - snapshot.report.compensation.totalOre;
+        }
+      }
       out.set(storeId, {
         ok: true,
         computed: {
@@ -86,6 +110,8 @@ export async function computeSettlementsTx(
           statement,
           calcVersion: snapshot.calcVersion,
           correctionsOre: 0,
+          ...(undeliveredEffectOre !== 0 ? { undeliveredEffectOre } : {}),
+          ...(missingDays > 0 ? { undeliveredMissingDays: missingDays } : {}),
         },
       });
     } catch (error) {

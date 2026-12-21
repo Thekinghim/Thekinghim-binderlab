@@ -52,6 +52,7 @@ import {
   type StoreAgreement,
   type StoreMonthRent,
   type StoreMonthSplit,
+  vatOfGross,
 } from "@/domain";
 import { Catalog, evidence, fig, monthScope, sumEntries } from "./shared";
 import type { StoreBasis } from "./store-basis";
@@ -70,6 +71,13 @@ import {
   weekText,
 } from "./text";
 import type { Conclusion, Evidence, NamedEntity, ReportSources } from "./types";
+import {
+  UNDELIVERED_HEADING,
+  UNDELIVERED_RULE,
+  undeliveredForLedger,
+  undeliveredInStore,
+  type UndeliveredDay,
+} from "./undelivered";
 
 /** Försäljningen i butiken under månaden. Belopp i öre. */
 export interface StoreSales {
@@ -145,9 +153,11 @@ export interface CompensationStep {
   /**
    * `commission`: provision enligt ett avtal. `no_commission`: order när avtalet bara hade
    * hyra (0 kr). `no_agreement`: order på dagar utan avtal (0 kr). Stegens underlag summerar
-   * därmed alltid till månadens intäkt exkl. moms.
+   * därmed alltid till månadens intäkt exkl. moms. `undelivered`: provisionen på köp som inte
+   * levererades, dras av (negativt belopp; saknas i ögonblicksbilder före 1.7.0).
    */
-  readonly kind: "share" | "commission" | "no_commission" | "no_agreement" | "rent" | "total";
+  readonly kind:
+    "share" | "commission" | "undelivered" | "no_commission" | "no_agreement" | "rent" | "total";
   /** Kort rubrik, t.ex. "Provision 10 % (1–30 nov.)". */
   readonly label: string;
   /** Uträkningen i klartext, t.ex. "10 % av 30 400 kr = 3 040 kr". */
@@ -183,6 +193,23 @@ export interface StoreProfitSplit {
   readonly salesInclVatOre: number;
   /** Återbetalningar till kunder (saknas i ögonblicksbilder före 1.2.0 = 0). */
   readonly refundsOre?: number;
+  /**
+   * Köp som inte levererades, inkl. moms: dras från försäljningen som en återbetalning
+   * (./undelivered.ts). Saknas utan sådana köp och i ögonblicksbilder före 1.7.0.
+   */
+  readonly undeliveredOre?: number;
+  /** Varav skuld till kunder (ska betalas tillbaka). Saknas med `undeliveredOre`. */
+  readonly undeliveredOwedOre?: number;
+  /**
+   * Inköpet för varorna som inte levererades (de blev kvar i automaten): redan draget från
+   * `purchasesOre`. Saknas utan sådana köp och i ögonblicksbilder före 1.7.0.
+   */
+  readonly undeliveredPurchasesOre?: number;
+  /**
+   * Kortavgiften för den del som aldrig drogs från kunden: redan dragen från `cardFeesOre`.
+   * Saknas utan sådana köp och i ögonblicksbilder före 1.7.0.
+   */
+  readonly undeliveredCardFeesOre?: number;
   readonly vmbVatOre: number;
   readonly purchasesOre: number;
   readonly cardFeesOre: number;
@@ -220,6 +247,27 @@ export interface StoreCompensationBreakdown {
   readonly totalOre: number;
   /** Sant när en vinstandel inte kunde räknas (saknade inköpspriser, bara portalen). */
   readonly pending: boolean;
+  /**
+   * Köp som inte levererades (./undelivered.ts). Saknas när det inte finns några (och ingen
+   * dagssumma saknas), och i ögonblicksbilder före 1.7.0.
+   */
+  readonly undelivered?: StoreUndelivered;
+  readonly evidence: Evidence;
+}
+
+/** Köpen som inte levererades i perioden, och vad de drog från ersättningen. */
+export interface StoreUndelivered {
+  /**
+   * Köp som inte levererades, inkl. moms, under avtal som räknas på försäljningen
+   * (vinstdelning eller provision). Räknas inte i ersättningen.
+   */
+  readonly amountOre: number;
+  /** Varav skuld till kunder (ska betalas tillbaka), högst `amountOre`. */
+  readonly owedOre: number;
+  /** Provisionen som inte betalas på köpen (ingår i `commissionOre`, som redan är minskad). */
+  readonly commissionOre: number;
+  /** Dagar med köp där varan kanske inte kom ut men betalsystemets dagssumma saknas. */
+  readonly missingDays: readonly IsoDate[];
   readonly evidence: Evidence;
 }
 
@@ -328,7 +376,11 @@ export function buildStoreReport(
 
   // En liggare för förra och denna månad: hyra per butik-månad och provision per order
   // blir desamma som om månaderna räknades var för sig.
-  const ledger = buildLedger({ ...sources, period: { start: prevPeriod.start, end: period.end } });
+  const ledger = buildLedger({
+    ...sources,
+    period: { start: prevPeriod.start, end: period.end },
+    undelivered: undeliveredForLedger(sources.deliveryDays),
+  });
   const ctx = ledger.context;
   const known =
     sources.stores.some((s) => s.id === storeId) ||
@@ -420,6 +472,8 @@ export function buildStoreReport(
     period,
     ctx.agreements.agreementsFor(storeId),
     splits,
+    undeliveredInStore(sources.deliveryDays, storeId, period, ctx.placements),
+    ledger.settings.vatRateBp,
   );
 
   const report: StoreReport = {
@@ -479,8 +533,16 @@ function buildRangeStoreReport(
   }
   // Egna liggare för intervallet och jämförelsen: hyra och vinstdelning räknas bara på
   // intervallets dagar.
-  const ledger = buildLedger({ ...sources, period });
-  const prevLedger = buildLedger({ ...sources, period: prevPeriod });
+  const ledger = buildLedger({
+    ...sources,
+    period,
+    undelivered: undeliveredForLedger(sources.deliveryDays),
+  });
+  const prevLedger = buildLedger({
+    ...sources,
+    period: prevPeriod,
+    undelivered: undeliveredForLedger(sources.deliveryDays),
+  });
   const ctx = ledger.context;
   const known =
     sources.stores.some((s) => s.id === storeId) ||
@@ -569,6 +631,8 @@ function buildRangeStoreReport(
     period,
     ctx.agreements.agreementsFor(storeId),
     splits,
+    undeliveredInStore(sources.deliveryDays, storeId, period, ctx.placements),
+    ledger.settings.vatRateBp,
   );
   const report: StoreReport = {
     kind: "store",
@@ -789,6 +853,9 @@ function buildCompensation(
   period: Period,
   agreements: readonly StoreAgreement[],
   profitSplits: readonly StoreMonthSplit[],
+  /** Butikens dagar med köp som inte levererades (eller saknad dagssumma) i perioden. */
+  undeliveredDays: readonly UndeliveredDay[] = [],
+  vatRateBp = 0,
 ): StoreCompensationBreakdown {
   const inMonth = agreements.filter(
     (a) => intersectPeriods(period, { start: a.validFrom, end: a.validTo ?? period.end }) !== null,
@@ -915,6 +982,59 @@ function buildCompensation(
       }),
     });
   }
+  // Köp som inte levererades under avtal med provision: provisionen räknas inte på dem
+  // (vinstdelningen drar dem redan i liggaren). Ett steg med minus, efter provisionen.
+  let undeliveredCommissionBase = 0;
+  let undeliveredCommissionGross = 0;
+  let undeliveredCommission = 0;
+  const undeliveredBps = new Set<number>();
+  let undeliveredSplitOwed = 0;
+  let undeliveredCommissionOwed = 0;
+  const undeliveredCommissionDates: IsoDate[] = [];
+  for (const d of undeliveredDays) {
+    const a = agreementOn(inMonth, d.date);
+    if (!a) continue;
+    if (isProfitSplit(a)) {
+      if (d.amountOre > 0) undeliveredSplitOwed += d.owedOre;
+      continue;
+    }
+    const bp = a.commissionBp ?? 0;
+    if (bp === 0 || d.amountOre === 0) continue;
+    const net = d.amountOre - vatOfGross(d.amountOre, vatRateBp);
+    undeliveredCommissionBase += net;
+    undeliveredCommissionGross += d.amountOre;
+    undeliveredCommission += applyBp(net, bp);
+    undeliveredCommissionOwed += d.owedOre;
+    undeliveredBps.add(bp);
+    if (!undeliveredCommissionDates.includes(d.date)) undeliveredCommissionDates.push(d.date);
+  }
+  if (undeliveredCommission !== 0) {
+    const bps = [...undeliveredBps];
+    const pct = bps.length === 1 ? pctText(bps[0]!, bps[0]! % 100 === 0 ? 0 : 1) : null;
+    const base =
+      undeliveredCommissionBase === undeliveredCommissionGross
+        ? krText(undeliveredCommissionBase, "always")
+        : `${krText(undeliveredCommissionBase, "always")} exkl. moms (${krText(undeliveredCommissionGross, "always")} inkl. moms)`;
+    steps.push({
+      kind: "undelivered",
+      label: UNDELIVERED_HEADING,
+      calculation: pct
+        ? `${pct} av ${base} = −${krText(undeliveredCommission, "always")}`
+        : `Provisionen på ${base} = −${krText(undeliveredCommission, "always")}`,
+      amountOre: -undeliveredCommission,
+      evidence: evidence({
+        rule: `${UNDELIVERED_RULE} Provisionen räknas inte på dem: round(belopp exkl. moms × provisionssats / 10 000) per automat och dag.`,
+        scope: { period, storeId },
+        orderCount: 0,
+        figures: [
+          fig("Ej levererat inkl. moms", undeliveredCommissionGross, "ore"),
+          fig("Ej levererat exkl. moms", undeliveredCommissionBase, "ore"),
+          fig("Provision som dras av", undeliveredCommission, "ore"),
+        ],
+        dates: undeliveredCommissionDates.sort(),
+      }),
+    });
+  }
   for (const gap of gaps) {
     if (gap.orders === 0) continue;
     steps.push({
@@ -995,7 +1115,10 @@ function buildCompensation(
     });
   }
 
-  const commissionOre = steps.reduce((s, x) => s + (x.kind === "commission" ? x.amountOre : 0), 0);
+  const commissionOre = steps.reduce(
+    (s, x) => s + (x.kind === "commission" || x.kind === "undelivered" ? x.amountOre : 0),
+    0,
+  );
   const shareOre = splits.reduce((s, x) => s + x.storeShareOre, 0);
   const pending = splits.some((x) => x.pending);
   const totalOre = shareOre + commissionOre + rentOre;
@@ -1048,6 +1171,43 @@ function buildCompensation(
         : hasRent
           ? "rent"
           : "none";
+  // Köpen som inte levererades: under vinstdelning (i liggaren) och provision (steget ovan).
+  const undeliveredSplit = splits.reduce((n, x) => n + (x.undeliveredOre ?? 0), 0);
+  const undeliveredOre = undeliveredSplit + undeliveredCommissionGross;
+  const missingDays = [
+    ...new Set(undeliveredDays.filter((d) => d.missing).map((d) => d.date)),
+  ].sort();
+  const undelivered: StoreUndelivered | null =
+    undeliveredOre > 0 || missingDays.length > 0
+      ? {
+          amountOre: undeliveredOre,
+          owedOre: Math.min(
+            undeliveredOre,
+            (undeliveredSplit > 0 ? undeliveredSplitOwed : 0) + undeliveredCommissionOwed,
+          ),
+          commissionOre: undeliveredCommission,
+          missingDays,
+          evidence: evidence({
+            rule:
+              missingDays.length > 0
+                ? `${UNDELIVERED_RULE} Betalsystemets dagssumma saknas för ${missingDays.length === 1 ? "en dag" : `${missingDays.length} dagar`}: där räknas inget avdrag.`
+                : UNDELIVERED_RULE,
+            scope: { period, storeId },
+            orderCount: 0,
+            figures: [
+              fig("Ej levererat inkl. moms", undeliveredOre, "ore"),
+              fig("Varav i delningen", undeliveredSplit, "ore"),
+              fig("Varav med provision", undeliveredCommissionGross, "ore"),
+              fig("Provision som dras av", undeliveredCommission, "ore"),
+              fig("Dagar utan dagssumma", missingDays.length, "count"),
+            ],
+            dates:
+              missingDays.length > 0
+                ? missingDays
+                : [...new Set(undeliveredDays.filter((d) => d.amountOre > 0).map((d) => d.date))],
+          }),
+        }
+      : null;
   return {
     model,
     modelText: modelText(inMonth, period, vatFree),
@@ -1061,6 +1221,7 @@ function buildCompensation(
     rentOre,
     totalOre,
     pending,
+    ...(undelivered ? { undelivered } : {}),
     evidence: evidence({
       rule: "Ersättningen följer de avtal som gällde i butiken under månaden.",
       scope: { period, storeId },
@@ -1089,6 +1250,12 @@ function profitSplitRow(
   const salesInclVatOre = pending ? seg.gross : (r?.salesInclVatOre ?? 0);
   const storeShareOre = pending ? 0 : (r?.storeShareOre ?? 0);
   const profitOre = pending ? 0 : (r?.profitOre ?? 0);
+  // Köp som inte levererades ingår i liggarens återbetalningar; här står de för sig.
+  const undeliveredOre = pending ? 0 : (ms?.undeliveredOre ?? 0);
+  const refundsOre = pending ? 0 : (r?.refundsOre ?? 0) - undeliveredOre;
+  const undeliveredOwedOre = undeliveredOre > 0 ? (ms?.undeliveredOwedOre ?? 0) : 0;
+  const undeliveredPurchasesOre = undeliveredOre > 0 ? (ms?.undeliveredPurchasesOre ?? 0) : 0;
+  const undeliveredCardFeesOre = undeliveredOre > 0 ? (ms?.undeliveredCardFeesOre ?? 0) : 0;
   return {
     validFrom: a.validFrom,
     range: seg.range,
@@ -1097,7 +1264,10 @@ function profitSplitRow(
     lossTreatment,
     vmbBeforeSplit: a.vmbBeforeSplit === true,
     salesInclVatOre,
-    refundsOre: pending ? 0 : (r?.refundsOre ?? 0),
+    refundsOre,
+    ...(undeliveredOre > 0
+      ? { undeliveredOre, undeliveredOwedOre, undeliveredPurchasesOre, undeliveredCardFeesOre }
+      : {}),
     vmbVatOre: pending ? 0 : (r?.vmbVatOre ?? 0),
     purchasesOre: pending ? 0 : (r?.purchasesOre ?? 0),
     cardFeesOre: pending ? 0 : (r?.cardFeesOre ?? 0),
@@ -1107,19 +1277,40 @@ function profitSplitRow(
     pending,
     evidence: evidence({
       rule:
-        a.vmbBeforeSplit !== true
+        (a.vmbBeforeSplit !== true
           ? "Vinst = försäljning inkl. moms − återbetalningar − inköp − kortavgifter (avtalet drar inte VMB-moms före delningen). Butikens andel = round(vinst × andel / 10 000), 0 vid förlust om inte avtalet delar förlusten."
-          : "Vinst = försäljning inkl. moms − återbetalningar − VMB-moms (20 % av försäljning − återbetalningar − inköp, om positiv) − inköp − kortavgifter. Butikens andel = round(vinst × andel / 10 000), 0 vid förlust om inte avtalet delar förlusten.",
+          : "Vinst = försäljning inkl. moms − återbetalningar − VMB-moms (20 % av försäljning − återbetalningar − inköp, om positiv) − inköp − kortavgifter. Butikens andel = round(vinst × andel / 10 000), 0 vid förlust om inte avtalet delar förlusten.") +
+        (undeliveredOre > 0
+          ? ` ${UNDELIVERED_RULE} Köpen dras från försäljningen som återbetalningar. Varorna blev kvar i automaten: deras inköp (köpens inköp × ej levererat / köpens belopp) och kortavgiften för den del som aldrig drogs från kunden (ej levererat − skulden) ingår inte.`
+          : ""),
       scope: { period: seg.range, storeId },
       orderCount: seg.orders,
       figures: pending
         ? [fig("Försäljning inkl. moms", salesInclVatOre, "ore"), fig("Andel", shareBp, "bp")]
         : [
             fig("Försäljning inkl. moms", r?.salesInclVatOre ?? 0, "ore"),
-            fig("Återbetalningar", r?.refundsOre ?? 0, "ore"),
+            fig("Återbetalningar", refundsOre, "ore"),
+            ...(undeliveredOre > 0
+              ? [
+                  fig(UNDELIVERED_HEADING, undeliveredOre, "ore"),
+                  fig("Varav skuld till kunder", undeliveredOwedOre, "ore"),
+                ]
+              : []),
             fig("VMB-moms", r?.vmbVatOre ?? 0, "ore"),
             fig("Inköp", r?.purchasesOre ?? 0, "ore"),
+            ...(undeliveredOre > 0
+              ? [
+                  fig(
+                    "Inköp för varor som inte levererades (ej med)",
+                    undeliveredPurchasesOre,
+                    "ore",
+                  ),
+                ]
+              : []),
             fig("Kortavgifter", r?.cardFeesOre ?? 0, "ore"),
+            ...(undeliveredOre > 0
+              ? [fig("Kortavgifter för det som inte drogs (ej med)", undeliveredCardFeesOre, "ore")]
+              : []),
             fig("Vinst", profitOre, "ore"),
             fig("Andel", shareBp, "bp"),
             fig("Butikens andel", storeShareOre, "ore"),
@@ -1205,6 +1396,10 @@ function mergedSplit(parts: readonly StoreProfitSplit[], storeId: string): Store
   const orders = sum((x) => x.orders);
   const salesInclVatOre = sum((x) => x.salesInclVatOre);
   const refundsOre = sum((x) => x.refundsOre ?? 0);
+  const undeliveredOre = sum((x) => x.undeliveredOre ?? 0);
+  const undeliveredOwedOre = sum((x) => x.undeliveredOwedOre ?? 0);
+  const undeliveredPurchasesOre = sum((x) => x.undeliveredPurchasesOre ?? 0);
+  const undeliveredCardFeesOre = sum((x) => x.undeliveredCardFeesOre ?? 0);
   const vmbVatOre = sum((x) => x.vmbVatOre);
   const purchasesOre = sum((x) => x.purchasesOre);
   const cardFeesOre = sum((x) => x.cardFeesOre);
@@ -1217,6 +1412,9 @@ function mergedSplit(parts: readonly StoreProfitSplit[], storeId: string): Store
     vmbBeforeSplit: first.vmbBeforeSplit,
     salesInclVatOre,
     refundsOre,
+    ...(undeliveredOre > 0
+      ? { undeliveredOre, undeliveredOwedOre, undeliveredPurchasesOre, undeliveredCardFeesOre }
+      : {}),
     vmbVatOre,
     purchasesOre,
     cardFeesOre,
@@ -1233,9 +1431,21 @@ function mergedSplit(parts: readonly StoreProfitSplit[], storeId: string): Store
       figures: [
         fig("Försäljning inkl. moms", salesInclVatOre, "ore"),
         fig("Återbetalningar", refundsOre, "ore"),
+        ...(undeliveredOre > 0
+          ? [
+              fig(UNDELIVERED_HEADING, undeliveredOre, "ore"),
+              fig("Varav skuld till kunder", undeliveredOwedOre, "ore"),
+            ]
+          : []),
         fig("VMB-moms", vmbVatOre, "ore"),
         fig("Inköp", purchasesOre, "ore"),
+        ...(undeliveredOre > 0
+          ? [fig("Inköp för varor som inte levererades (ej med)", undeliveredPurchasesOre, "ore")]
+          : []),
         fig("Kortavgifter", cardFeesOre, "ore"),
+        ...(undeliveredOre > 0
+          ? [fig("Kortavgifter för det som inte drogs (ej med)", undeliveredCardFeesOre, "ore")]
+          : []),
         fig("Vinst", profitOre, "ore"),
         fig("Andel", first.shareBp, "bp"),
         ...parts.map((x) => fig(`Butikens andel ${periodText(x.range)}`, x.storeShareOre, "ore")),

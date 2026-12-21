@@ -140,6 +140,8 @@ const VIEWER_OWN_ROWS_ONLY = [
   "vndy_products",
   "vndy_pushes",
   "vndy_transactions",
+  // Vndys försäljningsrapport per dag (belopp), bara ägare och admin (vndy.test.ts).
+  "vndy_daily_totals",
   // Egen app: åtgärdsloggen och enhetens händelser (med belopp), bara ägare och admin.
   "kiosk_actions",
   "kiosk_events",

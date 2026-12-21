@@ -13,7 +13,13 @@ import type { Tx } from "@/db/client";
 import type { IsoDate, Period } from "@/domain";
 import { storeNameLabel } from "@/lib/format";
 
-import type { PortalAgreementRow, PortalMachineRow, PortalSaleRow, PortalStore } from "./model";
+import type {
+  PortalAgreementRow,
+  PortalMachineRow,
+  PortalSaleRow,
+  PortalStore,
+  PortalUndeliveredRow,
+} from "./model";
 
 type Row = Record<string, unknown>;
 
@@ -78,6 +84,25 @@ export async function queryPortalSales(
     titleName: str(r.title_name),
     amountOre: num(r.amount_ore),
     orderCount: num(r.order_count),
+  }));
+}
+
+/** Köp som inte levererades på butikens automater i perioden (belopp per automat och dag). */
+export async function queryPortalUndelivered(
+  tx: Tx,
+  storeId: string,
+  period: Period,
+): Promise<PortalUndeliveredRow[]> {
+  const result = await rows(
+    tx,
+    sql`select machine_id, day::text as day, amount_ore, owed_ore
+        from public.portal_undelivered(${storeId}::uuid, ${period.start}::date, ${period.end}::date)`,
+  );
+  return result.map((r) => ({
+    machineId: str(r.machine_id),
+    date: str(r.day) as IsoDate,
+    amountOre: num(r.amount_ore),
+    owedOre: num(r.owed_ore),
   }));
 }
 

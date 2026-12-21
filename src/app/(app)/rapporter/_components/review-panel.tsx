@@ -10,6 +10,7 @@ import { StatusTag } from "@/components/ui/status-tag";
 import { useToast } from "@/components/ui/toast";
 import { formatInt, formatSek } from "@/lib/format";
 import { AGREEMENT_MISSING_MESSAGE } from "@/reports/store-basis";
+import { MISSING_DAYS_DETAIL, missingDaysWarning } from "@/reports/undelivered";
 import type { ArchiveRow, RecipientRow, StaleDraft } from "@/server/reports/service";
 
 import { approveReport, sendReport } from "../actions";
@@ -190,6 +191,20 @@ export function ReviewPanel({
         }
       : null;
 
+  // Betalsystemets dagssumma saknas för dagar med köp där varan kanske inte kom ut: de köpen
+  // räknas i ersättningen. Bara här (ägaren och admin), aldrig i dokumentet till butiken.
+  const deliveryWarning =
+    !legacy &&
+    (report.type === "butik" || report.type === "samlad") &&
+    report.status !== "sent" &&
+    (report.deliveryMissingDays ?? 0) > 0
+      ? {
+          message: missingDaysWarning(report.deliveryMissingDays ?? 0),
+          detail: MISSING_DAYS_DETAIL,
+          action: canEdit ? { label: "Datakällor →", href: "/datakallor" } : undefined,
+        }
+      : null;
+
   function approve() {
     setError(null);
     start(async () => {
@@ -363,6 +378,14 @@ export function ReviewPanel({
             message={groupAgreementWarning.message}
             detail={groupAgreementWarning.detail}
             action={groupAgreementWarning.action}
+          />
+        ) : null}
+
+        {deliveryWarning ? (
+          <Warn
+            message={deliveryWarning.message}
+            detail={deliveryWarning.detail}
+            action={deliveryWarning.action}
           />
         ) : null}
 

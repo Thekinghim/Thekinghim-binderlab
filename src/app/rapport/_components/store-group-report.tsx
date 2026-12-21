@@ -24,7 +24,7 @@ import {
 import { ReportDocument, ReportPage, type ReportLayout } from "@/components/report/report-document";
 import { formatInt } from "@/lib/format";
 import type { GroupStoreRow } from "@/reports";
-import { ownerLine, storeReportView } from "@/reports";
+import { UNDELIVERED_HEADING, ownerLine, storeReportView, undeliveredNote } from "@/reports";
 import type { GroupSnapshot } from "@/server/reports/snapshot";
 
 import {
@@ -216,6 +216,21 @@ export function StoreGroupReportDocument({
 
         {r.invoice.notes.length > 0 ? (
           <p className="text-[10px] leading-[13.5px] text-muted">{r.invoice.notes.join(" ")}</p>
+        ) : null}
+
+        {/* Köp som inte levererades: summan för butikerna (varje butiks rad står i avsnittet). */}
+        {r.undelivered ? (
+          <div data-undelivered className="flex flex-col text-[11px] leading-[15px]">
+            <div className="flex items-baseline justify-between gap-[4mm]">
+              <span className="text-fg">{UNDELIVERED_HEADING}</span>
+              <span className="tnum font-mono text-[10.5px] whitespace-nowrap text-fg">
+                {kronor(-r.undelivered.amountOre)}
+              </span>
+            </div>
+            <span className="text-[9px] leading-[11.5px] text-muted">
+              {undeliveredNote(r.undelivered.owedOre)}
+            </span>
+          </div>
         ) : null}
 
         <ReportNote>

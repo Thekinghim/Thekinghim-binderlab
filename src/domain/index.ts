@@ -21,6 +21,7 @@ export type {
   PurchasePrice,
   CardFeeRate,
   Settings,
+  SourceUndelivered,
   StoreAgreement,
 } from "./types";
 

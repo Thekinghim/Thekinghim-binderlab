@@ -83,6 +83,19 @@ export interface PortalMachineRow {
   readonly placedTo: IsoDate | null;
 }
 
+/**
+ * Köp som inte levererades på en automat en dag (portal_undelivered): bara beloppet och
+ * skulden till kunder, samma regel som rapporten (src/reports/undelivered.ts).
+ */
+export interface PortalUndeliveredRow {
+  readonly machineId: string;
+  readonly date: IsoDate;
+  /** Inkl. moms. */
+  readonly amountOre: number;
+  /** Skuld till kunder samma dag. */
+  readonly owedOre: number;
+}
+
 // ---------------------------------------------------------------------------
 // Källor till rapportberäkningen
 // ---------------------------------------------------------------------------
@@ -102,6 +115,8 @@ export function portalSources(
   sales: readonly PortalSaleRow[],
   agreements: readonly PortalAgreementRow[],
   machines: readonly PortalMachineRow[],
+  /** Köp som inte levererades (portal_undelivered); saknas = inga. */
+  undelivered: readonly PortalUndeliveredRow[] = [],
 ): ReportSources {
   const orders: OrderLine[] = [];
   const titles = new Map<string, string>();
@@ -146,6 +161,21 @@ export function portalSources(
     stores: [{ id: store.storeId, name: store.storeName }],
     machines: [...machineNames].map(([id, m]) => ({ id, name: m.name, code: m.code })),
     titles: [...titles].map(([id, name]) => ({ id, name })),
+    // Portalen får bara beloppet som inte levererades: som en dag där allt det räknade är
+    // köp där varan kanske inte kom ut och inget levererades, så att rapporten drar exakt
+    // beloppet (src/reports/undelivered.ts). Samma ersättning som rapporten och avräkningen.
+    ...(undelivered.length > 0
+      ? {
+          deliveryDays: undelivered.map((u) => ({
+            machineId: u.machineId,
+            date: u.date,
+            deliveredOre: 0,
+            owedOre: u.owedOre,
+            needsRefundOre: u.amountOre,
+            countedOre: u.amountOre,
+          })),
+        }
+      : {}),
   };
 }
 

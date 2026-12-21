@@ -3,6 +3,7 @@ import type { CSSProperties } from "react";
 
 import { StatusTag } from "@/components/ui/status-tag";
 import { formatSek } from "@/lib/format";
+import { missingDaysWarning } from "@/reports/undelivered";
 import type { Viewer } from "@/server/data/core/loaders";
 import { CLOSE_TRIGGER_TEXT } from "@/server/periods/model";
 import { loadPeriodOverviewFor } from "@/server/periods/service";
@@ -13,6 +14,7 @@ import {
   paidDifferenceLine,
   payoutDueDate,
   STATE_LABEL,
+  undeliveredLine,
 } from "@/server/settlements/model";
 import { dayRangeText, leftLine } from "@/server/settlements/advance";
 import { loadPaymentListFor, type PaymentListItem } from "@/server/settlements/payments";
@@ -257,6 +259,11 @@ export async function SettlementsView({ viewer, today }: { viewer: Viewer; today
                             Nytt belopp, var {kr(Math.abs(r.storedAmountOre))}
                           </span>
                         ) : null}
+                        {!r.paidOn && r.undeliveredMissingDays > 0 ? (
+                          <span className="text-sm text-signal-fg" data-delivery-missing>
+                            {missingDaysWarning(r.undeliveredMissingDays)}
+                          </span>
+                        ) : null}
                         <PaidCompare row={r} canEdit={page.canEdit} />
                         {!r.paidOn
                           ? r.corrections.map((c) => (
@@ -290,6 +297,9 @@ export async function SettlementsView({ viewer, today }: { viewer: Viewer; today
                                 </div>
                               ))}
                             </dl>
+                            {undeliveredLine(r.statement) ? (
+                              <p className="mt-1 text-muted">{undeliveredLine(r.statement)}</p>
+                            ) : null}
                           </details>
                         ) : null}
                       </div>

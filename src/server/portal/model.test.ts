@@ -196,6 +196,38 @@ describe("buildPortalOverview", () => {
     const o = buildPortalOverview(sources, "s1", "2026-09", "2026-08", "2026-11-02");
     expect(JSON.stringify(o)).not.toMatch(/cost|margin|profit|purchase|inköp|vinst/i);
   });
+  it("köp som inte levererades: samma provision som rapporten med dagssummorna", () => {
+    // 4 900 kr den 2 sep. på m1 (tre pack à 49 kr), 49 kr levererades inte, 20 kr i skuld.
+    const undelivered = [{ machineId: "m1", date: "2026-09-02", amountOre: 4_900, owedOre: 2_000 }];
+    const withU = portalSources(STORE, SALES, AGREEMENTS, MACHINES, undelivered);
+    const o = buildPortalOverview(withU, "s1", "2026-09", "2026-08", "2026-11-02");
+    // Rapporten och avräkningen: samma order och dagssumman som ger 49 kr ej levererat.
+    const report = buildStoreReport(
+      {
+        ...sources,
+        deliveryDays: [
+          {
+            machineId: "m1",
+            date: "2026-09-02",
+            deliveredOre: 3 * 4_900 - 4_900,
+            owedOre: 2_000,
+            needsRefundOre: 4_900,
+            countedOre: 3 * 4_900,
+          },
+        ],
+      },
+      "s1",
+      "2026-09",
+    );
+    // 10 % av 49 kr dras från provisionen.
+    expect(o.report.compensation.commissionOre).toBe(3 * 490 + 590 - 490);
+    expect(o.report.compensation.totalOre).toBe(report.compensation.totalOre);
+    expect(o.report.compensation.undelivered).toMatchObject({ amountOre: 4_900, owedOre: 2_000 });
+    expect(o.trend.find((t) => t.month === "2026-09")!.compensationOre).toBe(
+      report.compensation.totalOre,
+    );
+    expect(JSON.stringify(o)).not.toMatch(/vndy|cost|margin|profit|purchase|inköp|vinst/i);
+  });
 });
 
 describe("felanmälan", () => {

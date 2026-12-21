@@ -131,6 +131,7 @@ export function WeeksBlock({ report, today }: { report: StoreReport; today?: str
 const STEP_LABEL: Record<CompensationStep["kind"], string> = {
   share: "Andel",
   commission: "Provision",
+  undelivered: "Ej levererat",
   no_commission: "Utan provision",
   no_agreement: "Utan avtal",
   rent: "Hyra",

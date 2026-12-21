@@ -4,7 +4,8 @@
  *
  * Per körning och källa: automaterna (GET /machines), och per automat köpen
  * (GET /machines/:id/transactions?status=all&since=…, sida för sida), sedan för en kopplad
- * automat facken (GET /slots) och hälsan (GET /diagnostics). Ungefär 3–4 anrop per automat;
+ * automat försäljningsrapporten per dag (GET /reports/sales, högst var 15:e minut,
+ * ./sales-report.ts), facken (GET /slots) och hälsan (GET /diagnostics). Ungefär 3–5 anrop per automat;
  * Vndy tillåter 120 per minut och token.
  *
  * Köpen: varje körning läser om de senaste 48 timmarna (Vndy ändrar status efteråt, t.ex.
@@ -48,6 +49,7 @@ import {
   type VndySourceRow,
 } from "./source";
 import { checkVndyPrices, resolveOrphanPriceGuards } from "./price-guard";
+import { syncVndySalesReport } from "./sales-report";
 import { applyVndyStock, type VndyStockResult } from "./stock";
 import { vndyPushEnabled } from "./push-flag";
 import { vndyCaughtUpAt, vndyMachinesOldestFirst } from "./turordning";
@@ -321,6 +323,18 @@ export async function pollVndySource(
         salesComplete = tx.complete;
         if (!tx.complete) complete = false;
         addImportSummary(summary, tx.summary);
+        // Försäljningsrapporten per dag (det som levererades), för butiksersättningen
+        // (./sales-report.ts). Ett fel här stoppar inte köpen, facken eller de andra automaterna.
+        if (sm.machineId) {
+          try {
+            await syncVndySalesReport(deps, source, sm, api, { force: options.force });
+          } catch (error) {
+            console.error(
+              "[vndy] försäljningsrapporten kunde inte läsas",
+              error instanceof VndyError ? error.kind : error instanceof Error ? error.name : "fel",
+            );
+          }
+        }
       }
       // Facken och hälsan: bara kopplade automater (annars inga anrop i onödan). Facken sparas
       // ändå för en okopplad automat vid "Testa anslutningen" (varorna att koppla).

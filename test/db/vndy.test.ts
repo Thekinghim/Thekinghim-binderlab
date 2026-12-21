@@ -351,7 +351,7 @@ describe("Vndy från token till order, saldo och sändning", () => {
       ),
     );
     expect(denied.ok).toBe(false);
-    expect(denied.code).toBe("42501");
+    expect(denied).toMatchObject({ ok: false, code: "42501" });
     expect(denied.message).not.toContain(TOKEN);
     const bad = await asUser(st.owner, (tx) =>
       attempt(tx, (sp) =>
@@ -454,7 +454,7 @@ describe("Vndy från token till order, saldo och sändning", () => {
         ),
       ),
     );
-    expect(denied.code).toBe("42501");
+    expect(denied).toMatchObject({ ok: false, code: "42501" });
     for (let i = 0; i < 2; i += 1) {
       const linkedId = await asUser(st.owner, (tx) =>
         tx.execute(
@@ -1187,6 +1187,109 @@ describe("Vndy från token till order, saldo och sändning", () => {
       false,
     );
   });
+
+  it("försäljningsrapporten: dagarna sparas för den kopplade automaten, ett fel stoppar inget", async () => {
+    const sm = await one<{ id: string }>(
+      db(),
+      sql`select id::text as id from public.source_machines
+          where data_source_id = ${st.sourceId}::uuid and external_id = 'vm_test1'`,
+    );
+    const stored = () =>
+      rows<{ day: string; delivered_ore: number; owed_ore: number; voided_ore: number }>(
+        db(),
+        sql`select day::text as day, delivered_ore::int as delivered_ore, owed_ore::int as owed_ore,
+                   voided_ore::int as voided_ore
+            from public.vndy_daily_totals
+            where source_machine_id = ${sm.id}::uuid order by day`,
+      );
+    // Redan lästa i körningarna ovan ("Hämta nu"), med filtret för automaten.
+    const calls = st.fake.calls.filter((c) => c.path === "/api/v1/reports/sales");
+    expect(calls.length).toBeGreaterThan(0);
+    for (const c of calls) {
+      expect(c.method).toBe("GET");
+      expect(c.query.machineIds).toBe("vm_test1");
+    }
+    // Simulerade och okopplade automater läses inte.
+    expect(calls.some((c) => c.query.machineIds === "vm_sim")).toBe(false);
+    const days = await stored();
+    // De senaste 45 dagarna (köpen är nyare), också dagar utan försäljning.
+    expect(days.length).toBeGreaterThanOrEqual(45);
+    expect(days.some((d) => d.delivered_ore === 0)).toBe(true);
+    // Vndys siffror per dag sparas som de kom: levererat och skulden för NEEDS_REFUND.
+    st.fake.salesDays.set("vm_test1", [
+      {
+        period: days.at(-1)!.day,
+        sales: 3,
+        deliveredOre: 12_345,
+        owedOre: 678,
+        voidedOre: 90,
+        units: 3,
+      },
+    ]);
+    await st.poll();
+    expect((await stored()).at(-1)).toEqual({
+      day: days.at(-1)!.day,
+      delivered_ore: 12_345,
+      owed_ore: 678,
+      voided_ore: 90,
+    });
+
+    // Utan "Hämta nu" läses rapporten högst var 15:e minut.
+    const before = st.fake.calls.filter((c) => c.path === "/api/v1/reports/sales").length;
+    await pollVndySource({ db: db(), connect: st.connect, env: {} }, st.sourceId);
+    expect(st.fake.calls.filter((c) => c.path === "/api/v1/reports/sales").length).toBe(before);
+
+    // Ett fel i rapporten (t.ex. behörigheten saknas): köpen läses ändå, källan är OK.
+    st.fake.salesReportFailWith = 403;
+    const t = sec(new Date()) - 20;
+    st.fake.transactions.get("vm_test1")!.push({
+      tradeNo: "quote_after_report_error",
+      status: "DISPENSED",
+      createdAt: t,
+      completedAt: t + 5,
+      totalAmount: 7900,
+      items: [{ slotNo: 1, productId: "p_a", name: "Vara A", price: 7900 }],
+    });
+    const res = await st.poll();
+    st.fake.salesReportFailWith = null;
+    expect(res.ok).toBe(true);
+    expect(
+      (await ordersOf(st.orgId)).some((o) => o.external_id.startsWith("quote_after_report_error")),
+    ).toBe(true);
+    expect((await stored()).at(-1)!.delivered_ore).toBe(12_345);
+
+    // Underlaget för rapporten: dagssumman mot våra order (läsaren får det, påfyllaren inte).
+    const viewer = await createMember(st.orgId, "viewer");
+    const refiller = await createMember(st.orgId, "refiller");
+    const today = days.at(-1)!.day;
+    const viaViewer = await asUser(viewer, (tx) =>
+      rows<{ machine_id: string; delivered_ore: number | null; counted_ore: number }>(
+        tx,
+        sql`select machine_id::text as machine_id, delivered_ore::int as delivered_ore,
+                   counted_ore::int as counted_ore
+            from private.report_vndy_delivery_days(${st.orgId}::uuid, ${today}::date, ${today}::date)`,
+      ),
+    );
+    expect(viaViewer.length).toBeGreaterThan(0);
+    expect(viaViewer[0]).toMatchObject({ machine_id: st.machineId, delivered_ore: 12_345 });
+    const denied = await asUser(refiller, (tx) =>
+      attempt(tx, (sp) =>
+        sp.execute(
+          sql`select * from private.report_vndy_delivery_days(${st.orgId}::uuid, ${today}::date, ${today}::date)`,
+        ),
+      ),
+    );
+    expect(denied).toMatchObject({ ok: false, code: "42501" });
+    // Tabellen läses bara av ägare och admin.
+    const direct = await asUser(viewer, (tx) =>
+      rows<{ n: number }>(
+        tx,
+        sql`select count(*)::int as n from public.vndy_daily_totals
+            where organization_id = ${st.orgId}::uuid`,
+      ),
+    );
+    expect(direct[0]!.n).toBe(0);
+  });
 });
 
 describe("Sändningen till Vndy: aldrig dubbelt, aldrig borttappat", () => {
@@ -1378,7 +1481,7 @@ describe("Sändningen till Vndy: aldrig dubbelt, aldrig borttappat", () => {
         sp.execute(sql`select * from public.vndy_push_pending(${st.orgId}::uuid)`),
       ),
     );
-    expect(denied.code).toBe("42501");
+    expect(denied).toMatchObject({ ok: false, code: "42501" });
     st.fake.writes = "ok";
     await pushStockToVndy(st.orgId, [st.machineId], deps());
     expect(await pendingFor(refiller)).toEqual([]);

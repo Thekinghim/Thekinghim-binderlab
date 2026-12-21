@@ -30,6 +30,7 @@ import {
   invoiceRows,
   isRev2,
   isWholeMonth,
+  krText,
   payerLines,
   payerName,
   payerText,
@@ -41,6 +42,8 @@ import {
   splitsOf,
   storeReportView,
   totalLabel,
+  UNDELIVERED_HEADING,
+  undeliveredNote,
   type StoreBasis,
 } from "@/reports";
 import { wallClockIn } from "@/components/shell/period-state";
@@ -162,16 +165,30 @@ function salesKpiNote(r: StoreSnapshot["report"], rev2: boolean): { note?: strin
 function calculationLines(
   r: StoreSnapshot["report"],
   basis: StoreBasis,
-): Array<{ label: string; amount: number; total?: boolean }> {
+): Array<{ label: string; amount: number; total?: boolean; note?: string }> {
   const c = r.compensation;
   const splits = splitsOf(c);
-  const lines: Array<{ label: string; amount: number; total?: boolean }> = [];
+  const lines: Array<{ label: string; amount: number; total?: boolean; note?: string }> = [];
+  // Köp som inte levererades: raden med texten under (som i PDF:en).
+  const undeliveredNoteText =
+    c.undelivered && c.undelivered.amountOre > 0 ? undeliveredNote(c.undelivered.owedOre) : null;
+  const withNote = <T extends object>(line: T): T & { note?: string } =>
+    undeliveredNoteText ? { ...line, note: undeliveredNoteText } : line;
   if (splits.length > 0) {
     const many = splits.length > 1;
     for (const x of splits) {
       const pre = many ? `${periodText(x.range)}: ` : "";
       const pct = pctText(x.shareBp, x.shareBp % 100 === 0 ? 0 : 1);
       lines.push({ label: `${pre}Försäljning`, amount: kr(x.salesInclVatOre) });
+      if ((x.undeliveredOre ?? 0) !== 0) {
+        const line = { label: `${pre}${UNDELIVERED_HEADING}`, amount: -kr(x.undeliveredOre ?? 0) };
+        // Radens egen skuld (äldre rapporter: hela periodens).
+        lines.push(
+          x.undeliveredOwedOre !== undefined
+            ? { ...line, note: undeliveredNote(x.undeliveredOwedOre) }
+            : withNote(line),
+        );
+      }
       if ((x.refundsOre ?? 0) !== 0)
         lines.push({ label: `${pre}Återbetalningar`, amount: -kr(x.refundsOre ?? 0) });
       if (x.vmbBeforeSplit !== false)
@@ -191,7 +208,8 @@ function calculationLines(
   } else {
     for (const step of c.steps) {
       if (step.kind === "total") continue;
-      lines.push({ label: `${step.label}: ${step.calculation}`, amount: kr(step.amountOre) });
+      const line = { label: `${step.label}: ${step.calculation}`, amount: kr(step.amountOre) };
+      lines.push(step.kind === "undelivered" ? withNote(line) : line);
     }
   }
   lines.push({ label: totalLabel(basis), amount: kr(c.totalOre), total: true });
@@ -338,7 +356,17 @@ function groupEmail(s: GroupSnapshot, ctx: EmailContext): ReportEmailProps {
         recipient: company,
         calculation: [
           ...r.stores.map((x) => ({ label: x.name, amount: kr(x.compensationOre) })),
-          { label: totalLabel(basisData), amount: kr(r.totals.compensationOre), total: true },
+          {
+            label: totalLabel(basisData),
+            amount: kr(r.totals.compensationOre),
+            total: true,
+            // Köp som inte levererades (redan borta ur butikernas ersättning ovan).
+            ...(r.undelivered
+              ? {
+                  note: `${UNDELIVERED_HEADING}: ${krText(-r.undelivered.amountOre)}. ${undeliveredNote(r.undelivered.owedOre)}`,
+                }
+              : {}),
+          },
         ],
         amounts: r.invoice.rows.map((row) => ({
           label: row.label,

@@ -3,6 +3,8 @@
  *
  * Läsningar (GET, bekräftade mot riktiga svar 2026-12-06): token (/me), automaterna, facken,
  * automatens hälsa (/diagnostics) och köpen (/transactions, sida för sida bakåt i tiden).
+ * Försäljningsrapporten per dag (GET /reports/sales med `machineIds`, salesReport): det som
+ * levererades per automat och dag, som butiksersättningen räknas på.
  *
  * En skrivning (bekräftad mot riktiga Vndy 2026-12-06): ett facks antal (setSlotStock),
  * `PUT /machines/{id}/slots/{slotNo}/stock` med `{quantity, expectedQuantity}` och en
@@ -22,6 +24,8 @@
  * felmeddelande (Vndys egna feltexter rensas också). Testas mot en låtsasserver
  * (./testing/fake-vndy.ts); testerna anropar aldrig Vndy.
  */
+
+import { z } from "zod";
 
 export const VNDY_PRODUCTION_URL = "https://api.vndy.se/api/v1";
 /** Varje anrop får högst så här lång tid. */
@@ -158,6 +162,27 @@ export interface VndyTransactionPage {
   readonly nextBefore: string | null;
 }
 
+/** En dag i försäljningsrapporten (Europe/Stockholm), belopp i öre. */
+export interface VndySalesDay {
+  /** 'ÅÅÅÅ-MM-DD'. */
+  readonly day: string;
+  readonly sales: number;
+  /** Det som levererades (varan kom ut). */
+  readonly deliveredOre: number;
+  /** Skuld till kunder (betalt men inte levererat, ska betalas tillbaka). */
+  readonly owedOre: number;
+  /** Tillbakadraget (aldrig draget). */
+  readonly voidedOre: number;
+  readonly units: number;
+}
+
+/** Försäljningsrapporten för en automat (GET /reports/sales?machineIds=…). */
+export interface VndySalesReport {
+  /** Automaterna rapporten gäller enligt Vndy (tom om svaret inte säger det). */
+  readonly machineIds: string[];
+  readonly days: VndySalesDay[];
+}
+
 export interface VndyApi {
   me(): Promise<VndyMe>;
   machines(): Promise<VndyMachine[]>;
@@ -167,6 +192,11 @@ export interface VndyApi {
     machineId: string,
     query: { since: number; before?: string | null; limit?: number },
   ): Promise<VndyTransactionPage>;
+  /**
+   * Försäljningsrapporten per dag för EN automat, `from`–`to` ('ÅÅÅÅ-MM-DD', båda med).
+   * Filtret heter `machineIds` hos Vndy (andra namn ignoreras och ger alla automater).
+   */
+  salesReport(machineId: string, range: { from: string; to: string }): Promise<VndySalesReport>;
   /**
    * Skriver ett facks antal (0–999). `expected` = antalet vi läste (Vndy nekar med 409
    * annars). `idempotencyKey`: samma nyckel för samma försök (ett nytt anrop efter en timeout
@@ -411,6 +441,63 @@ export function parseTransactionPage(body: unknown): VndyTransactionPage {
   });
   const next = text(r.nextBefore, 200);
   return { transactions, nextBefore: next };
+}
+
+const salesOre = z.number().int().min(0).max(10_000_000_000);
+const salesReportSchema = z.object({
+  frame: z
+    .object({
+      machines: z
+        .array(z.object({ id: z.string().max(100) }).passthrough())
+        .max(1000)
+        .optional(),
+    })
+    .passthrough()
+    .optional(),
+  // false = rapporten saknar belopp (t.ex. utan behörighet för dem): nollorna är inte belopp.
+  includesAmounts: z.boolean().optional(),
+  byDay: z
+    .array(
+      z
+        .object({
+          period: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+          sales: z.number().int().min(0).max(10_000_000).optional(),
+          deliveredOre: salesOre,
+          owedOre: salesOre.optional(),
+          voidedOre: salesOre.optional(),
+          units: z.number().int().min(0).max(10_000_000).optional(),
+        })
+        .passthrough(),
+    )
+    .max(5000),
+});
+
+/** Försäljningsrapporten (JSON). Kastar VndyError("format") om formen inte stämmer. */
+export function parseSalesReport(body: unknown): VndySalesReport {
+  const parsed = salesReportSchema.safeParse(body);
+  if (!parsed.success) {
+    throw new VndyError("format", "Oväntat svar från Vndy (försäljningsrapport).");
+  }
+  if (parsed.data.includesAmounts === false) {
+    // Utan belopp skulle varje dag sparas som levererat 0 och dra hela köpen.
+    throw new VndyError("format", "Försäljningsrapporten saknar belopp (includesAmounts=false).");
+  }
+  const days = new Map<string, VndySalesDay>();
+  for (const d of parsed.data.byDay) {
+    // En dag en gång (den sista gäller).
+    days.set(d.period, {
+      day: d.period,
+      sales: d.sales ?? 0,
+      deliveredOre: d.deliveredOre,
+      owedOre: d.owedOre ?? 0,
+      voidedOre: d.voidedOre ?? 0,
+      units: d.units ?? 0,
+    });
+  }
+  return {
+    machineIds: (parsed.data.frame?.machines ?? []).map((m) => m.id),
+    days: [...days.values()].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0)),
+  };
 }
 
 export function parseDiagnostics(body: unknown): VndyDiagnostics {
@@ -773,6 +860,22 @@ export function createVndyClient(token: string, options: VndyClientOptions = {})
       if (query.before) params.before = query.before;
       return parseTransactionPage(
         await call("GET", machinePath(machineId, "/transactions"), params),
+      );
+    },
+    async salesReport(machineId, range) {
+      if (!MACHINE_ID.test(machineId)) {
+        throw new VndyError("bad_request", "Ogiltigt automat-id från Vndy.");
+      }
+      const day = /^\d{4}-\d{2}-\d{2}$/;
+      if (!day.test(range.from) || !day.test(range.to) || range.to < range.from) {
+        throw new VndyError("bad_request", "Ogiltig period för försäljningsrapporten.");
+      }
+      return parseSalesReport(
+        await call("GET", "/reports/sales", {
+          from: range.from,
+          to: range.to,
+          machineIds: machineId,
+        }),
       );
     },
     async setSlotStock(machineId, slotNo, input) {

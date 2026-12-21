@@ -198,6 +198,12 @@ export interface ArchiveRow {
    * hade ingen ägare när rapporten räknades (@/reports/store-basis).
    */
   readonly recipientMissing?: boolean;
+  /**
+   * Butiksrapporten och den samlade rapporten: dagar där betalsystemets dagssumma saknas för
+   * köp där varan kanske inte kom ut (avdraget kan vara för lågt). Bara ägarens granskning.
+   * Saknas = inga.
+   */
+  readonly deliveryMissingDays?: number;
 }
 
 export interface ReportDetail extends ArchiveRow {
@@ -375,6 +381,7 @@ function toArchive(data: Awaited<ReturnType<typeof archiveTx>>, all: boolean) {
     let agreementMissing = false;
     let agreementMissingStores: { id: string; name: string }[] = [];
     let recipientMissing = false;
+    let deliveryMissingDays = 0;
     try {
       const snapshot = asSnapshot(r.snapshot);
       conclusion = snapshot.report.conclusion.text;
@@ -386,6 +393,7 @@ function toArchive(data: Awaited<ReturnType<typeof archiveTx>>, all: boolean) {
           basis !== null &&
           agreementMissingIn(basis, snapshot.store.name, snapshot.report.compensation);
         recipientMissing = recipientMissingIn(basis);
+        deliveryMissingDays = snapshot.report.compensation.undelivered?.missingDays.length ?? 0;
       }
       if (snapshot.type === "samlad") {
         agreementMissingStores = snapshot.stores
@@ -394,6 +402,9 @@ function toArchive(data: Awaited<ReturnType<typeof archiveTx>>, all: boolean) {
             return basis !== null && agreementMissingIn(basis, x.store.name, x.report.compensation);
           })
           .map((x) => ({ id: x.store.id, name: x.store.name }));
+        deliveryMissingDays = new Set(
+          snapshot.stores.flatMap((x) => x.report.compensation.undelivered?.missingDays ?? []),
+        ).size;
       }
     } catch {
       conclusion = "";
@@ -423,6 +434,7 @@ function toArchive(data: Awaited<ReturnType<typeof archiveTx>>, all: boolean) {
       ...(agreementMissing ? { agreementMissing } : {}),
       ...(agreementMissingStores.length > 0 ? { agreementMissingStores } : {}),
       ...(recipientMissing ? { recipientMissing } : {}),
+      ...(deliveryMissingDays > 0 ? { deliveryMissingDays } : {}),
       storagePath: r.storagePath,
       snapshot: r.snapshot,
     };

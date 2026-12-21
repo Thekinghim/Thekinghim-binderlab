@@ -18,6 +18,7 @@ import {
   addMonths,
   monthEnd,
   monthStart,
+  previousPeriod,
   type IsoDate,
   type IsoMonth,
   type Period,
@@ -32,6 +33,7 @@ import {
   type LedgerAccount,
   type PartnerOwner,
   type ReportSources,
+  type SourceDeliveryDay,
   type GroupCompany,
   type StoreBasis,
 } from "@/reports";
@@ -147,6 +149,49 @@ export async function queryReportOrders(
     amountOre: r.amountOre,
     orderedAt: r.orderedAt ? r.orderedAt.toISOString() : null,
     unlinkedTitle: r.titleId === null,
+  }));
+}
+
+/**
+ * Betalsystemets dagssummor mot våra order per automat och dag i `range`
+ * (private.report_vndy_delivery_days, 20270119000000_vndy_dagssummor.sql): underlaget för köp
+ * som inte levererades (src/reports/undelivered.ts). Via funktionen eftersom Vndy-tabellerna
+ * bara kan läsas av ägare och admin, men rapporten och avräkningen räknas också av läsaren och
+ * av jobben.
+ */
+export async function queryDeliveryDays(
+  tx: Tx,
+  orgId: string,
+  range: Period,
+): Promise<SourceDeliveryDay[]> {
+  const rows = Array.from(
+    await tx.execute(
+      sql`select machine_id::text as "machineId", day::text as "date",
+                 delivered_ore as "deliveredOre", owed_ore as "owedOre",
+                 needs_refund_ore as "needsRefundOre", counted_ore as "countedOre",
+                 needs_refund_order_ids::text[] as "needsRefundOrderIds"
+            from private.report_vndy_delivery_days(${orgId}::uuid, ${range.start}::date,
+                                                   ${range.end}::date)`,
+    ),
+  ) as Array<{
+    machineId: string;
+    date: string;
+    deliveredOre: string | number | null;
+    owedOre: string | number | null;
+    needsRefundOre: string | number;
+    countedOre: string | number;
+    needsRefundOrderIds: string[] | null;
+  }>;
+  return rows.map((r) => ({
+    machineId: r.machineId,
+    date: r.date,
+    deliveredOre: r.deliveredOre === null ? null : Number(r.deliveredOre),
+    owedOre: r.owedOre === null ? null : Number(r.owedOre),
+    needsRefundOre: Number(r.needsRefundOre),
+    countedOre: Number(r.countedOre),
+    ...(r.needsRefundOrderIds && r.needsRefundOrderIds.length > 0
+      ? { needsRefundOrderIds: r.needsRefundOrderIds }
+      : {}),
   }));
 }
 
@@ -486,18 +531,40 @@ export async function loadSnapshotInput(tx: Tx, args: LoadArgs): Promise<Snapsho
     args.orderWindow ?? (args.period ? rangeOrderWindow(args.period) : orderWindow(args.month));
   const today = args.now.slice(0, 10);
 
-  const [organization, settings, titles, placements, stores, prices, agreements, orders, refunds] =
-    await Promise.all([
-      queryOrganization(tx, orgId),
-      querySettings(tx, orgId),
-      queryTitles(tx, orgId),
-      queryEffectivePlacements(tx, orgId),
-      queryStores(tx, orgId),
-      queryPrices(tx, orgId),
-      queryAgreements(tx, orgId),
-      queryReportOrders(tx, orgId, window),
-      queryPeriodRefunds(tx, orgId, window),
-    ]);
+  // Butiksrapporten, den samlade rapporten och avräkningen: ersättningen räknas på det
+  // betalsystemet levererade (src/reports/undelivered.ts). Bokföringen och delägarrapporten
+  // räknar med orderna som förut.
+  const storeFacing = args.type === "butik" || args.type === "samlad";
+  // Från jämförelseperiodens första dag: rapportens liggare räknar också den perioden.
+  const deliveryRange: Period = {
+    start: args.period ? previousPeriod(period).start : monthStart(addMonths(args.month, -1)),
+    end: period.end,
+  };
+  const [
+    organization,
+    settings,
+    titles,
+    placements,
+    stores,
+    prices,
+    agreements,
+    orders,
+    refunds,
+    deliveryDays,
+  ] = await Promise.all([
+    queryOrganization(tx, orgId),
+    querySettings(tx, orgId),
+    queryTitles(tx, orgId),
+    queryEffectivePlacements(tx, orgId),
+    queryStores(tx, orgId),
+    queryPrices(tx, orgId),
+    queryAgreements(tx, orgId),
+    queryReportOrders(tx, orgId, window),
+    queryPeriodRefunds(tx, orgId, window),
+    storeFacing
+      ? queryDeliveryDays(tx, orgId, deliveryRange)
+      : Promise.resolve<SourceDeliveryDay[]>([]),
+  ]);
   const inPeriod = (o: ReportOrder) =>
     o.businessDate >= period.start && o.businessDate <= period.end;
   const ordersWithoutTitle = orders.filter((o) => inPeriod(o) && o.unlinkedTitle).length;
@@ -540,6 +607,7 @@ export async function loadSnapshotInput(tx: Tx, args: LoadArgs): Promise<Snapsho
         ? [{ id: UNLINKED_TITLE_ID, name: UNLINKED_TITLE_NAME }]
         : []),
     ],
+    ...(deliveryDays.length > 0 ? { deliveryDays } : {}),
   };
 
   const input: SnapshotInput = {

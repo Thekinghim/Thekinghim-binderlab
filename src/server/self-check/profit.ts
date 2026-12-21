@@ -183,9 +183,18 @@ export async function gatherProfit(viewer: Viewer, now: Date): Promise<ProfitGat
       const all = [...live.values()];
       // En avräkning som inte går att räkna tas upp av kontrollen Avräkningar.
       if (all.every((l) => l.ok)) {
+        // Avräkningen räknar inte köp som inte levererades (src/reports/undelivered.ts), men
+        // sidorna gör det: skillnaden läggs tillbaka, så att jämförelsen gäller samma order.
+        const undelivered = all.reduce(
+          (n, l) => n + (l.ok ? (l.computed.undeliveredEffectOre ?? 0) : 0),
+          0,
+        );
         shares.push({
-          label: `avräkningarna för ${monthName(spec.settlementMonth)}`,
-          amountOre: all.reduce((n, l) => n + (l.ok ? l.computed.amountOre : 0), 0),
+          label:
+            undelivered === 0
+              ? `avräkningarna för ${monthName(spec.settlementMonth)}`
+              : `avräkningarna för ${monthName(spec.settlementMonth)} (med köpen som inte levererades)`,
+          amountOre: all.reduce((n, l) => n + (l.ok ? l.computed.amountOre : 0), 0) + undelivered,
         });
       }
     }

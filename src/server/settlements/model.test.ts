@@ -19,6 +19,7 @@ import {
   settlementMonthFor,
   settlementState,
   statementFromReport,
+  undeliveredLine,
   withCorrections,
 } from "./model";
 
@@ -57,6 +58,50 @@ describe("statementFromReport", () => {
     expect(parseStatement({ ...st, version: 2 })).toBeNull();
     expect(parseStatement({ ...st, totalOre: 1.5 })).toBeNull();
     expect(parseStatement(null)).toBeNull();
+  });
+
+  it("köp som inte levererades: steget med minus och en rad med skulden", () => {
+    const src = sources({
+      orders: [ord("2026-10-03"), ord("2026-10-04", { amountOre: 5900 })],
+      agreements: [agreement("s-1", "2026-01-01", null, { commissionBp: 1000 })],
+      deliveryDays: [
+        {
+          machineId: "m-1",
+          date: "2026-10-04",
+          countedOre: 5900,
+          needsRefundOre: 5900,
+          deliveredOre: 0,
+          owedOre: 5900,
+        },
+      ],
+    });
+    const plainSt = statementFromReport(report());
+    // Utan sådana köp: inga nya fält (samma JSON som förut, så sameComputed inte ändras).
+    expect("undeliveredOre" in plainSt).toBe(false);
+    expect(undeliveredLine(plainSt)).toBeNull();
+    const st = statementFromReport(buildStoreReport(src, "s-1", "2026-10"));
+    expect(st.undeliveredOre).toBe(5900);
+    expect(st.undeliveredOwedOre).toBe(5900);
+    // Provision 10 % av 49 kr; 59 kr levererades inte och ger ingen provision.
+    expect(st.totalOre).toBe(490);
+    expect(st.steps.reduce((n, x) => n + x.amountOre, 0)).toBe(st.totalOre);
+    expect(st.steps.map((x) => x.label)).toContain("Köp som inte levererades");
+    const back = parseStatement(JSON.parse(JSON.stringify(st)));
+    expect(JSON.stringify(back)).toBe(JSON.stringify(st));
+    expect(plain(undeliveredLine(st)!)).toBe(
+      "Köp som inte levererades: −59 kr. Kunden fick inte varan. Beloppet räknas inte i ersättningen. Varav 59 kr ska betalas tillbaka till kunder.",
+    );
+    const html = plain(
+      settlementHtml({
+        organizationName: "Org",
+        statement: st,
+        amountOre: st.totalOre,
+        paidOn: null,
+        reference: "abc",
+      }),
+    );
+    expect(html).toContain("Köp som inte levererades: −59 kr.");
+    expect(html).not.toMatch(/vndy/i);
   });
 });
 

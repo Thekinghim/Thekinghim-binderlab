@@ -90,6 +90,31 @@ export interface StoreGroupReport {
   /** Vårt val "Vi säljer med VMB" (./store-basis `vmbStatement` står i meningarna om momsen). */
   readonly vmb: boolean;
   readonly invoice: GroupInvoice;
+  /**
+   * Köp som inte levererades, summerat för butikerna (varje butiks rad står i butikens
+   * avsnitt): räknas inte i ersättningen. Saknas utan sådana köp och före 1.7.0.
+   */
+  readonly undelivered?: GroupUndelivered;
+}
+
+/** Butikernas köp som inte levererades, summerat (inkl. moms). */
+export interface GroupUndelivered {
+  readonly amountOre: number;
+  /** Varav skuld till kunder. */
+  readonly owedOre: number;
+}
+
+/** Butikernas köp som inte levererades, summerat; null utan sådana köp. */
+export function groupUndelivered(parts: readonly GroupPart[]): GroupUndelivered | null {
+  let amountOre = 0;
+  let owedOre = 0;
+  for (const p of parts) {
+    const u = p.report.compensation.undelivered;
+    if (!u || u.amountOre <= 0) continue;
+    amountOre += u.amountOre;
+    owedOre += u.owedOre;
+  }
+  return amountOre > 0 ? { amountOre, owedOre } : null;
 }
 
 /** En butiks del: namnet och den vanliga butiksrapporten (med `basis`). */
@@ -206,6 +231,7 @@ export function buildStoreGroupReport(input: {
   };
   const basis = parts.map((p) => basisOf(p.report)).find((b) => b !== null) ?? null;
   const exVat = basis !== null && basis.vatMode === "added";
+  const undelivered = groupUndelivered(parts);
   const what = isWholeMonth(period) ? monthText(input.month) : periodText(period);
   const many = stores.length === 1 ? "1 butik" : `${stores.length} butiker`;
   const conclusion: Conclusion = {
@@ -230,6 +256,7 @@ export function buildStoreGroupReport(input: {
     exVat,
     vmb: basis?.vmb === true,
     invoice: groupInvoice(parts, period),
+    ...(undelivered ? { undelivered } : {}),
   };
 }
 

@@ -63,6 +63,8 @@ import {
   splitsOf,
   storeReportView,
   totalLabel,
+  UNDELIVERED_HEADING,
+  undeliveredNote,
 } from "@/reports";
 import { monthEnd, monthOf, periodDays } from "@/domain";
 import { shortDateText } from "@/reports/text";
@@ -169,9 +171,39 @@ function machineColumns(daysInMonth: number, totals: { orders: number; revenueOr
   return cols;
 }
 
-const stepColumns: ReportColumn<CompensationStep>[] = [
+/** Texten under raden "Köp som inte levererades" (mindre, i radens cell). */
+function RowNote({ text }: { text: string }) {
+  return (
+    <span data-undelivered-note className="block text-[9px] leading-[11.5px] text-muted">
+      {text}
+    </span>
+  );
+}
+
+/** Texten under raden "Köp som inte levererades"; null utan sådana köp (eller i äldre rapporter). */
+export function undeliveredRowNote(c: StoreCompensationBreakdown): string | null {
+  const u = c.undelivered;
+  return u && u.amountOre > 0 ? undeliveredNote(u.owedOre) : null;
+}
+
+const stepColumns = (c: StoreCompensationBreakdown): ReportColumn<CompensationStep>[] => [
   // Uträkningen får det mesta av bredden: "10 % av 4 047,00 kr (kundernas betalning, 63 order)".
-  { key: "label", header: "Post", width: "26%", render: (s) => s.label },
+  {
+    key: "label",
+    header: "Post",
+    width: "26%",
+    render: (s) => {
+      const note = s.kind === "undelivered" ? undeliveredRowNote(c) : null;
+      return note ? (
+        <>
+          {s.label}
+          <RowNote text={note} />
+        </>
+      ) : (
+        s.label
+      );
+    },
+  },
   {
     key: "calc",
     header: "Uträkning",
@@ -191,6 +223,8 @@ interface SplitRow {
   label: string;
   amountOre: number | null;
   strong?: boolean;
+  /** Kort text under raden (köp som inte levererades). */
+  note?: string;
 }
 
 /**
@@ -210,6 +244,20 @@ export function splitRows(c: StoreCompensationBreakdown, explainLoss = false): S
     if (x.pending) {
       rows.push({ key: `${id}-share`, label: `${pre}Er andel ${pct}`, amountOre: null });
       continue;
+    }
+    const undelivered = x.undeliveredOre ?? 0;
+    if (undelivered !== 0) {
+      // Radens egen skuld (äldre rapporter: hela periodens).
+      const note =
+        x.undeliveredOwedOre !== undefined
+          ? undeliveredNote(x.undeliveredOwedOre)
+          : undeliveredRowNote(c);
+      rows.push({
+        key: `${id}-undelivered`,
+        label: `${pre}${UNDELIVERED_HEADING}`,
+        amountOre: -undelivered,
+        ...(note ? { note } : {}),
+      });
     }
     const refunds = x.refundsOre ?? 0;
     if (refunds !== 0)
@@ -241,6 +289,8 @@ interface SplitPeriodRow {
   /** Beloppet per period, i periodernas ordning. */
   amounts: readonly number[];
   strong?: boolean;
+  /** Kort text under raden (köp som inte levererades). */
+  note?: string;
 }
 
 /**
@@ -314,6 +364,13 @@ export function splitPeriodTable(
     ...(strong ? { strong } : {}),
   });
   const rows: SplitPeriodRow[] = [row("sales", "Försäljning", (x) => x.salesInclVatOre)];
+  if (splits.some((x) => (x.undeliveredOre ?? 0) !== 0)) {
+    const note = undeliveredRowNote(c);
+    rows.push({
+      ...row("undelivered", UNDELIVERED_HEADING, (x) => -(x.undeliveredOre ?? 0)),
+      ...(note ? { note } : {}),
+    });
+  }
   if (splits.some((x) => (x.refundsOre ?? 0) !== 0))
     rows.push(row("refund", "Återbetalningar", (x) => -(x.refundsOre ?? 0)));
   if (vmb) rows.push(row("vat", "VMB-moms", (x) => -x.vmbVatOre));
@@ -346,7 +403,17 @@ function splitPeriodColumns(
     {
       key: "label",
       header: "Post",
-      render: (r) => (r.strong ? <span className="font-medium text-fg">{r.label}</span> : r.label),
+      render: (r) =>
+        r.strong ? (
+          <span className="font-medium text-fg">{r.label}</span>
+        ) : r.note ? (
+          <>
+            {r.label}
+            <RowNote text={r.note} />
+          </>
+        ) : (
+          r.label
+        ),
     },
     ...periods.map((p, i): ReportColumn<SplitPeriodRow> => ({
       key: p.key,
@@ -367,7 +434,17 @@ const splitColumns: ReportColumn<SplitRow>[] = [
   {
     key: "label",
     header: "Post",
-    render: (r) => (r.strong ? <span className="font-medium text-fg">{r.label}</span> : r.label),
+    render: (r) =>
+      r.strong ? (
+        <span className="font-medium text-fg">{r.label}</span>
+      ) : r.note ? (
+        <>
+          {r.label}
+          <RowNote text={r.note} />
+        </>
+      ) : (
+        r.label
+      ),
   },
   {
     key: "amount",
@@ -824,7 +901,7 @@ function storeReportParts({
       ) : (
         <ReportTable
           caption={`Ersättningen till ${snapshot.store.name} uträknad steg för steg.`}
-          columns={stepColumns}
+          columns={stepColumns(r.compensation)}
           rows={steps}
           rowKey={(s, i) => `${s.kind}-${i}`}
         />

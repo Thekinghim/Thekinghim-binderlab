@@ -6,9 +6,11 @@
 import {
   bigint,
   boolean,
+  date,
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uuid,
@@ -59,6 +61,8 @@ export const vndyTransactions = pgTable("vndy_transactions", {
   deliveredUnits: integer("delivered_units"),
   refundedAt: ts("refunded_at"),
   refundOpen: boolean("refund_open").notNull().default(false),
+  /** När köpet senast fick status NEEDS_REFUND (triggern i 20270118000000_kop_att_betala_tillbaka.sql). */
+  needsRefundAt: ts("needs_refund_at"),
   importId: uuid("import_id"),
   ...stamps(),
 });
@@ -193,3 +197,26 @@ export const vndyPriceChanges = pgTable("vndy_price_changes", {
   finishedAt: ts("finished_at"),
   ...stamps(),
 });
+
+/**
+ * Vndys försäljningsrapport per automat och dag (20270119000000_vndy_dagssummor.sql): det som
+ * levererades, skulden till kunder och det som drogs tillbaka, i öre. Skrivs av synken
+ * (src/server/vndy/sales-report.ts); rapporterna läser via private.report_vndy_delivery_days.
+ */
+export const vndyDailyTotals = pgTable(
+  "vndy_daily_totals",
+  {
+    id: uuid("id").notNull().defaultRandom(),
+    organizationId: uuid("organization_id").notNull(),
+    dataSourceId: uuid("data_source_id").notNull(),
+    sourceMachineId: uuid("source_machine_id").notNull(),
+    day: date("day", { mode: "string" }).notNull(),
+    sales: integer("sales").notNull().default(0),
+    deliveredOre: bigint("delivered_ore", { mode: "number" }).notNull().default(0),
+    owedOre: bigint("owed_ore", { mode: "number" }).notNull().default(0),
+    voidedOre: bigint("voided_ore", { mode: "number" }).notNull().default(0),
+    syncedAt: ts("synced_at").notNull().defaultNow(),
+    ...stamps(),
+  },
+  (t) => [primaryKey({ columns: [t.organizationId, t.dataSourceId, t.sourceMachineId, t.day] })],
+);

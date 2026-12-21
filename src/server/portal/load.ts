@@ -32,6 +32,7 @@ import {
   queryPortalReportDetails,
   queryPortalReports,
   queryPortalSales,
+  queryPortalUndelivered,
   type PortalFault,
   type PortalReportDetail,
   type PortalReportListItem,
@@ -84,8 +85,10 @@ export async function loadPortalOverview(
     const current = monthOf(today);
     const month = resolvePortalMonth(requestedMonth, first, current);
     const details = await queryPortalReportDetails(tx, store.storeId);
-    const sales = await queryPortalSales(tx, store.storeId, salesWindow(month, first));
-    const sources = portalSources(store, sales, agreements, machines);
+    const window = salesWindow(month, first);
+    const sales = await queryPortalSales(tx, store.storeId, window);
+    const undelivered = await queryPortalUndelivered(tx, store.storeId, window);
+    const sources = portalSources(store, sales, agreements, machines, undelivered);
     return {
       details,
       overview: buildPortalOverview(sources, store.storeId, month, first, today, { details }),

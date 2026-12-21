@@ -30,6 +30,36 @@ export interface ReportSources extends EconomicsSources {
   readonly stores: readonly NamedEntity[];
   readonly machines: readonly MachineEntity[];
   readonly titles: readonly NamedEntity[];
+  /**
+   * Betalsystemets dagssummor mot våra order, per automat och dag (bara butiksrapporten, den
+   * samlade rapporten och avräkningen, src/server/reports/sources.ts). Ger köpen som inte
+   * levererades (./undelivered.ts). Saknas = inga (bokföringen och delägarrapporten).
+   */
+  readonly deliveryDays?: readonly SourceDeliveryDay[];
+}
+
+/**
+ * En automat och dag: det betalsystemet säger levererades och våra räknade order (alla
+ * belopp inkl. moms). Ett köp där varan kanske inte kom ut blir order för hela köpet, men
+ * betalsystemet säger bara per dag vad som levererades.
+ */
+export interface SourceDeliveryDay {
+  readonly machineId: string;
+  readonly date: IsoDate;
+  /** Levererat enligt betalsystemets dagssumma; null = dagssumman saknas (inte hämtad). */
+  readonly deliveredOre: number | null;
+  /** Skuld till kunder enligt dagssumman (ska betalas tillbaka); null = saknas. */
+  readonly owedOre: number | null;
+  /** Våra räknade order från köp där varan kanske inte kom ut. */
+  readonly needsRefundOre: number;
+  /**
+   * Id för orderna i `needsRefundOre` (liggaren drar deras inköp och kortavgifter i samma
+   * andel som beloppet som inte levererades). Saknas = okänt (portalen): automatens order
+   * den dagen används i stället.
+   */
+  readonly needsRefundOrderIds?: readonly string[];
+  /** Alla våra räknade order från betalsystemet den dagen (automaten). */
+  readonly countedOre: number;
 }
 
 /** Vilka order ett resultat bygger på: perioden plus eventuella filter. UI länkar hit. */

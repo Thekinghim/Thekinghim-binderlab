@@ -178,10 +178,38 @@ export interface SourceRefund {
   readonly amountOre: Ore;
 }
 
+/**
+ * Köp som inte levererades: betalsystemets levererade belopp var lägre än våra order för
+ * köpen där varan kanske inte kom ut (src/reports/undelivered.ts), per automat och dag.
+ * Bara butiksrapporten och avräkningen: vinstdelningen drar beloppet som en återbetalning på
+ * dagen (placeringen och avtalet den dagen). Bokföringen och panelen har dem aldrig.
+ */
+export interface SourceUndelivered {
+  readonly machineId: string;
+  readonly date: IsoDate;
+  /** Inkl. moms. */
+  readonly amountOre: Ore;
+  /**
+   * Skuld till kunder samma dag (dragen från kunden, ska betalas tillbaka). Resten av
+   * `amountOre` drogs aldrig: ingen kortavgift. Saknas = 0.
+   */
+  readonly owedOre?: Ore;
+  /**
+   * Orderna från köpen där varan kanske inte kom ut (inköp och kortavgifter för det som inte
+   * levererades räknas på dem). Saknas = automatens order den dagen.
+   */
+  readonly orderIds?: readonly string[];
+}
+
 /** Indata till lönsamhetsberäkningen. */
 export interface ProfitabilityInput extends EconomicsSources {
   readonly orders: readonly OrderLine[];
   readonly period: Period;
+  /**
+   * Köp som inte levererades (bara butiksrapporten och avräkningen, se `SourceUndelivered`).
+   * Saknas = inga.
+   */
+  readonly undelivered?: readonly SourceUndelivered[];
   /**
    * Filtrerad vy med VMB: orderns del av hela organisationens VMB-moms (order-id → öre, från
    * den ofiltrerade liggaren). Saknas = VMB-momsen räknas på urvalets egen marginal.

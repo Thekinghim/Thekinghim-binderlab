@@ -13,7 +13,22 @@ export type {
   MachineEntity,
   NamedEntity,
   ReportSources,
+  SourceDeliveryDay,
 } from "./types";
+
+export {
+  MISSING_DAYS_DETAIL,
+  missingDaysWarning,
+  UNDELIVERED_HEADING,
+  UNDELIVERED_RULE,
+  undeliveredDays,
+  undeliveredForLedger,
+  undeliveredInStore,
+  undeliveredNote,
+  undeliveredOreOf,
+  undeliveredText,
+  type UndeliveredDay,
+} from "./undelivered";
 
 export {
   FLAT_CHANGE_BP,
@@ -32,6 +47,7 @@ export {
   type StoreReportOptions,
   type StoreSales,
   type StoreTopTitle,
+  type StoreUndelivered,
   type StoreWeek,
 } from "./store-report";
 
@@ -39,7 +55,9 @@ export {
   assertStoreGroupSafe,
   buildStoreGroupReport,
   groupInvoice,
+  groupUndelivered,
   type GroupCompany,
+  type GroupUndelivered,
   type GroupInvoice,
   type GroupPart,
   type GroupStoreRow,

@@ -119,7 +119,7 @@ export type StoreBasisBlock = {
    * Uträkningen av ersättningen, rad för rad, med totalraden sist ("Er ersättning totalt,
    * exklusive moms"). Saknas i äldre rapporter.
    */
-  calculation?: Array<{ label: string; amount: number; total?: boolean }>;
+  calculation?: Array<{ label: string; amount: number; total?: boolean; note?: string }>;
   /** Ersättning exkl. moms, moms och att fakturera, i kronor. Tom = ingen momsrad. */
   amounts: Array<{ label: string; amount: number; total?: boolean }>;
   /** "Inget att fakturera för …" när ersättningen är 0 kr. */
@@ -575,7 +575,10 @@ export function renderReportText(props: ReportEmailProps): string {
       if (d.basis) {
         if (d.basis.calculation && d.basis.calculation.length > 0) {
           section("Uträkning");
-          for (const c of d.basis.calculation) out.push(`${c.label}: ${formatKronor(c.amount)}`);
+          for (const c of d.basis.calculation) {
+            out.push(`${c.label}: ${formatKronor(c.amount)}`);
+            if (c.note) out.push(`  ${c.note}`);
+          }
         }
         section("Underlag för bokföringen");
         out.push(`Ersättningen betalas av: ${d.basis.payerText ?? d.basis.payer.join(", ")}`);

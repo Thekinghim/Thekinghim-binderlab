@@ -637,7 +637,7 @@ function LedgerBlock({ d }: { d: LedgerDetails }) {
 function Statement({
   lines,
 }: {
-  lines: Array<{ label: string; value: string; total?: boolean; quiet?: boolean }>;
+  lines: Array<{ label: string; value: string; total?: boolean; quiet?: boolean; note?: string }>;
 }) {
   return (
     <Table style={{ marginTop: "8px" }}>
@@ -653,7 +653,14 @@ function Statement({
         };
         return (
           <tr key={l.label}>
-            <td style={cell}>{l.label}</td>
+            <td style={cell}>
+              {l.label}
+              {l.note ? (
+                <Text size={12} color={C.muted} style={{ marginTop: "2px" }}>
+                  {l.note}
+                </Text>
+              ) : null}
+            </td>
             <td
               align="right"
               style={{ ...cell, ...tnum, whiteSpace: "nowrap", paddingLeft: "12px" }}
@@ -805,6 +812,7 @@ export function ReportEmail(props: ReportEmailProps) {
             label: c.label,
             value: formatKronor(c.amount),
             total: c.total,
+            ...(c.note ? { note: c.note } : {}),
           }))}
         />
       </Row>,

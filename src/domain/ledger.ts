@@ -24,7 +24,12 @@
  * delning (allocateSignedProportional). Vår vinst räknas alltid på `costOre` (vårt verkliga
  * inköpspris), så skillnaden mot pris mot kund stannar hos oss. Order utan pris bär ingen
  * andel; `profitSplits` visar hur många de är, och butiksrapporten stoppas då.
- * Återbetalningar (`refunds`) dras från försäljningen i återbetalningens månad.
+ * Återbetalningar (`refunds`) dras från försäljningen i återbetalningens månad. Köp som inte
+ * levererades (`undelivered`, bara butiksrapporten och avräkningen) dras på samma sätt på
+ * köpdagen och står för sig i `undeliveredOre`. Varorna blev kvar i automaten: inköpet för
+ * dem dras från delningens inköp (köpens inköp × ej levererat / köpens belopp), och
+ * kortavgiften för den del som aldrig drogs från kunden (ej levererat − skulden) från
+ * kortavgifterna (`undeliveredPurchasesOre`, `undeliveredCardFeesOre`).
  *
  * VMB-moms på vår vinst (vmb.ts, samlad per kalendermånad): bara med `settings.vmb` och
  * momssats 0 (annars är momsen redan dragen från intäkten). Per månad i perioden
@@ -61,6 +66,7 @@ import type {
   ProfitabilityInput,
   Settings,
   SourceRefund,
+  SourceUndelivered,
   StoreAgreement,
 } from "./types";
 
@@ -131,6 +137,23 @@ export interface StoreMonthSplit {
    * pris mot kund. Bara för våra egna vyer: lämnas aldrig ut till butiken.
    */
   readonly ourPurchasesOre: number;
+  /**
+   * Köp som inte levererades (`undelivered`), inkl. moms. Ingår i `result.refundsOre` (dras
+   * från försäljningen som en återbetalning). 0 utan sådana köp.
+   */
+  readonly undeliveredOre: number;
+  /** Varav skuld till kunder (ska betalas tillbaka). 0 utan sådana köp. */
+  readonly undeliveredOwedOre: number;
+  /**
+   * Inköpet för varorna som inte levererades (andelens underlag): redan draget från
+   * `result.purchasesOre`. 0 utan sådana köp.
+   */
+  readonly undeliveredPurchasesOre: number;
+  /**
+   * Kortavgiften för den del som aldrig drogs från kunden: redan dragen från
+   * `result.cardFeesOre`. 0 utan sådana köp.
+   */
+  readonly undeliveredCardFeesOre: number;
 }
 
 /** Hyra för en butik-månad som saknade order (på dagar med hyra) att fördelas på. */
@@ -204,6 +227,7 @@ interface CachedLedger {
   readonly placements: ProfitabilityInput["placements"];
   readonly settings: Settings;
   readonly refunds: ProfitabilityInput["refunds"];
+  readonly undelivered: ProfitabilityInput["undelivered"];
   readonly vmbByOrder: ProfitabilityInput["vmbByOrder"];
   readonly ledger: Ledger;
 }
@@ -236,6 +260,7 @@ export function buildLedger(input: ProfitabilityInput): Ledger {
       c.placements === input.placements &&
       c.settings === input.settings &&
       c.refunds === input.refunds &&
+      c.undelivered === input.undelivered &&
       c.vmbByOrder === input.vmbByOrder,
   );
   if (hit) return hit.ledger;
@@ -249,6 +274,7 @@ export function buildLedger(input: ProfitabilityInput): Ledger {
     placements: input.placements,
     settings: input.settings,
     refunds: input.refunds,
+    undelivered: input.undelivered,
     vmbByOrder: input.vmbByOrder,
     ledger,
   };
@@ -389,6 +415,7 @@ function computeLedger(input: ProfitabilityInput): Ledger {
     entries,
     agreementOf,
     input.refunds ?? [],
+    input.undelivered ?? [],
   );
 
   const vmb = vmbApplies(input.settings)
@@ -425,6 +452,7 @@ function allocateProfitSplits(
   entries: MutableEntry[],
   agreementOf: readonly (StoreAgreement | null)[],
   refunds: readonly SourceRefund[],
+  undelivered: readonly SourceUndelivered[],
 ): StoreMonthSplit[] {
   const key = (storeId: string, month: IsoMonth, validFrom: IsoDate): string =>
     `${storeId}\u0000${month}\u0000${validFrom}`;
@@ -437,6 +465,11 @@ function allocateProfitSplits(
       partialMonth: boolean;
       list: MutableEntry[];
       refundsOre: number;
+      undeliveredOre: number;
+      undeliveredOwedOre: number;
+      undeliveredPurchasesOre: number;
+      undeliveredOurPurchasesOre: number;
+      undeliveredCardFeesOre: number;
     }
   >();
   for (const a of context.agreements.all()) {
@@ -459,6 +492,11 @@ function allocateProfitSplits(
         partialMonth: fullStart < range.start || fullEnd > range.end,
         list: [],
         refundsOre: 0,
+        undeliveredOre: 0,
+        undeliveredOwedOre: 0,
+        undeliveredPurchasesOre: 0,
+        undeliveredOurPurchasesOre: 0,
+        undeliveredCardFeesOre: 0,
       });
     }
   }
@@ -480,6 +518,57 @@ function allocateProfitSplits(
     const g = groups.get(key(storeId, r.refundedOn.slice(0, 7), a.validFrom));
     if (g) g.refundsOre += r.amountOre;
   }
+  // Köp som inte levererades: på butiken där automaten stod köpdagen, i avtalets dagar.
+  // Orderna bakom beloppet: köpens order (id), annars automatens order den dagen.
+  let byId: Map<string, MutableEntry> | null = null;
+  const undeliveredEntries = (u: SourceUndelivered): MutableEntry[] => {
+    if (u.orderIds && u.orderIds.length > 0) {
+      if (!byId) byId = new Map(entries.map((e) => [e.order.id, e]));
+      const map = byId;
+      return u.orderIds.flatMap((id) => {
+        const e = map.get(id);
+        return e ? [e] : [];
+      });
+    }
+    return entries.filter(
+      (e) => e.order.machineId === u.machineId && e.order.businessDate === u.date,
+    );
+  };
+  for (const u of undelivered) {
+    if (!(u.amountOre > 0)) continue;
+    if (u.date < period.start || u.date > period.end) continue;
+    const storeId = context.placements.storeOn(u.machineId, u.date);
+    if (storeId === null) continue;
+    const a = context.agreements.agreementOn(storeId, u.date);
+    if (!a || !isProfitSplit(a)) continue;
+    const g = groups.get(key(storeId, u.date.slice(0, 7), a.validFrom));
+    if (!g) continue;
+    g.undeliveredOre += u.amountOre;
+    const owed = Math.min(Math.max(0, u.owedOre ?? 0), u.amountOre);
+    g.undeliveredOwedOre += owed;
+    // Inköp och kortavgifter i samma andel som beloppet (högst köpens egna).
+    const list = undeliveredEntries(u);
+    const gross = list.reduce((n, e) => n + e.grossOre, 0);
+    if (gross <= 0) continue;
+    const amount = Math.min(u.amountOre, gross);
+    const notCharged = Math.max(0, amount - owed);
+    const priced = list.filter((e) => e.priced);
+    g.undeliveredPurchasesOre += mulDiv(
+      priced.reduce((n, e) => n + e.shareCostOre, 0),
+      amount,
+      gross,
+    );
+    g.undeliveredOurPurchasesOre += mulDiv(
+      priced.reduce((n, e) => n + e.costOre, 0),
+      amount,
+      gross,
+    );
+    g.undeliveredCardFeesOre += mulDiv(
+      priced.reduce((n, e) => n + e.cardFeeOre, 0),
+      notCharged,
+      gross,
+    );
+  }
   const out: StoreMonthSplit[] = [];
   for (const g of groups.values()) {
     g.list.sort(compareEntries);
@@ -495,11 +584,15 @@ function allocateProfitSplits(
       ourPurchases += e.costOre;
       fees += e.cardFeeOre;
     }
+    // Varorna som inte levererades blev kvar i automaten: deras inköp och kortavgiften för
+    // det som aldrig drogs ingår inte (högst det som finns att dra).
+    const undeliveredPurchases = Math.min(g.undeliveredPurchasesOre, purchases);
+    const undeliveredFees = Math.min(g.undeliveredCardFeesOre, fees);
     const result = profitSplit({
       salesInclVatOre: sales,
-      refundsOre: g.refundsOre,
-      purchasesOre: purchases,
-      cardFeesOre: fees,
+      refundsOre: g.refundsOre + g.undeliveredOre,
+      purchasesOre: purchases - undeliveredPurchases,
+      cardFeesOre: fees - undeliveredFees,
       shareBp: g.agreement.commissionBp ?? 0,
       lossTreatment: g.agreement.lossTreatment ?? "zero",
       vmbBeforeSplit: g.agreement.vmbBeforeSplit === true,
@@ -528,7 +621,11 @@ function allocateProfitSplits(
       unpricedOrders: unpriced.length,
       unpricedTitleIds: [...new Set(unpriced.map((e) => e.order.titleId))].sort(),
       result,
-      ourPurchasesOre: ourPurchases,
+      ourPurchasesOre: ourPurchases - Math.min(g.undeliveredOurPurchasesOre, ourPurchases),
+      undeliveredOre: g.undeliveredOre,
+      undeliveredOwedOre: g.undeliveredOwedOre,
+      undeliveredPurchasesOre: undeliveredPurchases,
+      undeliveredCardFeesOre: undeliveredFees,
     });
   }
   out.sort((x, y) =>
@@ -547,6 +644,15 @@ function allocateProfitSplits(
             : 0,
   );
   return out;
+}
+
+/** round(a × b / c) (halva uppåt) för icke-negativa heltal, exakt även för stora tal. */
+function mulDiv(a: number, b: number, c: number): number {
+  if (a <= 0 || b <= 0 || c <= 0) return 0;
+  const p = a * b;
+  if (Number.isSafeInteger(p)) return Math.floor((2 * p + c) / (2 * c));
+  const big = BigInt(a) * BigInt(b);
+  return Number((2n * big + BigInt(c)) / (2n * BigInt(c)));
 }
 
 /**

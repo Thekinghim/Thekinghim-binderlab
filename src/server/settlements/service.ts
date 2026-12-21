@@ -532,6 +532,11 @@ export interface SettlementRow {
    * in i `differenceOre` på en betald. 0 utan slutreglerad betalning.
    */
   readonly settledAdjustOre: number;
+  /**
+   * Obetald: dagar där betalsystemets dagssumma saknas för köp där varan kanske inte kom ut
+   * (avdraget kan vara för lågt). 0 = inga, eller betald.
+   */
+  readonly undeliveredMissingDays: number;
 }
 
 function rowOf(r: {
@@ -573,6 +578,7 @@ function rowOf(r: {
     leftOre: r.paidOn ? 0 : r.amountOre,
     paidFromPayments: r.paidFromPayments ?? false,
     settledAdjustOre: 0,
+    undeliveredMissingDays: 0,
   };
 }
 
@@ -603,6 +609,7 @@ function withLive(row: SettlementRow, live: LiveSettlement | undefined): Settlem
     leftOre: live.computed.amountOre,
     state: settlementState(live.computed.amountOre, null),
     statement: live.computed.statement,
+    undeliveredMissingDays: live.computed.undeliveredMissingDays ?? 0,
   };
 }
 

@@ -4,6 +4,8 @@
  *
  *   GET /api/v1/me, /machines, /machines/:id/slots, /diagnostics, /transactions
  *   (status=settled|unsettled|all, since, before=<createdAt>,<tradeNo>, limit; nyast först).
+ *   GET /api/v1/reports/sales?from&to&machineIds: dagarna (byDay) med levererat, skuld och
+ *   tillbakadraget; utan `machineIds` gäller rapporten alla automater (som Vndy).
  *   PUT /api/v1/machines/:id/slots/:slotNo/stock med {quantity, expectedQuantity} och
  *   Idempotency-Key, som Vndys bekräftade kontrakt (docs/vndy-api.md):
  *     - utan giltig nyckel (8–128 av A–Z, a–z, 0–9, _ och -): 400 idempotency_key_required;
@@ -94,6 +96,16 @@ export interface FakeVndyTransaction {
   deliveredAny?: boolean;
 }
 
+/** En dag i försäljningsrapporten (låtsas-Vndy räknar fram den ur köpen om den inte är satt). */
+export interface FakeVndySalesDay {
+  period: string;
+  sales: number;
+  deliveredOre: number;
+  owedOre: number;
+  voidedOre: number;
+  units: number;
+}
+
 export interface FakeVndyCall {
   readonly method: string;
   readonly path: string;
@@ -110,6 +122,14 @@ export interface FakeVndy {
   readonly slots: Map<string, FakeVndySlot[]>;
   readonly transactions: Map<string, FakeVndyTransaction[]>;
   readonly diagnostics: Map<string, Record<string, unknown>>;
+  /**
+   * Försäljningsrapportens dagar per automat. Saknas automaten räknas dagarna ur köpen:
+   * levererat = DISPENSED/COMPLETED/FREE_VEND_DISPENSED, och för NEEDS_REFUND andelen
+   * `unitsDelivered` av köpet (resten är skuld); CANCELLED/CHARGE_VOIDED är tillbakadraget.
+   */
+  readonly salesDays: Map<string, FakeVndySalesDay[]>;
+  /** Svara med den här statusen på försäljningsrapporten (t.ex. 403 utan reports:read). */
+  salesReportFailWith: number | null;
   readonly calls: FakeVndyCall[];
   /** Svara med den här statusen på allt (t.ex. 429 eller 500). */
   failWith: number | null;
@@ -212,6 +232,52 @@ function txJson(t: FakeVndyTransaction) {
   };
 }
 
+/** Dagen i Europe/Stockholm för en tid i sekunder. */
+function stockholmDay(seconds: number): string {
+  return new Intl.DateTimeFormat("sv-SE", {
+    timeZone: "Europe/Stockholm",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(seconds * 1000));
+}
+
+/** Försäljningsrapportens dagar ur köpen (se `salesDays`). */
+function salesDaysFrom(list: readonly FakeVndyTransaction[]): FakeVndySalesDay[] {
+  const days = new Map<string, FakeVndySalesDay>();
+  for (const t of list) {
+    const period = stockholmDay(t.createdAt);
+    const d = days.get(period) ?? {
+      period,
+      sales: 0,
+      deliveredOre: 0,
+      owedOre: 0,
+      voidedOre: 0,
+      units: 0,
+    };
+    const units = t.items.reduce((n, i) => n + (i.quantity ?? 1), 0);
+    const status = t.status.toUpperCase();
+    if (status === "DISPENSED" || status === "COMPLETED" || status === "FREE_VEND_DISPENSED") {
+      d.sales += 1;
+      d.deliveredOre += t.totalAmount;
+      d.units += units;
+    } else if (status === "NEEDS_REFUND") {
+      const delivered =
+        units > 0 && t.unitsDelivered !== undefined
+          ? Math.round((t.totalAmount * Math.min(units, t.unitsDelivered)) / units)
+          : 0;
+      d.sales += 1;
+      d.deliveredOre += delivered;
+      d.owedOre += t.totalAmount - delivered;
+      d.units += t.unitsDelivered ?? 0;
+    } else if (status === "CANCELLED" || status === "CHARGE_VOIDED") {
+      d.voidedOre += t.totalAmount;
+    }
+    days.set(period, d);
+  }
+  return [...days.values()];
+}
+
 const SETTLED = new Set(["DISPENSED", "COMPLETED", "REFUNDED", "FREE_VEND_DISPENSED"]);
 
 async function readBody(req: IncomingMessage): Promise<unknown> {
@@ -232,6 +298,8 @@ export async function startFakeVndy(token: string): Promise<FakeVndy> {
     slots: new Map<string, FakeVndySlot[]>(),
     transactions: new Map<string, FakeVndyTransaction[]>(),
     diagnostics: new Map<string, Record<string, unknown>>(),
+    salesDays: new Map<string, FakeVndySalesDay[]>(),
+    salesReportFailWith: null as number | null,
     calls: [] as FakeVndyCall[],
     failWith: null as number | null,
     writes: "ok" as "ok" | "missing",
@@ -322,6 +390,80 @@ export async function startFakeVndy(token: string): Promise<FakeVndy> {
             vmNumber: m.vmNumber ?? null,
             crmUnitConflict: null,
           })),
+        });
+        return;
+      }
+      if (req.method === "GET" && p === "/reports/sales") {
+        if (state.salesReportFailWith !== null) {
+          send(state.salesReportFailWith, { error: "Missing scope reports:read" });
+          return;
+        }
+        const from = url.searchParams.get("from") ?? "";
+        const to = url.searchParams.get("to") ?? "";
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+          send(400, { error: "from and to must be dates" });
+          return;
+        }
+        // Som Vndy: bara `machineIds` filtrerar; utan det gäller rapporten alla automater.
+        const wanted = (url.searchParams.get("machineIds") ?? "").split(",").filter(Boolean);
+        const machines = state.machines.filter((x) => wanted.length === 0 || wanted.includes(x.id));
+        const byDay = new Map<string, FakeVndySalesDay>();
+        for (const x of machines) {
+          const days =
+            state.salesDays.get(x.id) ?? salesDaysFrom(state.transactions.get(x.id) ?? []);
+          for (const d of days) {
+            if (d.period < from || d.period > to) continue;
+            const acc = byDay.get(d.period) ?? {
+              period: d.period,
+              sales: 0,
+              deliveredOre: 0,
+              owedOre: 0,
+              voidedOre: 0,
+              units: 0,
+            };
+            acc.sales += d.sales;
+            acc.deliveredOre += d.deliveredOre;
+            acc.owedOre += d.owedOre;
+            acc.voidedOre += d.voidedOre;
+            acc.units += d.units;
+            byDay.set(d.period, acc);
+          }
+        }
+        // Varje dag i perioden står med, också dagar utan försäljning.
+        const list: (FakeVndySalesDay & { periodStart: string })[] = [];
+        for (let d = new Date(`${from}T12:00:00Z`); ; d.setUTCDate(d.getUTCDate() + 1)) {
+          const period = d.toISOString().slice(0, 10);
+          if (period > to) break;
+          const x = byDay.get(period) ?? {
+            period,
+            sales: 0,
+            deliveredOre: 0,
+            owedOre: 0,
+            voidedOre: 0,
+            units: 0,
+          };
+          list.push({ ...x, periodStart: `${period}T00:00:00+01:00` });
+        }
+        const totals = list.reduce(
+          (t, x) => ({
+            sales: t.sales + x.sales,
+            deliveredOre: t.deliveredOre + x.deliveredOre,
+            owedOre: t.owedOre + x.owedOre,
+            voidedOre: t.voidedOre + x.voidedOre,
+            units: t.units + x.units,
+          }),
+          { sales: 0, deliveredOre: 0, owedOre: 0, voidedOre: 0, units: 0 },
+        );
+        send(200, {
+          frame: {
+            from: `${from}T00:00:00+01:00`,
+            to: `${to}T23:59:59+01:00`,
+            timezone: "Europe/Stockholm",
+            machines: machines.map((x) => ({ id: x.id, location: x.location ?? "Testkund AB" })),
+          },
+          includesAmounts: true,
+          totals,
+          byDay: list,
         });
         return;
       }
@@ -671,6 +813,15 @@ export async function startFakeVndy(token: string): Promise<FakeVndy> {
     },
     get diagnostics() {
       return state.diagnostics;
+    },
+    get salesDays() {
+      return state.salesDays;
+    },
+    get salesReportFailWith() {
+      return state.salesReportFailWith;
+    },
+    set salesReportFailWith(v: number | null) {
+      state.salesReportFailWith = v;
     },
     get calls() {
       return state.calls;
