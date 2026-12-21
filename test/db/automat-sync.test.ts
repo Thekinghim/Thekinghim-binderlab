@@ -205,6 +205,17 @@ describe("livstecknet (B.1, B.2)", () => {
     await pair(o, machineId, fake, false);
   });
 
+  it("testmaskin: får installera en ny appversion hela dygnet", async () => {
+    const t = await makeOrg();
+    const id = await addMachine(t, "SYN-T1");
+    await db().execute(sql`update public.machines set is_test = true where id = ${id}::uuid`);
+    const dev = device();
+    await pair(t, id, dev, false);
+    const r = await dev.heartbeat({ versionCode: 3, versionName: "0.3.0" });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ updateWindow: { from: "00:00", to: "23:59", tz: "Europe/Stockholm" } });
+  });
+
   it("obekräftad: features och nattfönstret, inga kommandon eller versioner", async () => {
     const r = await fake.heartbeat({ versionCode: 3, versionName: "0.3.0" });
     expect(r.status).toBe(200);

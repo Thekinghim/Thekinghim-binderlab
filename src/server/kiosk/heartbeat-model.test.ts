@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { healthOf, heartbeatSchema, SERVER_FEATURES, UPDATE_WINDOW } from "./heartbeat-model";
+import { healthOf, heartbeatSchema, SERVER_FEATURES, UPDATE_WINDOW, updateWindowFor } from "./heartbeat-model";
 
 const old = {
   appVersion: "1.0.0",
@@ -55,6 +55,8 @@ describe("heartbeatSchema", () => {
 describe("svaret", () => {
   it("nattfönstret är 03–05 svensk tid", () => {
     expect(UPDATE_WINDOW).toEqual({ from: "03:00", to: "05:00", tz: "Europe/Stockholm" });
+    expect(updateWindowFor(false)).toBe(UPDATE_WINDOW);
+    expect(updateWindowFor(true)).toEqual({ from: "00:00", to: "23:59", tz: "Europe/Stockholm" });
   });
 
   it("listar funktionerna i kontraktet", () => {

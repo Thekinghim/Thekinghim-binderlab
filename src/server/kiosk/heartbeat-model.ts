@@ -23,6 +23,18 @@ export const SERVER_FEATURES = [
 
 export const UPDATE_WINDOW = { from: "03:00", to: "05:00", tz: "Europe/Stockholm" } as const;
 
+/**
+ * Testmaskiner (machines.is_test) får installera en ny appversion när som helst på dygnet
+ * (utom minuten 23:59), så att en version kan provas direkt på kontoret. Appen installerar
+ * ändå bara när automaten är ledig.
+ */
+export const TEST_UPDATE_WINDOW = { from: "00:00", to: "23:59", tz: "Europe/Stockholm" } as const;
+
+/** Uppdateringsfönstret för en automat. */
+export function updateWindowFor(isTest: boolean) {
+  return isTest ? TEST_UPDATE_WINDOW : UPDATE_WINDOW;
+}
+
 /** Stickprov av livstecknet sparas högst så här ofta per enhet. */
 export const HEARTBEAT_SAMPLE_MS = 5 * 60_000;
 

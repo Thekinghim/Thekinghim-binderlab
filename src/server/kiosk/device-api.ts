@@ -42,7 +42,7 @@ import {
   healthOf,
   heartbeatSchema,
   SERVER_FEATURES,
-  UPDATE_WINDOW,
+  updateWindowFor,
 } from "./heartbeat-model";
 import { json, KioskHttpError, parseJson, readBody } from "./http";
 import { badSignatureLimit, ipLimit, MAX_BODY, MAX_PAIR_ATTEMPTS, pairLimit } from "./limits";
@@ -333,7 +333,7 @@ export async function handleHeartbeat(req: Request, deps: DeviceApiDeps = {}): P
     features: SERVER_FEATURES,
     pendingCommands: confirmed ? await pendingCommandCount(db, a, at) : 0,
     pendingRelease: confirmed ? await pendingReleaseFor(db, a, versionCode) : null,
-    updateWindow: UPDATE_WINDOW,
+    updateWindow: updateWindowFor(await isTestMachine(db, a)),
   });
 }
 
@@ -616,3 +616,18 @@ export function handlePing(now: () => Date = () => new Date()): Response {
 }
 
 export type { AuthenticatedDevice };
+
+/** Är automaten en testmaskin? (Fel → nej: då gäller det vanliga nattfönstret.) */
+async function isTestMachine(db: Db | Tx, a: AuthenticatedDevice): Promise<boolean> {
+  try {
+    const [row] = await q<{ is_test: boolean | null }>(
+      db,
+      sql`select is_test from public.machines
+          where id = ${a.machineId}::uuid and organization_id = ${a.orgId}::uuid`,
+    );
+    return row?.is_test === true;
+  } catch (error) {
+    console.error("[automat] testmaskin", safeErrorForLog(error));
+    return false;
+  }
+}
