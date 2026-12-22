@@ -44,6 +44,8 @@
  * - Kapaciteten per titel (fyllnadsgraden) skrivs till machine_slot_capacity
  *   (./slot-capacity).
  *
+ * En automat med vår egen app (bekräftad i kiosk_devices) läses aldrig här: appen är sanningen.
+ *
  * En tom lista från Awish ändrar inget (automaten kan vara nere). Fel för en automat
  * stoppar inte de andra.
  */
@@ -1448,6 +1450,12 @@ export async function syncSourceStock(
           and sm.data_source_id = ${source.id}::uuid
           and sm.machine_id is not null
           and sm.external_id ~ '^[0-9]{1,30}$'
+          -- Automaten kör vår egen app: då är den sanningen om facken. Awish visar bara det
+          -- antal som gällde före bytet, och skillnaden blev påhittade "saknade köp".
+          and not exists (
+            select 1 from public.kiosk_devices d
+            where d.organization_id = sm.organization_id and d.machine_id = sm.machine_id
+              and d.confirmed_at is not null and d.revoked_at is null)
         -- Den som lästes längst sedan först: hinns inte alla med fortsätter nästa körning där.
         order by l.awish_synced_at asc nulls first, sm.external_id`,
   );

@@ -43,6 +43,7 @@ import {
   rows,
   type TestUser,
 } from "./helpers";
+import { newKioskKey } from "./kiosk-fixture";
 import { inviteStoreUser } from "./portal-fixture";
 
 vi.mock("server-only", () => ({}));
@@ -706,5 +707,39 @@ describe("saknade köp: stängd månad med en preliminär order som redan är te
     );
     expect(counted.n).toBe(1);
     expect((await st.levels())["Surging Sparks"]).toBe(4);
+  });
+});
+
+describe("automat med vår egen app", () => {
+  it("Awish gamla antal rör varken saldot eller skapar köp", async () => {
+    const st = await setup("BL-001", new Date("2026-11-20T10:00:00Z"));
+    try {
+      await st.run();
+      const before = await st.levels();
+      const key = newKioskKey();
+      await asPostgres((tx) =>
+        tx.execute(
+          sql`with src as (select private.kiosk_ensure_source(${st.orgId}::uuid) as id),
+                sm as (
+                  insert into public.source_machines (organization_id, data_source_id, external_id,
+                    external_name, machine_id)
+                  select ${st.orgId}::uuid, src.id, ${st.machineId}, 'Egen app', ${st.machineId}::uuid
+                  from src returning id, data_source_id)
+              insert into public.kiosk_devices (organization_id, data_source_id, source_machine_id,
+                machine_id, public_key, key_fingerprint, confirmed_at)
+              select ${st.orgId}::uuid, sm.data_source_id, sm.id, ${st.machineId}::uuid,
+                ${key.spki}, ${key.fingerprint}, now() from sm`,
+        ),
+      );
+      slot(st, "A1").current = 3;
+      st.now = new Date("2026-11-20T10:05:00Z");
+      const r = await st.run();
+      expect(r.ok, r.message ?? "").toBe(true);
+      expect(r.stock?.missingSales).toBeUndefined();
+      expect(await st.gapOrders()).toEqual([]);
+      expect(await st.levels()).toEqual(before);
+    } finally {
+      await st.fake.stop();
+    }
   });
 });

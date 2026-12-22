@@ -178,9 +178,13 @@ export default async function HemPage({ searchParams }: { searchParams: Promise<
 
       <div className={economy ? "work one" : "work"}>
         <div className="col">
-          <PeriodCard periodKey={pk} fallback={<SkeletonCard rows={5} className="o-act" />}>
-            <Actions canRoute={canRoute} nowIso={ctx.now} />
-          </PeriodCard>
+          {/* Kräver åtgärd: bara påfyllaren (ägarens begäran, dec. 2026). Samma sak syns på
+              /automater och /rutt och i dagens rad under rubriken. */}
+          {!economy ? (
+            <PeriodCard periodKey={pk} fallback={<SkeletonCard rows={5} className="o-act" />}>
+              <Actions canRoute={canRoute} nowIso={ctx.now} />
+            </PeriodCard>
+          ) : null}
           {/* Påfyllaren (utan ekonomi) har ingen analys: Driftstatus bor då under Kräver åtgärd,
               så att den inte blir ett ensamt kort i en egen sektion och lämnar ett hål här. */}
           {!economy ? (

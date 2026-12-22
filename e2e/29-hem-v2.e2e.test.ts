@@ -56,11 +56,10 @@ describe.each([
     await page.goto("/");
     await page.getByRole("heading", { level: 1, name: /Hem/ }).waitFor();
     await page.locator('section[aria-labelledby="hem-analys"]').waitFor();
-    await page.locator(".act >> visible=true").first().waitFor();
     await page.locator("#hem-ops").waitFor();
     await page.waitForLoadState("networkidle");
-    // Dagens rutt och Att göra visas bara för påfyllaren (ägarens begäran, dec. 2026).
-    expect(await page.locator(".hem2 .rutt, .hem2 .todo").count()).toBe(0);
+    // Kräver åtgärd, Dagens rutt och Att göra visas bara för påfyllaren (ägarens begäran, dec. 2026).
+    expect(await page.locator(".hem2 .act, .hem2 .rutt, .hem2 .todo").count()).toBe(0);
     await noSideScroll(page);
     await screenshot(page, `hem-v2-agare-${name}`);
     await page.goto("/?period=7d");
@@ -72,7 +71,8 @@ describe.each([
     await page.goto("/");
     await page.getByRole("heading", { level: 1, name: /Hem/ }).waitFor();
     await page.locator("#hem-ops").waitFor();
-    // Påfyllaren har Dagens rutt och Att göra på Hem.
+    // Påfyllaren har Kräver åtgärd, Dagens rutt och Att göra på Hem.
+    await page.locator(".act >> visible=true").first().waitFor();
     await page.locator(".rutt >> visible=true").first().waitFor();
     await page.locator(".todo >> visible=true").first().waitFor();
     await page.waitForLoadState("networkidle");

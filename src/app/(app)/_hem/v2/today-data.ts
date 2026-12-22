@@ -55,11 +55,6 @@ const loadLossAdvice = cache(async () => {
   }
 });
 
-/** Antalet prisråd med förlust (menyns räknare: raderna i Kräver åtgärd utan beloppen). */
-export async function loadLossAdviceCount(): Promise<number> {
-  return (await loadLossAdvice()).length;
-}
-
 /** Prisråd som går med förlust, med förlorad vinst per dag (försäljningen i fönstret). */
 async function loadLossPrices(): Promise<ActionPriceInput[]> {
   const ctx = await loadContext();
@@ -208,12 +203,13 @@ async function loadHemTodayNow(): Promise<HemToday> {
 }
 
 /**
- * Antal till räknaren vid Hem i menyn ur hela Hem (Kräver åtgärd + Att göra). Menyn läser
+ * Antal till räknaren vid Hem i menyn ur hela Hem (Att göra, och Kräver åtgärd för påfyllaren:
+ * ägaren har inte det kortet på Hem). Menyn läser
  * den lätta vägen (../menu-counts.ts, samma tal); den här finns för jämförelsen i testerna.
  */
 export async function loadHemCount(): Promise<number> {
   const t = await loadHemToday();
-  return t.actions.total + t.todos.total;
+  return (t.economy ? 0 : t.actions.total) + t.todos.total;
 }
 
 export type { HemAction };

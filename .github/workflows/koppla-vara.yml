@@ -1,0 +1,86 @@
+# Kopplar en vara i automaterna till en produkt (titel) som redan finns, som "Koppla" på
+# hemsidan: varan får titeln, och köpen utan titel får den också (inte i stängda månader).
+# Läget "kolla" gör samma sak och rullar tillbaka. Priser ändras aldrig.
+name: Koppla vara till produkt
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Miljö
+        type: choice
+        required: true
+        default: production
+        options:
+          - development
+          - production
+      organization_id:
+        description: Organisationens id
+        type: string
+        required: true
+      product_name:
+        description: Varans namn i automaten (exakt)
+        type: string
+        required: true
+      title_name:
+        description: Produktens namn i Binderlab (exakt)
+        type: string
+        required: true
+      mode:
+        description: kolla = rullar tillbaka, spara = sparar
+        type: choice
+        required: true
+        default: kolla
+        options:
+          - kolla
+          - spara
+
+permissions:
+  contents: read
+
+jobs:
+  koppla:
+    name: Koppla (${{ inputs.environment }}, ${{ inputs.mode }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Koppla
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          ORG: ${{ inputs.organization_id }}
+          PRODUCT: ${{ inputs.product_name }}
+          TITLE: ${{ inputs.title_name }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          if [ -z "${DATABASE_URL}" ]; then echo "::error::DATABASE_URL saknas"; exit 1; fi
+          END="rollback"; [ "${MODE}" = "spara" ] && END="commit"
+          psql "${DATABASE_URL}" -X -P pager=off -v ON_ERROR_STOP=1 -v org="${ORG}" \
+            -v product="${PRODUCT}" -v title="${TITLE}" -v slut="${END}" <<'SQL'
+          begin;
+          -- Exakt en aktiv titel, annars stopp (\gset kräver en rad).
+          select t.id as tid from public.titles t
+           where t.organization_id = :'org' and lower(t.name) = lower(btrim(:'title'))
+             and t.archived_at is null and t.merged_into_id is null \gset
+          \echo '== Varor som kopplas'
+          update public.vndy_products p set title_id = :'tid', match = 'manual'
+           where p.organization_id = :'org' and lower(p.name) = lower(btrim(:'product'))
+             and p.title_id is null
+          returning p.product_id, p.name;
+          \echo '== Köp som får titeln'
+          update public.orders o set title_id = :'tid'
+            from public.vndy_order_products v
+            join public.vndy_products p on p.organization_id = v.organization_id
+             and p.data_source_id = v.data_source_id and p.product_id = v.product_id
+           where v.organization_id = :'org' and p.title_id = :'tid'
+             and lower(p.name) = lower(btrim(:'product'))
+             and o.organization_id = v.organization_id and o.id = v.order_id
+             and o.replaced_by_order_id is null and o.title_id is null
+             and not private.is_closed_day(o.organization_id, o.business_date)
+          returning o.business_date, o.raw_title, o.amount_ore,
+            (select pp.unit_cost_ore from public.purchase_prices pp
+              where pp.title_id = :'tid' and pp.valid_from <= o.business_date
+              order by pp.valid_from desc limit 1) as inkop_ore;
+          :slut;
+          \echo :slut
+          SQL

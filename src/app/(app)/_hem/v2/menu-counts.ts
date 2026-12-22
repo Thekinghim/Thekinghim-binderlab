@@ -7,8 +7,7 @@
  * - flottans ekonomi (rangordningen över 30 dagar): status och fyllnad är desamma utan den
  *   (loadFleetStatus, loadDayRouteStatus);
  * - förlorad försäljning för Att göras ordning (loadVisibleTodoState i stället för den
- *   rangordnade listan, samma punkter);
- * - försäljningen bakom prisrådens förlust per dag (bara antalet prisråd med förlust räknas).
+ *   rangordnade listan, samma punkter).
  *
  * Allt annat är samma laddare som Hem och Rutt, memoiserade per förfrågan (React cache).
  * Talen sparas dessutom mellan förfrågningar (cachedViewState, samma tagg som Hem: varje
@@ -32,9 +31,12 @@ import { loadTodoExtras, loadVisibleTodoState } from "@/server/data/todos";
 import { loadFleetStatus } from "@/server/data/v2/fleet";
 import { loadDayRouteStatus } from "@/server/data/v2/route";
 
-import { loadHemExtras, loadLossAdviceCount } from "./today-data";
+import { loadHemExtras } from "./today-data";
 
-/** Räknaren vid Hem: Kräver åtgärd + Att göra, som hela Hem räknar dem (loadHemCount). */
+/**
+ * Räknaren vid Hem: det som står där, Att göra och (bara påfyllaren) Kräver åtgärd, som hela
+ * Hem räknar dem (loadHemCount).
+ */
 export const loadHemMenuCount = cache(async (): Promise<number> =>
   cachedViewState("menu-hem-count", hemMenuCountNow, { parts: [loadTodoExtras] }),
 );
@@ -42,10 +44,9 @@ export const loadHemMenuCount = cache(async (): Promise<number> =>
 async function hemMenuCountNow(): Promise<number> {
   const ctx = await loadContext();
   const economy = ctx.canSeeEconomy;
-  const [fleet, route, lossPrices, todoState, extras, master] = await Promise.all([
-    loadFleetStatus(),
+  const [fleet, route, todoState, extras, master] = await Promise.all([
+    economy ? null : loadFleetStatus(),
     loadDayRouteStatus(),
-    loadLossAdviceCount(),
     loadVisibleTodoState().catch((error: unknown) => {
       console.error("[meny] Att göra kunde inte läsas:", error);
       // Ett för lågt tal sparas inte mellan förfrågningar (bara den här sidan får det).
@@ -56,7 +57,9 @@ async function hemMenuCountNow(): Promise<number> {
     loadMasterData(),
   ]);
   // Samma funktioner som Hem: bara antalet rader används.
-  const actions = hemActions({ machines: fleet.machines, prices: [], economy: false });
+  const actions = fleet
+    ? hemActions({ machines: fleet.machines, prices: [], economy: false }).total
+    : 0;
   const own = new Set(master.titles.filter((t) => t.ownProduct === true).map((t) => t.id));
   const todos = hemTodos({
     items: todoState.items,
@@ -64,7 +67,7 @@ async function hemMenuCountNow(): Promise<number> {
     short: route.short.map((s) => ({ ...s, own: own.has(s.titleId) })),
     economy,
   });
-  return actions.total + (economy ? lossPrices : 0) + todos.total;
+  return actions + todos.total;
 }
 
 /** Räknaren vid Rutt: dagens stopp som inte är klara (samma stopp som loadDayRoute). */

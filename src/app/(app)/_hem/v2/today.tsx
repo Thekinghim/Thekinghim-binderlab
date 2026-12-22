@@ -322,7 +322,7 @@ export function LiveCard({
       actions={
         <span className="lk flex items-center gap-[7px]">
           <span className="livedot" aria-hidden="true" />
-          Från Awish
+          Alla automater
         </span>
       }
     >
@@ -343,14 +343,14 @@ export function LiveCard({
               </span>
               <span className="pr">
                 <b>{krRound(o.amountOre)}</b>
-                <small>{o.testPurchase ? "testköp" : agoText(o.orderedAt, nowMs)}</small>
+                <small>{agoText(o.orderedAt, nowMs)}</small>
               </span>
             </div>
           ))}
         </div>
       )}
       <div className="ft">
-        {freshness ? `Från Awish: ${freshness}` : "Köpen kommer från Awish."}
+        {freshness ? `Senast hämtat: ${freshness}` : "Nya köp hämtas ungefär var femte minut."}
       </div>
     </Card>
   );
