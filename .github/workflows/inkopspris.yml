@@ -1,7 +1,9 @@
 # Lägger in ett inköpspris för en produkt (titel) från i dag, som "Lägg till inköpspris" på
 # sidan Inköpspriser. Läget "kolla" läser bara. Läget "spara" skapar titeln om den saknas
 # (och kopplar automatens vara med samma namn till den), och sparar priset om titeln inte
-# redan har något inköpspris. Rör inte pris mot kund. Inga hemligheter skrivs ut.
+# redan har något inköpspris. Med valid_from (ÅÅÅÅ-MM-DD) läggs ett nytt pris från den dagen
+# också på en titel som har äldre priser; de äldre ändras inte och stängda månader är spärrade.
+# Rör inte pris mot kund. Inga hemligheter skrivs ut.
 name: Inköpspris (en produkt)
 
 on:
@@ -27,6 +29,11 @@ on:
         description: Inköpspris per styck i hela kronor
         type: number
         required: true
+      valid_from:
+        description: Gäller från (ÅÅÅÅ-MM-DD). Tomt = i dag, bara för en titel utan pris
+        type: string
+        required: false
+        default: ""
       mode:
         description: kolla = läser bara, spara = sparar
         type: choice
@@ -53,16 +60,19 @@ jobs:
           NAME: ${{ inputs.title_name }}
           COST: ${{ inputs.unit_cost_kr }}
           MODE: ${{ inputs.mode }}
+          FROM: ${{ inputs.valid_from }}
         run: |
           if [ -z "${DATABASE_URL}" ]; then echo "::error::DATABASE_URL saknas"; exit 1; fi
           case "${COST}" in ''|*[!0-9]*) echo "::error::Priset ska vara hela kronor"; exit 1;; esac
           if [ "${COST}" -lt 1 ] || [ "${COST}" -gt 100000 ]; then echo "::error::Orimligt pris"; exit 1; fi
+          case "${FROM}" in ''|20[0-9][0-9]-[01][0-9]-[0-3][0-9]) ;; *) echo "::error::Datumet ska vara ÅÅÅÅ-MM-DD"; exit 1;; esac
           RO="on"; [ "${MODE}" = "spara" ] && RO="off"
           PGOPTIONS="-c default_transaction_read_only=${RO}" psql "${DATABASE_URL}" -X -P pager=off \
-            -v ON_ERROR_STOP=1 -v org="${ORG}" -v name="${NAME}" -v cost="${COST}" -v mode="${MODE}" <<'SQL'
+            -v ON_ERROR_STOP=1 -v org="${ORG}" -v name="${NAME}" -v cost="${COST}" -v mode="${MODE}" -v from="${FROM}" <<'SQL'
           begin;
           select set_config('bl.org', :'org', true), set_config('bl.name', :'name', true),
-                 set_config('bl.cost', :'cost', true), set_config('bl.mode', :'mode', true);
+                 set_config('bl.cost', :'cost', true), set_config('bl.mode', :'mode', true),
+                 set_config('bl.from', :'from', true);
           \echo '== Före'
           select t.id, t.name, t.archived_at is not null as arkiverad,
                  (select count(*) from public.purchase_prices pp
@@ -101,7 +111,13 @@ jobs:
              where organization_id = v_org and lower(name) = lower(v_name) and title_id is null;
             get diagnostics v_n = row_count;
             raise notice 'Kopplade % vara/varor i automaterna till titeln', v_n;
-            if exists (select 1 from public.purchase_prices
+            if current_setting('bl.from') <> '' then
+              v_today := current_setting('bl.from')::date;
+              if exists (select 1 from public.purchase_prices where organization_id = v_org
+                          and title_id = v_title and valid_from >= v_today) then
+                raise exception 'Titeln har redan ett pris från % eller senare.', v_today;
+              end if;
+            elsif exists (select 1 from public.purchase_prices
                         where organization_id = v_org and title_id = v_title) then
               raise exception 'Titeln har redan ett inköpspris. Ändra det på sidan Inköpspriser.';
             end if;
