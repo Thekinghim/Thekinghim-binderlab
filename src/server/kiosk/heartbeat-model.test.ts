@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { healthOf, heartbeatSchema, SERVER_FEATURES, UPDATE_WINDOW, updateWindowFor } from "./heartbeat-model";
+import {
+  healthOf,
+  heartbeatSchema,
+  SERVER_FEATURES,
+  UPDATE_WINDOW,
+  updateWindowFor,
+} from "./heartbeat-model";
 
 const old = {
   appVersion: "1.0.0",

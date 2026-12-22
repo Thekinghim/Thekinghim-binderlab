@@ -213,7 +213,9 @@ describe("livstecknet (B.1, B.2)", () => {
     await pair(t, id, dev, false);
     const r = await dev.heartbeat({ versionCode: 3, versionName: "0.3.0" });
     expect(r.status).toBe(200);
-    expect(r.body).toMatchObject({ updateWindow: { from: "00:00", to: "23:59", tz: "Europe/Stockholm" } });
+    expect(r.body).toMatchObject({
+      updateWindow: { from: "00:00", to: "23:59", tz: "Europe/Stockholm" },
+    });
   });
 
   it("obekräftad: features och nattfönstret, inga kommandon eller versioner", async () => {
