@@ -7,10 +7,12 @@
  *   json: [{"slot":"A1","title":"Surging Sparks","priceOre":12500,"capacity":14}, …]
  *
  * Utan --apply rullas allt tillbaka efter utskriften (torrkörning). Allt görs i en transaktion:
- * saknas ett fack eller en titel ändras ingenting. Antalet i facken rörs aldrig (automaten är
- * sanningen för det). Priset stämplas som ändrat i webben nu, annars vinner automatens pris.
+ * saknas ett fack eller en titel ändras ingenting. Med "count" skickas ett räknat antal som ett
+ * kommando (lagret ändras när automaten bekräftat, inget dras ur vårt lager); annars rörs antalet
+ * aldrig. Priset stämplas som ändrat i webben nu, annars vinner automatens pris.
  */
 
+import { randomUUID } from "node:crypto";
 import { registerHooks } from "node:module";
 
 import { sql } from "drizzle-orm";
@@ -35,6 +37,8 @@ const slotsSchema = z
       title: z.string().min(1),
       priceOre: z.number().int().min(100).max(9_999_900),
       capacity: z.number().int().min(1).max(999),
+      /** Räknat antal (inventering). Utelämnat = antalet rörs inte. */
+      count: z.number().int().min(0).max(999).optional(),
     }),
   )
   .min(1)
@@ -59,6 +63,7 @@ async function main(): Promise<void> {
   const apply = process.argv.includes("--apply");
 
   const { getServiceDb, closeServiceDb } = await import("../../src/db/client");
+  const { COMMAND_TTL_MS } = await import("../../src/server/kiosk/commands-model");
   const { publishKioskConfig } = await import("../../src/server/kiosk/publish");
   const db = getServiceDb();
   try {
@@ -99,6 +104,13 @@ async function main(): Promise<void> {
           values (${org}::uuid, ${machine.id}::uuid, ${slot.id}::uuid, ${r.priceOre}::bigint, now(), 'panel')
           on conflict (organization_id, slot_id) do update
             set price_ore = excluded.price_ore, price_changed_at = now(), price_source = 'panel'`);
+        if (r.count !== undefined) {
+          await tx.execute(sql`insert into public.kiosk_stock_commands
+              (organization_id, machine_id, slot_id, kind, quantity, origin, expires_at, note, idempotency_key)
+            values (${org}::uuid, ${machine.id}::uuid, ${slot.id}::uuid, 'count', ${r.count}, 'panel',
+              ${new Date(Date.now() + COMMAND_TTL_MS).toISOString()}::timestamptz,
+              'Inventering på ägarens begäran', ${randomUUID()})`);
+        }
       }
       const { revision } = await publishKioskConfig(tx, {
         orgId: org,
@@ -110,8 +122,9 @@ async function main(): Promise<void> {
         await tx.execute(sql`select body from public.kiosk_configs
           where organization_id = ${org}::uuid and machine_id = ${machine.id}::uuid
             and revision = ${revision}`),
-      ) as { body: { slots: Record<string, unknown>[] } }[];
+      ) as { body: { slots: Record<string, unknown>[]; commands?: unknown[] } }[];
       console.log(`Version ${revision}:`);
+      console.log(`Kommandon: ${JSON.stringify(saved?.body.commands ?? [])}`);
       for (const s of saved?.body.slots ?? []) {
         console.log(`  ${JSON.stringify(s)}`);
       }
@@ -129,7 +142,7 @@ async function main(): Promise<void> {
           where organization_id = ${org}::uuid and machine_id = ${machine.id}::uuid
             and archived_at is null order by slot_code`),
       );
-      console.log("Antal i facken (orörda):", JSON.stringify(quantities));
+      console.log("Antal i facken före automatens svar:", JSON.stringify(quantities));
       if (!apply) throw new DryRun();
     });
     console.log("SPARAT och skickat till automaten.");

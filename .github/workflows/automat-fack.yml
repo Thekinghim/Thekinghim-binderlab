@@ -1,5 +1,5 @@
 # Lägger in varor och priser i facken på en automat med Egen app och skickar versionen till
-# automaten (scripts/db/set-kiosk-planogram.ts). Torrkörning som standard. Rör aldrig antalet.
+# automaten (scripts/db/set-kiosk-planogram.ts). Torrkörning som standard. Antalet rörs bara med "count".
 name: Fack i automat (Egen app)
 
 on:
