@@ -77,4 +77,13 @@ jobs:
             join public.titles t on t.id = e.title_id
            where l.machine_id = :'mid' and e.kind::text <> 'sale'
            order by e.occurred_at desc limit 40;
+          \echo '== SENASTE ORDER'
+          select o.business_date, o.ordered_at, o.created_at, o.raw_title, o.amount_ore, o.payment_method, d.provider,
+                 d.name as kalla, o.test_purchase_at is not null as testkop, o.replaced_by_order_id is not null as ersatt
+            from public.orders o join public.data_sources d on d.id = o.data_source_id
+           where o.organization_id = :'org' and o.machine_id = :'mid' order by o.created_at desc limit 12;
+          \echo '== LAGERHÄNDELSER DE SENASTE 2 DAGARNA'
+          select e.occurred_at, e.created_at, e.kind, e.quantity, t.name, e.source, e.note from public.stock_events e
+            join public.stock_locations l on l.id = e.location_id join public.titles t on t.id = e.title_id
+           where l.machine_id = :'mid' and e.created_at > now() - interval '2 days' order by e.created_at desc limit 40;
           SQL
