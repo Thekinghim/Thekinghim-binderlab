@@ -1,0 +1,67 @@
+# Lägger in varor och priser i facken på en automat med Egen app och skickar versionen till
+# automaten (scripts/db/set-kiosk-planogram.ts). Torrkörning som standard. Rör aldrig antalet.
+name: Fack i automat (Egen app)
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Miljö
+        type: choice
+        required: true
+        default: development
+        options:
+          - development
+          - production
+      organization_id:
+        description: Organisationens id
+        type: string
+        required: true
+      code:
+        description: Automatens kod
+        type: string
+        required: true
+      slots:
+        description: 'JSON: [{"slot","title","priceOre","capacity"}]'
+        type: string
+        required: true
+      apply:
+        description: Spara och skicka (annars torrkörning)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: automat-fack-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  fack:
+    name: Fack (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Production bara från main
+        if: inputs.environment == 'production' && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Production ändras bara från grenen main (nu: ${GITHUB_REF})."
+          exit 1
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Lägg in facken
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          ORG: ${{ inputs.organization_id }}
+          CODE: ${{ inputs.code }}
+          SLOTS: ${{ inputs.slots }}
+          APPLY: ${{ inputs.apply && '--apply' || '' }}
+        run: |
+          if [ -z "${DATABASE_URL}" ]; then echo "::error::DATABASE_URL saknas"; exit 1; fi
+          npx tsx scripts/db/set-kiosk-planogram.ts --org "${ORG}" --code "${CODE}" --slots "${SLOTS}" ${APPLY}
