@@ -48,7 +48,7 @@ jobs:
              and not exists (select 1 from public.purchase_prices p
                               where p.organization_id = o.organization_id and p.title_id = o.title_id
                                 and p.valid_from <= o.business_date)
-           order by o.business_date desc limit 60;
+           order by o.business_date desc limit 12;
           \echo '== PRISER FÖR DE TITLARNA'
           select t.name, p.valid_from, p.unit_cost_ore, p.note from public.purchase_prices p
             join public.titles t on t.id = p.title_id
@@ -58,4 +58,14 @@ jobs:
                 and o.test_purchase_at is null and o.replaced_by_order_id is null
                 and not exists (select 1 from public.purchase_prices x
                                  where x.title_id = o.title_id and x.valid_from <= o.business_date));
+          \echo '== VAROR I AUTOMATERNA UTAN KOPPLING'
+          select vp.product_id, vp.name, vp.price_ore, vp.title_id, vp.match from public.vndy_products vp
+           where vp.organization_id = :'org' and (vp.title_id is null or vp.name in (
+             select o.raw_title from public.orders o where o.organization_id = :'org'
+              and o.title_id is null and o.business_date > current_date - 14)) order by vp.name;
+          \echo '== ALLA PRODUKTER MED SENASTE INKÖPSPRIS'
+          select t.name, t.archived_at is not null as arkiverad, p.unit_cost_ore, p.valid_from
+            from public.titles t left join lateral (select x.unit_cost_ore, x.valid_from
+              from public.purchase_prices x where x.title_id = t.id order by x.valid_from desc limit 1) p on true
+           where t.organization_id = :'org' order by lower(t.name);
           SQL
