@@ -3,8 +3,9 @@
  *
  * - En order per pack: ett köp (tradeNo) kan ha flera varor (items) och varje vara ett antal.
  *   Orderns id hos oss är `<tradeNo>:<vara>:<pack>` (från 1), unikt per datakälla.
- * - Beloppet: Vndys totalAmount (efter rabatt) i öre, fördelat på packen efter styckpriset
- *   efter kampanj (finalPrice, annars price). Summan blir alltid totalAmount.
+ * - Beloppet: Vndys totalAmount (efter rabatt) i öre, fördelat på packen efter vad de kostade.
+ *   finalPrice är RADENS pris (alla pack av varan, efter kampanj), price är styckpriset. Radens
+ *   pris delas därför på antalet. Summan blir alltid totalAmount.
  * - Tiden: när köpet avslutades (completedAt), annars när det skapades (createdAt). Vndys
  *   tider är sekunder i UTC; affärsdagen räknas i organisationens tidszon av databasen.
  * - Betalda köp räknas (DISPENSED, COMPLETED, och FREE_VEND_DISPENSED för 0 kr). NEEDS_REFUND
@@ -131,7 +132,9 @@ export function vndySaleUnits(tx: VndyTransaction): VndySaleUnit[] {
         name: (item.name ?? item.productId ?? VNDY_UNKNOWN_PRODUCT).slice(0, 200),
         orderedAt,
       });
-      weights.push(item.finalPriceOre ?? item.priceOre ?? 0);
+      weights.push(
+        item.finalPriceOre !== null ? item.finalPriceOre / item.quantity : (item.priceOre ?? 0),
+      );
     }
   });
   if (units.length === 0) return [];

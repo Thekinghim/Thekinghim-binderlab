@@ -76,7 +76,7 @@ describe("öre och pack", () => {
           name: "Vara B",
           category: null,
           priceOre: 4900,
-          finalPriceOre: 4000,
+          finalPriceOre: 8000,
           quantity: 2,
         },
       ],
@@ -86,6 +86,29 @@ describe("öre och pack", () => {
     expect(units.reduce((a, u) => a + u.amountOre, 0)).toBe(20000);
     // Tiden: när köpet avslutades.
     expect(units[0]!.orderedAt.toISOString()).toBe("2025-12-06T05:47:00.000Z");
+  });
+
+  it("finalPrice är radens pris: flera av en vara tar inte pengar från en annan vara", () => {
+    const item = (slotNo: number, priceOre: number, finalPriceOre: number, quantity: number) => ({
+      slotNo,
+      productId: `p${slotNo}`,
+      name: `Vara ${slotNo}`,
+      category: null,
+      priceOre,
+      finalPriceOre,
+      quantity,
+    });
+    const units = vndySaleUnits({
+      tradeNo: "q",
+      status: "DISPENSED",
+      paymentMethod: "terminal",
+      createdAt: at(1_765_000_000),
+      completedAt: null,
+      totalOre: 250000,
+      ...NO_PARTIAL,
+      items: [item(1, 10000, 30000, 3), item(2, 220000, 220000, 1)],
+    });
+    expect(units.map((u) => u.amountOre)).toEqual([10000, 10000, 10000, 220000]);
   });
 
   it("gratis: 0 kr; återbetalt och avbrutet: inga order", () => {
@@ -139,7 +162,7 @@ describe("öre och pack", () => {
           name: "V",
           category: null,
           priceOre: 5000,
-          finalPriceOre: 5000,
+          finalPriceOre: 15000,
           quantity: 3,
         },
       ],

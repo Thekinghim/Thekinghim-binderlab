@@ -208,7 +208,8 @@ Migrering `20270107000100_prisvakt.sql`, koden `src/server/vndy/price-guard.ts` 
 - **Stängs** vid nästa läsning när facket inte längre avviker: nytt pris, ny vara, facket dolt eller
   borta. "OK, avsiktligt" (`vndy_price_acks`, ägare och admin) gäller varan och priset just då och
   stänger larmet direkt; byts varan eller priset larmar vakten igen.
-- **Kampanjer:** Vndy visar kampanjpriset bara på köpen (`finalPriceOre`), aldrig i facket, så
+- **Kampanjer:** Vndy visar kampanjpriset bara på köpen (`finalPriceOre`, radens pris för alla pack
+  av varan), aldrig i facket, så
   kampanjer kan inte räknas bort billigt. Godkänn priset i stället.
 - **Vakten skriver inget till Vndy** och stoppar inget i automaten. Priset ändras under "Priser i
   Vndy" (nedan); facken läses igen efteråt, så att larmet stängs direkt.

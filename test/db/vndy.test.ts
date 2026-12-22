@@ -269,7 +269,7 @@ describe("Vndy från token till order, saldo och sändning", () => {
         completedAt: t0 + 15,
         totalAmount: 24000,
         discount: 1800,
-        items: [item(2, "p_b", "Vara B", 12900, { finalPrice: 12000, quantity: 2 })],
+        items: [item(2, "p_b", "Vara B", 12900, { finalPrice: 24000, quantity: 2 })],
       },
       {
         tradeNo: "quote_refunded",

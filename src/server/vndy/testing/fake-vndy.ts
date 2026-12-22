@@ -78,6 +78,7 @@ export interface FakeVndyItem {
   name: string;
   category?: string;
   price: number;
+  /** Radens pris (alla pack av varan) efter kampanj, som i Vndy. Standard: price × quantity. */
   finalPrice?: number;
   quantity?: number;
 }
@@ -223,7 +224,7 @@ function txJson(t: FakeVndyTransaction) {
       quantity: i.quantity ?? 1,
       stock: 0,
       enabled: true,
-      finalPrice: i.finalPrice ?? i.price,
+      finalPrice: i.finalPrice ?? i.price * (i.quantity ?? 1),
       campaignId: null,
     })),
     campaignIds: [],

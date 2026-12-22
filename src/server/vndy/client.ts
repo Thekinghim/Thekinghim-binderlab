@@ -113,7 +113,7 @@ export interface VndyItem {
   readonly category: string | null;
   /** Ordinarie styckpris i öre. */
   readonly priceOre: number | null;
-  /** Styckpriset efter kampanj i öre. */
+  /** Radens pris efter kampanj i öre: alla pack av varan tillsammans, inte styckpriset. */
   readonly finalPriceOre: number | null;
   /** Pack av varan (0 = inget pack, varan räknas inte; saknas fältet räknas 1). */
   readonly quantity: number;
