@@ -1,0 +1,61 @@
+# Läser bara: order (senaste 120 dagarna) vars titel saknar inköpspris på köpdagen, det som
+# ger "order saknar inköpspris" i Fördelning. Visar bara vara, automat, dag och belopp.
+name: Order utan inköpspris (läser bara)
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Miljö
+        type: choice
+        required: true
+        default: production
+        options:
+          - development
+          - production
+      organization_id:
+        description: Organisationens id
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  visa:
+    name: Order utan inköpspris (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Visa
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          ORG: ${{ inputs.organization_id }}
+        run: |
+          if [ -z "${DATABASE_URL}" ]; then echo "::error::DATABASE_URL saknas"; exit 1; fi
+          PGOPTIONS="-c default_transaction_read_only=on" psql "${DATABASE_URL}" -X -P pager=off \
+            -v ON_ERROR_STOP=1 -v org="${ORG}" <<'SQL'
+          \echo '== ORDER UTAN PRIS'
+          select o.id, o.business_date, o.ordered_at, m.code, coalesce(t.name, '(ingen titel)') as titel,
+                 o.raw_title, o.amount_ore, o.title_id, d.provider as kalla
+            from public.orders o
+            left join public.titles t on t.id = o.title_id
+            left join public.machines m on m.id = o.machine_id
+            left join public.data_sources d on d.id = o.data_source_id
+           where o.organization_id = :'org' and o.business_date > current_date - 120
+             and o.test_purchase_at is null and o.replaced_by_order_id is null
+             and not exists (select 1 from public.purchase_prices p
+                              where p.organization_id = o.organization_id and p.title_id = o.title_id
+                                and p.valid_from <= o.business_date)
+           order by o.business_date desc limit 60;
+          \echo '== PRISER FÖR DE TITLARNA'
+          select t.name, p.valid_from, p.unit_cost_ore, p.note from public.purchase_prices p
+            join public.titles t on t.id = p.title_id
+           where p.organization_id = :'org' and p.title_id in (
+             select o.title_id from public.orders o
+              where o.organization_id = :'org' and o.business_date > current_date - 120
+                and o.test_purchase_at is null and o.replaced_by_order_id is null
+                and not exists (select 1 from public.purchase_prices x
+                                 where x.title_id = o.title_id and x.valid_from <= o.business_date));
+          SQL
