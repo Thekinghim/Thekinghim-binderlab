@@ -1,0 +1,80 @@
+# Visar vad en automat har haft för varor: fack och kapacitet från Awish, senaste pris, saldo,
+# fackfördelning och sålda varor per månad. Läser bara (skrivskyddad transaktion).
+# Inga hemligheter och inga personuppgifter i utskriften.
+name: Sortimentshistorik (läser bara)
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Miljö
+        type: choice
+        required: true
+        default: production
+        options:
+          - development
+          - production
+      organization_id:
+        description: Organisationens id
+        type: string
+        required: true
+      code:
+        description: Automatens kod
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  visa:
+    name: Sortimentshistorik (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Visa sortimentet
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          ORG: ${{ inputs.organization_id }}
+          CODE: ${{ inputs.code }}
+        run: |
+          if [ -z "${DATABASE_URL}" ]; then echo "::error::DATABASE_URL saknas"; exit 1; fi
+          PGOPTIONS="-c default_transaction_read_only=on" psql "${DATABASE_URL}" -X -P pager=off \
+            -v ON_ERROR_STOP=1 -v org="${ORG}" -v code="${CODE}" <<'SQL'
+          select id as mid from public.machines where organization_id = :'org' and code = :'code' \gset
+          \echo '== PLACERINGAR'
+          select p.valid_from, p.valid_to, s.name from public.machine_placements p
+            left join public.stores s on s.id = p.store_id
+           where p.machine_id = :'mid' order by p.valid_from;
+          \echo '== FACK FRÅN AWISH'
+          select c.channels, t.name, c.capacity, c.synced_at, pr.price_ore, pr.seen_at, sl.quantity as saldo
+            from public.machine_slot_capacity c
+            join public.titles t on t.id = c.title_id
+            left join public.machine_sale_prices pr on pr.machine_id = c.machine_id and pr.title_id = c.title_id
+            left join public.stock_locations l on l.machine_id = c.machine_id
+            left join public.stock_levels sl on sl.location_id = l.id and sl.title_id = c.title_id
+           where c.machine_id = :'mid' order by c.channels, t.name;
+          \echo '== PRISER'
+          select t.name, pr.price_ore, pr.seen_at from public.machine_sale_prices pr
+            join public.titles t on t.id = pr.title_id
+           where pr.machine_id = :'mid' order by pr.seen_at desc;
+          \echo '== FACKFÖRDELNING'
+          select t.name, x.slots, x.valid_from, x.valid_to from public.machine_slots x
+            join public.titles t on t.id = x.title_id
+           where x.machine_id = :'mid' order by x.valid_from desc, t.name;
+          \echo '== SÅLT PER VARA'
+          select coalesce(t.name, o.raw_title) as vara, count(*) as antal,
+                 min(o.amount_ore) as lagst, max(o.amount_ore) as hogst,
+                 min(o.business_date) as forsta, max(o.business_date) as sista
+            from public.orders o left join public.titles t on t.id = o.title_id
+           where o.organization_id = :'org' and o.machine_id = :'mid'
+             and o.test_purchase_at is null and o.replaced_by_order_id is null
+           group by 1 order by sista desc, antal desc;
+          \echo '== SENASTE LAGERHÄNDELSER'
+          select e.occurred_at, e.kind, e.quantity, t.name, e.source from public.stock_events e
+            join public.stock_locations l on l.id = e.location_id
+            join public.titles t on t.id = e.title_id
+           where l.machine_id = :'mid' and e.kind::text <> 'sale'
+           order by e.occurred_at desc limit 40;
+          SQL
