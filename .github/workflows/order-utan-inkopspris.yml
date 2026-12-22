@@ -17,6 +17,11 @@ on:
         description: Organisationens id
         type: string
         required: true
+      title_name:
+        description: Visa också priser och köp för den här produkten (valfritt)
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -32,10 +37,11 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           ORG: ${{ inputs.organization_id }}
+          TITLE: ${{ inputs.title_name }}
         run: |
           if [ -z "${DATABASE_URL}" ]; then echo "::error::DATABASE_URL saknas"; exit 1; fi
           PGOPTIONS="-c default_transaction_read_only=on" psql "${DATABASE_URL}" -X -P pager=off \
-            -v ON_ERROR_STOP=1 -v org="${ORG}" <<'SQL'
+            -v ON_ERROR_STOP=1 -v org="${ORG}" -v title="${TITLE}" <<'SQL'
           \echo '== ORDER UTAN PRIS'
           select o.id, o.business_date, o.ordered_at, m.code, coalesce(t.name, '(ingen titel)') as titel,
                  o.raw_title, o.amount_ore, o.title_id, d.provider as kalla
@@ -68,4 +74,17 @@ jobs:
             from public.titles t left join lateral (select x.unit_cost_ore, x.valid_from
               from public.purchase_prices x where x.title_id = t.id order by x.valid_from desc limit 1) p on true
            where t.organization_id = :'org' order by lower(t.name);
+          \echo '== PRODUKTENS PRISER'
+          select p.valid_from, p.unit_cost_ore, p.customer_price_ore, p.note, p.created_at
+            from public.purchase_prices p join public.titles t on t.id = p.title_id
+           where p.organization_id = :'org' and lower(t.name) = lower(btrim(:'title')) order by p.valid_from;
+          \echo '== PRODUKTENS KÖP PER MÅNAD'
+          select to_char(o.business_date, 'YYYY-MM') as manad, m.code, count(*) as antal,
+                 min(o.business_date) as forsta, max(o.business_date) as sista, sum(o.amount_ore) as ore,
+                 bool_or(private.is_closed_day(o.organization_id, o.business_date)) as stangd
+            from public.orders o join public.titles t on t.id = o.title_id
+            left join public.machines m on m.id = o.machine_id
+           where o.organization_id = :'org' and lower(t.name) = lower(btrim(:'title'))
+             and o.test_purchase_at is null and o.replaced_by_order_id is null
+           group by 1, 2 order by 1, 2;
           SQL
