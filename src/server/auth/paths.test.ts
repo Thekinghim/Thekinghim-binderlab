@@ -12,6 +12,7 @@ describe("öppna sökvägar", () => {
     "/_next/static/chunk.js",
     "/favicon.ico",
     "/icons/icon-192.png",
+    "/automat-bilder/surging-sparks.0258e7bb.webp",
     "/sw.js",
     "/manifest.webmanifest",
     "/api/cron/larm",

@@ -34,6 +34,7 @@ import { MAX_PROJECTION_ATTEMPTS } from "./limits";
 import { kioskMediaPreviewPath } from "./media";
 import { kioskPriceWarning, loadKioskPriceGuard } from "./price-guard";
 import type { RolloutView } from "./releases";
+import { kioskStandardImageSrc } from "./standard-images";
 
 type Row = Record<string, unknown>;
 
@@ -482,7 +483,7 @@ export async function loadStyrningPage(
       return list.map((t) => ({
         id: t.id,
         name: t.name,
-        imageSrc: t.media_id ? kioskMediaPreviewPath(t.media_id) : null,
+        imageSrc: t.media_id ? kioskMediaPreviewPath(t.media_id) : kioskStandardImageSrc(t.name),
       }));
     }),
     keep("Antalen", [] as KioskCommandView[], async (tx) => {

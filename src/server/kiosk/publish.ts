@@ -47,6 +47,7 @@ import {
 import { kioskPriceWarning, loadKioskPriceGuard, syncKioskPriceAlerts } from "./price-guard";
 import { kioskMediaPublicUrl } from "./media";
 import { publishDiff } from "./publish-model";
+import { kioskStandardImage } from "./standard-images";
 import { loadConfigTheme } from "./theme-config";
 
 type Row = Record<string, unknown>;
@@ -161,11 +162,12 @@ export async function loadConfigDraft(
       category: (s.category as "booster" | "box" | "graded" | null) ?? null,
       isPopular: s.is_popular === true,
       isNew: s.is_new === true,
-      // Titelns bild (docs/automat-api.md B.8): automaten kontrollerar sha256 efter hämtningen.
+      // Titelns bild (docs/automat-api.md B.8), annars standardbilden: automaten kontrollerar
+      // sha256 efter hämtningen.
       image:
         typeof s.media_path === "string" && typeof s.media_sha256 === "string"
           ? { url: kioskMediaPublicUrl(s.media_path, String(s.media_id)), sha256: s.media_sha256 }
-          : null,
+          : kioskStandardImage((s.title_name as string | null) ?? null),
     })),
     commands: commands.map((c): ConfigCommand => ({
       id: String(c.id),

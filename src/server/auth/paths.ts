@@ -8,12 +8,12 @@ export const LOGIN_PATH = "/logga-in";
 
 /**
  * Statiska filer: bara filer direkt i roten (favicon, sw.js, manifest, robots.txt)
- * och under public/icons. En sökväg under appen som råkar sluta på .json eller
+ * och under public/icons och public/automat-bilder (automaten hämtar dem utan inloggning). En sökväg under appen som råkar sluta på .json eller
  * .txt (t.ex. /inkorg/x.json) är INTE öppen, så att en framtida route med ett
  * dynamiskt segment inte tappar proxyns omdirigering.
  */
 const STATIC_FILE =
-  /^\/(?:icons\/)?[^/]+\.(?:svg|png|jpe?g|gif|webp|avif|ico|css|js|mjs|map|txt|xml|json|woff2?|ttf|otf|webmanifest)$/i;
+  /^\/(?:icons\/|automat-bilder\/)?[^/]+\.(?:svg|png|jpe?g|gif|webp|avif|ico|css|js|mjs|map|txt|xml|json|woff2?|ttf|otf|webmanifest)$/i;
 
 function isPathOrBelow(pathname: string, base: string): boolean {
   return pathname === base || pathname.startsWith(`${base}/`);

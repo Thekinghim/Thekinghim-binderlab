@@ -113,8 +113,16 @@ async function main(): Promise<void> {
       ) as { body: { slots: Record<string, unknown>[] } }[];
       console.log(`Version ${revision}:`);
       for (const s of saved?.body.slots ?? []) {
-        const { image, ...rest } = s;
-        console.log(`  ${JSON.stringify(rest)} bild: ${image ? "ja" : "NEJ"}`);
+        console.log(`  ${JSON.stringify(s)}`);
+      }
+      // Bildadressen byggs ur miljön: en adress som automaten inte når får aldrig skickas.
+      for (const s of saved?.body.slots ?? []) {
+        const url = (s as { imageUrl?: string | null }).imageUrl;
+        if (url && !url.startsWith("https://")) {
+          throw new Error(
+            `Fel bildadress i ${String((s as { code?: unknown }).code)}. Inget ändrat.`,
+          );
+        }
       }
       const quantities = Array.from(
         await tx.execute(sql`select slot_code, quantity from public.kiosk_slots

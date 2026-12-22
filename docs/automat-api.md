@@ -220,7 +220,8 @@ message, details }`; Styrning visar de senaste felen, nyast först, och ett fel 
   "theme": null }
 ```
 
-- `imageUrl` och `imageSha256`: titelns packbild (Tema → packbild) när den finns. Utan bild
+- `imageUrl` och `imageSha256`: titelns packbild (Tema → packbild) när den finns, annars
+  hemsidans standardbild för titeln (`/automat-bilder/…`, src/server/kiosk/standard-images.ts). Utan bild
   är `imageUrl` null och `imageSha256` saknas (så att avtrycket för fack utan bild inte ändras).
 - `serverTime` (ms) ligger utanför avtrycket och läggs till efter det; enheten tar bort det innan
   den jämför eller kvitterar.

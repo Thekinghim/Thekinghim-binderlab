@@ -61,6 +61,7 @@ jobs:
           ORG: ${{ inputs.organization_id }}
           CODE: ${{ inputs.code }}
           SLOTS: ${{ inputs.slots }}
+          APP_ENV: ${{ inputs.environment }}
           APPLY: ${{ inputs.apply && '--apply' || '' }}
         run: |
           if [ -z "${DATABASE_URL}" ]; then echo "::error::DATABASE_URL saknas"; exit 1; fi
