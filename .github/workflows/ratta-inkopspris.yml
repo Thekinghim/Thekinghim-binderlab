@@ -1,0 +1,70 @@
+# Rättar ett felskrivet inköpspris: de senaste raderna med samma felaktiga pris får det rätta.
+# Bara öppna månader (databasen spärrar stängda). Loggen är öppen: priserna maskeras och bara
+# datum och antal skrivs ut. Priset läses ur händelsefilen, aldrig via env eller uttryck.
+name: Rätta inköpspris
+
+on:
+  workflow_dispatch:
+    inputs:
+      organization_id:
+        description: Organisationens id
+        type: string
+        required: true
+      title_name:
+        description: Produktens namn (exakt)
+        type: string
+        required: true
+      unit_cost_kr:
+        description: Rätt inköpspris per styck i kr
+        type: string
+        required: true
+      from_day:
+        description: Rör inga prisrader före den här dagen (ÅÅÅÅ-MM-DD)
+        type: string
+        required: true
+      mode:
+        type: choice
+        default: kolla
+        options: [kolla, spara]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: inkopspris-production
+  cancel-in-progress: false
+
+jobs:
+  ratta:
+    name: Rätta (${{ inputs.mode }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          [ "${GITHUB_REF}" = refs/heads/main ] || { echo "::error::Bara från main"; exit 1; }
+          v() { jq -r ".inputs.$1" "${GITHUB_EVENT_PATH}"; }
+          COST="$(v unit_cost_kr)"; echo "::add-mask::${COST}"
+          [[ "${COST}" =~ ^[0-9]{1,5}([.,][0-9]{1,2})?$ ]] || { echo "::error::Fel format på priset"; exit 1; }
+          END=rollback; [ "$(v mode)" = spara ] && END=commit
+          psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 -v org="$(v organization_id)" -v name="$(v title_name)" \
+            -v cost="${COST/,/.}" -v from="$(v from_day)" -v slut="${END}" 2> fel.txt <<'SQL' || { grep -oE 'BL00[0-9]|stängd månad|ERROR' fel.txt | sort -u; exit 1; }
+          begin;
+          create temp table rad on commit drop as
+            select p.id, p.valid_from, p.unit_cost_ore,
+                   p.unit_cost_ore = first_value(p.unit_cost_ore) over (order by p.valid_from desc) as som_senaste
+              from public.purchase_prices p join public.titles t on t.id = p.title_id
+             where p.organization_id = :'org' and t.name = :'name' and t.archived_at is null;
+          \echo '== Före (utan belopp)'
+          select valid_from, som_senaste, valid_from >= :'from'::date as i_perioden from rad order by 1;
+          update public.purchase_prices p set unit_cost_ore = round(:'cost'::numeric * 100)::bigint
+            from rad where p.id = rad.id and rad.som_senaste and rad.valid_from >= :'from'::date;
+          \echo '== Efter'
+          select p.valid_from, p.unit_cost_ore = round(:'cost'::numeric * 100) as ratt_pris
+            from public.purchase_prices p join rad on rad.id = p.id order by 1;
+          :slut;
+          \echo :slut
+          SQL
