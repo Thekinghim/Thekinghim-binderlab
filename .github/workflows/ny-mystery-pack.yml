@@ -1,0 +1,106 @@
+# Lägger in en egen produkt (mystery pack) med innehåll och inköpspriser, som på sidorna
+# Inköpspriser och Mystery packs. Läget "kolla" sparar inget. Uppgifterna läses ur händelsefilen
+# och skrivs aldrig ut: loggen visar bara radnummer och ja/nej (repot är publikt).
+# Befintliga inköpspriser ändras aldrig; bara titlar helt utan pris får ett, från i dag.
+name: Ny mystery pack
+
+on:
+  workflow_dispatch:
+    inputs:
+      organization_id:
+        description: Organisationens id
+        type: string
+        required: true
+      payload:
+        description: 'JSON {"title","items":[{"name","quantity","hit","ore"}]}'
+        type: string
+        required: true
+      mode:
+        description: kolla = sparar inget, spara = sparar
+        type: choice
+        required: true
+        default: kolla
+        options:
+          - kolla
+          - spara
+
+permissions:
+  contents: read
+
+jobs:
+  mystery:
+    name: Ny mystery pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Lägg in
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          [ "${GITHUB_REF}" = refs/heads/main ] || { echo "::error::Bara från main"; exit 1; }
+          v() { jq -r ".inputs.$1" "${GITHUB_EVENT_PATH}"; }
+          PAYLOAD="$(v payload | jq -c .)" 2>/dev/null || { echo "::error::Fel format"; exit 1; }
+          echo "::add-mask::${PAYLOAD}"
+          END=rollback; [ "$(v mode)" = spara ] && END=commit
+          psql "${DATABASE_URL}" -X -q -P pager=off -v ON_ERROR_STOP=1 -v org="$(v organization_id)" \
+            -v payload="${PAYLOAD}" -v slut="${END}" 2> fel.txt <<'SQL' || { grep -oE 'MP00[0-9]|ERROR:  [0-9A-Z]{5}' fel.txt | sort -u; exit 1; }
+          \set VERBOSITY sqlstate
+          begin;
+          select set_config('mp.org', :'org', true) is not null as ok, set_config('mp.p', :'payload', true) is not null as ok2 \gset
+          create temp table dag on commit drop as
+            select (now() at time zone timezone)::date as d from public.organizations where id = :'org';
+          create temp table rad on commit drop as
+            select x.n::int as n, btrim(x.e->>'name') as name, (x.e->>'quantity')::int as q,
+                   coalesce((x.e->>'hit')::boolean, false) as hit, (x.e->>'ore')::bigint as ore,
+                   null::uuid as title_id, false as fanns, null::bigint as pris
+              from jsonb_array_elements(:'payload'::jsonb->'items') with ordinality x(e, n);
+          update rad r set title_id = t.id, fanns = true from public.titles t
+           where t.organization_id = :'org' and lower(t.name) = lower(r.name)
+             and t.archived_at is null and t.merged_into_id is null and not t.own_product;
+          update rad r set pris = (select p.unit_cost_ore from public.purchase_prices p, dag
+             where p.organization_id = :'org' and p.title_id = r.title_id and p.valid_from <= dag.d
+             order by p.valid_from desc limit 1);
+          select n as rad, fanns as titeln_finns, pris is not null as har_pris, pris = ore as samma_pris,
+                 abs(pris - ore) < 100 as inom_en_krona from rad order by n;
+          do $$
+          declare
+            o uuid := current_setting('mp.org')::uuid; v_name text := btrim(current_setting('mp.p')::jsonb->>'title');
+            v_d date; v_t uuid; v_r uuid; r record; v_own bigint;
+          begin
+            select d into strict v_d from dag;
+            for r in select * from rad where title_id is null loop
+              insert into public.titles (organization_id, name) values (o, r.name) returning id into v_t;
+              update rad set title_id = v_t where n = r.n;
+            end loop;
+            insert into public.purchase_prices (organization_id, title_id, unit_cost_ore, valid_from, note)
+              select o, title_id, ore, v_d, 'Inlagt på begäran' from rad where pris is null;
+            update rad set pris = ore where pris is null;
+            select id into v_t from public.titles where organization_id = o and lower(name) = lower(v_name)
+               and archived_at is null and merged_into_id is null;
+            if v_t is null then
+              insert into public.titles (organization_id, name, own_product) values (o, v_name, true) returning id into v_t;
+            elsif exists (select 1 from public.mystery_recipes where organization_id = o and title_id = v_t) then
+              raise exception using errcode = 'MP001';
+            else
+              update public.titles set own_product = true where id = v_t;
+            end if;
+            insert into public.mystery_recipes (organization_id, title_id, version, valid_from, batch_size)
+              select o, v_t, 1, v_d, sum(q) from rad returning id into v_r;
+            insert into public.mystery_recipe_items (organization_id, recipe_id, component_title_id, quantity, is_hit, position)
+              select o, v_r, title_id, q, hit, n - 1 from rad;
+            select round(sum(q * pris)::numeric / sum(q)) into v_own from rad;
+            if exists (select 1 from public.purchase_prices where organization_id = o and title_id = v_t) then
+              raise exception using errcode = 'MP002';
+            end if;
+            insert into public.purchase_prices (organization_id, title_id, unit_cost_ore, valid_from, note)
+              values (o, v_t, v_own, v_d, 'Kalkylen (Mystery packs)');
+          end $$;
+          set constraints all immediate;
+          select sum(q) as pack, sum(q) filter (where hit) as hits,
+                 sum(q * pris) = sum(q * ore) as kalkylen_som_underlaget,
+                 abs(sum(q * pris) - sum(q * ore)) / sum(q) < 100 as inom_en_krona from rad;
+          :slut;
+          \echo :slut
+          SQL
