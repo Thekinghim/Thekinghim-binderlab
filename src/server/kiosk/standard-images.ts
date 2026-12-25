@@ -33,6 +33,14 @@ export const KIOSK_STANDARD_IMAGES: Readonly<
     file: "mystery-pack-premium.3a069c2f.webp",
     sha256: "3a069c2f0b38509e8e92fe4f23272bfe6a335adf11d057e1b41cec79f319109b",
   },
+  "mystery pack ultra": {
+    file: "mystery-pack-ultra.eff2d023.webp",
+    sha256: "eff2d023fb28ef4d83658ceada6f55e570327228d937bee3c1586c77799ff8eb",
+  },
+  "mystery pack legend": {
+    file: "mystery-pack-legend.35549385.webp",
+    sha256: "35549385e36c6ab432700c099b0811e6737f344ce2fb95ba5b55b5ebe19b7ae2",
+  },
   "30th celebration": {
     file: "30th-celebration.74e3eef3.webp",
     sha256: "74e3eef3337dad9e025b0b925b9df773d2001d34f6d4254c01cd64c11e45d165",

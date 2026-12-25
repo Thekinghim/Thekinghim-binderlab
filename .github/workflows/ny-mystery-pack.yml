@@ -90,12 +90,12 @@ jobs:
               select o, v_t, 1, v_d, sum(q) from rad returning id into v_r;
             insert into public.mystery_recipe_items (organization_id, recipe_id, component_title_id, quantity, is_hit, position)
               select o, v_r, title_id, q, hit, n - 1 from rad;
-            select round(sum(q * pris)::numeric / sum(q)) into v_own from rad;
+            select round(sum(q * ore)::numeric / sum(q)) into v_own from rad;
             if exists (select 1 from public.purchase_prices where organization_id = o and title_id = v_t) then
               raise exception using errcode = 'MP002';
             end if;
             insert into public.purchase_prices (organization_id, title_id, unit_cost_ore, valid_from, note)
-              values (o, v_t, v_own, v_d, 'Kalkylen (Mystery packs)');
+              values (o, v_t, v_own, v_d, 'Enligt underlaget');
           end $$;
           set constraints all immediate;
           select sum(q) as pack, sum(q) filter (where hit) as hits,
