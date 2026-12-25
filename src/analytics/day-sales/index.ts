@@ -7,6 +7,7 @@
  *   intäkt = intäkt exkl. moms för alla order (netRevenueOre), så att listan visar allt som
  *            såldes; order utan inköpspris har ingen vinst (null när ingen order på raden har
  *            pris), samma regel som Lönsamhet
+ *            Köp utan titel (varan är inte kopplad) räknas också, som utan inköpspris.
  *   vinst  = intäkt − inköp − kortavgift − VMB-moms för order med inköpspris, och när
  *            butikernas andel dras (Settings.deductStoreShare) även provision och hyra som
  *            fördelats på ordern. Summan stämmer med Lönsamhets totalsumma utom ej fördelad hyra
@@ -68,6 +69,14 @@ export interface Names {
   machine(id: string): { name: string; code?: string };
 }
 
+/** Ett köp vars vara inte är kopplad till en titel. */
+export type UntitledSale = ProfitabilityInput["orders"][number] & {
+  readonly rawTitle: string | null;
+};
+
+/** Radens id för varor utan titel (aldrig ett titel-id). */
+const LOOSE = "utan-titel:";
+
 type Acc = { units: number; revenueOre: number; profitOre: number; priced: number };
 
 function byBiggest(a: DaySalesRow, b: DaySalesRow): number {
@@ -99,8 +108,20 @@ export function salesFromLedger(
   input: ProfitabilityInput,
   names: Names,
   timeZone: string,
+  untitled: readonly UntitledSale[] = [],
 ): DaySales {
   const ledger = buildLedger(input);
+  // Köp utan titel (varan är inte kopplad) räknas för sig, så att de aldrig ändrar hur hyra och
+  // moms fördelas på de andra. De har ingen vinst och står med namnet från automaten.
+  const loose =
+    untitled.length > 0
+      ? buildLedger({ ...input, orders: untitled.map((o) => ({ ...o, titleId: LOOSE })) }).entries
+      : [];
+  const looseName = new Map<string, string>();
+  for (const o of untitled) {
+    const name = o.rawTitle?.trim() || "Vara utan titel";
+    looseName.set(o.id, name);
+  }
   const deduct = storeShareDeducted(input.settings);
   const titles = new Map<string, Acc>();
   const machines = new Map<string, Acc>();
@@ -119,10 +140,11 @@ export function salesFromLedger(
     }
     map.set(key, a);
   };
-  for (const e of ledger.entries) {
+  for (const e of [...ledger.entries, ...loose]) {
     const revenue = e.netRevenueOre;
-    const profit = e.priced ? entryProfitOre(e, deduct) : null;
-    add(titles, e.order.titleId, revenue, profit);
+    const raw = looseName.get(e.order.id);
+    const profit = raw === undefined && e.priced ? entryProfitOre(e, deduct) : null;
+    add(titles, raw === undefined ? e.order.titleId : `${LOOSE}${raw}`, revenue, profit);
     add(machines, e.order.machineId ?? "", revenue, profit);
     total.units += 1;
     total.revenueOre += revenue;
@@ -145,7 +167,7 @@ export function salesFromLedger(
       .map(([id, a]) => {
         const label =
           kind === "title"
-            ? { name: names.title(id) }
+            ? { name: id.startsWith(LOOSE) ? id.slice(LOOSE.length) : names.title(id) }
             : id === ""
               ? { name: "Okänd automat" }
               : names.machine(id);

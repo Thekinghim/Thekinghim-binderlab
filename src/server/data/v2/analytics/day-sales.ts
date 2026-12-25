@@ -59,7 +59,7 @@ export async function loadDaySalesWith(
   let sales: DaySales;
   if (ctx.canSeeEconomy) {
     const input = await loaders.domainInput({ period: p.period, compare: null, ...p.scope });
-    sales = salesFromLedger(input.current, namesOf(input), ctx.timeZone);
+    sales = salesFromLedger(input.current, namesOf(input), ctx.timeZone, input.untitled);
   } else {
     const [counts, master] = await Promise.all([
       salesCounts({ period: p.period, ...p.scope }),

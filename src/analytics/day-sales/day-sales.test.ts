@@ -86,6 +86,24 @@ describe("salesFromLedger", () => {
     expect(s.hours[0]?.units).toBe(1);
     expect(s.hours.reduce((a, h) => a + h.units, 0)).toBe(5);
   });
+  it("köp utan titel syns med automatens namn och räknas i totalen, utan vinst", () => {
+    const inp = input(false);
+    const before = salesFromLedger(inp, names, "Europe/Stockholm");
+    const loose = [1, 2].map((n) => ({
+      ...order({ businessDate: DAY, titleId: "", machineId: "m-2", amountOre: 54_900 }),
+      id: `loose-${n}`,
+      orderedAt: new Date(Date.UTC(2026, 10, 21, 11)).toISOString(),
+      rawTitle: "Ny vara",
+    }));
+    const s = salesFromLedger(inp, names, "Europe/Stockholm", loose);
+    expect(s.units).toBe(7);
+    expect(s.revenueOre).toBe((before.revenueOre ?? 0) + 109_800);
+    expect(s.unpricedRevenueOre).toBe((before.unpricedRevenueOre ?? 0) + 109_800);
+    expect(s.profitOre).toBe(before.profitOre);
+    expect(s.titles.find((t) => t.name === "Ny vara")).toMatchObject({ units: 2, profitOre: null });
+    expect(s.machines.find((m) => m.id === "m-2")?.units).toBe(4);
+    expect(s.hours[12]?.units).toBe(2);
+  });
   it("flera dagar: inga timmar", () => {
     const inp = { ...input(false), period: { start: "2026-11-20", end: DAY } };
     expect(salesFromLedger(inp, names, "Europe/Stockholm").hours).toEqual([]);

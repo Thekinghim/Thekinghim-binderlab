@@ -68,6 +68,8 @@ const ACTIVE_TITLES: ReadonlyArray<readonly [string, PackKey | null]> = [
   ["Mystery Pack Legend", "mystery-pack-legend"],
   ["Mystery pack premium", "mystery-pack-premium"],
   ["Mystery Pack Ultra", "mystery-pack-ultra"],
+  ["Mystery Slab", "mystery-slab"],
+  ["Mystery Slab Premium", "mystery-slab-premium"],
   ["One Piece OP 13", "op13-en"],
   ["Op 13 Japanese", "op13-jp"],
   ["Paldea Evolved", "paldea-evolved"],

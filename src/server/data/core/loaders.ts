@@ -551,6 +551,7 @@ export async function loadDomainInputFor(
       investments: scoped.investments,
       settings,
       costLines: base.costLines,
+      untitled: orderResult.untitled.filter((o) => inRange(o, period)),
       diagnostics: {
         // Order utan titel räknas över hela spannet; de förekommer inte efter en lyckad import.
         ordersWithoutTitle: orderResult.withoutTitle,

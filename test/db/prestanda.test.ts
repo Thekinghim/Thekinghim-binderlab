@@ -17,7 +17,7 @@ import type { AnalyticsOrder } from "@/analytics/todos";
 import * as s from "@/db/schema";
 import { stockLevels } from "@/analytics/lost-sales/stock";
 import { withUserDbFor } from "@/server/access";
-import { queryOrders } from "@/server/data/core/queries";
+import { queryOrders, type UntitledOrder } from "@/server/data/core/queries";
 import { queryMachineStockEvents } from "@/server/purchasing/queries";
 
 import { asUser, db, rows, seedTenantFixture, type TenantFixture } from "./helpers";
@@ -39,6 +39,7 @@ async function reference(fx: TenantFixture, machineId: string | null) {
         id: s.orders.id,
         externalId: s.orders.externalId,
         titleId: s.orders.titleId,
+        rawTitle: s.orders.rawTitle,
         machineId: s.orders.machineId,
         businessDate: s.orders.businessDate,
         amountOre: s.orders.amountOre,
@@ -48,23 +49,21 @@ async function reference(fx: TenantFixture, machineId: string | null) {
       .where(and(...conditions))
       .orderBy(asc(s.orders.orderedAt), asc(s.orders.id));
     const orders: AnalyticsOrder[] = [];
-    let withoutTitle = 0;
+    const untitled: UntitledOrder[] = [];
     for (const r of rows) {
-      if (r.titleId === null) {
-        withoutTitle += 1;
-        continue;
-      }
-      orders.push({
+      const order = {
         id: r.id,
         externalId: r.externalId,
-        titleId: r.titleId,
+        titleId: r.titleId ?? "",
         machineId: r.machineId,
         businessDate: r.businessDate,
         amountOre: r.amountOre,
         orderedAt: r.orderedAt.toISOString(),
-      });
+      };
+      if (r.titleId === null) untitled.push({ ...order, rawTitle: r.rawTitle });
+      else orders.push(order);
     }
-    return { orders, withoutTitle };
+    return { orders, withoutTitle: untitled.length, untitled };
   });
 }
 

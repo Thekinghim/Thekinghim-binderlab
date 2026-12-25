@@ -542,9 +542,16 @@ export async function queryInvestments(tx: Tx, orgId: string): Promise<MachineIn
   return rows;
 }
 
+/** En order utan titel (titleId är ""), med varans namn från källan. */
+export interface UntitledOrder extends AnalyticsOrder {
+  readonly rawTitle: string | null;
+}
+
 export interface OrderQueryResult {
   readonly orders: AnalyticsOrder[];
   readonly withoutTitle: number;
+  /** Samma order som rader (titleId är ""): "Sålt i dag" visar dem med namnet från källan. */
+  readonly untitled: readonly UntitledOrder[];
 }
 
 /** Villkoren för order (alias o) i [start, end] med filtret (butik eller automat). */
@@ -634,6 +641,7 @@ export async function queryOrders(
   // (UTC, millisekunder, "Z"), och beloppet kontrolleras som säkert heltal som i schemat.
   const rows = (await tx.execute(sql`
     select o.id, o.external_id, o.title_id, o.machine_id,
+           case when o.title_id is null then o.raw_title end as raw_title,
            o.business_date::text as business_date, o.amount_ore,
            to_char(o.ordered_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as ordered_at
     from public.orders o
@@ -641,29 +649,28 @@ export async function queryOrders(
     order by o.ordered_at, o.id
   `)) as unknown as Iterable<OrderRow>;
   const orders: AnalyticsOrder[] = [];
-  let withoutTitle = 0;
+  const untitled: UntitledOrder[] = [];
   for (const r of rows) {
-    if (r.title_id === null) {
-      withoutTitle += 1;
-      continue;
-    }
-    orders.push({
+    const order = {
       id: r.id,
       externalId: r.external_id,
-      titleId: r.title_id,
+      titleId: r.title_id ?? "",
       machineId: r.machine_id,
       businessDate: r.business_date,
       amountOre: toSafeInteger(r.amount_ore),
       orderedAt: r.ordered_at,
-    });
+    };
+    if (r.title_id === null) untitled.push({ ...order, rawTitle: r.raw_title });
+    else orders.push(order);
   }
-  return { orders, withoutTitle };
+  return { orders, withoutTitle: untitled.length, untitled };
 }
 
 interface OrderRow {
   readonly id: string;
   readonly external_id: string;
   readonly title_id: string | null;
+  readonly raw_title: string | null;
   readonly machine_id: string | null;
   readonly business_date: string;
   readonly amount_ore: string | number;

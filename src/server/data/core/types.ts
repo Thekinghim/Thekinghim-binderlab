@@ -223,6 +223,8 @@ export interface DomainInput extends MasterData {
    * Saknas = allt visas. Bara visning, se @/lib/cost-lines.
    */
   readonly costLines?: CostLines;
+  /** Order i perioden utan titel (ingår inte i current; bara "Sålt i dag" visar dem). */
+  readonly untitled?: readonly (AnalyticsOrder & { readonly rawTitle: string | null })[];
   readonly diagnostics: {
     /** Order i perioden som saknar titel (räknas inte, ska inte förekomma efter import). */
     readonly ordersWithoutTitle: number;
