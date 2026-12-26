@@ -488,7 +488,7 @@ describe("rörelsenotisen", () => {
   };
   const on = { do: "rorelse", on: true, from: "22:00", to: "07:00" } as const;
 
-  it("en person på natten ger en notis till den som slog på den, med tiden men utan bild", async () => {
+  it("den som står kvar på natten ger en notis till den som slog på den, med tiden men utan bild", async () => {
     expect(await changeSmartFor(owner, machineId, on, { ...fake().deps, now: NOW })).toMatchObject({
       ok: true,
       view: { motion: { on: true, from: "22:00", to: "07:00" }, watch: false },
@@ -500,12 +500,17 @@ describe("rörelsenotisen", () => {
     );
     // Mottagaren från förra gången används igen.
     expect(log.receivers).toEqual([{ creds: "x", persistentIds: ["1"] }]);
+    // En enda händelse: någon gick förbi.
+    expect(box.sent).toEqual([]);
+    // En minut senare står personen kvar, också när det kommer i nästa hämtning.
+    await poll([event(2)], box.sender);
     expect(box.sent).toMatchObject([
-      { title: "Någon är vid automaten", body: "Kungälv kl. 02:07. Tryck för att titta live." },
+      { title: "Någon står vid automaten", body: "Kungälv kl. 02:07. Tryck för att titta live." },
     ]);
     // Kl. 20:10 ligger utanför tiderna, och den andra kameran är inte min.
     const view = await loadSmartFor(owner, machineId, { reader: null });
     expect(view.events.map((e) => e.at)).toEqual([
+      event(2).at.toISOString(),
       event(3).at.toISOString(),
       event(50).at.toISOString(),
     ]);
@@ -521,6 +526,9 @@ describe("rörelsenotisen", () => {
       kind: "motion",
     });
     await poll([{ ...event(0), at }], box.sender, later);
+    expect(box.sent).toHaveLength(1);
+    const stay = { ...event(0), at: new Date(at.getTime() + 30_000) };
+    await poll([stay], box.sender, later);
     expect(box.sent).toHaveLength(2);
   });
 
@@ -567,7 +575,7 @@ describe("rörelsenotisen", () => {
     expect((await loadSmartFor(admin, machineId, { reader: null })).motion.on).toBe(false);
     await changeSmartFor(admin, machineId, on, fake().deps);
     const box = outbox();
-    await poll([event(2)], box.sender);
+    await poll([event(2), event(1)], box.sender);
     expect(box.sent).toHaveLength(2);
     await changeSmartFor(owner, machineId, { ...on, on: false }, fake().deps);
     expect(await smart()).toMatchObject({ motion_on: true, motion_user_ids: [admin.user.userId] });

@@ -70,6 +70,8 @@ export interface SelfTest {
   readonly events: number | null;
   readonly mine: number | null;
   readonly persons: number | null;
+  /** Någon av dem stod kvar (lastStay). */
+  readonly stayed?: boolean;
   /** Någon telefon tog emot provnotisen. */
   readonly notice: boolean;
 }
@@ -264,6 +266,26 @@ export function nextPoll(now: Date, from: string, to: string, timeZone: string):
 export const NOTICE_GAP_MINUTES = 15;
 /** Äldre händelser än så här sparas men ger ingen notis. */
 export const NOTICE_MAX_AGE_MINUTES = 30;
+
+/** Så länge ska en person ha synts innan det räknas som att stå kvar. */
+export const STAY_MIN_S = 20;
+/** Längre uppehåll än så här mellan två händelser betyder en ny person. */
+export const STAY_GAP_S = 180;
+
+/**
+ * Det senaste besöket där någon stod kvar vid automaten: kameran såg en person minst två gånger.
+ * En enda händelse är någon som gick förbi. null = ingen stod kvar.
+ */
+export function lastStay(times: readonly Date[]): { from: Date; to: Date } | null {
+  const sorted = times.map((t) => t.getTime()).sort((a, b) => a - b);
+  let found: { from: Date; to: Date } | null = null;
+  let start = sorted[0];
+  sorted.forEach((t, i) => {
+    if (i === 0 || t - sorted[i - 1]! > STAY_GAP_S * 1000) start = t;
+    if (t - start! >= STAY_MIN_S * 1000) found = { from: new Date(start!), to: new Date(t) };
+  });
+  return found;
+}
 
 /* --- Texter --- */
 

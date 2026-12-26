@@ -173,7 +173,7 @@ export function CameraSmart({ machineId, initial }: { machineId: string; initial
 
       <Feature
         title="Rörelsenotis"
-        about="Notis i telefonen när kameran ser en person under tiderna du väljer. Rita en zon framför automaten i Eufy-appen, så räknas inte de som går förbi."
+        about="Notis i telefonen när någon står kvar vid automaten under tiderna du väljer. Den som bara går förbi syns i listan men ger ingen notis."
         on={view.motion.on}
         busy={busy !== null}
         onChange={(on) => motion({ on })}

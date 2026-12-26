@@ -41,6 +41,7 @@ import {
   confirmed,
   findProblem,
   inWindow,
+  lastStay,
   nextCheck,
   nextPoll,
   nextStreak,
@@ -456,6 +457,7 @@ async function selfTest(
     return null;
   });
   const mine = events?.filter((e) => e.serial === row.serial);
+  const persons = mine?.filter((e) => e.kind === "person");
   const prov: SelfTest = {
     at: (deps.now ?? new Date()).toISOString(),
     soundParts,
@@ -463,7 +465,8 @@ async function selfTest(
     soundSamples,
     events: events?.length ?? null,
     mine: mine?.length ?? null,
-    persons: mine?.filter((e) => e.kind === "person").length ?? null,
+    persons: persons?.length ?? null,
+    ...(persons ? { stayed: lastStay(persons.map((e) => e.at)) !== null } : {}),
     notice: await notify(row, PROOF(row), deps),
   };
   await saveMotion(row, { prov, provNu: false });
@@ -523,33 +526,43 @@ async function handleMotion(row: Row, events: readonly CameraEvent[], deps: Smar
       e.at.getTime() > now.getTime() - 24 * 60 * MINUTE &&
       inWindow(e.at, row.from, row.to, row.timeZone),
   );
-  const fresh: CameraEvent[] = [];
+  let fresh = false;
   for (const e of mine) {
     const added = await db.execute(sql`
       insert into public.camera_events (organization_id, machine_id, kind, at)
       values (${row.orgId}::uuid, ${row.machineId}::uuid, ${e.kind}, ${e.at.toISOString()}::timestamptz)
       on conflict do nothing returning id`);
     if (
-      // Bara personer ger en notis. Annan rörelse syns i listan.
+      // Bara personer kan ge en notis. Annan rörelse syns i listan.
       e.kind === "person" &&
       Array.from(added).length > 0 &&
       now.getTime() - e.at.getTime() <= NOTICE_MAX_AGE_MINUTES * MINUTE
     ) {
-      fresh.push(e);
+      fresh = true;
     }
   }
   const patch = { motionAt: now.toISOString(), motionFailed: false };
   const last = row.state.noticeAt ? Date.parse(row.state.noticeAt) : 0;
-  if (fresh.length === 0 || now.getTime() - last < NOTICE_GAP_MINUTES * MINUTE) {
+  // Den som går förbi ger ingen notis, bara den som står kvar. Händelserna från förra hämtningen
+  // räknas med, så att ett besök mitt emellan två hämtningar inte missas.
+  const seen = fresh
+    ? Array.from(
+        await db.execute(sql`
+          select at from public.camera_events
+          where organization_id = ${row.orgId}::uuid and machine_id = ${row.machineId}::uuid
+            and kind = 'person' and at > ${later(now, -NOTICE_MAX_AGE_MINUTES).toISOString()}::timestamptz`),
+      ).map((r) => new Date(String((r as { at: unknown }).at)))
+    : [];
+  const stay = lastStay(seen);
+  if (!stay || stay.to.getTime() <= last || now.getTime() - last < NOTICE_GAP_MINUTES * MINUTE) {
     await saveMotion(row, patch);
     return;
   }
-  const first = fresh.reduce((a, b) => (a.at <= b.at ? a : b));
   const sent = await notify(
     row,
     {
-      title: "Någon är vid automaten",
-      body: `${row.name} kl. ${timeIn(first.at, row.timeZone)}. Tryck för att titta live.`,
+      title: "Någon står vid automaten",
+      body: `${row.name} kl. ${timeIn(stay.from, row.timeZone)}. Tryck för att titta live.`,
       url: linkOf(row),
       tag: `kamera-${row.machineId}`,
       severity: "warning",

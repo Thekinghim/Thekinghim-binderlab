@@ -6,6 +6,7 @@ import {
   GRID_H,
   GRID_W,
   inWindow,
+  lastStay,
   nextCheck,
   nextPoll,
   nextStreak,
@@ -110,6 +111,18 @@ describe("tiderna", () => {
       "2026-12-26T21:00:00.000Z",
     );
   });
+});
+
+it("bara den som står kvar räknas, inte den som går förbi", () => {
+  const t = (...s: number[]) => s.map((x) => new Date(1_800_000_000_000 + x * 1000));
+  expect(lastStay([])).toBeNull();
+  expect(lastStay(t(0))).toBeNull();
+  // Två olika som går förbi med fem minuters mellanrum, och samma händelse två gånger tätt.
+  expect(lastStay(t(0, 300, 600))).toBeNull();
+  expect(lastStay(t(0, 5))).toBeNull();
+  // Händelserna kommer i vilken ordning som helst. Det senaste besöket gäller.
+  const [a, b] = t(1000, 1090);
+  expect(lastStay(t(1090, 0, 1000, 40))).toEqual({ from: a, to: b });
 });
 
 it("texten om tomma fack säger vilka och vad som borde finnas", () => {

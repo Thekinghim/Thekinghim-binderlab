@@ -66,6 +66,7 @@ jobs:
             c.state #>> '{prov,events}' as prov_handelser,
             c.state #>> '{prov,mine}' as prov_fran_kameran,
             c.state #>> '{prov,persons}' as prov_personer,
+            c.state #>> '{prov,stayed}' as prov_nagon_stod_kvar,
             c.state #>> '{prov,notice}' as prov_notis_framme,
             private.kamera_secret_read(c.organization_id, 'push') ? 'creds' as mottagare_sparad
           from public.camera_smart c;
