@@ -505,12 +505,27 @@ describe("rörelsenotisen", () => {
     await poll([event(3), event(1)], box.sender);
     expect(box.sent).toHaveLength(1);
     const later = new Date(NOW.getTime() + 20 * 60_000);
-    await poll(
-      [{ ...event(0, "motion"), at: new Date(later.getTime() - 60_000) }],
-      box.sender,
-      later,
-    );
-    expect(box.sent[1]).toMatchObject({ title: "Rörelse vid automaten" });
+    const at = new Date(later.getTime() - 60_000);
+    // Annan rörelse än en person syns i listan men ger ingen notis.
+    await poll([{ ...event(0, "motion"), at }], box.sender, later);
+    expect(box.sent).toHaveLength(1);
+    expect((await loadSmartFor(owner, machineId, { reader: null })).events[0]).toMatchObject({
+      kind: "motion",
+    });
+    await poll([{ ...event(0), at }], box.sender, later);
+    expect(box.sent).toHaveLength(2);
+  });
+
+  it("provnotisen går bara till den som trycker, och säger till när ingen telefon tar emot", async () => {
+    const box = outbox();
+    const deps = { ...fake().deps, sender: box.sender };
+    expect(await changeSmartFor(owner, machineId, { do: "prov" }, deps)).toMatchObject({
+      ok: true,
+    });
+    expect(box.sent).toMatchObject([{ title: "Provnotis från kameran" }]);
+    expect(await changeSmartFor(owner, machineId, { do: "prov" }, fake().deps)).toMatchObject({
+      ok: false,
+    });
   });
 
   it("två ägare kan ha den var för sig", async () => {

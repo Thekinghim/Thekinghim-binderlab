@@ -22,7 +22,7 @@ import { withUserDbFor } from "@/server/access";
 import type { Viewer } from "@/server/data/core/loaders";
 import { raiseAndNotify } from "@/server/monitoring/failures";
 import { resolveSystemAlert } from "@/server/monitoring/system-alerts";
-import { getPushSender, type PushSender } from "@/server/notify/push";
+import { getPushSender, type PushPayload, type PushSender } from "@/server/notify/push";
 
 import {
   openEufyClient,
@@ -412,6 +412,47 @@ async function pollEvents(
 const timeIn = (at: Date, timeZone: string) =>
   new Intl.DateTimeFormat("sv-SE", { timeZone, hour: "2-digit", minute: "2-digit" }).format(at);
 
+/**
+ * Skickar till telefonerna hos dem som slog på notisen (eller bara `onlyUser`), så länge de är
+ * ägare eller admin. Svaret är om någon telefon tog emot den.
+ */
+async function notify(
+  row: Row,
+  payload: PushPayload,
+  deps: SmartDeps,
+  onlyUser: string | null = null,
+): Promise<boolean> {
+  const sender = deps.sender === undefined ? await getPushSender() : deps.sender;
+  if (!sender) return false;
+  const db = getServiceDb();
+  const devices = Array.from(
+    await db.execute(sql`
+      select p.id::text as id, p.endpoint, p.p256dh, p.auth_secret as auth
+      from public.push_subscriptions p
+      join public.memberships m on m.organization_id = p.organization_id and m.user_id = p.user_id
+      where p.organization_id = ${row.orgId}::uuid and p.disabled_at is null
+        and m.role in ('owner', 'admin')
+        and case when ${onlyUser}::uuid is not null then p.user_id = ${onlyUser}::uuid
+          else exists (select 1 from public.camera_smart c
+            where c.organization_id = p.organization_id and c.machine_id = ${row.machineId}::uuid
+              and c.motion_on and p.user_id = any (c.motion_user_ids)) end`),
+  ) as unknown as { id: string; endpoint: string; p256dh: string; auth: string }[];
+  const results = await Promise.all(
+    devices.map(async (d) => ({
+      id: d.id,
+      out: await sender
+        .send(d, payload)
+        .catch(() => ({ ok: false as const, gone: false, detail: "fel" })),
+    })),
+  );
+  const gone = results.filter((r) => !r.out.ok && r.out.gone).map((r) => r.id);
+  if (gone.length > 0) {
+    await db.execute(sql`update public.push_subscriptions set disabled_at = now()
+      where id = any (${`{${gone.join(",")}}`}::uuid[])`);
+  }
+  return results.some((r) => r.out.ok);
+}
+
 async function handleMotion(row: Row, events: readonly CameraEvent[], deps: SmartDeps) {
   const now = deps.now ?? new Date();
   const db = getServiceDb();
@@ -429,6 +470,8 @@ async function handleMotion(row: Row, events: readonly CameraEvent[], deps: Smar
       values (${row.orgId}::uuid, ${row.machineId}::uuid, ${e.kind}, ${e.at.toISOString()}::timestamptz)
       on conflict do nothing returning id`);
     if (
+      // Bara personer ger en notis. Annan rörelse syns i listan.
+      e.kind === "person" &&
       Array.from(added).length > 0 &&
       now.getTime() - e.at.getTime() <= NOTICE_MAX_AGE_MINUTES * MINUTE
     ) {
@@ -442,44 +485,17 @@ async function handleMotion(row: Row, events: readonly CameraEvent[], deps: Smar
     return;
   }
   const first = fresh.reduce((a, b) => (a.at <= b.at ? a : b));
-  const person = fresh.some((e) => e.kind === "person");
-  const sender = deps.sender === undefined ? await getPushSender() : deps.sender;
-  // Bara den som slog på notisen, och bara så länge personen är ägare eller admin.
-  const devices = Array.from(
-    await db.execute(sql`
-      select p.id::text as id, p.endpoint, p.p256dh, p.auth_secret as auth
-      from public.push_subscriptions p
-      join public.memberships m on m.organization_id = p.organization_id and m.user_id = p.user_id
-      where p.organization_id = ${row.orgId}::uuid and p.disabled_at is null
-        and m.role in ('owner', 'admin')
-        and exists (select 1 from public.camera_smart c
-          where c.organization_id = p.organization_id and c.machine_id = ${row.machineId}::uuid
-            and c.motion_on and p.user_id = any (c.motion_user_ids))`),
-  ) as unknown as { id: string; endpoint: string; p256dh: string; auth: string }[];
-  let sent = false;
-  if (sender) {
-    const payload = {
-      title: person ? "Någon är vid automaten" : "Rörelse vid automaten",
+  const sent = await notify(
+    row,
+    {
+      title: "Någon är vid automaten",
       body: `${row.name} kl. ${timeIn(first.at, row.timeZone)}. Tryck för att titta live.`,
       url: linkOf(row),
       tag: `kamera-${row.machineId}`,
-      severity: "warning" as const,
-    };
-    const results = await Promise.all(
-      devices.map(async (d) => ({
-        id: d.id,
-        out: await sender
-          .send(d, payload)
-          .catch(() => ({ ok: false as const, gone: false, detail: "fel" })),
-      })),
-    );
-    sent = results.some((r) => r.out.ok);
-    const gone = results.filter((r) => !r.out.ok && r.out.gone).map((r) => r.id);
-    if (gone.length > 0) {
-      await db.execute(sql`update public.push_subscriptions set disabled_at = now()
-        where id = any (${`{${gone.join(",")}}`}::uuid[])`);
-    }
-  }
+      severity: "warning",
+    },
+    deps,
+  );
   await saveMotion(row, sent ? { ...patch, noticeAt: now.toISOString() } : patch);
 }
 
@@ -612,6 +628,8 @@ export const smartInput = z.discriminatedUnion("do", [
   z.object({ do: z.literal("hyllor"), on: z.boolean() }),
   z.object({ do: z.literal("rorelse"), on: z.boolean(), from: time, to: time }),
   z.object({ do: z.literal("kolla") }),
+  /** En provnotis till mina egna telefoner. */
+  z.object({ do: z.literal("prov") }),
 ]);
 export type SmartInput = z.infer<typeof smartInput>;
 
@@ -757,6 +775,27 @@ export async function changeSmartFor(
         if (!row.motionOn)
           await saveMotion(row, { motionAt: now.toISOString(), motionFailed: false });
         return await done();
+      }
+      case "prov": {
+        const sent = await notify(
+          row,
+          {
+            title: "Provnotis från kameran",
+            body: `Så här ser det ut när någon är vid ${row.name}.`,
+            url: linkOf(row),
+            tag: `kamera-prov-${machineId}`,
+            severity: "info",
+          },
+          deps,
+          userId,
+        );
+        return sent
+          ? await done()
+          : {
+              ok: false,
+              error:
+                "Ingen telefon tog emot notisen. Slå på notiser under Drift, Larm, och prova igen.",
+            };
       }
       case "kolla": {
         if (!setUp) return { ok: false, error: "Ställ in rutorna först." };

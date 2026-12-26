@@ -118,8 +118,12 @@ describe("Kameralänk", () => {
     // Kortet Kamera: logga in på kamerakontot (svaren från servern är låtsas här).
     const card = page.locator(".v2-card", { hasText: "Eufy-kontot" });
     await card.waitFor();
-    const machineId = (await sql`select id from public.machines where code = 'BL-001' limit 1`)[0]!
-      .id as string;
+    const machineId = (
+      await sql`select m.id from public.machines m
+      join public.memberships b on b.organization_id = m.organization_id
+      join auth.users u on u.id = b.user_id
+      where m.code = 'BL-001' and u.email = ${e2e().users.owner} limit 1`
+    )[0]!.id as string;
     expect(
       await page.evaluate((id) => fetch(`/api/kamera/${id}/live`).then((r) => r.status), machineId),
     ).toBe(404);
@@ -189,7 +193,7 @@ describe("Kameralänk", () => {
       canRead: true,
     };
     const image = `data:image/jpeg;base64,${readFileSync("test/fixtures/kamera-automat.jpg").toString("base64")}`;
-    const sent: { do: string; on?: boolean; from?: string; areas?: Areas }[] = [];
+    const sent: { do: string; on?: boolean; from?: string; to?: string; areas?: Areas }[] = [];
     const at = new Date().toISOString();
     await context.route("**/api/kamera/*/smart", async (route) => {
       const input = route.request().postDataJSON() as (typeof sent)[number];
@@ -206,7 +210,7 @@ describe("Kameralänk", () => {
       } else if (input.do === "rorelse") {
         smart = {
           ...smart,
-          motion: { on: true, from: input.from!, to: "07:00" },
+          motion: { on: true, from: input.from!, to: input.to! },
           events: [
             { kind: "person", at },
             { kind: "motion", at: "2026-12-25T02:14:00Z" },
@@ -247,9 +251,23 @@ describe("Kameralänk", () => {
     await page.getByRole("switch", { name: "Rörelsenotis" }).click();
     await panel.getByLabel("Från").selectOption("21:00");
     await until(async () => sent.at(-1)?.from === "21:00", "tiden sparas");
+    await page.getByRole("button", { name: "Skicka provnotis" }).click();
+    await panel.getByText("Skickad.").waitFor();
+    await page.getByRole("button", { name: "Vakta dygnet runt" }).click();
+    await panel.getByText("Dygnet runt").waitFor();
+    expect(sent.at(-1)).toMatchObject({ from: "00:00", to: "00:00" });
+    await screenshot(page, "kamera-smart-rorelse");
     await page.getByRole("switch", { name: "Läs hyllorna" }).click();
     await panel.getByText("Ser tomt ut: fack 17").waitFor();
-    expect(sent.map((x) => x.do)).toEqual(["bild", "rutor", "rorelse", "rorelse", "hyllor"]);
+    expect(sent.map((x) => x.do)).toEqual([
+      "bild",
+      "rutor",
+      "rorelse",
+      "rorelse",
+      "prov",
+      "rorelse",
+      "hyllor",
+    ]);
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
     ).toBe(true);

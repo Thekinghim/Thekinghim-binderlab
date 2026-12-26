@@ -40,7 +40,9 @@ jobs:
             c.state->>'at' is not null as kollad,
             coalesce(c.state->>'problem' in ('svarar-inte', 'logga-in'), false) as nar_inte_kameran,
             (c.state->>'shelfOk')::boolean as hyllor_lasta,
-            (select count(*) from public.camera_events e where e.machine_id = c.machine_id) as handelser,
+            coalesce(c.state->>'shelfNote', '-') as hyllor_varfor,
+            (select count(*) from public.camera_events e where e.machine_id = c.machine_id and e.kind = 'person') as personer,
+            (select count(*) from public.camera_events e where e.machine_id = c.machine_id and e.kind = 'motion') as rorelser,
             (select count(*) from public.push_subscriptions p where p.organization_id = c.organization_id
               and p.disabled_at is null and p.user_id = any (c.motion_user_ids)) as enheter_med_notis,
             private.kamera_secret_read(c.organization_id, 'push') ? 'creds' as mottagare_sparad

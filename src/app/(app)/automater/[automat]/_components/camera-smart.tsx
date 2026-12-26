@@ -4,7 +4,13 @@ import Link from "next/link";
 import { useId, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/v2/button";
-import { PROBLEM_TEXT, START_AREAS, type Areas, type SmartView } from "@/server/kamera/smart-model";
+import {
+  inWindow,
+  PROBLEM_TEXT,
+  START_AREAS,
+  type Areas,
+  type SmartView,
+} from "@/server/kamera/smart-model";
 import type { SmartInput, SmartReply } from "@/server/kamera/smart";
 
 import { AreaEditor } from "./camera-areas";
@@ -51,7 +57,15 @@ function shelfStatus(view: SmartView): { tone: Tone; text: string } | null {
   }
   if (!shelfAt) return { tone: "wait", text: "Läses vid nästa kontroll" };
   if (shelfNote === "budget") return { tone: "wait", text: "Månadens AI-tak är nått" };
-  if (!shelfOk) return { tone: "wait", text: `Gick inte att läsa ${when(shelfAt)}` };
+  if (!shelfOk) {
+    return {
+      tone: "wait",
+      text:
+        shelfNote === "ai"
+          ? `AI-tjänsten svarade inte ${when(shelfAt)}`
+          : `Facken syns inte tillräckligt bra · ${when(shelfAt)}`,
+    };
+  }
   if (maybe.length > 0) {
     return { tone: "wait", text: `Fack ${maybe.join(", ")} kan vara tomt, kollas igen` };
   }
@@ -62,18 +76,22 @@ function motionStatus(view: SmartView): { tone: Tone; text: string } | null {
   if (!view.motion.on) return null;
   if (view.state.motionFailed) return { tone: "bad", text: "Når inte kamerans händelser just nu" };
   const last = view.events[0];
+  if (!inWindow(new Date(), view.motion.from, view.motion.to, "Europe/Stockholm")) {
+    return { tone: "wait", text: `Vilar nu. Börjar kl. ${view.motion.from}` };
+  }
   return last
     ? {
         tone: "ok",
         text: `Senast ${when(last.at)}: ${last.kind === "person" ? "en person" : "rörelse"}`,
       }
-    : { tone: "ok", text: "På. Inget har hänt än" };
+    : { tone: "ok", text: "Vaktar nu. Inget har hänt än" };
 }
 
 export function CameraSmart({ machineId, initial }: { machineId: string; initial: SmartView }) {
   const [view, setView] = useState(initial);
   const [busy, setBusy] = useState<SmartInput["do"] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [tested, setTested] = useState(false);
   const [image, setImage] = useState<string | null>(null);
   /** Slås på när rutorna har sparats. */
   const [after, setAfter] = useState<"vakt" | "hyllor" | null>(null);
@@ -155,7 +173,7 @@ export function CameraSmart({ machineId, initial }: { machineId: string; initial
 
       <Feature
         title="Rörelsenotis"
-        about="Notis i telefonen när någon är vid automaten under tiderna du väljer."
+        about="Notis i telefonen när kameran ser en person under tiderna du väljer. Rita en zon framför automaten i Eufy-appen, så räknas inte de som går förbi."
         on={view.motion.on}
         busy={busy !== null}
         onChange={(on) => motion({ on })}
@@ -178,6 +196,29 @@ export function CameraSmart({ machineId, initial }: { machineId: string; initial
               />
               {view.motion.from === view.motion.to ? <span>Dygnet runt</span> : null}
             </div>
+            <div className="cam-acts">
+              {view.motion.from === view.motion.to ? null : (
+                <Button
+                  size="sm"
+                  disabled={busy !== null}
+                  onClick={() => motion({ from: "00:00", to: "00:00" })}
+                >
+                  Vakta dygnet runt
+                </Button>
+              )}
+              <Button
+                size="sm"
+                disabled={busy !== null}
+                onClick={async () => setTested(await send({ do: "prov" }))}
+              >
+                Skicka provnotis
+              </Button>
+            </div>
+            {tested && !error ? (
+              <p className="cam-hint" role="status">
+                Skickad. Den ska synas på telefonen inom några sekunder.
+              </p>
+            ) : null}
             {view.hasDevice ? null : (
               <p className="cam-hint">
                 Notiser är inte på i den här appen än.{" "}
