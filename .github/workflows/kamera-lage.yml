@@ -94,5 +94,22 @@ jobs:
           select count(*) as sidfel_senaste_timmen,
             count(*) filter (where path like '/fyll-pa%') as sidfel_fyll_pa
           from private.client_errors where created_at > now() - interval '1 hour';
+          select '/' || split_part(ltrim(path, '/'), '/', 1) as sida, count(*) as antal,
+            min(to_char(created_at at time zone 'Europe/Stockholm', 'HH24.MI')) as forst,
+            max(to_char(created_at at time zone 'Europe/Stockholm', 'HH24.MI')) as sist,
+            count(distinct build_id) as versioner, count(digest) as fran_servern,
+            case when message ilike '%Server Components render%' then 'servern'
+              when message ~* 'chunk|dynamically imported|Load failed|fetch' then 'natet eller ny version'
+              when message ilike '%hydrat%' then 'hydrering' else 'annat' end as sort
+          from private.client_errors where created_at > now() - interval '24 hours'
+          group by 1, 7 order by 2 desc limit 25;
+          select date_trunc('day', created_at)::date as dag, count(*) as sidfel
+          from private.client_errors where created_at > now() - interval '7 days' group by 1 order by 1;
+          select state as laget, extract(epoch from now() - xact_start)::int as sekunder,
+            extract(epoch from now() - state_change)::int as stilla_sekunder,
+            coalesce(wait_event, '-') as vantar_pa,
+            regexp_replace(left(ltrim(query), 60), '[^a-zA-Z_. ]', '', 'g') as fraga
+          from pg_stat_activity where backend_type = 'client backend' and xact_start is not null
+            and pid <> pg_backend_pid() order by xact_start limit 12;
           rollback;
           SQL
