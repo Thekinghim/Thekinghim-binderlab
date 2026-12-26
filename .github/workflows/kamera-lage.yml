@@ -50,6 +50,12 @@ jobs:
           select status as ai_status, regexp_replace(coalesce(error, '-'), '[^A-Za-zÅÄÖåäö. ]', '', 'g') as ai_fel,
             duration_ms / 1000 as ai_sekunder, output_tokens > 0 as ai_svarade
           from public.ai_runs where purpose = 'camera_shelf' order by created_at desc limit 3;
+          select purpose as annan_ai, count(*) filter (where status = 'ok') as gick_bra,
+            count(*) filter (where status = 'error') as gick_fel,
+            bool_or(error ilike '%credit%' or error ilike '%402%') as saldo_slut,
+            max(created_at) filter (where status = 'ok') > now() - interval '3 days' as bra_nyss,
+            max(substring(error from '[45][0-9][0-9]')) as felkod
+          from public.ai_runs where created_at > now() - interval '30 days' group by purpose;
           select count(*) as schema_finns from cron.job where jobname = 'binderlab-kamera' and active;
           select count(*) as anrop, count(*) filter (where status_code = 200) as ok,
             count(*) filter (where status_code <> 200) as fel,
