@@ -96,7 +96,12 @@ export interface BrowserContext {
   route(
     url: string,
     handler: (route: {
-      fulfill(response: { json?: unknown; status?: number }): Promise<void>;
+      fulfill(response: {
+        json?: unknown;
+        status?: number;
+        contentType?: string;
+        body?: string | Buffer;
+      }): Promise<void>;
     }) => unknown,
   ): Promise<void>;
   addInitScript(script: string): Promise<void>;

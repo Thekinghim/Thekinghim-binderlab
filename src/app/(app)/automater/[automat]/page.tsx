@@ -47,6 +47,7 @@ import { refillByText, stockAsideText } from "../_lib/refill-text";
 import { currentViewer } from "../_lib/session";
 import { loadMachineScreens, type MachineScreen } from "../_lib/v2-data";
 import { MachineHero, type HeroRefill } from "./hero";
+import { CameraCard } from "./_components/camera-card";
 import { StaffAccessCard } from "./_components/staff-access-card";
 import { VndyLanesCard } from "./_components/vndy-lanes-card";
 import { StyrLink } from "./styr/_components/styr-link";
@@ -338,6 +339,16 @@ export default async function MachinePage({
             </dl>
           }
         />
+
+        {ctx.canEdit ? (
+          <Suspense fallback={null}>
+            <CameraCard
+              viewer={{ user: sessionUser, organization: { ...ctx.organization, role: ctx.role } }}
+              machineId={machine.id}
+              hasLink={data.editable.cameraUrl !== null}
+            />
+          </Suspense>
+        ) : null}
 
         {ctx.canEdit ? (
           <Suspense fallback={null}>

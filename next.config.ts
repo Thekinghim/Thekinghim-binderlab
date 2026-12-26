@@ -49,7 +49,7 @@ const nextConfig: NextConfig = {
   // PDF på Vercel: @sparticuz/chromium läser sin packade Chromium ur node_modules/…/bin
   // vid körning. Paketet får därför inte buntas, och bin/ måste följa med till de
   // funktioner som skapar PDF (rapporter, avräkningar, avtal, bokföring, portalen, cron).
-  serverExternalPackages: ["@sparticuz/chromium", "puppeteer-core"],
+  serverExternalPackages: ["@sparticuz/chromium", "puppeteer-core", "@mega-yfue/eufy-sdk"],
   outputFileTracingIncludes: Object.fromEntries(
     [
       "/rapport/**",

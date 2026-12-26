@@ -358,6 +358,8 @@ export const machines = pgTable("machines", {
   isTest: boolean("is_test").notNull().default(false),
   /** Webbsidan där kameran visas (20270122000000_automat_kamera.sql). null = ingen kamera. */
   cameraUrl: text("camera_url"),
+  /** Kameran i kamerakontot (20270123000000_kamera_live.sql). null = ingen livebild. */
+  cameraSerial: text("camera_serial"),
   ...stamps(),
 });
 
