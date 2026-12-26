@@ -1,6 +1,6 @@
 /**
  * Kameravakten, hyllorna och rörelsenotisen (src/server/kamera/smart.ts): GET /api/cron/kamera
- * med `Authorization: Bearer <CRON_SECRET>`. pg_cron frågar var femte minut men anropar bara
+ * med `Authorization: Bearer <CRON_SECRET>`. pg_cron frågar varje minut men anropar bara
  * när något är på tur (private.kamera_cron_tick). Svaret har bara antal, inga namn.
  *
  * Utan CRON_SECRET svarar routen 503 och gör ingenting.

@@ -248,11 +248,15 @@ export function inWindow(at: Date, from: string, to: string, timeZone: string): 
   return a === b || (a < b ? minutes >= a && minutes < b : minutes >= a || minutes < b);
 }
 
-export const POLL_MINUTES = 5;
+export const POLL_MINUTES = 1;
+/** Gick händelserna inte att hämta med en ny inloggning väntar vi så här länge. */
+export const POLL_RETRY_MINUTES = 10;
+/** Så ofta anmäls mottagaren på nytt till Eufy (en vanlig inloggning). */
+export const REGISTER_HOURS = 6;
 
-/** Nästa hämtning av händelser: var femte minut i fönstret, annars när det börjar. */
+/** Nästa hämtning av händelser: varje minut i fönstret, annars när det börjar. */
 export function nextPoll(now: Date, from: string, to: string, timeZone: string): Date {
-  // En halv minut tidigare, så att schemat (var femte minut) aldrig missar ett varv.
+  // En halv minut tidigare, så att schemat (varje minut) aldrig missar ett varv.
   const soon = new Date(now.getTime() + POLL_MINUTES * MINUTE - MINUTE / 2);
   if (inWindow(now, from, to, timeZone) || inWindow(soon, from, to, timeZone)) return soon;
   for (let m = POLL_MINUTES; m <= 25 * 60; m++) {

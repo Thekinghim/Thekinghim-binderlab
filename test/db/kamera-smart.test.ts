@@ -10,6 +10,7 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { AuthorizationError, listOrganizationsFor } from "@/server/access";
 import type { Viewer } from "@/server/data/core/loaders";
+import { ReceiverRejected } from "@/server/kamera/eufy";
 import type {
   AudioFrame,
   CameraClient,
@@ -108,6 +109,7 @@ let count = 0;
 /** Testets klocka: varje kontroll är en kvart efter den förra. */
 let clock = new Date();
 const SERIAL = "T8W11TEST1";
+const CREDS = { androidId: "123", securityToken: "456" };
 
 function fake(
   o: {
@@ -116,10 +118,15 @@ function fake(
     events?: CameraEvent[];
     step?: LoginStep;
     fail?: Error;
+    /** Den snabba läsningen misslyckas. */
+    inbox?: Error;
+    registered?: boolean;
+    /** Händer medan mottagaren anmäls. */
+    registering?: () => Promise<unknown>;
     during?: () => Promise<unknown>;
   } = {},
 ) {
-  const log = { opened: 0, receivers: [] as unknown[] };
+  const log = { opened: 0, receivers: [] as unknown[], quick: [] as unknown[] };
   const client: CameraClient = {
     login: async () => o.step ?? { status: "ok" },
     answer: async () => ({ status: "ok" }),
@@ -139,7 +146,12 @@ function fake(
     events: async (saved) => {
       if (o.fail) throw o.fail;
       log.receivers.push(saved);
-      return { events: o.events ?? [], receiver: { creds: "x", persistentIds: ["1"] } };
+      await o.registering?.();
+      return {
+        events: o.events ?? [],
+        receiver: { creds: CREDS, persistentIds: ["1"] },
+        registered: o.registered ?? true,
+      };
     },
     session: () => ({ authToken: "t2" }),
     close: async () => undefined,
@@ -151,6 +163,13 @@ function fake(
     },
     frameTimeoutMs: 300,
     listenMs: 0,
+    retryMs: 0,
+    // Den snabba läsningen: samma händelser, och en egen räkning.
+    inbox: async (receiver) => {
+      if (o.inbox) throw o.inbox;
+      log.quick.push(receiver.persistentIds);
+      return { events: o.events ?? [], receiver: { ...receiver, persistentIds: ["2"] } };
+    },
     reader: null,
     sender: null,
     now: clock,
@@ -499,7 +518,7 @@ describe("rörelsenotisen", () => {
       box.sender,
     );
     // Mottagaren från förra gången används igen.
-    expect(log.receivers).toEqual([{ creds: "x", persistentIds: ["1"] }]);
+    expect(log).toMatchObject({ opened: 0, quick: [["1"]] });
     // En enda händelse: någon gick förbi.
     expect(box.sent).toEqual([]);
     // En minut senare står personen kvar, också när det kommer i nästa hämtning.
@@ -530,6 +549,120 @@ describe("rörelsenotisen", () => {
     const stay = { ...event(0), at: new Date(at.getTime() + 30_000) };
     await poll([stay], box.sender, later);
     expect(box.sent).toHaveLength(2);
+  });
+
+  it("händelserna hämtas varje minut utan inloggning, och mottagaren anmäls på nytt ibland", async () => {
+    const receiver = async () =>
+      (
+        await rows<{ v: Record<string, unknown> }>(
+          db(),
+          sql`select private.kamera_secret_read(${orgId}::uuid, 'push') as v`,
+        )
+      )[0]!.v;
+    const run = async (o: Parameters<typeof fake>[0], minutes: number) => {
+      const now = new Date(NOW.getTime() + minutes * 60_000);
+      await db()
+        .execute(sql`update public.camera_smart set motion_at = ${now.toISOString()}::timestamptz
+        where machine_id = ${machineId}::uuid`);
+      const f = fake(o);
+      await runCameraJobs({ ...f.deps, now });
+      const row = await smart();
+      const next = Math.round((new Date(row.p as string).getTime() - now.getTime()) / 1000);
+      return { ...f.log, next, failed: row.state.motionFailed };
+    };
+    const always = { ...on, from: "00:00", to: "00:00" };
+    await changeSmartFor(owner, machineId, always, { ...fake().deps, now: NOW });
+    expect(await run({}, 1)).toMatchObject({ opened: 0, quick: [["1"]], next: 30, failed: false });
+    expect(await run({}, 2)).toMatchObject({ opened: 0, quick: [["2"]] });
+    expect(await receiver()).toMatchObject({
+      persistentIds: ["2"],
+      registeredAt: NOW.toISOString(),
+    });
+    // Ett nätfel: händelserna ligger kvar, nytt försök nästa minut.
+    expect(await run({ inbox: new Error("nät") }, 3)).toMatchObject({ next: 30, failed: true });
+    // Google känner inte igen mottagaren: en ny skapas direkt, men aldrig varje minut.
+    const nej = { inbox: new ReceiverRejected() };
+    expect(await run(nej, 20)).toMatchObject({ opened: 1, receivers: [null], next: 30 });
+    expect(await run(nej, 21)).toMatchObject({ opened: 0, next: 600, failed: true });
+    expect(await receiver()).toEqual({});
+    expect(await run({ fail: new Error("nät") }, 31)).toMatchObject({ next: 600, failed: true });
+    // Eufy tog inte emot anmälan: den görs om efter en halvtimme.
+    expect(await run({ registered: false }, 41)).toMatchObject({ receivers: [null], next: 30 });
+    expect(await run({}, 70)).toMatchObject({ opened: 0 });
+    expect(await run({}, 72)).toMatchObject({ opened: 1 });
+    const h = 72 + 6 * 60;
+    expect(await run({}, h - 1)).toMatchObject({ opened: 0 });
+    // Svarar inte Eufy när det är dags läses kön ändå, och anmälan får vänta.
+    expect(await run({ fail: new Error("nät") }, h + 1)).toMatchObject({
+      opened: 1,
+      quick: [["2"]],
+      next: 30,
+      failed: false,
+    });
+    expect(await run({}, h + 2)).toMatchObject({ opened: 0 });
+    // Likadant när Eufy vill ha en ny inloggning, men då sägs det till.
+    expect(await run({ fail: expired() }, h + 40)).toMatchObject({ next: 30, failed: true });
+    expect(await alerts()).toMatchObject([{ key: `camera_login:${machineId}`, status: "open" }]);
+    expect(await run({}, h + 41)).toMatchObject({ opened: 0, quick: [["2"]], failed: false });
+    expect(await alerts()).toMatchObject([{ status: "open" }]);
+  });
+
+  it("en mottagare som dött under dagen byts ut, och två samtidiga anmälningar läker", async () => {
+    await changeSmartFor(owner, machineId, on, { ...fake().deps, now: NOW });
+    const save = (v: object) => saveSecret(orgId, "push", v);
+    const read = async () =>
+      (
+        await rows<{ v: Record<string, unknown> }>(
+          db(),
+          sql`select private.kamera_secret_read(${orgId}::uuid, 'push') as v`,
+        )
+      )[0]!.v;
+    const go = async (o: Parameters<typeof fake>[0]) => {
+      await db()
+        .execute(sql`update public.camera_smart set motion_at = ${NOW.toISOString()}::timestamptz
+        where machine_id = ${machineId}::uuid`);
+      await runCameraJobs({ ...fake(o).deps, now: NOW });
+    };
+    await save({ creds: CREDS, persistentIds: [] });
+    await go({ fail: new ReceiverRejected() });
+    expect(await read()).toEqual({});
+    // En annan körning sparar sin mottagare medan vår anmäls: den sparade anmäls igen nästa gång.
+    const other = { creds: { ...CREDS, androidId: "999" }, persistentIds: [] };
+    await go({ registering: () => save({ ...other, registeredAt: NOW.toISOString() }) });
+    expect(await read()).toEqual(other);
+  });
+
+  it("den som går förbi ger ingen notis om ett äldre besök", async () => {
+    await changeSmartFor(owner, machineId, on, { ...fake().deps, now: NOW });
+    const box = outbox();
+    const after = (m: number) => new Date(NOW.getTime() + m * 60_000);
+    await poll([event(2), event(1)], box.sender);
+    expect(box.sent).toHaveLength(1);
+    // Personen står kvar några minuter till.
+    await poll([event(-2), event(-3)], box.sender, after(4));
+    // 17 minuter senare går någon förbi.
+    await poll([event(-17)], box.sender, after(17));
+    expect(box.sent).toHaveLength(1);
+    await poll([event(-18)], box.sender, after(18));
+    expect(box.sent).toHaveLength(2);
+  });
+
+  it("en lång kontroll av automaten fördröjer inte nästa hämtning", async () => {
+    await setUp();
+    await changeSmartFor(owner, machineId, on, { ...fake().deps, now: NOW });
+    await db().execute(sql`update public.camera_smart
+      set check_at = ${NOW.toISOString()}::timestamptz, motion_at = ${NOW.toISOString()}::timestamptz
+      where machine_id = ${machineId}::uuid`);
+    let next = 0;
+    const f = fake({
+      frame: good,
+      during: async () => {
+        next = new Date((await smart()).p as string).getTime() - NOW.getTime();
+      },
+    });
+    await runCameraJobs({ ...f.deps, now: NOW });
+    expect(next).toBe(30_000);
+    expect((await smart()).state).toMatchObject({ problem: null });
   });
 
   it("provnotisen går bara till den som trycker, och säger till när ingen telefon tar emot", async () => {
@@ -588,7 +721,9 @@ describe("rörelsenotisen", () => {
     await db()
       .execute(sql`update public.camera_smart set motion_at = ${clock.toISOString()}::timestamptz
       where machine_id = ${machineId}::uuid`);
-    await runCameraJobs(fake({ fail: expired() }).deps);
+    // Märks när mottagaren anmäls på nytt. Till dess kommer händelserna ändå.
+    const now = new Date(clock.getTime() + 7 * 3_600_000);
+    await runCameraJobs({ ...fake({ fail: expired() }).deps, now });
     expect((await smart()).state).toMatchObject({ motionFailed: true });
     expect(await alerts()).toMatchObject([{ key: `camera_login:${machineId}`, status: "open" }]);
     await changeSmartFor(owner, machineId, { ...on, on: false }, fake().deps);

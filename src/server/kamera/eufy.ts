@@ -14,6 +14,9 @@ export type LoginStep =
   | { readonly status: "captcha"; readonly image: string; readonly retry: boolean }
   | { readonly status: "2fa" };
 
+/** Google känner inte igen mottagaren av händelser: den behöver skapas på nytt. */
+export class ReceiverRejected extends Error {}
+
 export interface VideoFrame {
   readonly keyframe: boolean;
   readonly codec: string;
@@ -50,7 +53,15 @@ export interface CameraClient {
    * Händelserna (rörelse, person) sedan sist. `saved` är mottagaren från förra gången; den nya
    * ska sparas. Lyssnar i `ms` och kopplar sedan ner.
    */
-  events(saved: object | null, ms: number): Promise<{ events: CameraEvent[]; receiver: object }>;
+  events(
+    saved: object | null,
+    ms: number,
+  ): Promise<{
+    events: CameraEvent[];
+    receiver: object;
+    /** Sant när Eufy säkert vet att händelserna ska till mottagaren. */
+    registered: boolean;
+  }>;
   /** Inloggningen att spara till nästa gång. null = ingen. */
   session(): object | null;
   close(): Promise<void>;
@@ -68,6 +79,9 @@ const EVENT_KINDS: Readonly<Record<number, CameraEvent["kind"]>> = {
   3111: "person",
   3112: "person",
 };
+
+export const eventKind = (code: unknown): CameraEvent["kind"] | undefined =>
+  EVENT_KINDS[Number(code)];
 
 /** Tiden i händelsen: sekunder eller millisekunder, annars när den skickades. */
 export function eventTime(...values: unknown[]): Date | null {
@@ -118,7 +132,10 @@ export const openEufyClient: OpenCameraClient = async (login, saved) => {
     storedSnapshotCache: false,
     noBroadcast: true,
   });
-  client.on("error", () => undefined);
+  let errors = 0;
+  client.on("error", () => {
+    errors++;
+  });
   // Paketet sväljer en utgången inloggning när det lyssnar på händelser: fånga den här.
   let expired: Error | null = null;
   client.on("sessionExpired", (error: Error) => {
@@ -173,8 +190,9 @@ export const openEufyClient: OpenCameraClient = async (login, saved) => {
     events: async (savedReceiver, ms) => {
       receiver = savedReceiver as Receiver | null;
       const events: CameraEvent[] = [];
+      const before = errors;
       client.on("push", (e) => {
-        const kind = EVENT_KINDS[Number(e.eventType)];
+        const kind = eventKind(e.eventType);
         const serial = e.deviceSn ?? e.stationSn;
         const at = eventTime(
           e.payload.trigger_time,
@@ -190,12 +208,22 @@ export const openEufyClient: OpenCameraClient = async (login, saved) => {
         client as unknown as {
           startPush(signal: AbortSignal): Promise<{ getPersistentIds(): string[]; close(): void }>;
         }
-      ).startPush(AbortSignal.timeout(30_000));
+      )
+        .startPush(AbortSignal.timeout(30_000))
+        .catch((error: unknown) => {
+          throw error instanceof Error && error.message.startsWith("MCS login error")
+            ? new ReceiverRejected()
+            : error;
+        });
       await new Promise((resolve) => setTimeout(resolve, ms));
       const ids = push.getPersistentIds();
       push.close();
       if (expired) throw expired as Error;
-      return { events, receiver: { ...receiver!, persistentIds: ids } };
+      return {
+        events,
+        receiver: { ...receiver!, persistentIds: ids },
+        registered: errors === before,
+      };
     },
     session: () => session,
     close: () => client.disconnect(),

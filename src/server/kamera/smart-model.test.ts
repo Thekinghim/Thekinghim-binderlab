@@ -104,9 +104,9 @@ describe("tiderna", () => {
     expect(inWindow(at("2026-12-26T12:00:00Z"), "08:00", "08:00", TZ)).toBe(true);
     expect(inWindow(at("2026-12-26T12:00:00Z"), "09:00", "17:00", TZ)).toBe(true);
   });
-  it("händelserna hämtas var femte minut i fönstret, annars när det börjar", () => {
+  it("händelserna hämtas varje minut i fönstret, annars när det börjar", () => {
     const night = at("2026-12-26T23:00:00Z");
-    expect(nextPoll(night, "22:00", "07:00", TZ).getTime() - night.getTime()).toBe(270_000);
+    expect(nextPoll(night, "22:00", "07:00", TZ).getTime() - night.getTime()).toBe(30_000);
     expect(nextPoll(at("2026-12-26T12:00:00Z"), "22:00", "07:00", TZ).toISOString()).toBe(
       "2026-12-26T21:00:00.000Z",
     );

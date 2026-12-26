@@ -106,6 +106,8 @@ export async function connectCameraFor(
       return emit({ t: "fel", error: FAILED });
     }
     await saveSecret(orgId, "login", login);
+    // Händelserna ska anmälas från det nya kontot.
+    await saveSecret(orgId, "push", {});
     const now = client.session();
     if (now) await saveSecret(orgId, "session", now);
     await resumeSmart(orgId);

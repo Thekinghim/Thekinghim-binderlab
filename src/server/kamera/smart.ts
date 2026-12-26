@@ -6,7 +6,7 @@
  *                  en kund som står framför inte räknas.
  *   Hyllorna       läser glasrutan två gånger om dagen (shelf.ts) och säger till när ett fack
  *                  ser tomt ut fast Binderlab räknar med packar där.
- *   Rörelsenotisen hämtar kamerans egna händelser var femte minut under de valda tiderna.
+ *   Rörelsenotisen hämtar kamerans egna händelser varje minut under de valda tiderna (inbox.ts).
  *
  * Bilder finns bara i minnet medan de läses. Bara ägare och admin ändrar och läser. Det
  * schemalagda jobbet kör som systemroll för rader som någon av dem har slagit på.
@@ -26,12 +26,14 @@ import { getPushSender, type PushPayload, type PushSender } from "@/server/notif
 
 import {
   openEufyClient,
+  ReceiverRejected,
   type CameraClient,
   type CameraEvent,
   type OpenCameraClient,
   type VideoFrame,
 } from "./eufy";
 import { openAudio } from "./audio";
+import { asReceiver, readInbox, type Receiver } from "./inbox";
 import { codecString } from "./protocol";
 import { decodePicture, gridOf, jpegOf, type Picture } from "./picture";
 import { readShelf, shelfReader, type ShelfReader } from "./shelf";
@@ -47,8 +49,10 @@ import {
   nextStreak,
   NOTICE_GAP_MINUTES,
   NOTICE_MAX_AGE_MINUTES,
+  POLL_RETRY_MINUTES,
   PROBLEM_TEXT,
   RECHECK_MINUTES,
+  REGISTER_HOURS,
   shelfText,
   validArea,
   type Areas,
@@ -58,7 +62,7 @@ import {
   type SmartState,
   type SmartView,
 } from "./smart-model";
-import { cameraStateFor, readLogin, readSecret, saveSecretAfter, type CameraLogin } from "./store";
+import { cameraStateFor, readLogin, readSecret, saveSecretAfter } from "./store";
 
 export interface SmartDeps {
   readonly open?: OpenCameraClient;
@@ -67,6 +71,10 @@ export interface SmartDeps {
   readonly now?: Date;
   readonly frameTimeoutMs?: number;
   readonly listenMs?: number;
+  /** Den snabba läsningen av händelserna. */
+  readonly inbox?: typeof readInbox;
+  /** Väntan innan en nekad läsning görs om. */
+  readonly retryMs?: number;
   readonly soundMs?: number;
   /** Efter så lång tid startar jobbet inga fler automater. */
   readonly runMs?: number;
@@ -96,7 +104,7 @@ const isExpired = (error: unknown) =>
 async function withCamera<T>(
   orgId: string,
   deps: SmartDeps,
-  fn: (client: CameraClient, login: CameraLogin) => Promise<T>,
+  fn: (client: CameraClient) => Promise<T>,
 ): Promise<T> {
   const login = await readLogin(orgId);
   const saved = await readSecret(orgId, "session");
@@ -111,7 +119,7 @@ async function withCamera<T>(
       next = { stopp: true };
       throw new LoginNeeded();
     }
-    return await fn(client, login);
+    return await fn(client);
   } catch (error) {
     if (isExpired(error)) {
       next = { stopp: true };
@@ -389,29 +397,108 @@ async function checkMachine(
 
 /* --- Rörelsenotisen --- */
 
-/** Hämtar händelserna och ger dem till alla automater med notisen på (en mottagare per konto). */
+/** Mottagaren, när den är anmäld nyligen: då räcker den snabba läsningen, utan inloggning. */
+function quick(saved: Record<string, unknown>, now: Date): Receiver | null {
+  const age = now.getTime() - Date.parse(String(saved.registeredAt));
+  return age < REGISTER_HOURS * 60 * MINUTE ? asReceiver(saved) : null;
+}
+
+/** Så dags räknas mottagaren som anmäld, när anmälan ska göras om en halvtimme från `now`. */
+const retrySoon = (now: Date) => later(now, 30 - REGISTER_HOURS * 60).toISOString();
+
+/**
+ * Hämtar händelserna och ger dem till alla automater med notisen på (en mottagare per konto).
+ * Oftast läses bara kön hos Google. Några gånger om dagen, och när mottagaren är ny, loggar vi
+ * in hos Eufy och anmäler den på nytt. `client` = redan inloggad.
+ */
 async function pollEvents(
   orgId: string,
-  client: CameraClient,
-  login: CameraLogin,
   deps: SmartDeps,
+  client: CameraClient | null = null,
 ): Promise<readonly CameraEvent[]> {
   const now = deps.now ?? new Date();
+  const login = await readLogin(orgId);
+  if (!login) throw new LoginNeeded();
   const saved = await readSecret(orgId, "push");
-  const { events, receiver } = await client.events(
-    Object.keys(saved).length > 0 ? saved : null,
-    deps.listenMs ?? LISTEN_MS,
-  );
+  const save = (value: object) => saveSecretAfter(orgId, "push", value, { login, saved });
+
+  const readQueue = async (receiver: Receiver, changes: object = {}) => {
+    const read = deps.inbox ?? readInbox;
+    const got = await read(receiver).catch(async (error) => {
+      if (!(error instanceof ReceiverRejected)) throw error;
+      // Google nekar ibland av misstag, och det går över på några sekunder.
+      await new Promise((resolve) => setTimeout(resolve, deps.retryMs ?? 5_000));
+      return read(receiver);
+    });
+    await giveEvents(orgId, got.events, deps);
+    const next = { ...got.receiver, ...changes };
+    if (JSON.stringify(next) !== JSON.stringify(receiver)) await save(next);
+    return got.events;
+  };
+
+  let known: Record<string, unknown> | null = Object.keys(saved).length > 0 ? saved : null;
+  const ready = quick(saved, now);
+  if (ready) {
+    try {
+      return await readQueue(ready);
+    } catch (error) {
+      if (!(error instanceof ReceiverRejected)) throw error;
+      // Mottagaren är förbrukad: skapa en ny direkt, om den inte just skapades.
+      known = null;
+      const age = now.getTime() - Date.parse(String(saved.registeredAt));
+      if (age < POLL_RETRY_MINUTES * MINUTE) {
+        await save({});
+        throw error;
+      }
+    }
+  }
+
+  const listen = (c: CameraClient) => c.events(known, deps.listenMs ?? LISTEN_MS);
+  let got: Awaited<ReturnType<CameraClient["events"]>>;
+  try {
+    got = client ? await listen(client) : await withCamera(orgId, deps, listen);
+  } catch (error) {
+    if (!known || error instanceof ReceiverRejected) {
+      await save({});
+      throw error;
+    }
+    // Anmälan är bara en påminnelse till Eufy. Kön går att läsa ändå, tills vidare.
+    const receiver = asReceiver(known);
+    if (!receiver) throw error;
+    const events = await readQueue(receiver, { registeredAt: retrySoon(now) }).catch(() => null);
+    if (!events || error instanceof LoginNeeded || isExpired(error)) throw error;
+    return events;
+  }
+  const ids = await giveEvents(orgId, got.events, deps);
+  for (const id of ids) await resolveSystemAlert(getServiceDb(), orgId, loginKey(id), now);
+  // Tog Eufy inte emot anmälan försöker vi igen om en halvtimme, inte varje minut.
+  const registeredAt = got.registered ? now.toISOString() : retrySoon(now);
+  if (!(await save({ ...got.receiver, registeredAt }))) {
+    // En annan körning hann spara sin mottagare. Eufy kan ha fått vår sist: anmäl den sparade igen.
+    const other = await readSecret(orgId, "push");
+    if (asReceiver(other)) {
+      const again = { ...other };
+      delete again.registeredAt;
+      await saveSecretAfter(orgId, "push", again, { login, saved: other });
+    }
+  }
+  return got.events;
+}
+
+/** Sparar händelserna på automaterna och skickar notiserna. Svaret är automaterna. */
+async function giveEvents(
+  orgId: string,
+  events: readonly CameraEvent[],
+  deps: SmartDeps,
+): Promise<string[]> {
   const on = await getServiceDb().execute(sql`select machine_id as id from public.camera_smart
     where organization_id = ${orgId}::uuid and motion_on`);
-  for (const { id } of Array.from(on) as { id: string }[]) {
+  const ids = (Array.from(on) as { id: string }[]).map((r) => r.id);
+  for (const id of ids) {
     const row = await loadRow(orgId, id);
-    if (!row?.serial) continue;
-    await handleMotion(row, events, deps);
-    await resolveSystemAlert(getServiceDb(), orgId, loginKey(id), now);
+    if (row?.serial) await handleMotion(row, events, deps);
   }
-  await saveSecretAfter(orgId, "push", receiver, { login, saved });
-  return events;
+  return ids;
 }
 
 const PROOF = (row: Row): PushPayload => ({
@@ -423,12 +510,7 @@ const PROOF = (row: Row): PushPayload => ({
 });
 
 /** Provar ljudet, händelserna och notisen mot den riktiga kameran. Sparar bara antal. */
-async function selfTest(
-  row: Row,
-  client: CameraClient,
-  login: CameraLogin,
-  deps: SmartDeps,
-): Promise<void> {
+async function selfTest(row: Row, client: CameraClient, deps: SmartDeps): Promise<void> {
   let soundParts = 0;
   let soundSamples = 0;
   let soundCodec: string | null = null;
@@ -452,7 +534,7 @@ async function selfTest(
   } finally {
     clearTimeout(timer);
   }
-  const events = await pollEvents(row.orgId, client, login, deps).catch((error) => {
+  const events = await pollEvents(row.orgId, deps, client).catch((error) => {
     if (isExpired(error)) throw error;
     return null;
   });
@@ -526,7 +608,8 @@ async function handleMotion(row: Row, events: readonly CameraEvent[], deps: Smar
       e.at.getTime() > now.getTime() - 24 * 60 * MINUTE &&
       inWindow(e.at, row.from, row.to, row.timeZone),
   );
-  let fresh = false;
+  /** Den första nya personhändelsen. */
+  let fresh = Infinity;
   for (const e of mine) {
     const added = await db.execute(sql`
       insert into public.camera_events (organization_id, machine_id, kind, at)
@@ -538,14 +621,14 @@ async function handleMotion(row: Row, events: readonly CameraEvent[], deps: Smar
       Array.from(added).length > 0 &&
       now.getTime() - e.at.getTime() <= NOTICE_MAX_AGE_MINUTES * MINUTE
     ) {
-      fresh = true;
+      fresh = Math.min(fresh, e.at.getTime());
     }
   }
   const patch = { motionAt: now.toISOString(), motionFailed: false };
   const last = row.state.noticeAt ? Date.parse(row.state.noticeAt) : 0;
-  // Den som går förbi ger ingen notis, bara den som står kvar. Händelserna från förra hämtningen
+  // Den som går förbi ger ingen notis (inte heller om ett äldre besök), bara den som står kvar. Händelserna från förra hämtningen
   // räknas med, så att ett besök mitt emellan två hämtningar inte missas.
-  const seen = fresh
+  const seen = Number.isFinite(fresh)
     ? Array.from(
         await db.execute(sql`
           select at from public.camera_events
@@ -554,7 +637,12 @@ async function handleMotion(row: Row, events: readonly CameraEvent[], deps: Smar
       ).map((r) => new Date(String((r as { at: unknown }).at)))
     : [];
   const stay = lastStay(seen);
-  if (!stay || stay.to.getTime() <= last || now.getTime() - last < NOTICE_GAP_MINUTES * MINUTE) {
+  if (
+    !stay ||
+    stay.to.getTime() < fresh ||
+    stay.to.getTime() <= last ||
+    now.getTime() - last < NOTICE_GAP_MINUTES * MINUTE
+  ) {
     await saveMotion(row, patch);
     return;
   }
@@ -610,36 +698,52 @@ export async function runCameraJobs(deps: SmartDeps = {}): Promise<SmartRunResul
   ) as { orgId: string; machineId: string; check: boolean; poll: boolean }[];
 
   let failed = 0;
-  for (const orgId of new Set(claimed.map((c) => c.orgId))) {
+  // Händelserna först, och nästa hämtning bestäms direkt: en lång kontroll får inte fördröja
+  // notisen (nästa körning hämtar händelser medan den här tittar på automaten).
+  const polls = claimed.filter((c) => c.poll);
+  for (const orgId of new Set(polls.map((c) => c.orgId))) {
+    let error: unknown = null;
+    await pollEvents(orgId, deps).catch((e) => {
+      error = e;
+    });
+    const login = error instanceof LoginNeeded;
+    if (error && !login)
+      console.error("[kamera] händelser", error instanceof Error ? error.name : "fel");
+    for (const c of polls.filter((x) => x.orgId === orgId)) {
+      const row = await loadRow(orgId, c.machineId);
+      if (!row) continue;
+      if (error && row.serial) {
+        failed++;
+        await saveMotion(row, { motionFailed: true });
+        if (login) await alertProblem(row, "logga-in", now);
+      }
+      const soon = nextPoll(now, row.from, row.to, row.timeZone);
+      const wait = later(now, POLL_RETRY_MINUTES);
+      const next =
+        error && !quick(await readSecret(orgId, "push"), now) && soon < wait ? wait : soon;
+      await db.execute(sql`update public.camera_smart set motion_at = ${next.toISOString()}::timestamptz
+        ${rowWhere(row)}`);
+    }
+  }
+  for (const orgId of new Set(claimed.filter((c) => c.check).map((c) => c.orgId))) {
     const jobs = [];
-    for (const c of claimed.filter((x) => x.orgId === orgId)) {
+    for (const c of claimed.filter((x) => x.orgId === orgId && x.check)) {
       const row = await loadRow(orgId, c.machineId);
       if (row?.serial) jobs.push({ ...c, row });
     }
-    if (jobs.length === 0) continue;
-    const checks = jobs.filter((j) => j.check && j.row.areas && j.row.reference);
-    const polls = jobs.filter((j) => j.poll);
+    const checks = jobs.filter((j) => j.row.areas && j.row.reference);
+    if (checks.length === 0) continue;
     const left = new Set(checks);
-    let polled = false;
     let login = false;
     try {
       if (Date.now() < stopAt) {
-        await withCamera(orgId, deps, async (client, account) => {
-          if (polls.length > 0) {
-            try {
-              await pollEvents(orgId, client, account, deps);
-              polled = true;
-            } catch (error) {
-              if (isExpired(error)) throw error;
-              console.error("[kamera] händelser", error instanceof Error ? error.name : "fel");
-            }
-          }
+        await withCamera(orgId, deps, async (client) => {
           for (const j of checks) {
             if (Date.now() >= stopAt) break;
             let row = (await loadRow(orgId, j.machineId)) ?? j.row;
             const proving = row.state.provNu === true;
             if (proving) {
-              await selfTest(row, client, account, deps);
+              await selfTest(row, client, deps);
               row = (await loadRow(orgId, j.machineId)) ?? row;
             }
             if (row.areas && row.reference) {
@@ -663,16 +767,6 @@ export async function runCameraJobs(deps: SmartDeps = {}): Promise<SmartRunResul
       }
       failed++;
       await checkMachine(j.row, null, deps, { login });
-    }
-    for (const j of polls) {
-      if (!polled) {
-        failed++;
-        await saveMotion(j.row, { motionFailed: true });
-        if (login) await alertProblem(j.row, "logga-in", now);
-      }
-      const next = nextPoll(now, j.row.from, j.row.to, j.row.timeZone);
-      await db.execute(sql`update public.camera_smart set motion_at = ${next.toISOString()}::timestamptz
-        ${rowWhere(j.row)}`);
     }
   }
   if (claimed.some((c) => c.poll)) {
@@ -844,7 +938,7 @@ export async function changeSmartFor(
           return await done();
         }
         // Provar direkt att händelserna går att nå, i stället för att upptäcka det i natt.
-        if (!row.motionOn) await withCamera(orgId, deps, (c, l) => pollEvents(orgId, c, l, deps));
+        if (!row.motionOn) await pollEvents(orgId, deps);
         await db.execute(sql`update public.camera_smart
           set motion_on = true, motion_from = ${input.from}::time, motion_to = ${input.to}::time,
               motion_user_ids = array_append(${others}, ${userId}::uuid),

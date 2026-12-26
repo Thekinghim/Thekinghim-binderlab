@@ -38,18 +38,20 @@ export async function saveSecret(orgId: string, kind: Kind, value: object): Prom
 /**
  * Sparar inloggningen eller mottagaren efter en körning, men bara om kontot är detsamma och
  * ingen annan har sparat under tiden (Byt konto, ta bort kameran eller en annan körning).
+ * Svaret är om det sparades.
  */
 export async function saveSecretAfter(
   orgId: string,
   kind: "session" | "push",
   value: object,
   before: { readonly login: CameraLogin; readonly saved: object },
-): Promise<void> {
-  await getServiceDb().execute(sql`
+): Promise<boolean> {
+  const done = await getServiceDb().execute(sql`
     select private.kamera_secret_save(${orgId}::uuid, ${kind}, ${JSON.stringify(value)}::jsonb)
     where private.kamera_secret_read(${orgId}::uuid, 'login') @> ${JSON.stringify(before.login)}::jsonb
       and coalesce(private.kamera_secret_read(${orgId}::uuid, ${kind}), '{}'::jsonb)
           = ${JSON.stringify(before.saved)}::jsonb`);
+  return Array.from(done).length > 0;
 }
 
 export async function readLogin(orgId: string): Promise<CameraLogin | null> {
