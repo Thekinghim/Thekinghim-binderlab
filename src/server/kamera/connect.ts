@@ -20,6 +20,7 @@ import {
   cameraStateFor,
   readLogin,
   readSecret,
+  resumeSmart,
   saveCameraSerialFor,
   saveSecret,
   type CameraLogin,
@@ -107,6 +108,7 @@ export async function connectCameraFor(
     await saveSecret(orgId, "login", login);
     const now = client.session();
     if (now) await saveSecret(orgId, "session", now);
+    await resumeSmart(orgId);
 
     let cameras: { serial: string; name: string }[];
     try {

@@ -7,8 +7,10 @@ import { Button } from "@/components/v2/button";
 import { Card, CardBody } from "@/components/v2/card";
 import { Field, Input, Select } from "@/components/v2/field";
 import type { ConnectEvent } from "@/server/kamera/connect";
+import type { SmartView } from "@/server/kamera/smart-model";
 
 import { LiveView } from "./camera-live";
+import { CameraSmart } from "./camera-smart";
 import "./camera.css";
 
 const COUNTRIES = [
@@ -25,14 +27,17 @@ export function CameraPanel({
   machineId,
   connected,
   ready,
+  smart,
 }: {
   machineId: string;
   connected: boolean;
   ready: boolean;
+  smart: SmartView | null;
 }) {
   const [setup, setSetup] = useState(false);
   return (
     <Card
+      id="kamera"
       title="Kamera"
       className="cam-card"
       actions={
@@ -44,7 +49,10 @@ export function CameraPanel({
       }
     >
       {ready && !setup ? (
-        <LiveView machineId={machineId} />
+        <>
+          <LiveView machineId={machineId} />
+          {smart ? <CameraSmart machineId={machineId} initial={smart} /> : null}
+        </>
       ) : (
         <CardBody>
           <Connect

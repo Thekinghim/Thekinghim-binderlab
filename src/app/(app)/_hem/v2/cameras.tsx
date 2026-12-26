@@ -1,11 +1,13 @@
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 
 import { Card } from "@/components/v2/card";
 import type { Viewer } from "@/server/data/core/loaders";
 import { safeErrorForLog } from "@/server/errors";
+import { loadSmartFor } from "@/server/kamera/smart";
 import { listCamerasFor } from "@/server/kamera/store";
 
 import { LiveView } from "../../automater/[automat]/_components/camera-live";
+import { WatchFoot } from "../../automater/[automat]/_components/camera-smart";
 
 type HemCamera = Awaited<ReturnType<typeof listCamerasFor>>[number];
 
@@ -22,9 +24,11 @@ export async function loadHemCameras(viewer: Viewer): Promise<HemCamera[]> {
  * (listCamerasFor kontrollerar rollen). `children` = kortet bredvid på datorn.
  */
 export function HemCameras({
+  viewer,
   cameras,
   children,
 }: {
+  viewer: Viewer;
   cameras: readonly HemCamera[];
   children: ReactNode;
 }) {
@@ -41,9 +45,18 @@ export function HemCameras({
           }}
         >
           <LiveView machineId={c.machineId} name={c.name} auto />
+          <Suspense fallback={null}>
+            <Watch viewer={viewer} machineId={c.machineId} />
+          </Suspense>
         </Card>
       ))}
       {children}
     </div>
   );
+}
+
+/** Kameravaktens läge under bilden, när den är på. */
+async function Watch({ viewer, machineId }: { viewer: Viewer; machineId: string }) {
+  const view = await loadSmartFor(viewer, machineId).catch(() => null);
+  return view ? <WatchFoot view={view} /> : null;
 }

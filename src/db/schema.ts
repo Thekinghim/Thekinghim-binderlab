@@ -1006,5 +1006,6 @@ export * from "./schema/awish-styrning";
 export * from "./schema/nayax";
 // Vndy som automatplattform (20270105005100_vndy.sql).
 export * from "./schema/vndy";
+export * from "./schema/kamera";
 // Binderlab Automat, "Egen app" (20270110000100_automat_enheter.sql).
 export * from "./schema/kiosk";

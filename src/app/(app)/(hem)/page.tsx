@@ -94,14 +94,13 @@ export default async function HemPage({ searchParams }: { searchParams: Promise<
   const canRoute = ROUTE_ROLES.has(ctx.role);
   // Alla roller väljer period: påfyllaren ser vad som såldes (bara antal), ekonomirollerna
   // dessutom KPI-bandet och analysen för perioden.
+  const viewer = {
+    user: { userId: ctx.user.id, email: ctx.user.email },
+    organization: { ...ctx.organization, role: ctx.role },
+  };
   const [p, cameras] = await Promise.all([
     loadPeriod(sp),
-    economy && ctx.canEdit
-      ? loadHemCameras({
-          user: { userId: ctx.user.id, email: ctx.user.email },
-          organization: { ...ctx.organization, role: ctx.role },
-        })
-      : [],
+    economy && ctx.canEdit ? loadHemCameras(viewer) : [],
   ]);
   const periodName = economy ? periodNameInline(p.resolved) : null;
   // "Vad sålde vi i går": en enskild dag (I går, I dag, ett eget datum) får en lista per titel
@@ -150,7 +149,7 @@ export default async function HemPage({ searchParams }: { searchParams: Promise<
       {/* Livebilden från kamerorna med Senaste köp bredvid (telefonen: kameran allra överst).
           Kameran har ingen periodnyckel med flit: bilden ska fortsätta när perioden byts. */}
       {cameras.length > 0 ? (
-        <HemCameras cameras={cameras}>
+        <HemCameras viewer={viewer} cameras={cameras}>
           <PeriodCard periodKey={pk} fallback={<SkeletonCard rows={4} className="o-live" />}>
             <Live nowIso={ctx.now} />
           </PeriodCard>

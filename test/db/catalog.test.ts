@@ -377,6 +377,9 @@ describe("tabeller", () => {
         "todo_dismissals",
         // Vndy: varor, köp, ordernas varor, fack och sändningar (20270105005100_vndy.sql).
         // Fackvakt: historik, kapacitet och räknestatus per fack (20270107000000_fack_vakt.sql).
+        // Kamerans smarta funktioner (20270124000000_kamera_smart.sql).
+        "camera_events",
+        "camera_smart",
         "vndy_lane_events",
         "vndy_lane_settings",
         "vndy_lanes",
@@ -851,6 +854,8 @@ describe("Drizzle-schemat stämmer med databasen", () => {
 
   function dbType(c: { dataType: string; udtName: string }): string {
     if (c.dataType === "ARRAY") return `${c.udtName.replace(/^_/, "")}[]`;
+    // Klockslag heter bara "time" i Drizzle.
+    if (c.dataType === "time without time zone") return "time";
     return c.dataType === "USER-DEFINED" ? c.udtName : c.dataType;
   }
 

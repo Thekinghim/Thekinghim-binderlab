@@ -52,6 +52,11 @@ export interface Locator {
 }
 
 export interface Page {
+  readonly mouse: {
+    move(x: number, y: number, options?: { steps?: number }): Promise<void>;
+    down(): Promise<void>;
+    up(): Promise<void>;
+  };
   goto(url: string, options?: { timeout?: number; waitUntil?: string }): Promise<unknown>;
   url(): string;
   reload(): Promise<unknown>;
@@ -96,6 +101,7 @@ export interface BrowserContext {
   route(
     url: string,
     handler: (route: {
+      request(): { postDataJSON(): unknown };
       fulfill(response: {
         json?: unknown;
         status?: number;

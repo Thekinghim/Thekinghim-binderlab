@@ -48,6 +48,7 @@ export const KIND_LABEL: Record<AlertKind, string> = {
   order_attention: "Order att hantera",
   payout_unpaid: "Obetalt från utbetalning",
   price_guard: "Prisvakt",
+  camera_watch: "Kameravakten",
 };
 
 export const SEVERITY_LABEL: Record<AlertSeverity, string> = {

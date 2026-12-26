@@ -19,7 +19,7 @@ export interface CameraLogin {
   readonly deviceId: string;
 }
 
-type Kind = "login" | "session" | "svar";
+type Kind = "login" | "session" | "svar" | "push";
 
 export async function readSecret(orgId: string, kind: Kind): Promise<Record<string, unknown>> {
   const rows = await getServiceDb().execute(
@@ -33,6 +33,23 @@ export async function saveSecret(orgId: string, kind: Kind, value: object): Prom
   await getServiceDb().execute(
     sql`select private.kamera_secret_save(${orgId}::uuid, ${kind}, ${JSON.stringify(value)}::jsonb)`,
   );
+}
+
+/**
+ * Sparar inloggningen eller mottagaren efter en körning, men bara om kontot är detsamma och
+ * ingen annan har sparat under tiden (Byt konto, ta bort kameran eller en annan körning).
+ */
+export async function saveSecretAfter(
+  orgId: string,
+  kind: "session" | "push",
+  value: object,
+  before: { readonly login: CameraLogin; readonly saved: object },
+): Promise<void> {
+  await getServiceDb().execute(sql`
+    select private.kamera_secret_save(${orgId}::uuid, ${kind}, ${JSON.stringify(value)}::jsonb)
+    where private.kamera_secret_read(${orgId}::uuid, 'login') @> ${JSON.stringify(before.login)}::jsonb
+      and coalesce(private.kamera_secret_read(${orgId}::uuid, ${kind}), '{}'::jsonb)
+          = ${JSON.stringify(before.saved)}::jsonb`);
 }
 
 export async function readLogin(orgId: string): Promise<CameraLogin | null> {
@@ -88,11 +105,41 @@ export async function saveCameraSerialFor(
   machineId: string,
   serial: string | null,
 ): Promise<void> {
-  await cameraStateFor(viewer, machineId);
+  const before = await cameraStateFor(viewer, machineId);
   await withUserDbFor(viewer.user, (tx) =>
     tx.execute(sql`update public.machines set camera_serial = ${serial}
       where organization_id = ${viewer.organization.id}::uuid and id = ${machineId}::uuid`),
   );
+  if (serial !== before.serial)
+    await resetSmart(viewer.organization.id, machineId, serial === null);
+}
+
+/** En annan kamera ser något annat: rutorna och det normala gäller inte längre. */
+async function resetSmart(orgId: string, machineId: string, motionOff: boolean): Promise<void> {
+  await getServiceDb().execute(sql`
+    update public.camera_smart set watch_on = false, shelf_on = false, areas = null,
+      reference = null, candidate = null, state = '{}', version = version + 1,
+      motion_on = motion_on and not ${motionOff},
+      motion_user_ids = case when ${motionOff} then '{}' else motion_user_ids end
+    where organization_id = ${orgId}::uuid and machine_id = ${machineId}::uuid`);
+  await getServiceDb().execute(sql`
+    update public.alerts set status = 'closed', closed_at = now()
+    where organization_id = ${orgId}::uuid and kind = 'camera_watch' and status = 'open'
+      and incident_key in (${`camera_watch:${machineId}`}, ${`camera_shelf:${machineId}`},
+        ${`camera_login:${machineId}`})`);
+}
+
+/** Efter en ny inloggning: stäng larmen om inloggningen och titta igen direkt. */
+export async function resumeSmart(orgId: string): Promise<void> {
+  await getServiceDb().execute(sql`
+    update public.alerts set status = 'closed', closed_at = now()
+    where organization_id = ${orgId}::uuid and kind = 'camera_watch' and status = 'open'
+      and incident_key like 'camera\\_login:%'`);
+  await getServiceDb().execute(sql`
+    update public.camera_smart set check_at = now(), motion_at = now(), version = version + 1,
+      state = (state - 'at') || '{"problem": null, "streak": 0, "motionFailed": false}'::jsonb
+    where organization_id = ${orgId}::uuid
+      and (state->>'problem' = 'logga-in' or state->>'motionFailed' = 'true')`);
 }
 
 /** Tar bort kameran från automaten, och kontot när ingen annan automat använder det. */
@@ -106,4 +153,5 @@ export async function disconnectCameraFor(viewer: Viewer, machineId: string): Pr
   if (Array.from(left).length > 0) return;
   await saveSecret(orgId, "login", {});
   await saveSecret(orgId, "session", {});
+  await saveSecret(orgId, "push", {});
 }

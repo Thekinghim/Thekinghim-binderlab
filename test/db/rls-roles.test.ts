@@ -131,6 +131,9 @@ const VIEWER_OWN_ROWS_ONLY = [
   // Vndy: varor, köp, fack och sändningar, bara ägare och admin (vndy.test.ts testar rollerna
   // med rader).
   "vndy_lanes",
+  // Kamerans smarta funktioner: bara ägare och admin (kamera-smart.test.ts testar med rader).
+  "camera_events",
+  "camera_smart",
   // Fackvakt: historiken per fack har priser (fack-vakt.test.ts testar med rader).
   "vndy_lane_events",
   // Prisvakten: godkända priser per fack, bara ägare och admin (fack-vakt.test.ts).

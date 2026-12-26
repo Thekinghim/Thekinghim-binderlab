@@ -26,11 +26,22 @@ export interface LiveVideo {
   stop(): void;
 }
 
+export interface CameraEvent {
+  readonly serial: string;
+  readonly kind: "person" | "motion";
+  readonly at: Date;
+}
+
 export interface CameraClient {
   login(): Promise<LoginStep>;
   answer(kind: "captcha" | "2fa", text: string): Promise<LoginStep>;
   cameras(): Promise<{ serial: string; name: string }[]>;
   live(serial: string, signal: AbortSignal): Promise<LiveVideo>;
+  /**
+   * Händelserna (rörelse, person) sedan sist. `saved` är mottagaren från förra gången; den nya
+   * ska sparas. Lyssnar i `ms` och kopplar sedan ner.
+   */
+  events(saved: object | null, ms: number): Promise<{ events: CameraEvent[]; receiver: object }>;
   /** Inloggningen att spara till nästa gång. null = ingen. */
   session(): object | null;
   close(): Promise<void>;
@@ -41,6 +52,24 @@ export type OpenCameraClient = (
   session: object | null,
 ) => Promise<CameraClient>;
 
+/** Kamerans händelsekoder (paketets push-events): bara rörelse och person, inga ansikten. */
+const EVENT_KINDS: Readonly<Record<number, CameraEvent["kind"]>> = {
+  3101: "motion",
+  3102: "person",
+  3111: "person",
+  3112: "person",
+};
+
+/** Tiden i händelsen: sekunder eller millisekunder, annars när den skickades. */
+export function eventTime(...values: unknown[]): Date | null {
+  for (const v of values) {
+    const n = Number(v);
+    if (!Number.isFinite(n) || n < 1e9) continue;
+    return new Date(n < 1e11 ? n * 1000 : n);
+  }
+  return null;
+}
+
 export const openEufyClient: OpenCameraClient = async (login, saved) => {
   // Läses först när någon tittar: paketet är stort och behövs inte på någon annan sida.
   const { EufyMega } = await import("@mega-yfue/eufy-sdk");
@@ -48,6 +77,9 @@ export const openEufyClient: OpenCameraClient = async (login, saved) => {
     NonNullable<ConstructorParameters<typeof EufyMega>[0]["store"]>["save"]
   >[0];
   let session = (saved as Session | null) ?? null;
+  type PushStore = NonNullable<ConstructorParameters<typeof EufyMega>[0]["pushStore"]>;
+  type Receiver = NonNullable<ReturnType<PushStore["load"]>>;
+  let receiver: Receiver | null = null;
   const client = new EufyMega({
     email: login.email,
     password: login.password,
@@ -62,6 +94,15 @@ export const openEufyClient: OpenCameraClient = async (login, saved) => {
         session = null;
       },
     },
+    pushStore: {
+      load: () => receiver,
+      save: (r) => {
+        receiver = r;
+      },
+      clear: () => {
+        receiver = null;
+      },
+    },
     // Bara videon: inga larm, ingen bevakning och ingen sökning på det lokala nätet.
     autoRealtime: false,
     pollMs: 0,
@@ -69,6 +110,11 @@ export const openEufyClient: OpenCameraClient = async (login, saved) => {
     noBroadcast: true,
   });
   client.on("error", () => undefined);
+  // Paketet sväljer en utgången inloggning när det lyssnar på händelser: fånga den här.
+  let expired: Error | null = null;
+  client.on("sessionExpired", (error: Error) => {
+    expired = error;
+  });
 
   const step = (r: Awaited<ReturnType<typeof client.login>>): LoginStep =>
     r.status === "ok"
@@ -113,6 +159,33 @@ export const openEufyClient: OpenCameraClient = async (login, saved) => {
         },
         stop: () => stream.stop(),
       };
+    },
+    events: async (savedReceiver, ms) => {
+      receiver = savedReceiver as Receiver | null;
+      const events: CameraEvent[] = [];
+      client.on("push", (e) => {
+        const kind = EVENT_KINDS[Number(e.eventType)];
+        const serial = e.deviceSn ?? e.stationSn;
+        const at = eventTime(
+          e.payload.trigger_time,
+          e.payload.event_time,
+          e.payload.create_time,
+          e.raw.sent,
+        );
+        if (kind && serial && at) events.push({ serial, kind, at });
+      });
+      // Bara händelserna, inte paketets övriga bevakning: metoden är inte öppen i typerna, men
+      // versionen är låst (package.json).
+      const push = await (
+        client as unknown as {
+          startPush(signal: AbortSignal): Promise<{ getPersistentIds(): string[]; close(): void }>;
+        }
+      ).startPush(AbortSignal.timeout(30_000));
+      await new Promise((resolve) => setTimeout(resolve, ms));
+      const ids = push.getPersistentIds();
+      push.close();
+      if (expired) throw expired as Error;
+      return { events, receiver: { ...receiver!, persistentIds: ids } };
     },
     session: () => session,
     close: () => client.disconnect(),

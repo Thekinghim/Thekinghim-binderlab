@@ -234,6 +234,250 @@
       animation-duration: 3s;
     }
   }
+  /* Smarta funktioner under bilden. */
+  .cam-card {
+    scroll-margin-top: 80px;
+  }
+  .cam:has(+ .cam-smart, + .cam-foot) {
+    border-radius: 0;
+  }
+  .cam-foot {
+    padding: 11px 16px;
+  }
+  .cam-smart {
+    display: grid;
+    padding: 4px 16px 16px;
+  }
+  .cam-f {
+    display: grid;
+    gap: 10px;
+    padding-block: 14px;
+    border-bottom: 1px solid var(--v2-line);
+  }
+  .cam-f:last-child {
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+  .cam-f-hd {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .cam-f h3,
+  .cam-areas h3 {
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 22px;
+  }
+  .cam-f-hd p,
+  .cam-areas > p,
+  .cam-hint {
+    color: var(--v2-mute);
+    font-size: 14px;
+    line-height: 20px;
+    text-wrap: pretty;
+  }
+  .cam-hint a {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .cam-sw {
+    position: relative;
+    flex: none;
+    width: 48px;
+    height: 28px;
+    margin-top: 2px;
+    border-radius: 999px;
+    background: var(--v2-off);
+    cursor: pointer;
+    transition: background-color 0.18s ease;
+  }
+  .cam-sw::before {
+    content: "";
+    position: absolute;
+    inset: -10px -4px;
+  }
+  .cam-sw::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.3);
+    transition: transform 0.18s ease;
+  }
+  .cam-sw[aria-checked="true"] {
+    background: var(--v2-profit);
+  }
+  .cam-sw[aria-checked="true"]::after {
+    transform: translateX(20px);
+  }
+  .cam-sw:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+  .cam-sw:focus-visible {
+    outline: 2px solid var(--v2-ink);
+    outline-offset: 2px;
+  }
+  .cam-st {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 20px;
+  }
+  .cam-st i {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--v2-profit);
+  }
+  .cam-st[data-tone="wait"] i {
+    background: var(--v2-off);
+  }
+  .cam-st[data-tone="bad"] {
+    color: var(--v2-crit);
+  }
+  .cam-st[data-tone="bad"] i {
+    background: var(--v2-crit);
+  }
+  .cam-times {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+    color: var(--v2-mute);
+    font-size: 14px;
+  }
+  .cam-times label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .cam-times select {
+    min-height: 40px;
+    padding: 0 10px;
+    border: 1px solid var(--v2-off);
+    border-radius: 8px;
+    background: var(--v2-panel);
+    color: var(--v2-ink);
+    font-size: 16px;
+    font-variant-numeric: tabular-nums;
+  }
+  .cam-events {
+    display: grid;
+    gap: 4px;
+    font-size: 14px;
+  }
+  .cam-events li {
+    display: flex;
+    justify-content: space-between;
+    color: var(--v2-mute);
+    font-variant-numeric: tabular-nums;
+  }
+  .cam-smart > .cam-acts,
+  .cam-wait,
+  .cam-smart > .cam-err {
+    margin-top: 14px;
+  }
+  .cam-wait {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 32px;
+    color: var(--v2-mute);
+    font-size: 14px;
+  }
+  .cam-wait .cam-spin {
+    width: 18px;
+    height: 18px;
+    border-width: 2px;
+    border-color: var(--v2-line);
+    border-top-color: var(--v2-ink);
+  }
+  .cam-areas {
+    display: grid;
+    gap: 12px;
+    padding-top: 12px;
+  }
+  .cam-pic {
+    position: relative;
+    overflow: hidden;
+    border-radius: 8px;
+    background: #000;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+  .cam-pic img {
+    display: block;
+    width: 100%;
+    pointer-events: none;
+  }
+  .cam-area {
+    position: absolute;
+    border: 2px solid #ffe600;
+    border-radius: 4px;
+    background: rgb(255 230 0 / 0.14);
+    cursor: move;
+    touch-action: none;
+  }
+  .cam-area[data-area="screen"] {
+    border-color: #35c8ff;
+    background: rgb(53 200 255 / 0.18);
+  }
+  .cam-area:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 2px;
+  }
+  .cam-area span {
+    position: absolute;
+    top: 0;
+    left: 0;
+    padding: 1px 6px;
+    border-radius: 0 0 4px;
+    background: #ffe600;
+    color: #111;
+    font-size: 12px;
+    font-weight: 600;
+    pointer-events: none;
+  }
+  /* Etiketten ovanför rutan när det finns plats, så att den inte täcker det man siktar på. */
+  .cam-area[data-over] span {
+    top: auto;
+    bottom: 100%;
+    left: -2px;
+    border-radius: 4px 4px 0 0;
+  }
+  .cam-area[data-area="screen"] span {
+    background: #35c8ff;
+  }
+  .cam-corner {
+    position: absolute;
+    right: -15px;
+    bottom: -15px;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    cursor: nwse-resize;
+    touch-action: none;
+  }
+  .cam-corner::after {
+    content: "";
+    width: 14px;
+    height: 14px;
+    border: 2px solid #111;
+    border-radius: 50%;
+    background: #fff;
+  }
   .cam-form {
     display: grid;
     gap: 14px;

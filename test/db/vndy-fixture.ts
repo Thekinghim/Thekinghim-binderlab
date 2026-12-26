@@ -80,5 +80,14 @@ export async function seedVndy(f: TenantFixture): Promise<void> {
           values (${f.orgId}::uuid, ${source}::uuid, ${f.machineId}::uuid, 'ok',
             '[{"slotNo":1,"from":4,"to":6,"ok":true}]'::jsonb, 1)`,
     );
+    // Kamerans smarta funktioner (20270124000000_kamera_smart.sql).
+    await tx.execute(
+      sql`insert into public.camera_smart (organization_id, machine_id)
+          values (${f.orgId}::uuid, ${f.machineId}::uuid)`,
+    );
+    await tx.execute(
+      sql`insert into public.camera_events (organization_id, machine_id, kind, at)
+          values (${f.orgId}::uuid, ${f.machineId}::uuid, 'person', '2025-03-12T02:00:00Z')`,
+    );
   });
 }

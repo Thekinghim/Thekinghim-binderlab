@@ -1,5 +1,7 @@
 import type { Viewer } from "@/server/data/core/loaders";
 import { safeErrorForLog } from "@/server/errors";
+import { loadSmartFor } from "@/server/kamera/smart";
+import type { SmartView } from "@/server/kamera/smart-model";
 import { cameraStateFor } from "@/server/kamera/store";
 
 import { CameraPanel } from "./camera-panel";
@@ -19,8 +21,10 @@ export async function CameraCard({
   hasLink: boolean;
 }) {
   let state: Awaited<ReturnType<typeof cameraStateFor>>;
+  let smart: SmartView | null = null;
   try {
     state = await cameraStateFor(viewer, machineId);
+    if (state.connected && state.serial) smart = await loadSmartFor(viewer, machineId);
   } catch (error) {
     // Kameran får aldrig ta ner automatens sida.
     console.error("[kamera]", safeErrorForLog(error));
@@ -31,6 +35,7 @@ export async function CameraCard({
     <CameraPanel
       machineId={machineId}
       connected={state.connected}
+      smart={smart}
       ready={state.connected && state.serial !== null}
     />
   );

@@ -51,7 +51,8 @@ export type AlertKind =
    * (skrivs av src/server/vndy/price-guard.ts). Stängs när priset eller varan ändras eller
    * när ägaren godkänner priset. Rubriken har inga belopp.
    */
-  | "price_guard";
+  | "price_guard"
+  | "camera_watch";
 
 /**
  * Familj av larm. Typerna i en familj delar incident (t.ex. misstänkt fel som blir offline är

@@ -41,6 +41,7 @@ export type SystemAlertKind = Extract<
   | "order_attention"
   | "payout_unpaid"
   | "price_guard"
+  | "camera_watch"
 >;
 
 export interface SystemAlertInput {

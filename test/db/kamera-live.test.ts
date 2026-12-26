@@ -82,6 +82,7 @@ function fake(options: {
         stop: () => void log.stopped++,
       };
     },
+    events: async () => ({ events: [], receiver: {} }),
     session: () => ({ authToken: "ny-session" }),
     close: async () => void log.closed++,
   };

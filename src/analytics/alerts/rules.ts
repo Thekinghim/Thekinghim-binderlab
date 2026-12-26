@@ -64,6 +64,8 @@ export const ALERT_GROUP: Record<AlertKind, AlertGroup> = {
   payout_unpaid: "system",
   // Prisvakten för Vndy-fack (src/server/vndy/price-guard.ts). Påfyllaren ser inte familjen.
   price_guard: "system",
+  // Kameravakten (src/server/kamera/smart.ts): automaten ser fel ut i kameran.
+  camera_watch: "system",
 };
 
 /** Rang för allvar: högre är allvarligare. */
@@ -84,6 +86,7 @@ const KIND_RANK: Record<AlertKind, number> = {
   order_attention: 0,
   payout_unpaid: 0,
   price_guard: 0,
+  camera_watch: 0,
 };
 
 const MINUTE_MS = 60_000;

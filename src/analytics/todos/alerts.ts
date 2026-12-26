@@ -38,6 +38,8 @@ export const ACTION_ALERT_KINDS: ReadonlySet<string> = new Set([
   "payout_unpaid",
   // Prisvakten (src/server/vndy/price-guard.ts): ett Vndy-fack säljer under inköpspriset.
   "price_guard",
+  // Kameravakten (src/server/kamera/smart.ts).
+  "camera_watch",
 ]);
 
 const KIND_RULE: Record<string, string> = {
@@ -54,6 +56,7 @@ const KIND_RULE: Record<string, string> = {
     "Awish-synken såg en order som måste hanteras för hand: återbetald efter importen, eller betald men omöjlig att läsa.",
   payout_unpaid:
     "Belopp från en utbetalning från Nayax är inte markerade som betalda efter så många dagar som står under Inställningar.",
+  camera_watch: "Kameravakten: automaten ser inte ut som den ska i kameran.",
   price_guard:
     "Priset i Vndy-facket avviker (prisvakten). Ägare och admin ser varför på automatens sida.",
 };
@@ -64,6 +67,7 @@ const OWN_LINK_KINDS: ReadonlySet<string> = new Set([
   "order_attention",
   "payout_unpaid",
   "price_guard",
+  "camera_watch",
 ]);
 
 function ownLink(a: Pick<AlertRef, "kind" | "link">): string | null {
@@ -131,15 +135,17 @@ export function alertTodos(
               ? "Hantera ordern"
               : a.kind === "payout_unpaid"
                 ? "Visa att betala"
-                : a.kind === "price_guard"
-                  ? "Kontrollera priset"
-                  : a.kind === "self_check"
-                    ? "Öppna kontrollen"
-                    : a.kind === "report_failed"
-                      ? "Öppna rapporterna"
-                      : ownLink(a) || !a.machineId
-                        ? "Öppna"
-                        : "Öppna automaten",
+                : a.kind === "camera_watch"
+                  ? "Öppna kameran"
+                  : a.kind === "price_guard"
+                    ? "Kontrollera priset"
+                    : a.kind === "self_check"
+                      ? "Öppna kontrollen"
+                      : a.kind === "report_failed"
+                        ? "Öppna rapporterna"
+                        : ownLink(a) || !a.machineId
+                          ? "Öppna"
+                          : "Öppna automaten",
         params: { alertId: a.id },
       },
     });

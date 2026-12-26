@@ -17,7 +17,7 @@ import {
   KEY_FRAME,
   type CameraMessage,
 } from "./protocol";
-import { cameraStateFor, readLogin, readSecret, saveSecret } from "./store";
+import { cameraStateFor, readLogin, readSecret, saveSecretAfter } from "./store";
 
 /** Routens gräns är 300 s: be om ett byte i god tid och sluta själv före gränsen. */
 export const SWITCH_AFTER_MS = 255_000;
@@ -152,7 +152,10 @@ export async function openLiveFor(
       stop.abort();
       const session = halted ? { stopp: true } : (client?.session() ?? null);
       if (session && JSON.stringify(session) !== JSON.stringify(savedSession)) {
-        await saveSecret(orgId, "session", session).catch(() => undefined);
+        await saveSecretAfter(orgId, "session", session, {
+          login: login!,
+          saved: savedSession ?? {},
+        }).catch(() => undefined);
       }
       await client?.close().catch(() => undefined);
     }
