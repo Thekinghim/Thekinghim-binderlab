@@ -81,7 +81,7 @@ export async function connectCameraFor(
     if (!old) return emit({ t: "fel", error: "Koppla Eufy-kontot först." });
     login = old;
     session = await readSecret(orgId, "session");
-    if (Object.keys(session).length === 0) session = null;
+    if (Object.keys(session).length === 0 || "stopp" in session) session = null;
   }
 
   const client = await (deps.open ?? openEufyClient)(login, session);

@@ -64,6 +64,25 @@ export async function cameraStateFor(viewer: Viewer, machineId: string): Promise
   return { connected: (await readLogin(orgId)) !== null, serial: row.camera_serial };
 }
 
+/** Automaterna med livebild, för Hem. Tom lista för alla utom ägare och admin. */
+export async function listCamerasFor(
+  viewer: Viewer,
+): Promise<{ machineId: string; code: string; name: string }[]> {
+  const orgId = viewer.organization.id;
+  try {
+    await requireRoleFor(viewer.user, orgId, ["owner", "admin"]);
+  } catch (error) {
+    if (error instanceof AuthorizationError) return [];
+    throw error;
+  }
+  const rows = await withUserDbFor(viewer.user, (tx) =>
+    tx.execute(sql`select id as "machineId", code, name from public.machines
+      where organization_id = ${orgId}::uuid and camera_serial is not null
+        and archived_at is null order by code`),
+  );
+  return Array.from(rows) as { machineId: string; code: string; name: string }[];
+}
+
 export async function saveCameraSerialFor(
   viewer: Viewer,
   machineId: string,

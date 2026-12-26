@@ -8,11 +8,8 @@ import { Card, CardBody } from "@/components/v2/card";
 import { Field, Input, Select } from "@/components/v2/field";
 import type { ConnectEvent } from "@/server/kamera/connect";
 
-import { playCamera, type PlayerState } from "./camera-player";
+import { LiveView } from "./camera-live";
 import "./camera.css";
-
-/** Så länge spelar bilden utan att någon rör sidan, sedan frågar vi (varje minut kostar). */
-const IDLE_MS = 15 * 60_000;
 
 const COUNTRIES = [
   ["SE", "Sverige"],
@@ -59,110 +56,6 @@ export function CameraPanel({
         </CardBody>
       )}
     </Card>
-  );
-}
-
-function LiveView({ machineId }: { machineId: string }) {
-  const box = useRef<HTMLDivElement>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const [on, setOn] = useState(false);
-  const [state, setState] = useState<PlayerState>("ansluter");
-  const [note, setNote] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!on || !canvas.current) return;
-    const stop = playCamera(`/api/kamera/${machineId}/live`, canvas.current, {
-      onState: setState,
-      onFailed: (error) => {
-        setNote(error);
-        setOn(false);
-      },
-    });
-    let idle: ReturnType<typeof setTimeout>;
-    const awake = () => {
-      clearTimeout(idle);
-      idle = setTimeout(() => {
-        setNote("Pausad. Tryck på Visa live för att fortsätta.");
-        setOn(false);
-      }, IDLE_MS);
-    };
-    awake();
-    // Ingen tittar när appen ligger i bakgrunden: släpp kameran.
-    const hidden = () => {
-      if (document.visibilityState !== "hidden") return;
-      setNote("Pausad. Tryck på Visa live för att fortsätta.");
-      setOn(false);
-    };
-    const events = ["pointerdown", "keydown", "scroll"] as const;
-    events.forEach((e) => window.addEventListener(e, awake, { passive: true }));
-    document.addEventListener("visibilitychange", hidden);
-    return () => {
-      stop();
-      clearTimeout(idle);
-      events.forEach((e) => window.removeEventListener(e, awake));
-      document.removeEventListener("visibilitychange", hidden);
-    };
-  }, [on, machineId]);
-
-  const live = on && state === "live";
-  const [canFull, setCanFull] = useState(false);
-
-  return (
-    <div ref={box} className="cam" data-state={on ? state : "av"} data-testid="camera-live">
-      <canvas ref={canvas} role="img" aria-label="Livebild från kameran vid automaten" />
-      {live ? (
-        <span className="cam-live">
-          <i aria-hidden="true" /> Live
-        </span>
-      ) : null}
-      {on ? (
-        <div className="cam-bar">
-          {canFull ? (
-            <Button
-              size="sm"
-              onClick={() =>
-                void (
-                  document.fullscreenElement
-                    ? document.exitFullscreen()
-                    : box.current?.requestFullscreen()
-                )?.catch(() => undefined)
-              }
-            >
-              Helskärm
-            </Button>
-          ) : null}
-          <Button size="sm" onClick={() => setOn(false)}>
-            Stoppa
-          </Button>
-        </div>
-      ) : null}
-      {live ? null : (
-        <div className="cam-mid" role="status">
-          {on ? (
-            <>
-              <span className="cam-spin" aria-hidden="true" />
-              <p>{state === "ansluter" ? "Ansluter till kameran …" : "Ansluter igen …"}</p>
-            </>
-          ) : (
-            <>
-              {note ? <p>{note}</p> : null}
-              <Button
-                size="lg"
-                onClick={() => {
-                  // iPhone har bara helskärm för videor: visa inte en knapp som inget gör.
-                  setCanFull(document.fullscreenEnabled === true);
-                  setNote(null);
-                  setState("ansluter");
-                  setOn(true);
-                }}
-              >
-                Visa live
-              </Button>
-            </>
-          )}
-        </div>
-      )}
-    </div>
   );
 }
 

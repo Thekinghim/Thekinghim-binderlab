@@ -69,6 +69,7 @@ export async function openLiveFor(
   async function run(controller: ReadableStreamDefaultController<Uint8Array>): Promise<void> {
     let client: CameraClient | null = null;
     let savedSession: object | null = null;
+    let halted = false;
     const timers: ReturnType<typeof setTimeout>[] = [];
     const send = (part: Uint8Array) => {
       if (!stop.signal.aborted) controller.enqueue(part);
@@ -76,10 +77,17 @@ export async function openLiveFor(
     let end: CameraMessage | null = null;
     try {
       const session = await readSecret(orgId, "session");
+      // Eufy kräver en människa: försök inte igen av oss själva (varje försök kan skicka en ny
+      // kod eller spärra kontot). Byt konto (connect.ts) sparar en ny session.
+      if (session.stopp === true) {
+        end = { t: "slut", error: LOGIN_NEEDED, retry: false };
+        return;
+      }
       savedSession = Object.keys(session).length > 0 ? session : null;
       client = await (deps.open ?? openEufyClient)(login!, savedSession);
       const step = await client.login();
       if (step.status !== "ok") {
+        halted = true;
         end = { t: "slut", error: LOGIN_NEEDED, retry: false };
         return;
       }
@@ -128,8 +136,11 @@ export async function openLiveFor(
         });
       });
       live.stop();
-    } catch {
-      end = { t: "slut", error: NOT_STARTED, retry: true };
+    } catch (error) {
+      halted = error instanceof Error && error.name === "SessionExpiredError";
+      end = halted
+        ? { t: "slut", error: LOGIN_NEEDED, retry: false }
+        : { t: "slut", error: NOT_STARTED, retry: true };
     } finally {
       timers.forEach(clearTimeout);
       try {
@@ -139,7 +150,7 @@ export async function openLiveFor(
         // Tittaren har redan stängt.
       }
       stop.abort();
-      const session = client?.session() ?? null;
+      const session = halted ? { stopp: true } : (client?.session() ?? null);
       if (session && JSON.stringify(session) !== JSON.stringify(savedSession)) {
         await saveSecret(orgId, "session", session).catch(() => undefined);
       }

@@ -16,7 +16,12 @@ import { answerCameraFor, connectCameraFor, type ConnectEvent } from "@/server/k
 import type { CameraClient, LoginStep, VideoFrame } from "@/server/kamera/eufy";
 import { openLiveFor, type LiveDeps } from "@/server/kamera/live";
 import { createPartReader } from "@/server/kamera/protocol";
-import { cameraStateFor, disconnectCameraFor, readLogin } from "@/server/kamera/store";
+import {
+  cameraStateFor,
+  disconnectCameraFor,
+  listCamerasFor,
+  readLogin,
+} from "@/server/kamera/store";
 
 import {
   asUser,
@@ -297,6 +302,23 @@ describe("livebilden", () => {
     expect(JSON.parse(ended[0]!.text)).toMatchObject({ t: "slut", retry: true });
     const login = await watch(fake({ steps: [{ status: "2fa" }] }));
     expect(JSON.parse(login[0]!.text)).toMatchObject({ t: "slut", retry: false });
+  });
+
+  it("kräver Eufy en kod försöker vi inte igen förrän ägaren har loggat in på nytt", async () => {
+    await watch(fake({ steps: [{ status: "2fa" }] }));
+    const next = fake({ play: (emit) => emit(frame(true)) });
+    const parts = await watch(next);
+    expect(JSON.parse(parts[0]!.text)).toMatchObject({ t: "slut", retry: false });
+    expect(next.log.sessions).toEqual([]);
+    const again = fake({});
+    expect(await connect(owner, {}, again)).toEqual([{ t: "klar" }]);
+    expect(again.log.sessions).toEqual([null]);
+    expect((await watch(next, (p) => p.length >= 2)).map((p) => p.kind)).toEqual([0, 1]);
+  });
+
+  it("Hem listar kamerorna bara för ägare och admin", async () => {
+    expect(await listCamerasFor(owner)).toEqual([{ machineId, code: "BL-005", name: "K" }]);
+    for (const v of [reader, refiller, stranger]) expect(await listCamerasFor(v)).toEqual([]);
   });
 
   it("borttagen kamera ger ingen ström och glömmer kontot", async () => {

@@ -47,6 +47,7 @@ import {
   WhenCardView,
   WorstCardView,
 } from "../_hem/v2/analytics";
+import { HemCameras, loadHemCameras } from "../_hem/v2/cameras";
 import { HemAskRow } from "../_hem/v2/ask-row";
 import { HemHero } from "../_hem/v2/hero-card";
 import { HemHeroSkeleton } from "../_hem/v2/hero-skeleton";
@@ -93,7 +94,15 @@ export default async function HemPage({ searchParams }: { searchParams: Promise<
   const canRoute = ROUTE_ROLES.has(ctx.role);
   // Alla roller väljer period: påfyllaren ser vad som såldes (bara antal), ekonomirollerna
   // dessutom KPI-bandet och analysen för perioden.
-  const p = await loadPeriod(sp);
+  const [p, cameras] = await Promise.all([
+    loadPeriod(sp),
+    economy && ctx.canEdit
+      ? loadHemCameras({
+          user: { userId: ctx.user.id, email: ctx.user.email },
+          organization: { ...ctx.organization, role: ctx.role },
+        })
+      : [],
+  ]);
   const periodName = economy ? periodNameInline(p.resolved) : null;
   // "Vad sålde vi i går": en enskild dag (I går, I dag, ett eget datum) får en lista per titel
   // och automat direkt under bandet. Påfyllaren får listan för alla perioder (bara antal),
@@ -137,6 +146,16 @@ export default async function HemPage({ searchParams }: { searchParams: Promise<
 
       {/* Genvägar till det ägaren använder mest (Rapporter, Inköpspriser). */}
       {economy && ctx.canEdit ? <HemShortcuts /> : null}
+
+      {/* Livebilden från kamerorna med Senaste köp bredvid (telefonen: kameran allra överst).
+          Kameran har ingen periodnyckel med flit: bilden ska fortsätta när perioden byts. */}
+      {cameras.length > 0 ? (
+        <HemCameras cameras={cameras}>
+          <PeriodCard periodKey={pk} fallback={<SkeletonCard rows={4} className="o-live" />}>
+            <Live nowIso={ctx.now} />
+          </PeriodCard>
+        </HemCameras>
+      ) : null}
 
       {/* Hjältekortet (visuellt/02): vinst, pallen och månadens mål, nyckeltalen kompakt under
           (ersätter KPI-bandet; _hem/v2/hero-card.tsx). Bara ekonomiroller. */}
@@ -192,7 +211,7 @@ export default async function HemPage({ searchParams }: { searchParams: Promise<
               <OpsCardView timeZone={ctx.timeZone} field={ctx.role === "refiller"} />
             </PeriodCard>
           ) : null}
-          {economy ? (
+          {economy && cameras.length === 0 ? (
             <PeriodCard periodKey={pk} fallback={<SkeletonCard rows={4} className="o-live" />}>
               <Live nowIso={ctx.now} />
             </PeriodCard>

@@ -1,22 +1,28 @@
 /* Kamerakortet på automatens sida: livebilden i 16:9 och inloggningen till kamerakontot. */
 @layer components {
-  /* Datorn: lagom stor (Helskärm finns för den som vill se mer). Telefonen: hela bredden. */
+  /* Datorn: lagom stor (Storskärm finns för den som vill se mer). Telefonen: hela bredden. */
   .cam-card {
     width: 100%;
     max-width: 560px;
   }
   .cam {
     position: relative;
-    display: grid;
     aspect-ratio: 16 / 9;
     background: #0b0d10;
     color: #fff;
     border-radius: 0 0 12px 12px;
     overflow: hidden;
   }
-  .cam:fullscreen {
-    aspect-ratio: auto;
-    border-radius: 0;
+  .cam-stage {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+  .cam[data-state="live"]:not([data-big]) .cam-stage {
+    cursor: zoom-in;
   }
   .cam canvas {
     position: absolute;
@@ -24,47 +30,183 @@
     width: 100%;
     height: 100%;
     object-fit: contain;
+    transition: opacity 0.3s ease;
   }
   .cam:not([data-state="live"]) canvas {
-    opacity: 0.3;
+    opacity: 0.25;
   }
-  .cam-mid {
-    position: relative;
+
+  /* Storskärm: hela skärmen. På en stående telefon läggs bilden på sidan så att den fyller. */
+  .cam[data-big] {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    width: auto;
+    height: auto;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    aspect-ratio: auto;
+    background: #000;
+    --cam-t: env(safe-area-inset-top, 0px);
+    --cam-r: env(safe-area-inset-right, 0px);
+    --cam-b: env(safe-area-inset-bottom, 0px);
+    --cam-l: env(safe-area-inset-left, 0px);
+  }
+  .cam[data-big] .cam-stage {
+    touch-action: none;
+  }
+  @media (orientation: portrait) {
+    .cam[data-big] {
+      container-type: size;
+      --cam-t: env(safe-area-inset-right, 0px);
+      --cam-r: env(safe-area-inset-bottom, 0px);
+      --cam-b: env(safe-area-inset-left, 0px);
+      --cam-l: env(safe-area-inset-top, 0px);
+    }
+    .cam[data-big] .cam-stage {
+      inset: 50% auto auto 50%;
+      width: 100cqh;
+      height: 100cqw;
+      transform: translate(-50%, -50%) rotate(90deg);
+    }
+  }
+
+  /* Knapparna ovanpå bilden. Själva lagret släpper igenom tryck till bilden. */
+  .cam-ui {
+    position: absolute;
+    inset: 0;
     display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 14px;
-    padding: 16px;
-    text-align: center;
-    text-wrap: balance;
+    align-items: flex-start;
+    gap: 10px;
+    padding: calc(12px + var(--cam-t, 0px)) calc(12px + var(--cam-r, 0px))
+      calc(12px + var(--cam-b, 0px)) calc(12px + var(--cam-l, 0px));
+    pointer-events: none;
+    transition: opacity 0.25s ease;
+  }
+  .cam[data-state="live"] .cam-ui {
+    background:
+      linear-gradient(rgb(0 0 0 / 0.45), transparent 84px),
+      linear-gradient(transparent calc(100% - 96px), rgb(0 0 0 / 0.45));
+  }
+  .cam[data-big][data-calm][data-state="live"] .cam-ui {
+    opacity: 0;
+  }
+  .cam[data-big][data-calm][data-state="live"] .cam-ui * {
+    pointer-events: none;
   }
   .cam-live {
-    position: absolute;
-    top: 10px;
-    left: 10px;
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    padding: 3px 9px;
+    gap: 7px;
+    padding: 4px 11px;
     border-radius: 999px;
-    background: rgb(0 0 0 / 0.6);
+    background: rgb(0 0 0 / 0.5);
     font-size: 13px;
     font-weight: 600;
+    line-height: 20px;
   }
   .cam-live i {
     width: 8px;
     height: 8px;
     border-radius: 50%;
     background: #ff4d4d;
+    animation: cam-beat 2s ease-in-out infinite;
+  }
+  .cam-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 28px;
+    text-shadow: 0 1px 3px rgb(0 0 0 / 0.6);
   }
   .cam-bar {
     position: absolute;
-    right: 10px;
-    bottom: 10px;
-    z-index: 1;
+    right: calc(12px + var(--cam-r, 0px));
+    bottom: calc(12px + var(--cam-b, 0px));
     display: flex;
+    align-items: center;
     gap: 8px;
+  }
+  .cam-b {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border: 1px solid rgb(255 255 255 / 0.16);
+    border-radius: 50%;
+    background: rgb(18 20 24 / 0.6);
+    color: #fff;
+    cursor: pointer;
+    pointer-events: auto;
+    backdrop-filter: blur(12px);
+    transition:
+      background-color 0.15s ease,
+      transform 0.1s ease;
+  }
+  .cam-b:active,
+  .cam-play:active {
+    transform: scale(0.94);
+  }
+  .cam-b:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .cam-b:focus-visible,
+  .cam-play:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 2px;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .cam-b:not(:disabled):hover {
+      background: rgb(50 54 62 / 0.8);
+    }
+  }
+  .cam-x {
+    margin-left: auto;
+  }
+  .cam-z {
+    min-width: 40px;
+    text-align: center;
+    font-size: 15px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    text-shadow: 0 1px 3px rgb(0 0 0 / 0.6);
+  }
+  .cam-mid {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    padding: 16px 24px;
+    text-align: center;
+    text-wrap: balance;
+    font-size: 15px;
+  }
+  .cam-play {
+    display: grid;
+    place-items: center;
+    width: 68px;
+    height: 68px;
+    border-radius: 50%;
+    background: #fff;
+    color: #0b0d10;
+    cursor: pointer;
+    transition: transform 0.1s ease;
+  }
+  .cam-play svg {
+    width: 34px;
+    height: 34px;
   }
   .cam-spin {
     width: 28px;
@@ -79,7 +221,15 @@
       transform: rotate(1turn);
     }
   }
+  @keyframes cam-beat {
+    50% {
+      opacity: 0.35;
+    }
+  }
   @media (prefers-reduced-motion: reduce) {
+    .cam-live i {
+      animation: none;
+    }
     .cam-spin {
       animation-duration: 3s;
     }

@@ -15,6 +15,7 @@ import {
   screenshot,
   until,
   type Browser,
+  type Page,
 } from "./support/browser";
 import {
   codecString,
@@ -67,6 +68,28 @@ afterAll(async () => {
   await browser?.close();
   await sql.end();
 });
+
+/** Byter ut livebilden i sidan mot en ström som aldrig tar slut (samma film om och om igen). */
+async function keepPlaying(page: Page): Promise<void> {
+  await page.evaluate(
+    (parts) => {
+      const real = window.fetch;
+      const bytes = parts.map((p) => Uint8Array.from(atob(p), (c) => c.charCodeAt(0)));
+      window.fetch = (input, init) => {
+        if (!String(input).endsWith("/live")) return real(input, init);
+        let n = 0;
+        const body = new ReadableStream<Uint8Array>({
+          async pull(c) {
+            await new Promise((r) => setTimeout(r, 40));
+            c.enqueue(bytes[n++ % bytes.length]!);
+          },
+        });
+        return Promise.resolve(new Response(body));
+      };
+    },
+    videoParts().map((p) => Buffer.from(p).toString("base64")),
+  );
+}
 
 describe("Kameralänk", () => {
   it("Redigera → Kameralänk → Se kameran (telefon)", async () => {
@@ -152,6 +175,97 @@ describe("Kameralänk", () => {
     // När servern säger att det är slut står orsaken i rutan, och det går att börja om.
     await view.getByText("Kameran slutade skicka.").waitFor();
     await page.getByRole("button", { name: "Visa live" }).waitFor();
+    // Hem: bilden börjar av sig själv.
+    calls = 0;
+    await page.goto("/");
+    await until(
+      async () =>
+        page.evaluate(
+          () => document.querySelector<HTMLCanvasElement>(".cam canvas")?.width === 640,
+        ),
+      "livebilden på Hem ritas utan ett tryck",
+    );
+    // Storskärm som på iPhone (ingen riktig helskärm där), med en ström som fortsätter.
+    await view.getByText("Kameran slutade skicka.").waitFor();
+    await keepPlaying(page);
+    await page.getByRole("button", { name: "Visa live" }).click();
+    await view.getByText("Live", { exact: true }).waitFor();
+    await screenshot(page, "kamera-hem");
+    await page.evaluate(() =>
+      Object.defineProperty(document, "fullscreenEnabled", { value: false, configurable: true }),
+    );
+    await page.getByRole("button", { name: "Storskärm" }).click();
+    const box = () =>
+      page.evaluate(() => {
+        const r = document.querySelector(".cam")!.getBoundingClientRect();
+        const c = document.querySelector(".cam canvas")!.getBoundingClientRect();
+        const top = document.elementFromPoint(innerWidth / 2, innerHeight - 30);
+        return {
+          covers: r.width === innerWidth && r.height === innerHeight,
+          sideways: Math.round(c.height) === innerHeight,
+          onTop: top?.closest(".cam") !== null,
+          transform: document.querySelector<HTMLElement>(".cam canvas")!.style.transform,
+        };
+      });
+    expect(await box()).toEqual({ covers: true, sideways: true, onTop: true, transform: "" });
+    await screenshot(page, "kamera-stor");
+    // Två fingrar isär mitt på skärmen: dubbelt så stort.
+    const cdp = await (
+      context as unknown as {
+        newCDPSession(p: unknown): Promise<{ send(m: string, a: object): Promise<unknown> }>;
+      }
+    ).newCDPSession(page);
+    const touch = (type: string, ys: number[]) =>
+      cdp.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: ys.map((y, id) => ({ x: 195, y, id })),
+      });
+    await touch("touchStart", [380, 440]);
+    await touch("touchMove", [365, 455]);
+    await touch("touchMove", [350, 470]);
+    await touch("touchEnd", []);
+    await until(async () => (await box()).transform.includes("scale(2)"), "nypet zoomar 2×");
+    await screenshot(page, "kamera-stor-zoom");
+    await page.getByRole("button", { name: "Stäng storskärm" }).click();
+    expect(await box()).toMatchObject({ covers: false, sideways: false, transform: "" });
+    await page.getByRole("button", { name: "Storskärm" }).waitFor();
+    const desk = await openPage(browser, e2e().baseUrl, { theme: "light" });
+    await login(desk.page, e2e().users.owner);
+    await desk.context.route("**/api/kamera/*/live", (route) =>
+      route.fulfill({
+        contentType: "application/octet-stream",
+        body: Buffer.concat(videoParts()),
+      }),
+    );
+    await desk.page.goto("/");
+    await until(
+      async () =>
+        desk.page.evaluate(
+          () => document.querySelector<HTMLCanvasElement>(".cam canvas")?.width === 640,
+        ),
+      "livebilden på Hem ritas på datorn",
+    );
+    await keepPlaying(desk.page);
+    await desk.page
+      .locator('[data-testid="camera-live"]')
+      .getByText("Live", { exact: true })
+      .waitFor();
+    await screenshot(desk.page, "kamera-hem-dator");
+    await desk.page.getByRole("button", { name: "Storskärm" }).click();
+    await until(
+      async () => desk.page.evaluate(() => document.fullscreenElement?.className === "cam"),
+      "riktig helskärm på datorn",
+    );
+    await desk.page.getByRole("button", { name: "Zooma in" }).click();
+    await screenshot(desk.page, "kamera-stor-dator");
+    await desk.page.getByRole("button", { name: "Stäng storskärm" }).click();
+    await until(
+      async () => desk.page.evaluate(() => document.fullscreenElement === null),
+      "helskärmen stängs",
+    );
+    await desk.context.close();
+    expectNoPageErrors(desk.errors);
+    await page.goto("/automater/bl-001");
     await sql`update public.machines set camera_serial = null where id = ${machineId}`;
     // Tom länk tar bort knappen igen.
     await edit("");

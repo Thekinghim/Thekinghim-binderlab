@@ -2796,3 +2796,30 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Livebilden från automaternas kameror med Senaste köp bredvid. Telefonen: kameran allra
+   överst och Senaste köp på sin vanliga plats. */
+.hem2 .o-cam {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr));
+  align-items: start;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.hem2 .o-cam .cam-card {
+  max-width: none;
+}
+.hem2 .o-cam .o-live {
+  align-self: stretch;
+}
+@media (max-width: 900px) {
+  .hem2.hem-eco .o-cam {
+    display: contents;
+  }
+  .hem2.hem-eco .o-cam .cam-card {
+    order: -1;
+  }
+  .hem2.hem-eco .o-cam .o-live {
+    order: 9;
+  }
+}
