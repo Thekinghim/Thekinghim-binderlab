@@ -50,6 +50,13 @@ vi.mock("next/cache", () => ({
 }));
 
 import { listOrganizationsFor } from "@/server/access";
+import {
+  addAdvanceFor,
+  archiveAdvanceFor,
+  loadAdvancesFor,
+  payAdvanceFor,
+  undoAdvancePaymentFor,
+} from "@/server/payouts/advances";
 import { markPaidFor, undoPaidFor } from "@/server/payouts/pay";
 import {
   loadPayoutsPageFor,
@@ -557,6 +564,57 @@ describe("filer från Nayax", () => {
   });
 });
 
+describe("partnerns utlägg", () => {
+  it("läggs in, betalas i delar, ångras och tas bort utan att röra utbetalningarna", async () => {
+    const g = f;
+    const before = (await loadPayoutsPageFor(g.owner, NOW)).toPayOre;
+    const id = await addAdvanceFor(g.owner, {
+      kind: "outlay",
+      title: "Swish till kund",
+      amountOre: 10_000,
+      happenedOn: "2026-11-01",
+    });
+    const row = async () => (await loadAdvancesFor(g.owner)).rows.find((r) => r.id === id);
+    await payAdvanceFor(g.owner, { id, amountOre: 4_000, paidOn: "2026-11-02" }, NOW);
+    expect(await row()).toMatchObject({ paidOre: 4_000, paidOn: "2026-11-02" });
+    await expect(
+      payAdvanceFor(g.owner, { id, amountOre: 6_001, paidOn: "2026-11-02" }, NOW),
+    ).rejects.toThrow("mer än det som är kvar");
+    await payAdvanceFor(g.owner, { id, amountOre: 6_000, paidOn: "2026-11-03" }, NOW);
+    await undoAdvancePaymentFor(g.owner, { id, amountOre: 6_000 });
+    await undoAdvancePaymentFor(g.owner, { id, amountOre: 4_000 });
+    expect(await row()).toMatchObject({ paidOre: 0, paidOn: null });
+    expect((await loadPayoutsPageFor(g.owner, NOW)).toPayOre).toBe(before);
+    await archiveAdvanceFor(g.owner, id, NOW);
+    expect(await row()).toBeUndefined();
+  });
+
+  it("ett spann går att betala upp till det högsta, och läsaren nekas", async () => {
+    const id = await addAdvanceFor(f.owner, {
+      kind: "request",
+      title: "Nya varor",
+      amountOre: 5_000,
+      amountMaxOre: 6_000,
+      happenedOn: "2026-11-01",
+      dueOn: "2026-11-30",
+    });
+    await payAdvanceFor(f.owner, { id, amountOre: 6_000, paidOn: "2026-11-02" }, NOW);
+    const m = await createMember(f.orgId, "viewer");
+    const [organization] = await listOrganizationsFor({ userId: m.id, email: m.email });
+    const viewer = {
+      ...f.owner,
+      user: { userId: m.id, email: m.email },
+      organization: organization!,
+    };
+    await expect(loadAdvancesFor(viewer)).rejects.toThrow();
+    await expect(
+      payAdvanceFor(viewer, { id, amountOre: 1, paidOn: "2026-11-02" }, NOW),
+    ).rejects.toThrow();
+    // Raden finns så att "vem ser vad" nedan prövar RLS mot riktiga data.
+    expect((await loadAdvancesFor(f.owner)).rows.some((r) => r.id === id)).toBe(true);
+  });
+});
+
 describe("vem ser vad", () => {
   it("läsare, påfyllare och butiken ser inget av utbetalningarnas fördelning", async () => {
     const viewer = await createMember(f.orgId, "viewer");
@@ -564,6 +622,7 @@ describe("vem ser vad", () => {
     const storeUser = await inviteStoreUser(f.ownerUser, f.orgId, f.stores.vinsten);
     for (const u of [viewer, refiller, storeUser]) {
       for (const table of [
+        "partner_advances",
         "partner_agreements",
         "payout_allocations",
         "payout_allocation_lines",

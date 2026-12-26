@@ -3,7 +3,10 @@ import { describe, expect, it } from "vitest";
 import { BEFORE_LOCKED_MESSAGE, RECOMPUTE_FAILED_MESSAGE } from "@/domain/payout-messages";
 
 import {
+  advanceLeftOre,
+  advanceSummary,
   countedRows,
+  dueText,
   oreToField,
   parseKr,
   payoutBadge,
@@ -198,5 +201,29 @@ describe("countedRows (Så räknade vi)", () => {
     const raw = "Failed query: select * from public.payouts where id = $1 params: x";
     expect(recomputeReason(raw, log)).toBe(UNKNOWN_RECOMPUTE_REASON);
     expect(logged).toEqual([raw]);
+  });
+});
+
+describe("partnerns utlägg", () => {
+  it("skulden är bara utläggen, inte pengar partnern behöver till ett datum", () => {
+    const rows = [
+      { kind: "outlay" as const, amountOre: 10_000, paidOre: 0 },
+      { kind: "outlay" as const, amountOre: 5_000, paidOre: 2_000 },
+      { kind: "outlay" as const, amountOre: 700, paidOre: 700 },
+      { kind: "request" as const, amountOre: 900_000, paidOre: 0 },
+    ];
+    const s = advanceSummary(rows);
+    expect(s.owedOre).toBe(13_000);
+    expect(s.open).toHaveLength(3);
+    expect(s.done).toEqual([rows[2]]);
+    // Betalt mer än det lägsta beloppet i ett spann: inget kvar, aldrig minus.
+    expect(advanceLeftOre({ amountOre: 100, paidOre: 120 })).toBe(0);
+  });
+
+  it("dagarna kvar", () => {
+    expect(dueText("2026-12-31", "2026-12-26")).toEqual({ text: "5 dagar kvar", urgent: false });
+    expect(dueText("2027-01-01", "2026-12-31")).toEqual({ text: "1 dag kvar", urgent: true });
+    expect(dueText("2026-12-31", "2026-12-31")).toEqual({ text: "I dag", urgent: true });
+    expect(dueText("2026-12-31", "2027-01-02")).toEqual({ text: "2 dagar sen", urgent: true });
   });
 });

@@ -7,11 +7,13 @@ import { Card } from "@/components/v2/card";
 import { V2Page, headerDate } from "@/components/v2/shell/page";
 import { requireRoute, requireViewer } from "@/server/data/core";
 import { bankRows } from "@/server/payouts/balances";
+import { loadAdvancesFor } from "@/server/payouts/advances";
 import { loadPayoutsPageFor } from "@/server/payouts/service";
 
 import { dayMonth, krExact } from "../_components/fmt";
 import { payoutBadge, recomputeErrorViews, warningViews } from "./_lib/model";
 import { AddPayout } from "./_components/add-payout";
+import { AdvancesCard } from "./_components/advances";
 import { BankList } from "./_components/bank-list";
 import { RecipientList, Warnings } from "./_components/lines";
 import "./_components/utbetalningar.css";
@@ -33,7 +35,10 @@ export default async function PayoutsPage({
   const [ctx, sp] = await Promise.all([requireRoute("utbetalningar"), searchParams]);
   const viewer = await requireViewer();
   const now = new Date(ctx.now);
-  const page = await loadPayoutsPageFor(viewer, now);
+  const [page, advances] = await Promise.all([
+    loadPayoutsPageFor(viewer, now),
+    loadAdvancesFor(viewer),
+  ]);
   const storeNames = new Map<string, string>();
   for (const p of page.payouts) {
     for (const l of p.lines) for (const c of l.stores) storeNames.set(c.storeId, c.storeName);
@@ -114,6 +119,14 @@ export default async function PayoutsPage({
 
         <div className="ut-full">
           <Warnings items={[...failed, ...warnings]} />
+        </div>
+
+        <div className="ut-full">
+          <AdvancesCard
+            partnerName={advances.partnerName}
+            rows={advances.rows}
+            today={page.today}
+          />
         </div>
 
         <Card title="Betala ut" count={page.recipients.length || null}>

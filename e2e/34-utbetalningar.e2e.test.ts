@@ -221,6 +221,36 @@ describe("Utbetalningar (telefon)", () => {
     expectNoPageErrors(errors);
   });
 
+  it("partnerns utlägg läggs in, visas som skuld och markeras som betalt", async () => {
+    const page = await open({ width: 390, height: 844 }, true);
+    await page.goto("/pengar/utbetalningar");
+    const owed = page.locator('[data-testid="advances-owed"]');
+    for (const [kind, title, amount] of [
+      ["outlay", "Swish till kund", "250"],
+      ["request", "Nya varor", "9000"],
+    ] as const) {
+      await page.locator('[data-testid="add-advance"]').click();
+      const sheet = page.getByRole("dialog");
+      await sheet.locator("select").selectOption(kind);
+      await sheet.locator('[data-testid="advance-title"]').fill(title);
+      await sheet.locator('[data-testid="advance-amount"]').fill(amount);
+      if (kind === "outlay") await shot(page, "utbetalningar-utlagg-nytt-390");
+      await sheet.locator('[data-testid="advance-confirm"]').click();
+      await sheet.waitFor({ state: "detached" });
+      await page.locator(`[data-advance="${title}"]`).waitFor();
+    }
+    // Pengar till ett datum är ingen ny skuld: bara utlägget räknas.
+    expect(text(await owed.innerText())).toBe("250 kr");
+    await noSideScroll(page);
+    await shot(page, "utbetalningar-utlagg-390");
+    const pay = page.locator('[data-advance="Swish till kund"] [data-testid="pay-advance"]');
+    await pay.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await pay.click();
+    await page.locator('[data-testid="advance-confirm"]').click();
+    await until(async () => text(await owed.innerText()) === "0 kr", "utlägget betalt");
+    expectNoPageErrors(errors);
+  });
+
   it("Skriv in själv: perioden räknas ut", async () => {
     const page = await open({ width: 390, height: 844 }, true);
     await page.goto("/pengar/utbetalningar");

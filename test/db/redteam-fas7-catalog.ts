@@ -1304,6 +1304,30 @@ export const ACTIONS: ActionSpec[] = [
   },
   {
     module: "@/app/(app)/pengar/utbetalningar/actions",
+    name: "addPartnerAdvance",
+    allowed: OP,
+    args: () => [{ kind: "outlay", title: "Rödteam", amountOre: 100, happenedOn: "2025-03-03" }],
+  },
+  {
+    module: "@/app/(app)/pengar/utbetalningar/actions",
+    name: "payPartnerAdvance",
+    allowed: OP,
+    args: (c) => [{ id: c.idsA.partner_advances, amountOre: 100, paidOn: "2025-03-03" }],
+  },
+  {
+    module: "@/app/(app)/pengar/utbetalningar/actions",
+    name: "undoPartnerAdvancePayment",
+    allowed: OP,
+    args: (c) => [{ id: c.idsA.partner_advances, amountOre: 100 }],
+  },
+  {
+    module: "@/app/(app)/pengar/utbetalningar/actions",
+    name: "removePartnerAdvance",
+    allowed: OP,
+    args: (c) => [c.idsA.partner_advances],
+  },
+  {
+    module: "@/app/(app)/pengar/utbetalningar/actions",
     name: "savePayoutOptions",
     allowed: OP,
     args: () => [{ vatReserveMode: "none", reminderDays: 1 }],

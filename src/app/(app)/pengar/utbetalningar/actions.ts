@@ -6,6 +6,7 @@
  * under RLS. Fel visas som de är (svensk text).
  */
 
+import { revalidatePath } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
 import { z } from "zod";
 
@@ -17,6 +18,12 @@ import {
   revalidateSettlementData,
 } from "@/server/data/core";
 import { dbErrorMessage, safeErrorForLog } from "@/server/errors";
+import {
+  addAdvanceFor,
+  archiveAdvanceFor,
+  payAdvanceFor,
+  undoAdvancePaymentFor,
+} from "@/server/payouts/advances";
 import { markPaidFor, undoPaidFor } from "@/server/payouts/pay";
 import {
   applyMappingFor,
@@ -244,6 +251,64 @@ export async function savePayoutOptions(raw: unknown): Promise<PayoutActionResul
       .parse(raw);
     await savePayoutOptionsFor(viewer, input);
     await revalidateSettlementData();
+    return { ok: true, data: undefined };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/** Partnerns utlägg, eller pengar partnern behöver senast en dag. */
+export async function addPartnerAdvance(raw: unknown): Promise<PayoutActionResult> {
+  try {
+    const viewer = await operator();
+    const input = z
+      .object({
+        kind: z.enum(["outlay", "request"]),
+        title: z.string().trim().min(1, "Skriv vad det gäller.").max(200),
+        note: z.string().trim().max(500).nullable().optional(),
+        amountOre: ore,
+        amountMaxOre: ore.nullable().optional(),
+        happenedOn: date,
+        dueOn: date.nullable().optional(),
+      })
+      .parse(raw);
+    await addAdvanceFor(viewer, input);
+    revalidatePath("/pengar/utbetalningar");
+    return { ok: true, data: undefined };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+export async function payPartnerAdvance(raw: unknown): Promise<PayoutActionResult> {
+  try {
+    const viewer = await operator();
+    const input = z.object({ id: z.uuid(), amountOre: ore, paidOn: date }).parse(raw);
+    await payAdvanceFor(viewer, input);
+    revalidatePath("/pengar/utbetalningar");
+    return { ok: true, data: undefined };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+export async function undoPartnerAdvancePayment(raw: unknown): Promise<PayoutActionResult> {
+  try {
+    const viewer = await operator();
+    const input = z.object({ id: z.uuid(), amountOre: ore }).parse(raw);
+    await undoAdvancePaymentFor(viewer, input);
+    revalidatePath("/pengar/utbetalningar");
+    return { ok: true, data: undefined };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+export async function removePartnerAdvance(id: unknown): Promise<PayoutActionResult> {
+  try {
+    const viewer = await operator();
+    await archiveAdvanceFor(viewer, z.uuid().parse(id));
+    revalidatePath("/pengar/utbetalningar");
     return { ok: true, data: undefined };
   } catch (error) {
     return failure(error);

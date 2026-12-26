@@ -7,6 +7,8 @@
 import { coverageRangeText, type SplitTotals, type SplitWarning } from "@/domain";
 import { BEFORE_LOCKED_MESSAGE, RECOMPUTE_FAILED_MESSAGE } from "@/domain/payout-messages";
 
+import type { AdvanceRow } from "@/server/payouts/advances";
+
 import { kr, krExact, monthName } from "../../_components/fmt";
 
 export interface WarningView {
@@ -386,4 +388,32 @@ export function countedRows(
     rows.push({ label: "Rättelse till partnern från tidigare", ore: -t.partnerAdjustOre });
   }
   return rows;
+}
+
+type AdvanceLike = Pick<AdvanceRow, "kind" | "amountOre" | "paidOre">;
+
+/** Det som är kvar av ett utlägg eller en önskan (det lägsta beloppet när det är ett spann). */
+export function advanceLeftOre(row: Pick<AdvanceRow, "amountOre" | "paidOre">): number {
+  return Math.max(0, row.amountOre - row.paidOre);
+}
+
+/** Skulden är bara utläggen: pengar partnern behöver tas från varupengarna, inte ovanpå. */
+export function advanceSummary<T extends AdvanceLike>(
+  rows: readonly T[],
+): { owedOre: number; open: T[]; done: T[] } {
+  const open = rows.filter((r) => advanceLeftOre(r) > 0);
+  return {
+    open,
+    done: rows.filter((r) => advanceLeftOre(r) === 0),
+    owedOre: open.filter((r) => r.kind === "outlay").reduce((a, r) => a + advanceLeftOre(r), 0),
+  };
+}
+
+/** "5 dagar kvar", "I dag", "2 dagar sen". Brådskar från och med tre dagar före. */
+export function dueText(dueOn: string, today: string): { text: string; urgent: boolean } {
+  const days = Math.round((Date.parse(dueOn) - Date.parse(today)) / 86_400_000);
+  const n = Math.abs(days);
+  const unit = n === 1 ? "dag" : "dagar";
+  if (days === 0) return { text: "I dag", urgent: true };
+  return { text: days > 0 ? `${n} ${unit} kvar` : `${n} ${unit} sen`, urgent: days <= 3 };
 }
