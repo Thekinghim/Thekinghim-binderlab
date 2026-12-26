@@ -356,6 +356,8 @@ export const machines = pgTable("machines", {
   paymentProvider: text("payment_provider").notNull().default("nayax"),
   /** Testmaskin (20270113000000_testmaskin.sql): larmar inte, räknas inte i drift eller påfyllning. */
   isTest: boolean("is_test").notNull().default(false),
+  /** Webbsidan där kameran visas (20270122000000_automat_kamera.sql). null = ingen kamera. */
+  cameraUrl: text("camera_url"),
   ...stamps(),
 });
 

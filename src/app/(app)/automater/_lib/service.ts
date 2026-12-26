@@ -381,11 +381,27 @@ export async function updateMachineFor(viewer: Viewer, raw: unknown): Promise<Ac
           ...(input.appearance ? { appearance: input.appearance } : {}),
           ...(input.paymentProvider ? { paymentProvider: input.paymentProvider } : {}),
           ...(testChanged ? { isTest: input.isTest } : {}),
+          ...(input.cameraUrl !== undefined ? { cameraUrl: input.cameraUrl } : {}),
         })
         .where(and(eq(s.machines.organizationId, orgId), eq(s.machines.id, m.id)));
       return { ok: true as const };
     }),
   );
+}
+
+/** Kamerans webbsida för en automat. Bara ägare och admin, andra får null. */
+export async function loadCameraUrlFor(viewer: Viewer, machineId: string): Promise<string | null> {
+  if (await guard(viewer)) return null;
+  const [row] = await withUserDbFor(viewer.user, (tx) =>
+    tx
+      .select({ cameraUrl: s.machines.cameraUrl })
+      .from(s.machines)
+      .where(
+        and(eq(s.machines.organizationId, viewer.organization.id), eq(s.machines.id, machineId)),
+      )
+      .limit(1),
+  );
+  return row?.cameraUrl ?? null;
 }
 
 /** Flyttar automaten till en annan butik från och med ett datum (machine_placements). */

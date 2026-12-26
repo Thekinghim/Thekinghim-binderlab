@@ -59,6 +59,17 @@ export const createMachineSchema = z.object({
 });
 export type CreateMachineInput = z.infer<typeof createMachineSchema>;
 
+/** En https-adress utan inbakat användarnamn eller lösenord (den visas för flera personer). */
+export function isCameraUrl(value: string): boolean {
+  if (/\s/.test(value) || !value.startsWith("https://")) return false;
+  try {
+    const url = new URL(value);
+    return url.hostname.includes(".") && url.username === "" && url.password === "";
+  } catch {
+    return false;
+  }
+}
+
 export const updateMachineSchema = z.object({
   machineId: uuid,
   name,
@@ -70,6 +81,16 @@ export const updateMachineSchema = z.object({
   paymentProvider: z.enum(CARD_PROVIDERS, { message: "Välj ett kortsystem." }).optional(),
   /** Testmaskin (machines.is_test). Utelämnat = oförändrat. */
   isTest: z.boolean({ message: "Välj om automaten är en testmaskin." }).optional(),
+  /** Kamerans webbsida (machines.camera_url). Tomt = ingen kamera, utelämnat = oförändrat. */
+  cameraUrl: z
+    .string()
+    .trim()
+    .max(500, { message: "Kameralänken får vara högst 500 tecken." })
+    .refine((v) => v === "" || isCameraUrl(v), {
+      message: "Kameralänken ska börja med https:// och får inte innehålla lösenord.",
+    })
+    .transform((v) => v || null)
+    .optional(),
 });
 export type UpdateMachineInput = z.infer<typeof updateMachineSchema>;
 

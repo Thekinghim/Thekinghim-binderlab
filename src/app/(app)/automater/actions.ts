@@ -65,6 +65,7 @@ export async function updateMachine(input: {
   appearance?: string;
   paymentProvider?: string;
   isTest?: boolean;
+  cameraUrl?: string;
 }): Promise<ActionResult> {
   return withViewer((v) => updateMachineFor(v, input));
 }

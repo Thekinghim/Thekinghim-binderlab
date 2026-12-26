@@ -412,6 +412,7 @@ export function MachineActions({
             paymentProvider: text(data, "paymentProvider") || undefined,
             // Sparas i samma transaktion som de andra fälten (allt eller inget).
             isTest: data.get("isTest") === "on",
+            cameraUrl: text(data, "cameraUrl"),
           });
           return r.ok ? done("Ändringen är sparad") : r;
         }}
@@ -468,6 +469,17 @@ export function MachineActions({
                 value: provider,
                 label: CARD_PROVIDER_LABEL[provider],
               }))}
+            />
+            <Input
+              name="cameraUrl"
+              label="Kameralänk"
+              type="url"
+              inputMode="url"
+              placeholder="https://"
+              hint="Sidan där du ser kameran. Ger knappen Se kameran. Skriv aldrig in lösenord här."
+              defaultValue={machine.cameraUrl ?? ""}
+              autoComplete="off"
+              maxLength={500}
             />
             <label className="flex items-start gap-3 text-sm">
               <input

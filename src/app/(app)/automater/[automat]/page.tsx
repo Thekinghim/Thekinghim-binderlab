@@ -255,6 +255,17 @@ export default async function MachinePage({
                   />
                 </Suspense>
               ) : null}
+              {data.editable.cameraUrl ? (
+                <a
+                  href={data.editable.cameraUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="v2-btn touch"
+                  data-testid="camera-link"
+                >
+                  Se kameran<span className="sr-only"> (öppnas i en ny flik)</span>
+                </a>
+              ) : null}
               <MachineActions
                 // Ny nyckel när länken "Välj butik" trycks på samma sida: rutan öppnas då.
                 key={openPlace ? `placera-${placeStore ?? ""}` : "vanlig"}

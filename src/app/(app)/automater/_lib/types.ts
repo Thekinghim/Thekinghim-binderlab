@@ -258,6 +258,8 @@ export interface MachineEditable {
   readonly paymentProvider: CardProvider;
   /** Testmaskin (machines.is_test): "Testmaskin" i Redigera. */
   readonly isTest: boolean;
+  /** Kamerans webbsida (machines.camera_url). Bara för ägare och admin, annars null. */
+  readonly cameraUrl: string | null;
   readonly activeFrom: IsoDate | null;
   readonly activeTo: IsoDate | null;
   readonly storeId: string | null;

@@ -64,7 +64,7 @@ import {
   type Span,
 } from "./model";
 import { loadVisitPlan } from "../../drift/_lib/load";
-import { loadLastOrderAtFor, loadMachineOrdersFor } from "./service";
+import { loadCameraUrlFor, loadLastOrderAtFor, loadMachineOrdersFor } from "./service";
 import { currentViewer } from "./session";
 import type {
   DailyPoint,
@@ -415,7 +415,7 @@ export async function loadMachineDetail(
   if (!machine) return null;
 
   const p = await loadPeriod(searchParams);
-  const [input, base, orders, contracts, unregistered] = await Promise.all([
+  const [input, base, orders, contracts, unregistered, cameraUrl] = await Promise.all([
     // Hela organisationens indata: butikens hyra fördelas då mellan butikens automater.
     loadDomainInput({ period: p.period, compare: p.compare }),
     signalsFor(ctx),
@@ -427,6 +427,7 @@ export async function loadMachineDetail(
           withUserDbFor(v.user, (tx) => queryUnregisteredSales(tx, v.organization.id)),
         )
       : [],
+    ctx.canEdit ? currentViewer().then((v) => loadCameraUrlFor(v, machine.id)) : null,
   ]);
 
   const today = ctx.today;
@@ -503,6 +504,7 @@ export async function loadMachineDetail(
       appearance: machine.appearance ?? DEFAULT_MACHINE_LOOK,
       paymentProvider: machine.paymentProvider ?? DEFAULT_CARD_PROVIDER,
       isTest: machine.isTest ?? false,
+      cameraUrl,
       activeFrom: machine.activeFrom,
       activeTo: machine.activeTo,
       storeId: store?.id ?? null,
