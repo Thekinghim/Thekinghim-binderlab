@@ -27,7 +27,7 @@ jobs:
           set -euo pipefail
           [ "${GITHUB_REF}" = refs/heads/main ] || { echo "::error::Bara från main"; exit 1; }
           if [ "$(jq -r '.inputs.prova' "${GITHUB_EVENT_PATH}")" = true ]; then
-            psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 > /dev/null 2> fel.txt <<'SQL' || { grep -oE 'ERROR:  [0-9A-Z]{5}' fel.txt | sort -u; exit 1; }
+            psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 > /dev/null 2> fel.txt <<'SQL' || { grep -oiE 'ERROR:  [0-9A-Z]{5}|EMAXCONN[A-Z]*|max clients|too many|timeout|timed out|refused|closed the connection|terminat[a-z]+|starting up|shutting down|recovery|not available|authentication' fel.txt | sort -u; exit 1; }
           \set VERBOSITY sqlstate
           update public.camera_smart set check_at = now(), state = (state || '{"provNu": true}'::jsonb)
             where watch_on or shelf_on;
@@ -35,7 +35,7 @@ jobs:
           SQL
             sleep 130
           fi
-          psql "${DATABASE_URL}" -X -q -P pager=off -v ON_ERROR_STOP=1 2> fel.txt <<'SQL' || { grep -oE 'ERROR:  [0-9A-Z]{5}' fel.txt | sort -u; exit 1; }
+          psql "${DATABASE_URL}" -X -q -P pager=off -v ON_ERROR_STOP=1 2> fel.txt <<'SQL' || { grep -oiE 'ERROR:  [0-9A-Z]{5}|EMAXCONN[A-Z]*|max clients|too many|timeout|timed out|refused|closed the connection|terminat[a-z]+|starting up|shutting down|recovery|not available|authentication' fel.txt | sort -u; exit 1; }
           \set VERBOSITY sqlstate
           \x on
           begin read only;
@@ -84,5 +84,15 @@ jobs:
             count(*) filter (where timed_out) as for_langsamma,
             count(*) filter (where answered_at is null) as utan_svar
           from private.cron_calls where job = 'kamera';
+          select count(*) as anslutningar, count(*) filter (where state = 'active') as aktiva,
+            count(*) filter (where state like 'idle in%') as vantar_i_transaktion,
+            coalesce(max(extract(epoch from now() - xact_start))::int, 0) as langsta_sekunder,
+            count(*) filter (where wait_event_type = 'Lock') as vantar_pa_las,
+            current_setting('max_connections') as max_anslutningar,
+            extract(epoch from now() - pg_postmaster_start_time())::int / 60 as databasen_uppe_min
+          from pg_stat_activity where backend_type = 'client backend';
+          select count(*) as sidfel_senaste_timmen,
+            count(*) filter (where path like '/fyll-pa%') as sidfel_fyll_pa
+          from private.client_errors where created_at > now() - interval '1 hour';
           rollback;
           SQL
