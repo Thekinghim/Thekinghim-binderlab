@@ -37,6 +37,7 @@ export function CameraPanel({
   return (
     <Card
       title="Kamera"
+      className="cam-card"
       actions={
         ready ? (
           <Button size="sm" variant="quiet" onClick={() => setSetup((v) => !v)}>

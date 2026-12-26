@@ -1,5 +1,10 @@
 /* Kamerakortet på automatens sida: livebilden i 16:9 och inloggningen till kamerakontot. */
 @layer components {
+  /* Datorn: lagom stor (Helskärm finns för den som vill se mer). Telefonen: hela bredden. */
+  .cam-card {
+    width: 100%;
+    max-width: 560px;
+  }
   .cam {
     position: relative;
     display: grid;
