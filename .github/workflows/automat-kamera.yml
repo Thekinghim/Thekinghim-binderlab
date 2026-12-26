@@ -1,0 +1,48 @@
+# Sätter kameralänken (machines.camera_url) på en automat som saknar en. Skriver aldrig över en
+# länk som finns. Loggen visar bara ja/nej (repot är publikt).
+name: Kameralänk på en automat
+
+on:
+  workflow_dispatch:
+    inputs:
+      organization_id:
+        description: Organisationens id
+        type: string
+        required: true
+      machine_code:
+        description: Automatens kod
+        type: string
+        required: true
+      camera_url:
+        description: Webbsidan där kameran visas (https, aldrig lösenord)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  kamera:
+    name: Kameralänk
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Spara
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          [ "${GITHUB_REF}" = refs/heads/main ] || { echo "::error::Bara från main"; exit 1; }
+          v() { jq -r ".inputs.$1" "${GITHUB_EVENT_PATH}"; }
+          psql "${DATABASE_URL}" -X -q -P pager=off -v ON_ERROR_STOP=1 -v org="$(v organization_id)" \
+            -v code="$(v machine_code)" -v url="$(v camera_url)" 2> fel.txt <<'SQL' || { grep -oE 'ERROR:  [0-9A-Z]{5}' fel.txt | sort -u; exit 1; }
+          \set VERBOSITY sqlstate
+          with u as (
+            update public.machines set camera_url = :'url'
+             where organization_id = :'org' and code = :'code' and archived_at is null
+               and camera_url is null returning 1)
+          select count(*) = 1 as sparad from u;
+          select count(*) = 1 as lanken_stammer from public.machines
+           where organization_id = :'org' and code = :'code' and camera_url = :'url';
+          SQL
