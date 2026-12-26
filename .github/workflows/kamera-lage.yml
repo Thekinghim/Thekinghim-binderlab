@@ -1,5 +1,6 @@
 # Läser av om kamerans funktioner rullar. Loggen visar bara ja/nej och antal (repot är publikt):
-# inga namn, tider, serienummer eller uppgifter om butiken. Ändrar inget, utom att `prova` ber kamerajobbet göra ett självtest.
+# inga namn, tider, serienummer eller uppgifter om butiken. Ändrar inget, utom att `prova` ber
+# kamerajobbet göra ett självtest och `snabb` ber det hämta händelserna direkt.
 name: Kamerans läge
 
 on:
@@ -7,6 +8,10 @@ on:
     inputs:
       prova:
         description: Kör självtestet först (ljud, händelser, AI och en provnotis till ägarens telefon)
+        type: boolean
+        default: false
+      snabb:
+        description: Hämta händelserna två gånger direkt och mät tiden (ingen provnotis)
         type: boolean
         default: false
 
@@ -34,6 +39,15 @@ jobs:
           select private.kamera_cron_tick();
           SQL
             sleep 130
+          fi
+          if [ "$(jq -r '.inputs.snabb' "${GITHUB_EVENT_PATH}")" = true ]; then
+            for vanta in 40 20; do
+              psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 > /dev/null 2>&1 <<'SQL' || { echo "Hämtningen gick inte att starta"; exit 1; }
+          update public.camera_smart set motion_at = now() where motion_on;
+          select private.kamera_cron_tick();
+          SQL
+              sleep "${vanta}"
+            done
           fi
           psql "${DATABASE_URL}" -X -q -P pager=off -v ON_ERROR_STOP=1 2> fel.txt <<'SQL' || { grep -oiE 'ERROR:  [0-9A-Z]{5}|EMAXCONN[A-Z]*|max clients|too many|timeout|timed out|refused|closed the connection|terminat[a-z]+|starting up|shutting down|recovery|not available|authentication' fel.txt | sort -u; exit 1; }
           \set VERBOSITY sqlstate
@@ -68,8 +82,15 @@ jobs:
             c.state #>> '{prov,persons}' as prov_personer,
             c.state #>> '{prov,stayed}' as prov_nagon_stod_kvar,
             c.state #>> '{prov,notice}' as prov_notis_framme,
-            private.kamera_secret_read(c.organization_id, 'push') ? 'creds' as mottagare_sparad
+            private.kamera_secret_read(c.organization_id, 'push') ? 'creds' as mottagare_sparad,
+            (private.kamera_secret_read(c.organization_id, 'push') ->> 'registeredAt')::timestamptz
+              > now() - interval '5 hours 25 minutes' as mottagare_anmald
           from public.camera_smart c;
+          select schedule as schema from cron.job where jobname = 'binderlab-kamera';
+          select k.status_code as svar, round(extract(epoch from r.created - k.called_at)::numeric, 1) as tog_sekunder,
+            r.content::jsonb ->> 'polled' as hamtade, r.content::jsonb ->> 'failed' as misslyckade
+          from private.cron_calls k join net._http_response r on r.id = k.request_id
+          where k.job = 'kamera' and r.status_code = 200 order by k.called_at desc limit 4;
           select status as ai_status, regexp_replace(coalesce(error, '-'), '[^A-Za-zÅÄÖåäö0-9_. ]', '', 'g') as ai_fel,
             duration_ms / 1000 as ai_sekunder, output_tokens > 0 as ai_svarade
           from public.ai_runs where purpose = 'camera_shelf' order by created_at desc limit 3;
