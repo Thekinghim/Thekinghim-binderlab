@@ -310,6 +310,8 @@ describe("tabeller", () => {
         "owner_shares",
         // Utbetalningar från Nayax (20261230000000–20261230000200): partneravtal,
         // ihågkomna filformat, utkast, uträkningar och betalningar till andra än butiker.
+        // Partnerns utlägg och önskade pengar (20270121000000_partner_utlagg.sql).
+        "partner_advances",
         "partner_agreements",
         "payout_allocation_lines",
         "payout_allocations",

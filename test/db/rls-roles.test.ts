@@ -111,6 +111,7 @@ const VIEWER_OWN_ROWS_ONLY = [
   // Awish Chrome-tillägget: synk-tokens syns bara för ägare och admin.
   "sync_tokens",
   // Utbetalningar från Nayax: partnerns andel och fördelningen syns bara för ägare och admin.
+  "partner_advances",
   "partner_agreements",
   "payout_allocation_lines",
   "payout_allocations",

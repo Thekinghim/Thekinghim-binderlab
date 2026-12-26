@@ -1,0 +1,79 @@
+# Lägger in partnerns utlägg och pengar partnern behöver till ett datum (partner_advances).
+# Loggen visar bara antal och ja/nej (repot är publikt); texter och belopp läses ur
+# händelsefilen. Samma rad (typ, text och dag) läggs aldrig in två gånger.
+name: Partnerns utlägg
+
+on:
+  workflow_dispatch:
+    inputs:
+      organization_id:
+        description: Organisationens id
+        type: string
+        required: true
+      payload:
+        description: 'JSON: {"rows":[{kind,title,note,amount_ore,amount_max_ore,happened_on,due_on}],"check_ore":[…]}'
+        type: string
+        required: true
+      mode:
+        description: kolla = sparar inget, spara = sparar
+        type: choice
+        required: true
+        default: kolla
+        options:
+          - kolla
+          - spara
+
+permissions:
+  contents: read
+
+jobs:
+  utlagg:
+    name: Partnerns utlägg
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Lägg in
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          [ "${GITHUB_REF}" = refs/heads/main ] || { echo "::error::Bara från main"; exit 1; }
+          v() { jq -r ".inputs.$1" "${GITHUB_EVENT_PATH}"; }
+          END=rollback; [ "$(v mode)" = spara ] && END=commit
+          psql "${DATABASE_URL}" -X -q -P pager=off -v ON_ERROR_STOP=1 -v org="$(v organization_id)" \
+            -v p="$(v payload)" -v slut="${END}" 2> fel.txt <<'SQL' || { grep -oE 'ERROR:  [0-9A-Z]{5}' fel.txt | sort -u; exit 1; }
+          \set VERBOSITY sqlstate
+          begin;
+          create temp table rad on commit drop as
+            select * from jsonb_to_recordset((:'p'::jsonb)->'rows') as r(kind text, title text, note text,
+              amount_ore bigint, amount_max_ore bigint, happened_on date, due_on date);
+          with n as (
+            insert into public.partner_advances
+              (organization_id, kind, title, note, amount_ore, amount_max_ore, happened_on, due_on)
+            select :'org', kind, title, note, amount_ore, amount_max_ore, happened_on, due_on from rad
+             where not exists (select 1 from public.partner_advances a
+               where a.organization_id = :'org' and a.kind = rad.kind and a.title = rad.title
+                 and a.happened_on = rad.happened_on and a.archived_at is null)
+            returning 1)
+          select count(*) as nya_rader from n;
+          select (select count(*) from rad) = (select count(*) from rad join public.partner_advances a
+                   on a.organization_id = :'org' and a.kind = rad.kind and a.title = rad.title
+                  and a.happened_on = rad.happened_on and a.amount_ore = rad.amount_ore
+                  and a.amount_max_ore is not distinct from rad.amount_max_ore
+                  and a.archived_at is null) as alla_rader_stammer;
+          -- Jämförelser mot beloppen i underlaget (bara ja/nej, i underlagets ordning).
+          with kvar as (
+            select coalesce(sum(l.amount_ore - coalesce((select sum(r.amount_ore)
+                     from public.recipient_payments r
+                    where r.line_id = l.id and r.archived_at is null), 0)), 0) as ore, count(*) as n
+              from public.payout_allocation_lines l
+              join public.payout_allocations x on x.id = l.allocation_id and x.superseded_at is null
+              join public.payouts po on po.id = l.payout_id and po.archived_at is null
+             where l.organization_id = :'org' and l.recipient_kind = 'partner')
+          select e.n as jamforelse, kvar.ore >= e.v::bigint as minst, kvar.n > 0 as finns_underlag
+            from kvar, jsonb_array_elements_text(coalesce((:'p'::jsonb)->'check_ore', '[]')) with ordinality e(v, n)
+           order by e.n;
+          :slut;
+          \echo :slut
+          SQL

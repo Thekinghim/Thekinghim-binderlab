@@ -1243,6 +1243,11 @@ export async function seedTenantFixture(ownerArg?: TestUser): Promise<TenantFixt
                   'Förra veckan: 2 pack, 68 kr vinst', 'Veckan innan: inget sålt.',
                   '/veckan?v=2025-03-03')`,
     );
+    // Partnerns utlägg (20270121000000_partner_utlagg.sql).
+    await tx.execute(
+      sql`insert into public.partner_advances (organization_id, kind, title, amount_ore, happened_on)
+          values (${orgId}, 'outlay', 'Swish till kund', 5000, '2025-03-03')`,
+    );
     // Utbetalningar från Nayax (20261230000000–20261230000200): partneravtal, ihågkommen
     // fil, utkast, uträkning med en rad och en betalning till partnern.
     await tx.execute(sql`

@@ -34,6 +34,25 @@ export const partnerAgreements = pgTable("partner_agreements", {
   ...stamps(),
 });
 
+export type PartnerAdvanceKind = "outlay" | "request";
+
+/** Partnerns utlägg att betala tillbaka, och pengar partnern behöver senast en dag. */
+export const partnerAdvances = pgTable("partner_advances", {
+  id: id(),
+  organizationId: orgId(),
+  kind: text("kind").$type<PartnerAdvanceKind>().notNull(),
+  title: text("title").notNull(),
+  note: text("note"),
+  amountOre: ore("amount_ore").notNull(),
+  amountMaxOre: ore("amount_max_ore"),
+  happenedOn: day("happened_on").notNull(),
+  dueOn: day("due_on"),
+  paidOre: ore("paid_ore").notNull().default(0),
+  paidOn: day("paid_on"),
+  archivedAt: ts("archived_at"),
+  ...stamps(),
+});
+
 /** "Kom ihåg filen": rubrikernas fingeravtryck → kolumnerna. */
 export const payoutImportMappings = pgTable("payout_import_mappings", {
   id: id(),
