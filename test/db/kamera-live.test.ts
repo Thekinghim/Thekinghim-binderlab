@@ -13,7 +13,7 @@ import * as s from "@/db/schema";
 import { AuthorizationError, listOrganizationsFor } from "@/server/access";
 import type { Viewer } from "@/server/data/core/loaders";
 import { answerCameraFor, connectCameraFor, type ConnectEvent } from "@/server/kamera/connect";
-import type { CameraClient, LoginStep, VideoFrame } from "@/server/kamera/eufy";
+import type { AudioFrame, CameraClient, LoginStep, VideoFrame } from "@/server/kamera/eufy";
 import { openLiveFor, type LiveDeps } from "@/server/kamera/live";
 import { createPartReader } from "@/server/kamera/protocol";
 import {
@@ -55,8 +55,15 @@ function fake(options: {
   steps?: LoginStep[];
   cameras?: { serial: string; name: string }[];
   play?: (emit: (f: VideoFrame) => void, end: () => void) => void;
+  audio?: AudioFrame[];
 }) {
-  const log = { answers: [] as string[], stopped: 0, closed: 0, sessions: [] as unknown[] };
+  const log = {
+    answers: [] as string[],
+    stopped: 0,
+    closed: 0,
+    listening: 0,
+    sessions: [] as unknown[],
+  };
   const steps = [...(options.steps ?? [{ status: "ok" } as const])];
   const client: CameraClient = {
     login: async () => steps.shift()!,
@@ -78,6 +85,10 @@ function fake(options: {
       );
       return {
         onFrame: (l) => void (onFrame = l),
+        onAudio: (l) => {
+          log.listening++;
+          options.audio?.forEach(l);
+        },
         onEnd: (l) => void (onEnd = l),
         stop: () => void log.stopped++,
       };
@@ -294,6 +305,23 @@ describe("livebilden", () => {
     expect(parts.map((p) => p.kind)).toEqual([0, 1, 0]);
     expect(parts[2]!.text).toBe('{"t":"byt"}');
     expect(f.log).toMatchObject({ stopped: 1, closed: 1 });
+  });
+
+  it("ljudet följer bara med när tittaren har bett om det", async () => {
+    const make = () =>
+      fake({
+        play: (emit) => emit(frame(true)),
+        audio: [{ codec: "g711a", data: new Uint8Array(160).fill(0xaa) }],
+      });
+    const quiet = make();
+    expect((await watch(quiet, (p) => p.length >= 2)).map((p) => p.kind)).toEqual([0, 1]);
+    expect(quiet.log.listening).toBe(0);
+    const loud = make();
+    const parts = await watch({ open: loud.open, sound: true }, (p) => p.length >= 4);
+    expect(JSON.parse(parts[0]!.text)).toEqual({ t: "ljud", rate: 8000 });
+    // 160 prov à två byte.
+    expect(parts[1]).toEqual({ kind: 3, text: "320" });
+    expect(parts.slice(2).map((p) => p.kind)).toEqual([0, 1]);
   });
 
   it("säger varför när kameran är tyst, slutar eller kräver ny inloggning", async () => {

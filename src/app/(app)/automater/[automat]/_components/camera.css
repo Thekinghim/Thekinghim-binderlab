@@ -76,6 +76,22 @@
   }
 
   /* Knapparna ovanpå bilden. Själva lagret släpper igenom tryck till bilden. */
+  .cam[data-big] .cam-note {
+    margin-right: 56px;
+  }
+  .cam-note {
+    position: absolute;
+    top: calc(14px + var(--cam-t, 0px));
+    right: calc(14px + var(--cam-r, 0px));
+    max-width: 60%;
+    padding: 6px 12px;
+    border-radius: 16px;
+    background: rgb(0 0 0 / 0.6);
+    color: #fff;
+    font-size: 13px;
+    line-height: 18px;
+    pointer-events: none;
+  }
   .cam-ui {
     position: absolute;
     inset: 0;

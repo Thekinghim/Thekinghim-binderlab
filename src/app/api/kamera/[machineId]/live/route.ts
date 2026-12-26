@@ -1,6 +1,6 @@
 /**
  * GET /api/kamera/{automat}/live → livebilden från kameran (src/server/kamera/live.ts). Ägare
- * och admin. Svaret är en ström som inte sparas någonstans.
+ * och admin. Svaret är en ström som inte sparas någonstans. Ljudet följer bara med ?ljud=1.
  */
 
 import type { NextRequest } from "next/server";
@@ -20,7 +20,9 @@ export async function GET(
   if (!sameOrigin(request)) return problem(403, "Öppna kameran från Binderlab.");
   try {
     const viewer = await requireViewer();
-    const stream = await openLiveFor(viewer, (await ctx.params).machineId, request.signal);
+    const stream = await openLiveFor(viewer, (await ctx.params).machineId, request.signal, {
+      sound: request.nextUrl.searchParams.get("ljud") === "1",
+    });
     if (!stream) return problem(404, "Ingen kamera är kopplad.");
     return new Response(stream, {
       headers: {

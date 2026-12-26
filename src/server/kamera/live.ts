@@ -9,6 +9,7 @@ import "server-only";
 import type { Viewer } from "@/server/data/core/loaders";
 
 import { openEufyClient, type CameraClient, type OpenCameraClient } from "./eufy";
+import { openAudio } from "./audio";
 import {
   codecString,
   DELTA_FRAME,
@@ -16,6 +17,7 @@ import {
   encodePart,
   KEY_FRAME,
   type CameraMessage,
+  SOUND,
 } from "./protocol";
 import { cameraStateFor, readLogin, readSecret, saveSecretAfter } from "./store";
 
@@ -35,6 +37,8 @@ export interface LiveDeps {
   readonly switchAfterMs?: number;
   readonly stopAfterMs?: number;
   readonly startTimeoutMs?: number;
+  /** Skicka ljudet också. */
+  readonly sound?: boolean;
 }
 
 /** Strömmen till bildrutan. Kastar AuthorizationError innan något börjar. null = ingen kamera. */
@@ -70,6 +74,7 @@ export async function openLiveFor(
     let client: CameraClient | null = null;
     let savedSession: object | null = null;
     let halted = false;
+    let audio: Awaited<ReturnType<typeof openAudio>> | null = null;
     const timers: ReturnType<typeof setTimeout>[] = [];
     const send = (part: Uint8Array) => {
       if (!stop.signal.aborted) controller.enqueue(part);
@@ -91,7 +96,23 @@ export async function openLiveFor(
         end = { t: "slut", error: LOGIN_NEEDED, retry: false };
         return;
       }
+      if (deps.sound) {
+        let rate = 0;
+        // Bilden går före: ljudet släpps när nätet är långsamt, och fel i ljudet stoppar inget.
+        audio = await openAudio((samples, hz) => {
+          if (stop.signal.aborted || (controller.desiredSize ?? 0) <= 0) return;
+          if (hz !== rate) {
+            rate = hz;
+            send(encodeMessage({ t: "ljud", rate }));
+          }
+          const body = new Uint8Array(samples.length * 2);
+          const view = new DataView(body.buffer);
+          samples.forEach((v, i) => view.setInt16(i * 2, v, true));
+          send(encodePart(SOUND, body));
+        }).catch(() => null);
+      }
       const live = await client.live(serial!, stop.signal);
+      if (audio) live.onAudio(audio.push);
       await new Promise<void>((resolve) => {
         let codec = "";
         let waitForKey = true;
@@ -143,6 +164,7 @@ export async function openLiveFor(
         : { t: "slut", error: NOT_STARTED, retry: true };
     } finally {
       timers.forEach(clearTimeout);
+      audio?.close();
       try {
         if (end) send(encodeMessage(end));
         if (!stop.signal.aborted) controller.close();

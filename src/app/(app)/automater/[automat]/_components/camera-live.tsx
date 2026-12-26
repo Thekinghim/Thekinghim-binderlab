@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { playCamera, type PlayerState } from "./camera-player";
+import { openSound, type CameraSound } from "./camera-sound";
 import { MAX_ZOOM } from "./camera-zoom";
 import { useAwake, useBigPicture } from "./use-big-picture";
 import "./camera.css";
@@ -12,6 +13,8 @@ const IDLE_MS = 15 * 60_000;
 /** På Hem får bilden stå på längre: sidan ligger ofta framme på datorn. */
 const AUTO_IDLE_MS = 2 * 60 * 60_000;
 const OUT_OF_VIEW_MS = 10_000;
+/** Kommer inget ljud på så här lång tid har kameran troligen mikrofonen avstängd. */
+const NO_SOUND_MS = 15_000;
 
 /**
  * Livebilden. `auto` (Hem): börjar själv, vilar medan rutan eller appen inte syns och fortsätter
@@ -35,6 +38,10 @@ export function LiveView({
   const [state, setState] = useState<PlayerState>("ansluter");
   const [note, setNote] = useState<string | null>(null);
   const [big, setBig] = useState(false);
+  /** Ljudet är alltid av från början, och stängs av när bilden stannar. */
+  const [sound, setSound] = useState<"av" | "startar" | "på" | "saknas">("av");
+  const player = useRef<ReturnType<typeof playCamera> | null>(null);
+  const speaker = useRef<CameraSound | null>(null);
   const live = on && seen && state === "live";
   const { zoom, transform, handlers, step } = useBigPicture(box, canvas, big, setBig);
   useAwake(live);
@@ -69,13 +76,15 @@ export function LiveView({
       setNote("Pausad. Tryck på Visa live för att fortsätta.");
       setOn(false);
     };
-    const stop = playCamera(`/api/kamera/${machineId}/live`, canvas.current, {
+    const playing = playCamera(`/api/kamera/${machineId}/live`, canvas.current, {
       onState: setState,
       onFailed: (error) => {
         setNote(error);
         setOn(false);
       },
+      onSound: () => setSound("på"),
     });
+    player.current = playing;
     let idle: ReturnType<typeof setTimeout>;
     const awake = () => {
       clearTimeout(idle);
@@ -90,12 +99,35 @@ export function LiveView({
     events.forEach((e) => window.addEventListener(e, awake, { passive: true }));
     document.addEventListener("visibilitychange", hidden);
     return () => {
-      stop();
+      playing.stop();
+      player.current = null;
+      speaker.current?.stop();
+      speaker.current = null;
+      setSound("av");
       clearTimeout(idle);
       events.forEach((e) => window.removeEventListener(e, awake));
       document.removeEventListener("visibilitychange", hidden);
     };
   }, [on, seen, auto, machineId]);
+
+  useEffect(() => {
+    if (sound !== "startar") return;
+    const timer = setTimeout(() => setSound("saknas"), NO_SOUND_MS);
+    return () => clearTimeout(timer);
+  }, [sound]);
+
+  const toggleSound = () => {
+    if (speaker.current) {
+      speaker.current.stop();
+      speaker.current = null;
+      setSound("av");
+    } else {
+      speaker.current = openSound();
+      if (!speaker.current) return setSound("saknas");
+      setSound("startar");
+    }
+    player.current?.setSound(speaker.current);
+  };
 
   const start = () => {
     setNote(null);
@@ -136,6 +168,14 @@ export function LiveView({
             )}
           </div>
         )}
+
+        {live && (sound === "startar" || sound === "saknas") ? (
+          <p className="cam-note" role="status">
+            {sound === "startar"
+              ? "Kopplar ljudet …"
+              : "Inget ljud från kameran. Slå på mikrofonen i Eufy-appen."}
+          </p>
+        ) : null}
 
         <div className="cam-ui" data-ui>
           {live ? (
@@ -182,6 +222,17 @@ export function LiveView({
                 </button>
               </>
             ) : null}
+            {live ? (
+              <button
+                type="button"
+                className="cam-b"
+                onClick={toggleSound}
+                aria-label="Ljud"
+                aria-pressed={sound !== "av"}
+              >
+                <Icon name={sound === "av" ? "mute" : "sound"} />
+              </button>
+            ) : null}
             {on ? (
               <button
                 type="button"
@@ -213,6 +264,8 @@ const PATHS = {
   play: "M8 5.5v13l10.5-6.5z",
   pause: "M8 5v14M16 5v14",
   big: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
+  sound: "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11",
+  mute: "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16 9.5l5 5M21 9.5l-5 5",
   close: "M6 6l12 12M18 6L6 18",
   plus: "M12 5v14M5 12h14",
   minus: "M5 12h14",

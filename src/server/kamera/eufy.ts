@@ -20,8 +20,17 @@ export interface VideoFrame {
   readonly data: Uint8Array;
 }
 
+export interface AudioFrame {
+  readonly codec: "aac-lc" | "aac-eld" | "g711a";
+  readonly data: Uint8Array;
+  /** Uppgifterna som AAC-ELD behöver. */
+  readonly config?: Uint8Array;
+}
+
 export interface LiveVideo {
   onFrame(listener: (frame: VideoFrame) => void): void;
+  /** Bara när någon har bett om ljud. */
+  onAudio(listener: (frame: AudioFrame) => void): void;
   onEnd(listener: () => void): void;
   stop(): void;
 }
@@ -153,6 +162,7 @@ export const openEufyClient: OpenCameraClient = async (login, saved) => {
       if (!stream) throw new Error("Kameran har ingen livebild.");
       return {
         onFrame: (listener) => void stream.on("video", listener),
+        onAudio: (listener) => void stream.on("audio", listener),
         onEnd: (listener) => {
           stream.on("error", () => listener());
           stream.on("stop", () => listener());

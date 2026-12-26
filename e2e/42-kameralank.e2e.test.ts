@@ -23,6 +23,7 @@ import {
   encodeMessage,
   encodePart,
   KEY_FRAME,
+  SOUND,
 } from "../src/server/kamera/protocol";
 import { START_AREAS, type Areas, type SmartView } from "../src/server/kamera/smart-model";
 import { e2e, login } from "./support/session";
@@ -73,22 +74,32 @@ afterAll(async () => {
 /** Byter ut livebilden i sidan mot en ström som aldrig tar slut (samma film om och om igen). */
 async function keepPlaying(page: Page): Promise<void> {
   await page.evaluate(
-    (parts) => {
+    ({ parts, sound }) => {
       const real = window.fetch;
       const bytes = parts.map((p) => Uint8Array.from(atob(p), (c) => c.charCodeAt(0)));
       window.fetch = (input, init) => {
-        if (!String(input).endsWith("/live")) return real(input, init);
+        const loud = String(input).endsWith("/live?ljud=1");
+        if (!loud && !String(input).endsWith("/live")) return real(input, init);
         let n = 0;
+        const extra = sound.map((p) => Uint8Array.from(atob(p), (c) => c.charCodeAt(0)));
         const body = new ReadableStream<Uint8Array>({
           async pull(c) {
             await new Promise((r) => setTimeout(r, 40));
+            if (loud) c.enqueue(extra[n === 0 ? 0 : 1]!);
             c.enqueue(bytes[n++ % bytes.length]!);
           },
         });
         return Promise.resolve(new Response(body));
       };
     },
-    videoParts().map((p) => Buffer.from(p).toString("base64")),
+    {
+      parts: videoParts().map((p) => Buffer.from(p).toString("base64")),
+      // 40 ms tyst ljud per bild.
+      sound: [
+        encodeMessage({ t: "ljud", rate: 16_000 }),
+        encodePart(SOUND, new Uint8Array(1280)),
+      ].map((p) => Buffer.from(p).toString("base64")),
+    },
   );
 }
 
@@ -293,6 +304,14 @@ describe("Kameralänk", () => {
     await page.getByRole("button", { name: "Visa live" }).click();
     await view.getByText("Live", { exact: true }).waitFor();
     await page.getByText("Skärmen ser svart ut").first().waitFor();
+    // Ljudet är av från början, och kopplas på utan att bilden stannar.
+    const soundButton = page.getByRole("button", { name: "Ljud" });
+    expect(await soundButton.getAttribute("aria-pressed")).toBe("false");
+    await soundButton.click();
+    await view.getByText("Kopplar ljudet …").waitFor();
+    await view.getByText("Kopplar ljudet …").waitFor({ state: "detached" });
+    expect(await view.getByText("Inget ljud från kameran").count()).toBe(0);
+    expect(await soundButton.getAttribute("aria-pressed")).toBe("true");
     await screenshot(page, "kamera-hem");
     await page.evaluate(() =>
       Object.defineProperty(document, "fullscreenEnabled", { value: false, configurable: true }),

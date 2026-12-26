@@ -124,6 +124,7 @@ function fake(
         onFrame: (l) => {
           if (o.frame) setTimeout(() => l(o.frame!), 1);
         },
+        onAudio: () => undefined,
         onEnd: () => undefined,
         stop: () => undefined,
       };

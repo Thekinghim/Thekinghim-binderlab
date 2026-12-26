@@ -9,6 +9,7 @@ import {
   DELTA_FRAME,
   KEY_FRAME,
   MESSAGE,
+  SOUND,
   type CameraMessage,
 } from "@/server/kamera/protocol";
 
@@ -18,6 +19,8 @@ export interface PlayerEvents {
   onState(state: PlayerState): void;
   /** Det går inte att fortsätta: säg varför. */
   onFailed(error: string): void;
+  /** Strömmen som visas nu har ljud, och ljudet har börjat komma. */
+  onSound(): void;
 }
 
 export const UNSUPPORTED =
@@ -26,9 +29,14 @@ const LOST = "Kontakten med kameran bröts. Tryck på Visa live för att försö
 /** Så många gånger i rad försöker vi utan att en enda bild har kommit. */
 const MAX_TRIES = 3;
 
+/** Var ljudet spelas. null = strömmen hämtas utan ljud. */
+export type SoundTarget = { play(samples: Uint8Array, rate: number): void } | null;
+
 export function playCamera(url: string, canvas: HTMLCanvasElement, events: PlayerEvents) {
   let stopped = false;
   let tries = 0;
+  let sound: SoundTarget = null;
+  let heard = false;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   /** Strömmen som ritar just nu. Bara den, eller en nyare, får rita. */
   let shown = 0;
@@ -79,6 +87,7 @@ export function playCamera(url: string, canvas: HTMLCanvasElement, events: Playe
     let decoder: VideoDecoder | null = null;
     let needKey = true;
     let clock = 0;
+    let rate = 0;
     /** Meddelandena hanteras i ordning, också medan formatet kontrolleras. */
     let ended: { error: string; retry: boolean } | null = null;
     const queue: { kind: number; body: Uint8Array }[] = [];
@@ -98,10 +107,23 @@ export function playCamera(url: string, canvas: HTMLCanvasElement, events: Playe
           });
           decoder.configure(config);
           needKey = true;
+        } else if (message.t === "ljud") {
+          rate = message.rate;
         } else if (message.t === "byt") {
           void start();
         } else {
           ended = message;
+        }
+        return;
+      }
+      if (kind === SOUND) {
+        // Bara från strömmen som syns, så att två aldrig hörs samtidigt.
+        if (sound && rate > 0 && id === shown) {
+          sound.play(body, rate);
+          if (!heard) {
+            heard = true;
+            events.onSound();
+          }
         }
         return;
       }
@@ -121,7 +143,10 @@ export function playCamera(url: string, canvas: HTMLCanvasElement, events: Playe
     };
 
     try {
-      const response = await fetch(url, { signal: abort.signal, cache: "no-store" });
+      const response = await fetch(sound ? `${url}?ljud=1` : url, {
+        signal: abort.signal,
+        cache: "no-store",
+      });
       if (!response.ok || !response.body || response.redirected) {
         const text = response.redirected
           ? "Du har loggats ut. Ladda om sidan."
@@ -160,5 +185,13 @@ export function playCamera(url: string, canvas: HTMLCanvasElement, events: Playe
     events.onState("ansluter");
     void start();
   }
-  return stopAll;
+  return {
+    stop: stopAll,
+    /** Byter till en ström med eller utan ljud. Bilden rullar på under tiden. */
+    setSound(target: SoundTarget) {
+      sound = target;
+      heard = false;
+      if (!stopped && shown > 0) void start();
+    },
+  };
 }

@@ -5,17 +5,21 @@
  *   0  meddelande (JSON): vilket videoformat som följer, eller varför bilden slutade
  *   1  nyckelbild (går att börja titta på)
  *   2  bild som bygger på den förra
+ *   3  ljud: 16 bitar, en kanal, little endian (bara när tittaren har bett om ljud)
  */
 
 export const MESSAGE = 0;
 export const KEY_FRAME = 1;
 export const DELTA_FRAME = 2;
+export const SOUND = 3;
 
 /** Längsta tillåtna del: skydd mot en trasig ström. */
 export const MAX_PART = 8 * 1024 * 1024;
 
 export type CameraMessage =
   | { readonly t: "video"; readonly codec: string }
+  /** Takten för ljudet som följer. */
+  | { readonly t: "ljud"; readonly rate: number }
   /** Servern slutar snart (tidsgräns): öppna en ny ström nu. */
   | { readonly t: "byt" }
   | { readonly t: "slut"; readonly error: string; readonly retry: boolean };
