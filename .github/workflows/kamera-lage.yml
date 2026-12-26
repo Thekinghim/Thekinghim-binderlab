@@ -1,0 +1,55 @@
+# Läser av om kamerans funktioner rullar. Loggen visar bara ja/nej och antal (repot är publikt):
+# inga namn, tider, serienummer eller uppgifter om butiken. Ändrar ingenting.
+name: Kamerans läge
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lage:
+    name: Läge
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Läs av
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          [ "${GITHUB_REF}" = refs/heads/main ] || { echo "::error::Bara från main"; exit 1; }
+          psql "${DATABASE_URL}" -X -q -P pager=off -v ON_ERROR_STOP=1 2> fel.txt <<'SQL' || { grep -oE 'ERROR:  [0-9A-Z]{5}' fel.txt | sort -u; exit 1; }
+          \set VERBOSITY sqlstate
+          \x on
+          begin read only;
+          select c.watch_on, c.shelf_on, c.motion_on,
+            c.check_at < now() - interval '10 minutes' as kontroll_forsenad,
+            c.motion_at < now() - interval '10 minutes' as rorelse_forsenad,
+            case when c.motion_from = c.motion_to then true
+              when c.motion_from < c.motion_to
+                then (now() at time zone 'Europe/Stockholm')::time >= c.motion_from
+                 and (now() at time zone 'Europe/Stockholm')::time < c.motion_to
+              else (now() at time zone 'Europe/Stockholm')::time >= c.motion_from
+                or (now() at time zone 'Europe/Stockholm')::time < c.motion_to end as nu_i_fonstret,
+            c.state ? 'motionAt' as handelser_natt,
+            coalesce((c.state->>'motionFailed')::boolean, false) as handelser_fel,
+            c.state ? 'noticeAt' as notis_skickad,
+            c.state->>'at' is not null as kollad,
+            coalesce(c.state->>'problem' in ('svarar-inte', 'logga-in'), false) as nar_inte_kameran,
+            (c.state->>'shelfOk')::boolean as hyllor_lasta,
+            (select count(*) from public.camera_events e where e.machine_id = c.machine_id) as handelser,
+            (select count(*) from public.push_subscriptions p where p.organization_id = c.organization_id
+              and p.disabled_at is null and p.user_id = any (c.motion_user_ids)) as enheter_med_notis,
+            private.kamera_secret_read(c.organization_id, 'push') ? 'creds' as mottagare_sparad
+          from public.camera_smart c;
+          select count(*) as schema_finns from cron.job where jobname = 'binderlab-kamera' and active;
+          select count(*) as anrop, count(*) filter (where status_code = 200) as ok,
+            count(*) filter (where status_code <> 200) as fel,
+            count(*) filter (where timed_out) as for_langsamma,
+            count(*) filter (where answered_at is null) as utan_svar
+          from private.cron_calls where job = 'kamera';
+          rollback;
+          SQL

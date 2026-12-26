@@ -11,7 +11,7 @@ on:
         type: string
         required: true
       names:
-        description: 'JSON-lista med varornas exakta namn'
+        description: "JSON-lista med varornas exakta namn"
         type: string
         required: true
       mode:
