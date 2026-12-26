@@ -1,9 +1,14 @@
 # Läser av om kamerans funktioner rullar. Loggen visar bara ja/nej och antal (repot är publikt):
-# inga namn, tider, serienummer eller uppgifter om butiken. Ändrar ingenting.
+# inga namn, tider, serienummer eller uppgifter om butiken. Ändrar inget, utom att `prova` ber kamerajobbet göra ett självtest.
 name: Kamerans läge
 
 on:
   workflow_dispatch:
+    inputs:
+      prova:
+        description: Kör självtestet först (ljud, händelser, AI och en provnotis till ägarens telefon)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -12,7 +17,7 @@ jobs:
   lage:
     name: Läge
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     environment: production
     steps:
       - name: Läs av
@@ -21,6 +26,15 @@ jobs:
         run: |
           set -euo pipefail
           [ "${GITHUB_REF}" = refs/heads/main ] || { echo "::error::Bara från main"; exit 1; }
+          if [ "$(jq -r '.inputs.prova' "${GITHUB_EVENT_PATH}")" = true ]; then
+            psql "${DATABASE_URL}" -X -q -v ON_ERROR_STOP=1 > /dev/null 2> fel.txt <<'SQL' || { grep -oE 'ERROR:  [0-9A-Z]{5}' fel.txt | sort -u; exit 1; }
+          \set VERBOSITY sqlstate
+          update public.camera_smart set check_at = now(), state = (state || '{"provNu": true}'::jsonb)
+            where watch_on or shelf_on;
+          select private.kamera_cron_tick();
+          SQL
+            sleep 130
+          fi
           psql "${DATABASE_URL}" -X -q -P pager=off -v ON_ERROR_STOP=1 2> fel.txt <<'SQL' || { grep -oE 'ERROR:  [0-9A-Z]{5}' fel.txt | sort -u; exit 1; }
           \set VERBOSITY sqlstate
           \x on
@@ -45,9 +59,17 @@ jobs:
             (select count(*) from public.camera_events e where e.machine_id = c.machine_id and e.kind = 'motion') as rorelser,
             (select count(*) from public.push_subscriptions p where p.organization_id = c.organization_id
               and p.disabled_at is null and p.user_id = any (c.motion_user_ids)) as enheter_med_notis,
+            (c.state->>'provNu')::boolean as prov_kvar,
+            (c.state #>> '{prov,soundParts}')::int > 0 as prov_ljud_kom,
+            c.state #>> '{prov,soundCodec}' as prov_ljud_format,
+            (c.state #>> '{prov,soundSamples}')::int > 8000 as prov_ljud_uppackat,
+            c.state #>> '{prov,events}' as prov_handelser,
+            c.state #>> '{prov,mine}' as prov_fran_kameran,
+            c.state #>> '{prov,persons}' as prov_personer,
+            c.state #>> '{prov,notice}' as prov_notis_framme,
             private.kamera_secret_read(c.organization_id, 'push') ? 'creds' as mottagare_sparad
           from public.camera_smart c;
-          select status as ai_status, regexp_replace(coalesce(error, '-'), '[^A-Za-zÅÄÖåäö. ]', '', 'g') as ai_fel,
+          select status as ai_status, regexp_replace(coalesce(error, '-'), '[^A-Za-zÅÄÖåäö0-9_. ]', '', 'g') as ai_fel,
             duration_ms / 1000 as ai_sekunder, output_tokens > 0 as ai_svarade
           from public.ai_runs where purpose = 'camera_shelf' order by created_at desc limit 3;
           select purpose as annan_ai, count(*) filter (where status = 'ok') as gick_bra,

@@ -157,7 +157,13 @@ export async function readShelf(
     answer = parseShelf(r.answer, lanes);
     if (!answer) error = "Svaret gick inte att använda.";
   } catch (e) {
-    error = e instanceof Error ? e.name.slice(0, 100) : "Fel";
+    // Bara felkoden och sorten, aldrig förfrågan.
+    error =
+      e instanceof Anthropic.APIError
+        ? `Claude API ${e.status ?? "utan svar"} ${e.type ?? ""} ${/credit balance/i.test(e.message) ? "credit" : ""}`.trim()
+        : e instanceof Error
+          ? e.name.slice(0, 100)
+          : "Fel";
   }
   await db.execute(sql`
     insert into public.ai_runs (organization_id, trigger, status, model, purpose, input_tokens,

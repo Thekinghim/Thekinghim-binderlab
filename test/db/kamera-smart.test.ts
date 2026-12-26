@@ -10,7 +10,13 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { AuthorizationError, listOrganizationsFor } from "@/server/access";
 import type { Viewer } from "@/server/data/core/loaders";
-import type { CameraClient, CameraEvent, LoginStep, VideoFrame } from "@/server/kamera/eufy";
+import type {
+  AudioFrame,
+  CameraClient,
+  CameraEvent,
+  LoginStep,
+  VideoFrame,
+} from "@/server/kamera/eufy";
 import { decodePicture } from "@/server/kamera/picture";
 import type { ShelfReader } from "@/server/kamera/shelf";
 import { changeSmartFor, loadSmartFor, runCameraJobs, type SmartDeps } from "@/server/kamera/smart";
@@ -106,6 +112,7 @@ const SERIAL = "T8W11TEST1";
 function fake(
   o: {
     frame?: VideoFrame | null;
+    audio?: AudioFrame[];
     events?: CameraEvent[];
     step?: LoginStep;
     fail?: Error;
@@ -124,7 +131,7 @@ function fake(
         onFrame: (l) => {
           if (o.frame) setTimeout(() => l(o.frame!), 1);
         },
-        onAudio: () => undefined,
+        onAudio: (l) => o.audio?.forEach(l),
         onEnd: () => undefined,
         stop: () => undefined,
       };
@@ -527,6 +534,32 @@ describe("rörelsenotisen", () => {
     expect(await changeSmartFor(owner, machineId, { do: "prov" }, fake().deps)).toMatchObject({
       ok: false,
     });
+  });
+
+  it("självtestet provar ljud, händelser och notis, och sparar bara antal", async () => {
+    await setUp();
+    await changeSmartFor(owner, machineId, on, fake().deps);
+    await db().execute(sql`update public.camera_smart set state = state || '{"provNu": true}'::jsonb
+      where machine_id = ${machineId}::uuid`);
+    await due();
+    const box = outbox();
+    const audio = [{ codec: "g711a" as const, data: new Uint8Array(160) }];
+    const f = fake({ frame: good, audio, events: [event(3), event(3, "person", "T8W11ANNAN")] });
+    await runCameraJobs({ ...f.deps, sender: box.sender, soundMs: 5 });
+    expect((await smart()).state).toMatchObject({
+      provNu: false,
+      problem: null,
+      prov: {
+        soundParts: 1,
+        soundCodec: "g711a",
+        soundSamples: 160,
+        events: 2,
+        mine: 1,
+        persons: 1,
+        notice: true,
+      },
+    });
+    expect(box.sent.filter((p) => p.title === "Provnotis från kameran")).toHaveLength(1);
   });
 
   it("två ägare kan ha den var för sig", async () => {

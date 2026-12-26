@@ -55,6 +55,23 @@ export interface SmartState {
   readonly motionAt?: string;
   readonly motionFailed?: boolean;
   readonly noticeAt?: string;
+  /** Självtestet: begärt, och svaret från det senaste (bara antal). */
+  readonly provNu?: boolean;
+  readonly prov?: SelfTest;
+}
+
+export interface SelfTest {
+  readonly at: string;
+  /** Ljuddelar från kameran, i vilket format, och hur många prov som gick att packa upp. */
+  readonly soundParts: number;
+  readonly soundCodec: string | null;
+  readonly soundSamples: number;
+  /** Händelser som väntade hos Eufy, och hur många av dem från den här kameran. */
+  readonly events: number | null;
+  readonly mine: number | null;
+  readonly persons: number | null;
+  /** Någon telefon tog emot provnotisen. */
+  readonly notice: boolean;
 }
 
 export interface SmartView {

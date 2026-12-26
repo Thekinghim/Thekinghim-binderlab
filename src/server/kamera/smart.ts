@@ -31,6 +31,7 @@ import {
   type OpenCameraClient,
   type VideoFrame,
 } from "./eufy";
+import { openAudio } from "./audio";
 import { codecString } from "./protocol";
 import { decodePicture, gridOf, jpegOf, type Picture } from "./picture";
 import { readShelf, shelfReader, type ShelfReader } from "./shelf";
@@ -52,6 +53,7 @@ import {
   type Areas,
   type EmptyLane,
   type Problem,
+  type SelfTest,
   type SmartState,
   type SmartView,
 } from "./smart-model";
@@ -64,6 +66,7 @@ export interface SmartDeps {
   readonly now?: Date;
   readonly frameTimeoutMs?: number;
   readonly listenMs?: number;
+  readonly soundMs?: number;
   /** Efter så lång tid startar jobbet inga fler automater. */
   readonly runMs?: number;
 }
@@ -203,7 +206,7 @@ const rowWhere = (row: Pick<Row, "orgId" | "machineId">) =>
 /** Rörelsens läge: egna nycklar, som en kontroll aldrig skriver. */
 async function saveMotion(
   row: Row,
-  patch: Pick<SmartState, "motionAt" | "motionFailed" | "noticeAt">,
+  patch: Pick<SmartState, "motionAt" | "motionFailed" | "noticeAt" | "prov" | "provNu">,
 ): Promise<void> {
   await getServiceDb().execute(sql`
     update public.camera_smart set state = state || ${JSON.stringify(patch)}::jsonb ${rowWhere(row)}`);
@@ -391,7 +394,7 @@ async function pollEvents(
   client: CameraClient,
   login: CameraLogin,
   deps: SmartDeps,
-): Promise<void> {
+): Promise<readonly CameraEvent[]> {
   const now = deps.now ?? new Date();
   const saved = await readSecret(orgId, "push");
   const { events, receiver } = await client.events(
@@ -407,6 +410,63 @@ async function pollEvents(
     await resolveSystemAlert(getServiceDb(), orgId, loginKey(id), now);
   }
   await saveSecretAfter(orgId, "push", receiver, { login, saved });
+  return events;
+}
+
+const PROOF = (row: Row): PushPayload => ({
+  title: "Provnotis från kameran",
+  body: `Så här ser det ut när någon är vid ${row.name}.`,
+  url: linkOf(row),
+  tag: `kamera-prov-${row.machineId}`,
+  severity: "info",
+});
+
+/** Provar ljudet, händelserna och notisen mot den riktiga kameran. Sparar bara antal. */
+async function selfTest(
+  row: Row,
+  client: CameraClient,
+  login: CameraLogin,
+  deps: SmartDeps,
+): Promise<void> {
+  let soundParts = 0;
+  let soundSamples = 0;
+  let soundCodec: string | null = null;
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), 25_000);
+  try {
+    const audio = await openAudio((samples) => {
+      soundSamples += samples.length;
+    });
+    const video = await client.live(row.serial!, stop.signal);
+    video.onAudio((frame) => {
+      soundParts++;
+      soundCodec = frame.codec;
+      audio.push(frame);
+    });
+    await new Promise((resolve) => setTimeout(resolve, deps.soundMs ?? 10_000));
+    video.stop();
+    audio.close();
+  } catch (error) {
+    if (isExpired(error)) throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+  const events = await pollEvents(row.orgId, client, login, deps).catch((error) => {
+    if (isExpired(error)) throw error;
+    return null;
+  });
+  const mine = events?.filter((e) => e.serial === row.serial);
+  const prov: SelfTest = {
+    at: (deps.now ?? new Date()).toISOString(),
+    soundParts,
+    soundCodec,
+    soundSamples,
+    events: events?.length ?? null,
+    mine: mine?.length ?? null,
+    persons: mine?.filter((e) => e.kind === "person").length ?? null,
+    notice: await notify(row, PROOF(row), deps),
+  };
+  await saveMotion(row, { prov, provNu: false });
 }
 
 const timeIn = (at: Date, timeZone: string) =>
@@ -563,9 +623,14 @@ export async function runCameraJobs(deps: SmartDeps = {}): Promise<SmartRunResul
           }
           for (const j of checks) {
             if (Date.now() >= stopAt) break;
-            const row = (await loadRow(orgId, j.machineId)) ?? j.row;
+            let row = (await loadRow(orgId, j.machineId)) ?? j.row;
+            const proving = row.state.provNu === true;
+            if (proving) {
+              await selfTest(row, client, account, deps);
+              row = (await loadRow(orgId, j.machineId)) ?? row;
+            }
             if (row.areas && row.reference) {
-              const state = await checkMachine(row, client, deps);
+              const state = await checkMachine(row, client, deps, { shelfNow: proving });
               if (state?.problem === "svarar-inte") failed++;
             }
             left.delete(j);
@@ -777,18 +842,7 @@ export async function changeSmartFor(
         return await done();
       }
       case "prov": {
-        const sent = await notify(
-          row,
-          {
-            title: "Provnotis från kameran",
-            body: `Så här ser det ut när någon är vid ${row.name}.`,
-            url: linkOf(row),
-            tag: `kamera-prov-${machineId}`,
-            severity: "info",
-          },
-          deps,
-          userId,
-        );
+        const sent = await notify(row, PROOF(row), deps, userId);
         return sent
           ? await done()
           : {
