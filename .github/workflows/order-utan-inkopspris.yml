@@ -36,8 +36,9 @@ jobs:
           PGOPTIONS="-c default_transaction_read_only=on" psql "${DATABASE_URL}" -X -q -P pager=off \
             -v ON_ERROR_STOP=1 -v org="$(v organization_id)" -v names="$(v names)" 2> fel.txt <<'SQL' || { grep -oE 'ERROR' fel.txt | sort -u; exit 1; }
           with utan as (
-            select o.title_id, t.name, o.business_date = (now() at time zone 'Europe/Stockholm')::date as idag
+            select o.title_id, coalesce(t.name, o.raw_title) as name, d.provider::text as kalla, o.business_date = (now() at time zone 'Europe/Stockholm')::date as idag
               from public.orders o left join public.titles t on t.id = o.title_id
+              left join public.data_sources d on d.id = o.data_source_id
              where o.organization_id = :'org' and o.business_date > current_date - 120
                and o.test_purchase_at is null and o.replaced_by_order_id is null
                and not exists (select 1 from public.purchase_prices p
@@ -48,7 +49,17 @@ jobs:
           )
           select 'alla' as rad, count(*) as antal, count(*) filter (where idag) as idag from utan
           union all select 'utan produkt', count(*), count(*) filter (where idag) from utan where title_id is null
+          union all select 'källa ' || coalesce(kalla, '-') || case when title_id is null then ', utan produkt' else '' end, count(*), count(*) filter (where idag) from utan group by 1
           union all select 'nr ' || l.nr, count(u.*), count(u.*) filter (where u.idag)
-            from lista l left join utan u on lower(u.name) = lower(l.namn) group by l.nr
+            from lista l left join utan u on lower(btrim(u.name)) = lower(btrim(l.namn)) group by l.nr
           order by 1;
+          select l.nr, count(vp.*) as i_automat, count(vp.title_id) as kopplad,
+            exists (select 1 from public.titles t where t.organization_id = :'org' and t.archived_at is null
+              and lower(btrim(t.name)) = lower(btrim(l.namn))) as produkt_finns,
+            exists (select 1 from public.purchase_prices p join public.titles t on t.id = p.title_id
+              where p.organization_id = :'org' and t.archived_at is null
+                and (t.id = min(vp.title_id::text)::uuid or lower(btrim(t.name)) = lower(btrim(l.namn)))) as har_pris
+            from jsonb_array_elements_text(:'names'::jsonb) with ordinality l(namn, nr)
+            left join public.vndy_products vp on vp.organization_id = :'org' and lower(btrim(vp.name)) = lower(btrim(l.namn))
+           group by l.nr, l.namn order by l.nr;
           SQL
