@@ -1,90 +1,54 @@
-# Läser bara: order (senaste 120 dagarna) vars titel saknar inköpspris på köpdagen, det som
-# ger "order saknar inköpspris" i Fördelning. Visar bara vara, automat, dag och belopp.
+# Läser bara: hur många order (senaste 120 dagarna) som saknar inköpspris på köpdagen, det som
+# ger "order saknar inköpspris" i Fördelning. Loggen är öppen: bara antal per nummer i listan
+# `names` skrivs ut, aldrig belopp, dagar, butiker eller vilka andra varor det gäller.
 name: Order utan inköpspris (läser bara)
 
 on:
   workflow_dispatch:
     inputs:
-      environment:
-        description: Miljö
-        type: choice
-        required: true
-        default: production
-        options:
-          - development
-          - production
       organization_id:
         description: Organisationens id
         type: string
         required: true
-      title_name:
-        description: Visa också priser och köp för den här produkten (valfritt)
+      names:
+        description: Produktnamn att kontrollera, som JSON-lista
         type: string
         required: false
-        default: ""
+        default: "[]"
 
 permissions:
   contents: read
 
 jobs:
   visa:
-    name: Order utan inköpspris (${{ inputs.environment }})
+    name: Order utan inköpspris
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    environment: ${{ inputs.environment }}
+    environment: production
     steps:
       - name: Visa
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          ORG: ${{ inputs.organization_id }}
-          TITLE: ${{ inputs.title_name }}
         run: |
-          if [ -z "${DATABASE_URL}" ]; then echo "::error::DATABASE_URL saknas"; exit 1; fi
-          PGOPTIONS="-c default_transaction_read_only=on" psql "${DATABASE_URL}" -X -P pager=off \
-            -v ON_ERROR_STOP=1 -v org="${ORG}" -v title="${TITLE}" <<'SQL'
-          \echo '== ORDER UTAN PRIS'
-          select o.id, o.business_date, o.ordered_at, m.code, coalesce(t.name, '(ingen titel)') as titel,
-                 o.raw_title, o.amount_ore, o.title_id, d.provider as kalla
-            from public.orders o
-            left join public.titles t on t.id = o.title_id
-            left join public.machines m on m.id = o.machine_id
-            left join public.data_sources d on d.id = o.data_source_id
-           where o.organization_id = :'org' and o.business_date > current_date - 120
-             and o.test_purchase_at is null and o.replaced_by_order_id is null
-             and not exists (select 1 from public.purchase_prices p
-                              where p.organization_id = o.organization_id and p.title_id = o.title_id
-                                and p.valid_from <= o.business_date)
-           order by o.business_date desc limit 12;
-          \echo '== PRISER FÖR DE TITLARNA'
-          select t.name, p.valid_from, p.unit_cost_ore, p.note from public.purchase_prices p
-            join public.titles t on t.id = p.title_id
-           where p.organization_id = :'org' and p.title_id in (
-             select o.title_id from public.orders o
-              where o.organization_id = :'org' and o.business_date > current_date - 120
-                and o.test_purchase_at is null and o.replaced_by_order_id is null
-                and not exists (select 1 from public.purchase_prices x
-                                 where x.title_id = o.title_id and x.valid_from <= o.business_date));
-          \echo '== VAROR I AUTOMATERNA UTAN KOPPLING'
-          select vp.product_id, vp.name, vp.price_ore, vp.title_id, vp.match from public.vndy_products vp
-           where vp.organization_id = :'org' and (vp.title_id is null or vp.name in (
-             select o.raw_title from public.orders o where o.organization_id = :'org'
-              and o.title_id is null and o.business_date > current_date - 14)) order by vp.name;
-          \echo '== ALLA PRODUKTER MED SENASTE INKÖPSPRIS'
-          select t.name, t.archived_at is not null as arkiverad, p.unit_cost_ore, p.valid_from
-            from public.titles t left join lateral (select x.unit_cost_ore, x.valid_from
-              from public.purchase_prices x where x.title_id = t.id order by x.valid_from desc limit 1) p on true
-           where t.organization_id = :'org' order by lower(t.name);
-          \echo '== PRODUKTENS PRISER'
-          select p.valid_from, p.unit_cost_ore, p.customer_price_ore, p.note, p.created_at
-            from public.purchase_prices p join public.titles t on t.id = p.title_id
-           where p.organization_id = :'org' and lower(t.name) = lower(btrim(:'title')) order by p.valid_from;
-          \echo '== PRODUKTENS KÖP PER MÅNAD'
-          select to_char(o.business_date, 'YYYY-MM') as manad, m.code, count(*) as antal,
-                 min(o.business_date) as forsta, max(o.business_date) as sista, sum(o.amount_ore) as ore,
-                 bool_or(private.is_closed_day(o.organization_id, o.business_date)) as stangd
-            from public.orders o join public.titles t on t.id = o.title_id
-            left join public.machines m on m.id = o.machine_id
-           where o.organization_id = :'org' and lower(t.name) = lower(btrim(:'title'))
-             and o.test_purchase_at is null and o.replaced_by_order_id is null
-           group by 1, 2 order by 1, 2;
+          set -euo pipefail
+          [ "${GITHUB_REF}" = refs/heads/main ] || { echo "::error::Bara från main"; exit 1; }
+          v() { jq -r ".inputs.$1" "${GITHUB_EVENT_PATH}"; }
+          PGOPTIONS="-c default_transaction_read_only=on" psql "${DATABASE_URL}" -X -q -P pager=off \
+            -v ON_ERROR_STOP=1 -v org="$(v organization_id)" -v names="$(v names)" 2> fel.txt <<'SQL' || { grep -oE 'ERROR' fel.txt | sort -u; exit 1; }
+          with utan as (
+            select o.title_id, t.name, o.business_date = (now() at time zone 'Europe/Stockholm')::date as idag
+              from public.orders o left join public.titles t on t.id = o.title_id
+             where o.organization_id = :'org' and o.business_date > current_date - 120
+               and o.test_purchase_at is null and o.replaced_by_order_id is null
+               and not exists (select 1 from public.purchase_prices p
+                                where p.organization_id = o.organization_id and p.title_id = o.title_id
+                                  and p.valid_from <= o.business_date)
+          ), lista as (
+            select nr, namn from jsonb_array_elements_text(:'names'::jsonb) with ordinality x(namn, nr)
+          )
+          select 'alla' as rad, count(*) as antal, count(*) filter (where idag) as idag from utan
+          union all select 'utan produkt', count(*), count(*) filter (where idag) from utan where title_id is null
+          union all select 'nr ' || l.nr, count(u.*), count(u.*) filter (where u.idag)
+            from lista l left join utan u on lower(u.name) = lower(l.namn) group by l.nr
+          order by 1;
           SQL
