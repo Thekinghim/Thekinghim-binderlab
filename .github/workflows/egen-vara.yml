@@ -1,6 +1,7 @@
-# Lägger in varor som säljs i automaterna men saknar titel som egna produkter, kopplar dem och
-# ger köpen titeln (inte i stängda månader). Sätter inga priser. Loggen visar bara antal och
-# ja/nej (repot är publikt); namnen läses ur händelsefilen.
+# Lägger in varor som säljs i automaterna men saknar titel, kopplar dem och ger köpen titeln
+# (inte i stängda månader). `unit_cost_kr` ger titlar helt utan inköpspris ett, från första
+# köpet. Befintliga priser ändras aldrig. Loggen visar bara antal och ja/nej (repot är
+# publikt); namnen läses ur händelsefilen och priset maskeras.
 name: Egen vara i automaten
 
 on:
@@ -14,6 +15,18 @@ on:
         description: "JSON-lista med varornas exakta namn"
         type: string
         required: true
+      own_product:
+        description: Binderlabs egen produkt (av = partnerns vara)
+        type: boolean
+        default: true
+      title_name:
+        description: Produktens namn i Binderlab, bara för en vara (tomt = varans namn)
+        type: string
+        default: ""
+      unit_cost_kr:
+        description: Inköpspris per styck i kr (tomt = inget pris)
+        type: string
+        default: ""
       mode:
         description: kolla = sparar inget, spara = sparar
         type: choice
@@ -41,22 +54,28 @@ jobs:
           [ "${GITHUB_REF}" = refs/heads/main ] || { echo "::error::Bara från main"; exit 1; }
           v() { jq -r ".inputs.$1" "${GITHUB_EVENT_PATH}"; }
           END=rollback; [ "$(v mode)" = spara ] && END=commit
+          COST="$(v unit_cost_kr)"
+          if [ -n "${COST}" ]; then
+            echo "::add-mask::${COST}"
+            [[ "${COST}" =~ ^[1-9][0-9]{0,4}([.,][0-9]{1,2})?$ ]] || { echo "::error::Fel format på priset"; exit 1; }
+          fi
+          [ -z "$(v title_name)" ] || [ "$(v names | jq length)" = 1 ] || { echo "::error::Produktnamn går bara med en vara"; exit 1; }
           psql "${DATABASE_URL}" -X -q -P pager=off -v ON_ERROR_STOP=1 -v org="$(v organization_id)" \
-            -v names="$(v names)" -v slut="${END}" 2> fel.txt <<'SQL' || { grep -oE 'ERROR:  [0-9A-Z]{5}' fel.txt | sort -u; exit 1; }
+            -v names="$(v names)" -v titel="$(v title_name)" -v egen="$(v own_product)" -v cost="${COST/,/.}" -v slut="${END}" 2> fel.txt <<'SQL' || { grep -oE 'ERROR:  [0-9A-Z]{5}' fel.txt | sort -u; exit 1; }
           \set VERBOSITY sqlstate
           begin;
           create temp table namn on commit drop as
-            select n::int as n, btrim(x) as name, null::uuid as title_id, false as fanns, 0 as varor, 0 as kop
+            select n::int as n, btrim(x) as name, coalesce(nullif(btrim(:'titel'), ''), btrim(x)) as titel, null::uuid as title_id, false as fanns, 0 as varor, 0 as kop
               from jsonb_array_elements_text(:'names'::jsonb) with ordinality e(x, n);
           update namn set title_id = t.id, fanns = true from public.titles t
-           where t.organization_id = :'org' and lower(t.name) = lower(namn.name)
+           where t.organization_id = :'org' and lower(t.name) = lower(namn.titel)
              and t.archived_at is null and t.merged_into_id is null;
           -- Bara varor som finns i automaterna får en ny titel.
           insert into public.titles (organization_id, name, own_product)
-            select :'org', name, true from namn where title_id is null and exists (
+            select :'org', titel, :'egen'::boolean from namn where title_id is null and exists (
               select 1 from public.vndy_products p where p.organization_id = :'org' and lower(btrim(p.name)) = lower(namn.name));
           update namn set title_id = t.id from public.titles t
-           where namn.title_id is null and t.organization_id = :'org' and t.name = namn.name
+           where namn.title_id is null and t.organization_id = :'org' and t.name = namn.titel
              and t.archived_at is null and t.merged_into_id is null;
           with u as (
             update public.vndy_products p set title_id = namn.title_id, match = 'manual' from namn
@@ -73,8 +92,21 @@ jobs:
                and o.replaced_by_order_id is null and o.title_id is null
                and not private.is_closed_day(o.organization_id, o.business_date) returning namn.n)
           update namn set kop = c.c from (select n, count(*)::int c from u group by n) c where c.n = namn.n;
+          with nya as (
+            insert into public.purchase_prices (organization_id, title_id, unit_cost_ore, valid_from, note)
+              select :'org', namn.title_id, round(nullif(:'cost', '')::numeric * 100)::bigint,
+                     least((now() at time zone 'Europe/Stockholm')::date,
+                           (select min(o.business_date) from public.orders o where o.organization_id = :'org'
+                             and o.title_id = namn.title_id and not private.is_closed_day(o.organization_id, o.business_date))),
+                     'Inlagt på begäran'
+                from namn where :'cost' <> '' and namn.title_id is not null
+                 and not exists (select 1 from public.purchase_prices x where x.title_id = namn.title_id)
+              returning 1)
+          select count(*) as nya_priser from nya;
           select n as rad, fanns as fanns_redan, title_id is not null as har_titel, varor > 0 as kopplad, kop > 0 as kop_rattade,
-                 exists (select 1 from public.purchase_prices x where x.title_id = namn.title_id) as har_inkopspris
+                 exists (select 1 from public.purchase_prices x where x.title_id = namn.title_id) as har_inkopspris,
+                 not exists (select 1 from public.orders o where o.organization_id = :'org' and o.title_id = namn.title_id
+                   and not exists (select 1 from public.purchase_prices x where x.title_id = o.title_id and x.valid_from <= o.business_date)) as alla_kop_har_pris
             from namn order by n;
           select count(*) = 0 as inga_kop_utan_titel_senaste_30_dagarna from public.orders o
            where o.organization_id = :'org' and o.title_id is null and o.replaced_by_order_id is null
