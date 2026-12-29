@@ -237,6 +237,11 @@ export async function addLoomisPayoutFor(
   if (paidOn < period.start) {
     throw new CardProviderError("Pengarna kan inte ha kommit före periodens första dag.");
   }
+  if (paidOn < period.end) {
+    throw new CardProviderError(
+      "Sista köpdagen kan inte vara efter dagen pengarna kom. Ändra den.",
+    );
+  }
   await requireRoleFor(viewer.user, orgId, OPERATOR_ROLES);
   return withUserDbFor(viewer.user, async (tx) => {
     // Samma lås som övriga utbetalningar: två samtidiga sparningar får inte ge två rader.
@@ -259,7 +264,7 @@ export async function addLoomisPayoutFor(
     }
     if (clash) {
       throw new CardProviderError(
-        `Det finns redan en utbetalning från Loomis för de dagarna (${clash.reference}). Arkivera den först om den är fel.`,
+        `Det finns redan en utbetalning från Loomis för de dagarna (${clash.reference}). Välj andra dagar. Är den gamla fel, arkivera den under Ekonomi → Kortsystem.`,
       );
     }
     // Referensen är unik bland alla utbetalningar, oavsett kortsystem.

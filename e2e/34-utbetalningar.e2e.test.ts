@@ -322,7 +322,12 @@ describe("Utbetalningar (dator) och portalen", () => {
     await page.waitForURL(/\/pengar\/utbetalningar\/[0-9a-f-]{36}$/);
     expect(text(await page.locator('[data-testid="payout-sum"]').innerText())).toBe("320 kr ✓");
     await page.goto("/pengar/utbetalningar");
-    await page.locator('[data-testid="pay-partner"]').waitFor();
+    await page.locator('[data-testid="pay-partner"] >> visible=true').first().waitFor();
+    // Bara en gång när sidan har laddats klart.
+    await until(
+      async () => (await page.locator('[data-testid="pay-partner"]').count()) === 1,
+      "partnerns rad en gång",
+    );
     await shot(page, "utbetalningar-att-betala-1440");
     expectNoPageErrors(errors);
   });
@@ -347,5 +352,51 @@ describe("Utbetalningar (dator) och portalen", () => {
     });
     expect(rows.payments).toBeGreaterThan(0);
     expect(rows.hidden).toBe(0);
+  });
+});
+
+describe("Pengar på väg in (telefon)", () => {
+  it("Loomis visas för sig; en inskriven utbetalning ger det som är kvar", async () => {
+    await sql`update public.machines set payment_provider = 'loomis'
+      where organization_id = ${orgId}::uuid and code = 'BL-002'`;
+    const page = await open({ width: 390, height: 844 }, true);
+    await page.goto("/pengar/utbetalningar");
+    const loomis = page.locator('[data-incoming="loomis"]');
+    await loomis.waitFor();
+    expect(await loomis.innerText()).toContain("Ingen utbetalning är inlagd än");
+    expect(await page.locator('[data-testid="incoming-total"]').count()).toBe(0);
+    await loomis.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await shot(page, "pengar-pa-vag-utan-loomis-390");
+
+    await page.locator('[data-testid="add-loomis"]').click();
+    const sheet = page.getByRole("dialog");
+    await sheet.locator('[data-testid="loomis-confirm"]').click();
+    await sheet.getByText("Skriv beloppet som kom in.").waitFor();
+    await sheet.locator('[data-testid="loomis-amount"]').fill("1 200,50");
+    const [d] = await sql<{ start: string; guess: string; end: string }[]>`
+      select (current_date - 20)::text as start, (current_date - 13)::text as guess,
+             (current_date - 6)::text as end`;
+    const dates = sheet.locator('input[type="date"]');
+    await dates.nth(1).fill(d!.start);
+    // 158 kr per dag minus 3 % = 153 kr: 1 200,50 kr räcker till åtta dagar.
+    if (d!.start.slice(0, 7) === d!.end.slice(0, 7)) {
+      expect(await dates.nth(2).inputValue()).toBe(d!.guess);
+    }
+    await shot(page, "pengar-pa-vag-gissning-390");
+    await dates.nth(2).fill(d!.end);
+    await shot(page, "pengar-pa-vag-loomis-ark-390");
+    await sheet.locator('[data-testid="loomis-confirm"]').click();
+    await sheet.waitFor({ state: "detached" });
+    // Fem dagar kvar à två köp à 79 kr = 790 kr, minus 3 % ≈ 766 kr.
+    await until(
+      async () => text(await loomis.innerText()).includes("ca 766 kr"),
+      "Loomis har pengar på väg",
+    );
+    expect(text(await loomis.innerText())).toContain("1 200,50 kr");
+    await page.locator('[data-testid="incoming-total"]').waitFor();
+    await noSideScroll(page);
+    await loomis.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await shot(page, "pengar-pa-vag-390");
+    expectNoPageErrors(errors);
   });
 });

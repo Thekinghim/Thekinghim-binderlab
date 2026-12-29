@@ -61,6 +61,7 @@ import {
   type SplitWarning,
   type VatReserveMode,
 } from "@/domain";
+import { queryLoomisMachineIds } from "@/server/accounting/queries";
 import {
   queryAgreements,
   queryEffectivePlacements,
@@ -312,7 +313,10 @@ export async function loadDayTotalsTx(
       g.unpriced += r.n;
     }
   }
+  const loomis =
+    options.nayaxOnly && refunds.length > 0 ? await queryLoomisMachineIds(tx, orgId) : null;
   for (const f of refunds) {
+    if (f.machineId && loomis?.has(f.machineId)) continue;
     const storeId = f.machineId ? ctx.placementIndex.storeOn(f.machineId, f.refundedOn) : null;
     groupOf(storeId, f.refundedOn).refundsOre += f.amountOre;
   }

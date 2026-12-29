@@ -8,6 +8,7 @@ import { V2Page, headerDate } from "@/components/v2/shell/page";
 import { requireRoute, requireViewer } from "@/server/data/core";
 import { bankRows } from "@/server/payouts/balances";
 import { loadAdvancesFor } from "@/server/payouts/advances";
+import { loadIncomingFor } from "@/server/payouts/incoming";
 import { loadPayoutsPageFor } from "@/server/payouts/service";
 
 import { dayMonth, krExact } from "../_components/fmt";
@@ -15,6 +16,7 @@ import { payoutBadge, recomputeErrorViews, warningViews } from "./_lib/model";
 import { AddPayout } from "./_components/add-payout";
 import { AdvancesCard } from "./_components/advances";
 import { BankList } from "./_components/bank-list";
+import { IncomingCard } from "./_components/incoming";
 import { RecipientList, Warnings } from "./_components/lines";
 import "./_components/utbetalningar.css";
 
@@ -35,9 +37,10 @@ export default async function PayoutsPage({
   const [ctx, sp] = await Promise.all([requireRoute("utbetalningar"), searchParams]);
   const viewer = await requireViewer();
   const now = new Date(ctx.now);
-  const [page, advances] = await Promise.all([
+  const [page, advances, incoming] = await Promise.all([
     loadPayoutsPageFor(viewer, now),
     loadAdvancesFor(viewer),
+    loadIncomingFor(viewer, now),
   ]);
   const storeNames = new Map<string, string>();
   for (const p of page.payouts) {
@@ -116,6 +119,10 @@ export default async function PayoutsPage({
             </div>
           </div>
         </Card>
+
+        <div className="ut-full">
+          <IncomingCard view={incoming} />
+        </div>
 
         <div className="ut-full">
           <Warnings items={[...failed, ...warnings]} />
