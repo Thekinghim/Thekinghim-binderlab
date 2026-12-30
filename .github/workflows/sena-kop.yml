@@ -1,0 +1,82 @@
+# Läser bara: om en automats köp har kommit in efter att den varit offline. Loggen är öppen:
+# bara antal och minuter skrivs ut, aldrig automat, butik, varor, belopp eller klockslag.
+name: Sena köp efter offline (läser bara)
+
+on:
+  workflow_dispatch:
+    inputs:
+      organization_id:
+        description: Organisationens id
+        type: string
+        required: true
+      code:
+        description: Automatens kod
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  visa:
+    name: Sena köp
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Visa
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          [ "${GITHUB_REF}" = refs/heads/main ] || { echo "::error::Bara från main"; exit 1; }
+          v() { jq -r ".inputs.$1" "${GITHUB_EVENT_PATH}"; }
+          PGOPTIONS="-c default_transaction_read_only=on" psql "${DATABASE_URL}" -X -q -P pager=off \
+            -v ON_ERROR_STOP=1 -v org="$(v organization_id)" -v code="$(v code)" 2> fel.txt <<'SQL' || { grep -oE 'ERROR' fel.txt | sort -u; exit 1; }
+          with sm as (
+            select sm.*, coalesce(sm.awish_offline_since, sm.awish_last_offline_from) as fran
+              from public.source_machines sm join public.machines m on m.id = sm.machine_id
+             where sm.organization_id = :'org' and m.code = :'code' and sm.awish_seen_at is not null
+          )
+          select awish_online as online, round(extract(epoch from now() - awish_seen_at) / 60) as laest_min_sedan,
+                 round(extract(epoch from now() - awish_back_online_at) / 60) as tillbaka_min_sedan,
+                 round(extract(epoch from now() - fran) / 60) as offline_borjade_min_sedan,
+                 (select round(extract(epoch from now() - max(ds.last_synced_at)) / 60) from public.data_sources ds where ds.id = sm.data_source_id) as synk_min_sedan,
+                 (select count(*) from jsonb_array_elements(coalesce(case when jsonb_typeof(ds.config->'awishGrpc'->'cursor'->'gaps') = 'array' then ds.config->'awishGrpc'->'cursor'->'gaps' end, '[]'::jsonb))) as glapp
+            from sm join public.data_sources ds on ds.id = sm.data_source_id;
+          with m as (select id from public.machines where organization_id = :'org' and code = :'code'),
+          o as (
+            select o.*, ds.provider::text as kalla,
+                   o.business_date - (now() at time zone 'Europe/Stockholm')::date as dag,
+                   round(extract(epoch from o.created_at - o.ordered_at) / 60) as sen
+              from public.orders o join public.data_sources ds on ds.id = o.data_source_id
+             where o.organization_id = :'org' and o.machine_id = (select id from m)
+               and o.business_date >= (now() at time zone 'Europe/Stockholm')::date - 7
+               and o.test_purchase_at is null and o.replaced_by_order_id is null
+          )
+          select dag, kalla, count(*) as antal, count(*) filter (where sen > 30) as in_efter_30_min,
+                 count(*) filter (where stock_gap_from is not null) as fran_saldo,
+                 count(*) filter (where title_id is null) as utan_produkt
+            from o group by 1, 2 order by 1, 2;
+          with l as (select sl.id from public.stock_locations sl join public.machines m on m.id = sl.machine_id
+                      where sl.organization_id = :'org' and m.code = :'code'),
+          c as (
+            select e.*, (select p.seq from public.stock_events p where p.location_id = e.location_id and p.title_id = e.title_id
+                           and p.kind = 'count' and p.seq < e.seq order by p.seq desc limit 1) as fore
+              from public.stock_events e
+             where e.location_id in (select id from l) and e.kind = 'count'
+               and e.business_date >= (now() at time zone 'Europe/Stockholm')::date - 3
+          ), d as (
+            select c.business_date - (now() at time zone 'Europe/Stockholm')::date as dag, coalesce(c.source, 'app') as kalla,
+                   c.quantity - (select sum(s.quantity) from public.stock_events s where s.location_id = c.location_id
+                     and s.title_id = c.title_id and s.seq >= c.fore and s.seq < c.seq) as diff
+              from c where c.fore is not null
+          )
+          select dag, kalla, count(*) filter (where diff < 0) as titlar_ner, -coalesce(sum(diff) filter (where diff < 0), 0) as pack_ner,
+                 coalesce(sum(diff) filter (where diff > 0), 0) as pack_upp from d group by 1, 2 order by 1, 2;
+          select t.paid_at::date - current_date as dag, t.status, count(*) as antal, count(t.order_id) as med_order
+            from public.nayax_transactions t join public.machines m on m.id = t.machine_id
+           where t.organization_id = :'org' and m.code = :'code' and t.paid_at > current_date - 7 group by 1, 2 order by 1, 2;
+          select round(extract(epoch from now() - max(t.created_at)) / 3600) as nayax_senast_in_h
+            from public.nayax_transactions t where t.organization_id = :'org';
+          SQL
