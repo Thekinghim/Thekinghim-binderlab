@@ -28,6 +28,7 @@ export function PdfCard({
   end: string;
   parties: { from: string; to: string; saved: boolean };
 }) {
+  // from = partnerns bolag, to = vårt (som fakturan); underlaget skrivs från oss till partnern.
   const [from, setFrom] = useState(parties.from);
   const [to, setTo] = useState(parties.to);
   const [saved, setSaved] = useState(parties.saved ? `${parties.from}|${parties.to}` : "");
@@ -69,18 +70,15 @@ export function PdfCard({
   return (
     <Card title="Ladda ner som PDF" className="ut-full">
       <div className="ut-form ut-pad" data-testid="period-pdf">
-        <p>Samma underlag som för november, två sidor.</p>
-        <Field label="Från (partnerns bolag)" hint="Namn och org.nr, som de ska stå i PDF:en.">
-          {(p) => (
-            <Input {...p} value={from} maxLength={300} onChange={(e) => setFrom(e.target.value)} />
-          )}
-        </Field>
-        <Field
-          label="Till (ert bolag)"
-          hint="Namn, org.nr, moms.nr och adress. Båda sparas till nästa gång."
-        >
+        <p>Summan att fakturera och hur många av varje pack som har sålts. Inga inköpspriser.</p>
+        <Field label="Från (ert bolag)" hint="Namn, org.nr, moms.nr och adress.">
           {(p) => (
             <Input {...p} value={to} maxLength={300} onChange={(e) => setTo(e.target.value)} />
+          )}
+        </Field>
+        <Field label="Till (partnerns bolag)" hint="Namn och org.nr. Båda sparas till nästa gång.">
+          {(p) => (
+            <Input {...p} value={from} maxLength={300} onChange={(e) => setFrom(e.target.value)} />
           )}
         </Field>
         {error ? (

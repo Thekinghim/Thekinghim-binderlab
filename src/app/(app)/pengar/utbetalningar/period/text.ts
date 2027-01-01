@@ -30,6 +30,28 @@ export function validDay(v: string): boolean {
   );
 }
 
+export interface DocumentParties {
+  readonly from: string;
+  readonly to: string;
+  readonly saved: boolean;
+}
+
+/**
+ * Adressen (avsandare, mottagare) fyller i bolagen på underlaget när det sparade saknar
+ * org.nr. Ett sparat bolag med org.nr ändras aldrig av en länk.
+ */
+export function withLinkParties(
+  saved: DocumentParties,
+  link: { readonly from: string; readonly to: string },
+): DocumentParties {
+  const pick = (own: string, other: string) =>
+    (/\d{6}/.test(own) ? "" : other.trim().slice(0, 300)) || own;
+  // Ett bolag ur inställningarna är ett förslag: där går länken före tills något är sparat.
+  const from = pick(saved.saved ? saved.from : "", link.from) || saved.from;
+  const to = pick(saved.saved ? saved.to : "", link.to) || saved.to;
+  return { from, to, saved: saved.saved && from === saved.from && to === saved.to };
+}
+
 export interface PeriodRow {
   readonly label: string;
   readonly ore: number;
@@ -94,7 +116,11 @@ export function paidTexts(p: PartnerPeriod): string[] {
 }
 
 export function periodText(p: PartnerPeriod): string {
-  const line = (r: PeriodRow) => `${r.label}: ${signed(r.ore)}`;
+  // Texten skickas till partnern: antal per vara och automat, inga inköpspriser.
+  const line = (r: PeriodRow) =>
+    `${r.label.replace(/Inköpspris.*/, "Varor (sålda pack)")}: ${signed(r.ore)}`;
+  const counts = new Map<string, number>();
+  for (const t of p.titles) counts.set(t.name, (counts.get(t.name) ?? 0) + t.count);
   return [
     `Sammanställning till ${p.partnerName}`,
     spanText(p.start, p.end),
@@ -108,11 +134,9 @@ export function periodText(p: PartnerPeriod): string {
     `Vinst att dela: ${signed(p.profitOre)}`,
     "",
     "Per automat",
-    ...p.machines.map((m) => `${m.name}: ${m.count} st, sålt för ${kr(m.soldOre)}`),
+    ...p.machines.map((m) => `${m.name}: ${m.count} st`),
     "",
     "Sålda varor",
-    ...p.titles.map(
-      (t) => `${t.name}: ${t.count} st, inköp ${t.costOre === null ? "saknas" : kr(t.costOre)}`,
-    ),
+    ...[...counts].sort((a, b) => b[1] - a[1]).map(([name, n]) => `${name}: ${n} st`),
   ].join("\n");
 }

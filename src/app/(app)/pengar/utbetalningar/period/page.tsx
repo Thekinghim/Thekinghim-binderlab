@@ -29,6 +29,7 @@ import {
   paidTexts,
   uncertainTexts,
   validDay,
+  withLinkParties,
   type PeriodRow,
 } from "./text";
 import "../_components/utbetalningar.css";
@@ -71,13 +72,9 @@ export default async function PeriodPage({
       ? await loadPartnerPeriodFor(viewer, { start: from, targetOre: targetOre! }, now)
       : null;
 
-  // Adressen kan fylla i bolagen första gången (sparas när PDF:en laddas ner).
   const saved = result?.ok ? await loadDocumentPartiesFor(viewer) : null;
-  const parties = saved && {
-    ...saved,
-    from: saved.saved ? saved.from : one(sp.avsandare).slice(0, 300) || saved.from,
-    to: saved.saved ? saved.to : one(sp.mottagare).slice(0, 300) || saved.to,
-  };
+  const parties =
+    saved && withLinkParties(saved, { from: one(sp.avsandare), to: one(sp.mottagare) });
 
   return (
     <V2Page

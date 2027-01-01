@@ -94,10 +94,10 @@ describe("Hitta period", () => {
     const days = (await loadPartnerDaysFor(f.owner, { start: p.start, end: p.end }, NOW))!;
     expect(days.amountOre).toBe(p.amountOre);
     expect(days.document.packs.reduce((a, x) => a + x.sumOre, 0)).toBe(p.reimbOre);
-    expect(days.document.machines.reduce((a, x) => a + x.costOre, 0)).toBe(p.reimbOre);
+    expect(days.document.machines.reduce((a, x) => a + x.count, 0)).toBe(p.orders);
     expect(days.document.stores.reduce((a, x) => a + x.amountOre, 0)).toBe(p.storesOre);
-    expect(days.document.packs[0]).toMatchObject({ unitOre: 4000, from: null, to: null });
-    // Ny prisdag mitt i perioden: två rader med sina dagar.
+    expect(days.document.packs[0]).toMatchObject({ count: p.orders });
+    // Ny prisdag mitt i perioden: fortfarande en rad, med rätt inköp.
     await asPostgres((tx) =>
       tx.execute(sql`insert into public.purchase_prices
         (organization_id, title_id, unit_cost_ore, valid_from)
@@ -105,10 +105,8 @@ describe("Hitta period", () => {
                (${f.orgId}, ${f.titleId}, 3000, '2026-10-10')`),
     );
     const split = (await loadPartnerDaysFor(f.owner, { start: p.start, end: p.end }, NOW))!;
-    expect(split.document.packs.map((x) => [x.unitOre, x.from, x.to])).toEqual([
-      [4000, "2026-10-01", "2026-10-09"],
-      [3000, "2026-10-10", p.end],
-    ]);
+    expect(split.document.packs).toHaveLength(1);
+    expect(split.reimbOre).toBeLessThan(p.reimbOre);
     expect(split.document.packs.reduce((a, x) => a + x.sumOre, 0)).toBe(split.reimbOre);
     // Framtida dagar och baklänges: nej.
     expect(

@@ -34,26 +34,22 @@ export interface PartnerPeriodLine {
   readonly costOre: number | null;
 }
 
-/** Sålda pack med samma inköpspris. `from`/`to` bara när priset ändrades under perioden. */
+/** Sålda pack per vara. `sumOre` är inköpet (visas aldrig per pack i underlaget). */
 export interface PartnerPack {
   readonly name: string;
   readonly count: number;
-  readonly unitOre: number | null;
   readonly sumOre: number;
-  readonly from: IsoDate | null;
-  readonly to: IsoDate | null;
 }
 
 export interface PartnerDocumentParts {
   readonly packs: readonly PartnerPack[];
-  /** Automaterna med namn, antal och inköp. */
+  /** Automaterna med namn och antal. */
   readonly machines: readonly {
     /** null = sålt utan kopplad automat. */
     readonly name: string | null;
     /** Butiken automaten stod i periodens sista dag. */
     readonly store: string | null;
     readonly count: number;
-    readonly costOre: number;
   }[];
   /** Butikernas andel per mottagare; `stores` när bolaget har flera butiker. */
   readonly stores: readonly {
@@ -286,29 +282,13 @@ async function partnerDaysTx(
       name: r.machine ?? r.code,
       store: names.stores.get(storeId ?? "") ?? null,
       count: (m?.count ?? 0) + r.n,
-      costOre: (m?.costOre ?? 0) + (cost ?? 0),
     });
-    // En rad per inköpspris: ändrades priset under perioden står dagarna på raden.
-    const history = r.title_id ? names.ctx.prices.pricesFor(r.title_id) : [];
-    // Nya prisrader med samma inköpspris (bara kundpriset ändrat) är samma rad.
-    let i = price ? history.findIndex((x) => x.validFrom === price.validFrom) : -1;
-    let j = i + 1;
-    while (i > 0 && history[i - 1]!.unitCostOre === price!.unitCostOre) i--;
-    while (price && j < history.length && history[j]!.unitCostOre === price.unitCostOre) j++;
-    const since = i >= 0 ? history[i]!.validFrom : start;
-    const next = history[j];
-    const first = since > start ? since : start;
-    const until = next && next.validFrom <= end ? addDays(next.validFrom, -1) : end;
-    const whole = first === start && until === end;
-    const key = `${r.title_id ?? r.title}|${price ? since : "?"}`;
+    const key = r.title_id ?? r.title;
     const pack = packs.get(key);
     packs.set(key, {
       name: r.title,
       count: (pack?.count ?? 0) + r.n,
-      unitOre: price?.unitCostOre ?? null,
       sumOre: (pack?.sumOre ?? 0) + (cost ?? 0),
-      from: whole ? null : first,
-      to: whole ? null : until,
     });
     add(machines, machine, machine, r.n, gross, cost);
     // Order med och utan inköpspris på egna rader: summan av inköpen stämmer då med partnerns.
@@ -345,13 +325,10 @@ async function partnerDaysTx(
     titles: sorted(titles),
     document: {
       packs: [...packs.values()].sort(
-        (a, b) =>
-          b.sumOre - a.sumOre ||
-          a.name.localeCompare(b.name, "sv") ||
-          (a.from ?? "").localeCompare(b.from ?? ""),
+        (a, b) => b.count - a.count || a.name.localeCompare(b.name, "sv"),
       ),
       machines: [...named.values()].sort(
-        (a, b) => b.costOre - a.costOre || (a.name ?? "").localeCompare(b.name ?? "", "sv"),
+        (a, b) => b.count - a.count || (a.name ?? "").localeCompare(b.name ?? "", "sv"),
       ),
       stores: view.rows
         .filter((r) => r.kind === "store" || r.kind === "store_owner")
@@ -367,7 +344,7 @@ async function partnerDaysTx(
   };
 }
 
-/** Bolagen på underlaget: det senast sparade, annars bara vårt bolag ur Inställningar. */
+/** Partnerns bolag (`from`, som skriver fakturan) och vårt (`to`) på underlaget: det senast sparade, annars bara vårt bolag ur Inställningar. */
 export async function loadDocumentPartiesFor(
   viewer: Viewer,
 ): Promise<{ readonly from: string; readonly to: string; readonly saved: boolean }> {

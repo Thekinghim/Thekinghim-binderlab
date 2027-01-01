@@ -1,5 +1,5 @@
 /**
- * Underlaget till partnern som HTML för PDF (A4): samma dokument som novemberunderlaget,
+ * Underlaget till partnern som HTML för PDF (A4): upplagt som novemberunderlaget, men med bara antal per pack och automat (inga inköpspriser),
  * på svenska ("Underlag för faktura") eller engelska ("Invoice basis"). Summan överst,
  * från/till/period/automater, (engelska) hur fakturan skrivs, vinstandelen steg för steg,
  * per automat, och på nästa sida de sålda packen. Ren funktion; talen kommer färdiga ur
@@ -112,6 +112,7 @@ export function documentTotals(
 
 export function partnerDocumentHtml(
   p: PartnerDays,
+  /** from = partnerns bolag (fakturerar), to = vårt bolag (betalar). */
   parties: { readonly from: string; readonly to: string },
   lang: DocumentLang,
 ): string {
@@ -160,10 +161,7 @@ export function partnerDocumentHtml(
     .join("; ");
   const vatLabel =
     d.vatMode === "vmb"
-      ? t(
-          "Moms på vinstmarginalen (VMB)",
-          `VAT on the profit margin (VMB, 20 % of sales minus ${p.refundsOre > 0 ? "refunds and " : ""}purchase cost)`,
-        )
+      ? t("Moms på vinstmarginalen (VMB)", "VAT on the profit margin (VMB)")
       : t("Moms på försäljningen", "VAT on the sales");
 
   const row = (label: string, ore: number, sub = "") =>
@@ -185,17 +183,7 @@ export function partnerDocumentHtml(
           ),
         ]
       : []),
-    ...(p.reimburses
-      ? [
-          row(
-            t(
-              "− Inköp av sålda pack (se sålda pack)",
-              "− Purchase cost of the packs sold (see packs sold)",
-            ),
-            -p.reimbOre,
-          ),
-        ]
-      : []),
+    ...(p.reimburses ? [row(t("− Varor (sålda pack)", "− Goods (packs sold)"), -p.reimbOre)] : []),
     ...(p.vatOre !== 0 ? [row(`− ${vatLabel}`, -p.vatOre)] : []),
   ].join("");
 
@@ -213,20 +201,7 @@ ${goods ? `<li>If your invoicing software cannot combine a VMB line and a VAT li
 </ul>`
     : "";
 
-  const packDays = (x: { from: string | null; to: string | null }) =>
-    x.from && x.to ? ` <span class="s">${h(documentSpan(x.from, x.to, lang, false))}</span>` : "";
-  const changed = d.packs.some((x) => x.from !== null);
   const notes = [
-    t(
-      "Inköpspriserna är de som är registrerade i Binderlab för respektive försäljningsdag.",
-      "Purchase prices are those registered in Binderlab for each day of sale.",
-    ) +
-      (changed
-        ? t(
-            " Ett pack står på flera rader när inköpspriset ändrades under perioden.",
-            " A pack appears on several lines when its purchase price changed during the period.",
-          )
-        : ""),
     ...(d.testOrders > 0
       ? [
           t(
@@ -242,16 +217,16 @@ ${goods ? `<li>If your invoicing software cannot combine a VMB line and a VAT li
     ...(p.reimburses && packSum !== p.reimbOre
       ? [
           t(
-            `Av inköpet ${m(packSum)} betalas ${m(p.reimbOre)} tillbaka enligt avtalet, som ändrades under perioden.`,
-            `Of the purchase cost ${m(packSum)}, ${m(p.reimbOre)} is reimbursed under the agreement, which changed during the period.`,
+            `Avtalet ändrades under perioden, så bara en del av varorna betalas tillbaka (${m(p.reimbOre)}).`,
+            `The agreement changed during the period, so only part of the goods is reimbursed (${m(p.reimbOre)}).`,
           ),
         ]
       : []),
     ...(p.unpricedOrders > 0
       ? [
           t(
-            `${n(p.unpricedOrders)} köp saknar inköpspris, så beloppet kan bli fel.`,
-            `${n(p.unpricedOrders)} purchases have no purchase price, so the amount may be wrong.`,
+            `Varukostnaden saknas för ${n(p.unpricedOrders)} köp, så beloppet kan bli fel.`,
+            `The cost of goods is missing for ${n(p.unpricedOrders)} purchases, so the amount may be wrong.`,
           ),
         ]
       : []),
@@ -292,12 +267,20 @@ ${goods ? `<li>If your invoicing software cannot combine a VMB line and a VAT li
     ...new Set(d.machines.flatMap((x) => (x.name === null ? [] : [x.store ?? x.name]))),
   ];
 
+  // Underlaget går från oss till partnern, men fakturan åt andra hållet: det sägs rakt ut.
+  const companyName = (text: string) => text.split(/\s*[(,]/)[0]!.trim();
+  const [issuer, payer] = [companyName(parties.from), companyName(parties.to)];
+  const direction =
+    issuer && payer
+      ? ` ${h(t(`Fakturan skrivs av ${issuer} till ${payer}.`, `The invoice is issued by ${issuer} to ${payer}.`))}`
+      : "";
+
   const title = `${t("Underlag för faktura", "Invoice basis")} – ${heading(p, lang)}`;
   return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><title>${h(title)}</title><style>${CSS}</style></head><body${tight ? ' class="tight"' : ""}>
 <h1>${h(title)}</h1>
-<p class="sub">${t("Varor och vinstandel för", "Goods and profit share for")} ${span}</p>
+<p class="sub">${t("Varor och vinstandel för", "Goods and profit share for")} ${span}.${direction}</p>
 <div class="box"><div><div class="lbl">${withInvoiceLines ? "Total to invoice (incl. VAT)" : t("Att fakturera totalt", "Total to invoice")}</div><div class="s">${h(sumText)}</div></div><div class="amt">${m(totalOre)}</div></div>
-<div class="meta"><b>${t("Från", "From")}</b><span>${h(party(parties.from, lang))}</span><b>${t("Till", "To")}</b><span>${h(party(parties.to, lang))}</span>
+<div class="meta"><b>${t("Från", "From")}</b><span>${h(party(parties.to, lang))}</span><b>${t("Till", "To")}</b><span>${h(party(parties.from, lang))}</span>
 <b>Period</b><span>${span}</span><b>${t("Automater", "Machines")}</b><span>${h(
     list(places, lang),
   )}${via ? ` (${t("kortköp via", "card payments via")} ${via})` : ""}</span></div>
@@ -305,21 +288,15 @@ ${invoice}
 <h2>${t("Vinstandel", "Profit share calculation")}${bp ? ` (${bp})` : ""}</h2>
 <table><tbody>${steps}</tbody><tfoot><tr><td>${t("Vinst att dela", "Profit to share")}</td><td class="r">${m(p.profitOre)}</td></tr><tr><td>${t("Vinstandel", "Profit share")}${bp ? ` ${bp}` : ""}${withInvoiceLines ? " (excl. VAT)" : ""}</td><td class="r">${m(p.profitShareOre)}</td></tr></tfoot></table>
 <h2>${t("Per automat", "Per machine")}</h2>
-<table><thead><tr><th>${t("Automat", "Machine")}</th><th class="r">${t("Antal pack", "Packs sold")}</th><th class="r">${t("Inköp", "Purchase cost")}</th></tr></thead><tbody>${d.machines
-    .map(
-      (x) =>
-        `<tr><td>${h(machineName(x))}</td><td class="r">${n(x.count)}</td><td class="r">${m(x.costOre)}</td></tr>`,
-    )
+<table><thead><tr><th>${t("Automat", "Machine")}</th><th class="r">${t("Antal pack", "Packs sold")}</th></tr></thead><tbody>${d.machines
+    .map((x) => `<tr><td>${h(machineName(x))}</td><td class="r">${n(x.count)}</td></tr>`)
     .join("")}</tbody>
-<tfoot><tr><td>${t("Totalt", "Total")}</td><td class="r">${n(packCount)}</td><td class="r">${m(packSum)}</td></tr></tfoot></table>
+<tfoot><tr><td>${t("Totalt", "Total")}</td><td class="r">${n(packCount)}</td></tr></tfoot></table>
 <h2 class="next">${t("Sålda pack", "Packs sold")} ${short}</h2>
-<table><thead><tr><th>Pack</th><th class="r">${t("Antal", "Qty")}</th><th class="r">${t("Inköpspris/st", "Unit cost")}</th><th class="r">${t("Summa", "Total")}</th></tr></thead><tbody>${d.packs
-    .map(
-      (x) =>
-        `<tr><td>${h(x.name)}${packDays(x)}</td><td class="r">${n(x.count)}</td><td class="r">${x.unitOre === null ? t("saknas", "missing") : m(x.unitOre)}</td><td class="r">${x.unitOre === null ? "–" : m(x.sumOre)}</td></tr>`,
-    )
+<table><thead><tr><th>Pack</th><th class="r">${t("Antal", "Qty")}</th></tr></thead><tbody>${d.packs
+    .map((x) => `<tr><td>${h(x.name)}</td><td class="r">${n(x.count)}</td></tr>`)
     .join("")}</tbody>
-<tfoot><tr><td>${t("Totalt", "Total")}</td><td class="r">${n(packCount)}</td><td></td><td class="r">${m(packSum)}</td></tr></tfoot></table>
+<tfoot><tr><td>${t("Totalt", "Total")}</td><td class="r">${n(packCount)}</td></tr></tfoot></table>
 <ul class="notes">${notes.map((x) => `<li>${h(x)}</li>`).join("")}</ul>
 </body></html>`;
 }
