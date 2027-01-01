@@ -1,0 +1,73 @@
+# Köp på testmaskiner och Awish-raden "goods" som räknas i försäljningen fast de kan vara
+# testköp. Läget "kolla" visar bara antal (inga belopp, dagar, butiker eller varor: loggen är
+# öppen). "spara" markerar som testköp, som knappen i Order, och bara om antalet är exakt det
+# väntade. Stängda månader ändras aldrig. Dagarna anges som antal dagar bakåt från i dag.
+name: Testköp
+
+on:
+  workflow_dispatch:
+    inputs:
+      organization_id:
+        description: Organisationens id
+        type: string
+        required: true
+      from_days_ago:
+        description: Från så här många dagar sedan
+        type: string
+        required: true
+      to_days_ago:
+        description: Till så här många dagar sedan
+        type: string
+        required: true
+      what:
+        description: Vilka köp
+        type: choice
+        required: true
+        options:
+          - testmaskin
+          - goods
+      mode:
+        description: kolla = bara antal, spara = markera
+        type: choice
+        required: true
+        default: kolla
+        options:
+          - kolla
+          - spara
+      expected:
+        description: Väntat antal (krävs för spara)
+        type: string
+        required: false
+        default: "0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testkop
+  cancel-in-progress: false
+
+jobs:
+  testkop:
+    name: Testköp (${{ inputs.what }}, ${{ inputs.mode }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Bara från main
+        if: github.ref != 'refs/heads/main'
+        run: exit 1
+      - uses: actions/checkout@v4
+      - name: Kör
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          ORG: ${{ inputs.organization_id }}
+          FROM_AGO: ${{ inputs.from_days_ago }}
+          TO_AGO: ${{ inputs.to_days_ago }}
+          WHAT: ${{ inputs.what }}
+          MODE: ${{ inputs.mode }}
+          EXPECTED: ${{ inputs.expected }}
+        run: |
+          psql "${DATABASE_URL}" -X -q -P pager=off -v ON_ERROR_STOP=1 -v VERBOSITY=terse \
+            -v org="${ORG}" -v from_ago="${FROM_AGO}" -v to_ago="${TO_AGO}" -v what="${WHAT}" \
+            -v mode="${MODE}" -v expected="${EXPECTED}" -f scripts/ops/testkop.sql
