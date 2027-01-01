@@ -7,7 +7,12 @@ import { sql } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { AuthorizationError, listOrganizationsFor } from "@/server/access";
-import { loadPartnerPeriodFor } from "@/server/payouts/partner-period";
+import {
+  loadDocumentPartiesFor,
+  loadPartnerDaysFor,
+  loadPartnerPeriodFor,
+  saveDocumentPartiesFor,
+} from "@/server/payouts/partner-period";
 import { loadPeriodSplitFor } from "@/server/payouts/period-split";
 import { savePartnerAgreementFor } from "@/server/payouts/service";
 
@@ -84,6 +89,60 @@ describe("Hitta period", () => {
     expect(periodText(p)).toContain("i förskott");
   });
 
+  it("underlaget: packen, automaterna och bolagen stämmer med perioden", async () => {
+    const p = await find(99_999_999);
+    const days = (await loadPartnerDaysFor(f.owner, { start: p.start, end: p.end }, NOW))!;
+    expect(days.amountOre).toBe(p.amountOre);
+    expect(days.document.packs.reduce((a, x) => a + x.sumOre, 0)).toBe(p.reimbOre);
+    expect(days.document.machines.reduce((a, x) => a + x.costOre, 0)).toBe(p.reimbOre);
+    expect(days.document.stores.reduce((a, x) => a + x.amountOre, 0)).toBe(p.storesOre);
+    expect(days.document.packs[0]).toMatchObject({ unitOre: 4000, from: null, to: null });
+    // Ny prisdag mitt i perioden: två rader med sina dagar.
+    await asPostgres((tx) =>
+      tx.execute(sql`insert into public.purchase_prices
+        (organization_id, title_id, unit_cost_ore, valid_from)
+        values (${f.orgId}, ${f.titleId}, 4000, '2026-10-06'),
+               (${f.orgId}, ${f.titleId}, 3000, '2026-10-10')`),
+    );
+    const split = (await loadPartnerDaysFor(f.owner, { start: p.start, end: p.end }, NOW))!;
+    expect(split.document.packs.map((x) => [x.unitOre, x.from, x.to])).toEqual([
+      [4000, "2026-10-01", "2026-10-09"],
+      [3000, "2026-10-10", p.end],
+    ]);
+    expect(split.document.packs.reduce((a, x) => a + x.sumOre, 0)).toBe(split.reimbOre);
+    // Framtida dagar och baklänges: nej.
+    expect(
+      await loadPartnerDaysFor(f.owner, { start: "2026-11-01", end: "2026-11-15" }, NOW),
+    ).toBeNull();
+    expect(
+      await loadPartnerDaysFor(f.owner, { start: "2026-10-09", end: "2026-10-01" }, NOW),
+    ).toBeNull();
+  });
+
+  it("bolagen sparas och följer med till ett nytt avtal", async () => {
+    expect(await loadDocumentPartiesFor(f.owner)).toMatchObject({
+      from: "",
+      saved: false,
+    });
+    await saveDocumentPartiesFor(f.owner, { from: " Partner  AB ", to: "Vi AB" });
+    await savePartnerAgreementFor(
+      f.owner,
+      {
+        partnerName: "Partner Test",
+        reimburseCost: true,
+        profitSharePercent: 50,
+        validFrom: "2026-01-01",
+      },
+      NOW,
+    );
+    expect(await loadDocumentPartiesFor(f.owner)).toEqual({
+      from: "Partner AB",
+      to: "Vi AB",
+      saved: true,
+    });
+    await expect(saveDocumentPartiesFor(f.owner, { from: "", to: "x" })).rejects.toThrow();
+  });
+
   it("startdagen före avtalet: säger det", async () => {
     expect(
       await loadPartnerPeriodFor(f.owner, { start: "2025-12-20", targetOre: 1000 }, NOW),
@@ -107,6 +166,15 @@ describe("Hitta period", () => {
       const organization = (await listOrganizationsFor(user)).find((o) => o.id === f.orgId)!;
       await expect(
         loadPartnerPeriodFor({ user, organization }, { start: "2026-10-01", targetOre: 1 }, NOW),
+      ).rejects.toBeInstanceOf(AuthorizationError);
+      await expect(
+        loadPartnerDaysFor({ user, organization }, { start: "2026-10-01", end: "2026-10-02" }, NOW),
+      ).rejects.toBeInstanceOf(AuthorizationError);
+      await expect(loadDocumentPartiesFor({ user, organization })).rejects.toBeInstanceOf(
+        AuthorizationError,
+      );
+      await expect(
+        saveDocumentPartiesFor({ user, organization }, { from: "a", to: "b" }),
       ).rejects.toBeInstanceOf(AuthorizationError);
     }
   });

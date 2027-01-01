@@ -8,6 +8,7 @@ import { addDays } from "@/domain";
 import { requireRoute, requireViewer } from "@/server/data/core";
 import { businessToday } from "@/server/data/core/loaders";
 import {
+  loadDocumentPartiesFor,
   loadPartnerPeriodFor,
   MAX_DAYS,
   type PartnerPeriod,
@@ -16,6 +17,7 @@ import {
 import { dayMonth, kr, krExact, plural } from "../../_components/fmt";
 import { parseKr } from "../_lib/model";
 import { CopyText } from "./copy-text";
+import { PdfCard } from "./pdf-card";
 import { PeriodForm } from "./period-form";
 import {
   diffText,
@@ -26,6 +28,7 @@ import {
   spanText,
   paidTexts,
   uncertainTexts,
+  validDay,
   type PeriodRow,
 } from "./text";
 import "../_components/utbetalningar.css";
@@ -35,15 +38,6 @@ export const metadata: Metadata = { title: "Hitta period" };
 type SearchParams = Record<string, string | string[] | undefined>;
 
 const one = (v: string | string[] | undefined) => (typeof v === "string" ? v.trim() : "");
-
-function validDay(v: string): boolean {
-  const d = new Date(`${v}T00:00:00Z`);
-  return (
-    /^20\d{2}-\d{2}-\d{2}$/.test(v) &&
-    !Number.isNaN(d.getTime()) &&
-    d.toISOString().slice(0, 10) === v
-  );
-}
 
 /**
  * Pengar → Utbetalningar → Hitta period: från en startdag och ett belopp, dagarna där
@@ -77,6 +71,14 @@ export default async function PeriodPage({
       ? await loadPartnerPeriodFor(viewer, { start: from, targetOre: targetOre! }, now)
       : null;
 
+  // Adressen kan fylla i bolagen första gången (sparas när PDF:en laddas ner).
+  const saved = result?.ok ? await loadDocumentPartiesFor(viewer) : null;
+  const parties = saved && {
+    ...saved,
+    from: saved.saved ? saved.from : one(sp.avsandare).slice(0, 300) || saved.from,
+    to: saved.saved ? saved.to : one(sp.mottagare).slice(0, 300) || saved.to,
+  };
+
   return (
     <V2Page
       title="Hitta period"
@@ -105,13 +107,21 @@ export default async function PeriodPage({
             </div>
           </Card>
         ) : null}
-        {result?.ok ? <Result p={result.period} targetOre={targetOre!} /> : null}
+        {result?.ok ? <Result p={result.period} targetOre={targetOre!} parties={parties!} /> : null}
       </div>
     </V2Page>
   );
 }
 
-function Result({ p, targetOre }: { p: PartnerPeriod; targetOre: number }) {
+function Result({
+  p,
+  targetOre,
+  parties,
+}: {
+  p: PartnerPeriod;
+  targetOre: number;
+  parties: { from: string; to: string; saved: boolean };
+}) {
   const paid = paidTexts(p);
   const uncertain = uncertainTexts(p);
   return (
@@ -155,6 +165,8 @@ function Result({ p, targetOre }: { p: PartnerPeriod; targetOre: number }) {
           </div>
         </Card>
       ) : null}
+
+      <PdfCard key={`${p.start}-${p.end}`} start={p.start} end={p.end} parties={parties} />
 
       <Card title={`Det ${p.partnerName} får`}>
         <Rows rows={partnerRows(p)} sum={{ label: "Summa", ore: p.amountOre }} />

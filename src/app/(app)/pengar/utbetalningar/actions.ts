@@ -24,6 +24,7 @@ import {
   payAdvanceFor,
   undoAdvancePaymentFor,
 } from "@/server/payouts/advances";
+import { saveDocumentPartiesFor } from "@/server/payouts/partner-period";
 import { markPaidFor, undoPaidFor } from "@/server/payouts/pay";
 import {
   applyMappingFor,
@@ -309,6 +310,21 @@ export async function removePartnerAdvance(id: unknown): Promise<PayoutActionRes
     const viewer = await operator();
     await archiveAdvanceFor(viewer, z.uuid().parse(id));
     revalidatePath("/pengar/utbetalningar");
+    return { ok: true, data: undefined };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/** Bolagen på underlaget till partnern (PDF:en under Hitta period). */
+export async function saveDocumentParties(raw: unknown): Promise<PayoutActionResult> {
+  try {
+    const viewer = await operator();
+    await saveDocumentPartiesFor(
+      viewer,
+      z.object({ from: z.string().max(1000), to: z.string().max(1000) }).parse(raw),
+    );
+    revalidatePath("/pengar/utbetalningar/period");
     return { ok: true, data: undefined };
   } catch (error) {
     return failure(error);

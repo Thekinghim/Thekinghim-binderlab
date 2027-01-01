@@ -11,7 +11,7 @@
  * Skärmbilderna hamnar i E2E_SCREENSHOT_DIR.
  */
 
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -273,6 +273,27 @@ describe("Utbetalningar (telefon)", () => {
     await noSideScroll(page);
     await shot(page, "hitta-period-390");
     await page.locator('[data-testid="copy-period"]').waitFor();
+    // PDF:en laddas ned på båda språken, och bolagen sparas.
+    const card = page.locator('[data-testid="period-pdf"]');
+    await card.locator("input").nth(0).fill("Partner X AB (org.nr 000000-0000)");
+    await card.locator("input").nth(1).fill("Vi AB, Gatan 1, Sverige");
+    for (const [lang, start] of [
+      ["en", "Invoice-basis-"],
+      ["sv", "Faktura-underlag-"],
+    ] as const) {
+      const [file] = await Promise.all([
+        page.waitForEvent("download"),
+        page.locator(`[data-testid="pdf-${lang}"]`).click(),
+      ]);
+      expect(file.suggestedFilename().startsWith(start)).toBe(true);
+      const pdf = readFileSync((await file.path())!);
+      expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
+      await page.locator('[data-testid="pdf-done"]').waitFor();
+    }
+    await card.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await shot(page, "hitta-period-pdf-390");
+    await page.reload();
+    expect(await card.locator("input").nth(0).inputValue()).toContain("Partner X AB");
     await page.goto(`/pengar/utbetalningar/period?fran=${d!.start}&belopp=75000`);
     await page.getByText("Dagarna räcker inte till").waitFor();
     await page.goto("/pengar/utbetalningar/period?fran=2026-13-40&belopp=x");

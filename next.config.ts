@@ -63,6 +63,7 @@ const nextConfig: NextConfig = {
       "/avtal/**",
       "/ekonomi/**",
       "/signera/**",
+      "/pengar/utbetalningar/period/**",
       "/api/cron/**",
     ].map((route) => [route, ["./node_modules/@sparticuz/chromium/bin/**"]]),
   ),

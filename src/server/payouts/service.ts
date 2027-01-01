@@ -80,6 +80,7 @@ import {
   type PayoutMapping,
 } from "./import-parse";
 import { expectedByDay, loadDayTotalsTx, loadOrgPayoutContextTx } from "./inputs";
+import { queryDocumentPartiesTx } from "./partner-period";
 import { PayoutError } from "./pay";
 import {
   acceptSummary,
@@ -1192,6 +1193,8 @@ export async function savePartnerAgreementFor(
   if (!validDate(input.validFrom)) throw new PayoutError("Välj dagen avtalet gäller från.");
   const orgId = viewer.organization.id;
   await asOperator(viewer, async (tx) => {
+    // Bolagen på underlaget följer med till det nya avtalet.
+    const parties = await queryDocumentPartiesTx(tx, orgId);
     await tx
       .update(s.partnerAgreements)
       .set({ archivedAt: now })
@@ -1208,6 +1211,8 @@ export async function savePartnerAgreementFor(
       reimburseCost: input.reimburseCost,
       profitShareBp: bp,
       validFrom: input.validFrom,
+      documentFrom: parties.from,
+      documentTo: parties.to,
     });
     await recomputeAllocationsTx(tx, orgId, now);
   });

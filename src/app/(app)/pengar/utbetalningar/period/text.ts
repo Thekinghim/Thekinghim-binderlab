@@ -20,6 +20,16 @@ export function diffText(amountOre: number, targetOre: number): string {
   return `${kr(Math.abs(d))} ${d > 0 ? "över" : "under"}`;
 }
 
+/** En riktig dag, 2000-talet ("2026-12-15"). */
+export function validDay(v: string): boolean {
+  const d = new Date(`${v}T00:00:00Z`);
+  return (
+    /^20\d{2}-\d{2}-\d{2}$/.test(v) &&
+    !Number.isNaN(d.getTime()) &&
+    d.toISOString().slice(0, 10) === v
+  );
+}
+
 export interface PeriodRow {
   readonly label: string;
   readonly ore: number;

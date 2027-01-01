@@ -64,6 +64,10 @@ export interface Page {
     url: string | RegExp | ((url: URL) => boolean),
     options?: { timeout?: number },
   ): Promise<void>;
+  waitForEvent(
+    event: "download",
+    options?: { timeout?: number },
+  ): Promise<{ suggestedFilename(): string; path(): Promise<string | null> }>;
   waitForLoadState(state?: "load" | "domcontentloaded" | "networkidle"): Promise<void>;
   locator(selector: string, options?: LocatorOptions): Locator;
   getByRole(role: string, options?: RoleOptions): Locator;

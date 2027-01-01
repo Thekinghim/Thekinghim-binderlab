@@ -30,6 +30,9 @@ export const partnerAgreements = pgTable("partner_agreements", {
   reimburseCost: boolean("reimburse_cost").notNull().default(true),
   profitShareBp: integer("profit_share_bp").notNull().default(5000),
   validFrom: day("valid_from").notNull(),
+  /** Bolagen på underlaget till partnern (PDF), fritext. */
+  documentFrom: text("document_from"),
+  documentTo: text("document_to"),
   archivedAt: ts("archived_at"),
   ...stamps(),
 });
