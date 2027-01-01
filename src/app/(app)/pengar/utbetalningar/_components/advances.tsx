@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 
 import { Badge } from "@/components/v2/badge";
-import { Button } from "@/components/v2/button";
+import { Button, ButtonLink } from "@/components/v2/button";
 import { Card } from "@/components/v2/card";
 import { Field, Input, Select } from "@/components/v2/field";
 import { Sheet, SheetClose } from "@/components/v2/sheet";
@@ -305,6 +305,22 @@ export function AdvancesCard({
             <AddSheet partner={partner} today={today} />
           </div>
         </div>
+        {partnerName ? (
+          <div className="ut-row">
+            <div>
+              <div className="nm">Hitta period till ett belopp</div>
+              <div className="sm">
+                Välj en startdag och ett belopp. Du får dagarna som passar bäst och en
+                sammanställning.
+              </div>
+            </div>
+            <div className="go">
+              <ButtonLink href="/pengar/utbetalningar/period" size="sm" data-testid="find-period">
+                Hitta period
+              </ButtonLink>
+            </div>
+          </div>
+        ) : null}
         {open.map((r) => {
           const due = r.dueOn ? dueText(r.dueOn, today) : null;
           return (

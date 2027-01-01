@@ -236,6 +236,10 @@
     flex-direction: column;
     gap: 14px;
   }
+  .ut-pad {
+    padding: 4px 18px 18px;
+    max-width: 420px;
+  }
   .ut-two {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

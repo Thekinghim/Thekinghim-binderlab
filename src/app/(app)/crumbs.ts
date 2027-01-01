@@ -24,6 +24,7 @@ const SUBPAGES: ReadonlyArray<readonly [pattern: string, label: string]> = [
   ["/inkopspriser/ny-produkt", "Ny produkt"],
   ["/inkopspriser/kategorier", "Kategorier"],
   ["/vart-lager/inventering", "Inventering"],
+  ["/pengar/utbetalningar/period", "Hitta period"],
   ["/inkorg/nytt", "Nytt ärende"],
   ["/inkorg/*", "Ärende"],
 ];

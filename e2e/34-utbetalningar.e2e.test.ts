@@ -251,6 +251,35 @@ describe("Utbetalningar (telefon)", () => {
     expectNoPageErrors(errors);
   });
 
+  it("Hitta period: dagarna närmast beloppet och en sammanställning", async () => {
+    const page = await open({ width: 390, height: 844 }, true);
+    await page.goto("/pengar/utbetalningar");
+    await page.locator('[data-testid="find-period"]').click();
+    await page.locator('[data-testid="hitta-period"]').waitFor();
+    const [d] = await sql<{ start: string }[]>`select (current_date - 15)::text as start`;
+    await page.locator('input[name="fran"]').fill(d!.start);
+    await page.locator('input[name="belopp"]').fill("500");
+    await page.getByRole("button", { name: "Räkna ut" }).click();
+    const amount = page.locator('[data-testid="period-amount"]');
+    await amount.waitFor();
+    const ore = Number(
+      text(await amount.innerText())
+        .replace(/,.*$/, "")
+        .replace(/[^0-9]/g, ""),
+    );
+    // En dag ger partnern högst 4 köp: 180 kr inköp och en del av vinsten.
+    expect(Math.abs(ore - 500)).toBeLessThan(180);
+    expect(await page.locator('[data-testid="period-span"]').innerText()).toContain("Partner X");
+    await noSideScroll(page);
+    await shot(page, "hitta-period-390");
+    await page.locator('[data-testid="copy-period"]').waitFor();
+    await page.goto(`/pengar/utbetalningar/period?fran=${d!.start}&belopp=75000`);
+    await page.getByText("Dagarna räcker inte till").waitFor();
+    await page.goto("/pengar/utbetalningar/period?fran=2026-13-40&belopp=x");
+    await page.getByText("Välj en startdag.").waitFor();
+    expectNoPageErrors(errors);
+  });
+
   it("Skriv in själv: perioden räknas ut", async () => {
     const page = await open({ width: 390, height: 844 }, true);
     await page.goto("/pengar/utbetalningar");
